@@ -20,6 +20,8 @@ import org.hiero.mirror.restjava.dto.ClprChannelDto;
 import org.hiero.mirror.restjava.dto.ClprChannelsRequest;
 import org.hiero.mirror.restjava.parameter.TimestampParameter;
 import org.hiero.mirror.restjava.repository.ClprChannelRepository;
+import org.hiero.mirror.restjava.repository.ClprEndpointManifestRepository;
+import org.hiero.mirror.restjava.repository.ClprLedgerConfigurationRepository;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,7 +37,10 @@ final class ClprServiceTest {
     @BeforeEach
     void setup() {
         channelRepository = mock(ClprChannelRepository.class);
-        service = new ClprServiceImpl(channelRepository);
+        service = new ClprServiceImpl(
+                channelRepository,
+                mock(ClprEndpointManifestRepository.class),
+                mock(ClprLedgerConfigurationRepository.class));
     }
 
     @Test
