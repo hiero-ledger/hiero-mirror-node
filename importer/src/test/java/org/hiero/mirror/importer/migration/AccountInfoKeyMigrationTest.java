@@ -3,12 +3,11 @@
 package org.hiero.mirror.importer.migration;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.awaitility.Awaitility.await;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hiero.mirror.importer.ImporterProperties.HederaNetwork.MAINNET;
 import static org.hiero.mirror.importer.ImporterProperties.HederaNetwork.TESTNET;
 import static org.hiero.mirror.importer.migration.AccountInfoKeyMigration.CN_DUMP_TIMESTAMP;
 
-import java.time.Duration;
 import java.util.HexFormat;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
@@ -68,11 +67,11 @@ final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<A
     }
 
     @Test
-    void defersUntilRecordStreamReachesDump() {
+    void defersUntilRecordStreamReachesDump() throws Exception {
         final long timestamp = DomainUtils.convertToNanosMax(CN_DUMP_TIMESTAMP);
         insertEntity(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale");
 
-        runMigration();
+        migration.doMigrate();
         assertAccount(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale");
         assertThat(latestChecksum()).isEqualTo(-1);
 
@@ -80,7 +79,7 @@ final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<A
                 .recordFile()
                 .customize(r -> r.consensusStart(timestamp - 2).consensusEnd(timestamp - 1))
                 .persist();
-        runMigration();
+        migration.doMigrate();
 
         assertAccount(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale");
         assertThat(latestChecksum()).isEqualTo(-1);
@@ -140,17 +139,12 @@ final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<A
     @Test
     void rejectsNonPositiveBatchSize() {
         migration.migrationProperties.getParams().put("batchSize", "0");
-        migration.setComplete(false);
         ingestThroughDump();
         insertEntity(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale");
 
-        runMigration();
+        assertThatThrownBy(migration::doMigrate).isInstanceOf(IllegalArgumentException.class);
 
-        await().atMost(Duration.ofSeconds(5))
-                .pollInterval(Duration.ofMillis(100))
-                .untilAsserted(() -> assertThat(migration.isComplete()).isTrue());
         assertAccount(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale");
-        assertThat(latestChecksum()).isEqualTo(-1);
     }
 
     @Test

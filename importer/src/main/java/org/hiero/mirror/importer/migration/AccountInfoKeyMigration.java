@@ -8,7 +8,6 @@ import jakarta.inject.Named;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.sql.Types;
 import java.time.Instant;
@@ -42,9 +41,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * and whose {@code lower(timestamp_range)} is before {@link #CN_DUMP_TIMESTAMP} are updated, so a key set at or after
  * the dump is left as it is.
  *
- * <p>Flyway keeps a negative checksum until the update finishes, then stores {@link #getSuccessChecksum()}. The update
- * runs after startup migrations when {@code record_file} already reaches the dump. Until then the checksum stays
- * negative and the next startup tries again.
+ * <p>The key update runs in {@code doMigrate}, before record parsing starts, once {@code record_file} reaches the dump.
+ * Flyway keeps a negative checksum until that startup, then stores {@link #getSuccessChecksum()}. Until the dump is
+ * reached the checksum stays negative and the next startup tries again.
  */
 @Named
 final class AccountInfoKeyMigration extends AsyncJavaMigration<Boolean> {
@@ -92,10 +91,16 @@ final class AccountInfoKeyMigration extends AsyncJavaMigration<Boolean> {
 
     @Override
     protected void doMigrate() throws IOException {
-        if (isMainnet() && !hasReachedDump()) {
-            log.info("Deferring migration until record stream ingestion reaches {}", CN_DUMP_TIMESTAMP);
+        if (!isMainnet()) {
+            super.doMigrate();
             return;
         }
+        if (!hasReachedDump()) {
+            return;
+        }
+
+        final var count = migrateAccountKeys(batchSize());
+        log.info("Updated {} of {} account keys", count.updated(), count.loaded());
         super.doMigrate();
     }
 
@@ -108,12 +113,6 @@ final class AccountInfoKeyMigration extends AsyncJavaMigration<Boolean> {
     @NonNull
     @Override
     protected Optional<Boolean> migratePartial(final Boolean last) {
-        try {
-            final var count = migrateAccountKeys(batchSize());
-            log.info("Updated {} of {} account keys", count.updated(), count.loaded());
-        } catch (final IOException e) {
-            throw new UncheckedIOException(e);
-        }
         return Optional.empty();
     }
 
