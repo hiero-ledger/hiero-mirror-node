@@ -20,15 +20,11 @@ import org.hiero.mirror.restjava.dto.ClprMessagesRequest;
 import org.hiero.mirror.restjava.dto.ClprMessagesResult;
 import org.hiero.mirror.restjava.repository.ClprChannelRepository;
 import org.hiero.mirror.restjava.repository.ClprMessageRepository;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
 import org.springframework.data.domain.Sort.Direction;
 
 @Named
 @RequiredArgsConstructor
 final class ClprServiceImpl implements ClprService {
-
-    private static final String CONSENSUS_TIMESTAMP = "consensusTimestamp";
 
     private final ClprChannelRepository channelRepository;
     private final ClprMessageRepository messageRepository;
@@ -108,13 +104,18 @@ final class ClprServiceImpl implements ClprService {
         final var connectorId = request.getConnectorId();
         final var type = request.getType();
         final var typeNumber = type != null ? getPayloadNumber(type) : null;
-        final var page = PageRequest.of(0, request.getLimit(), Sort.by(request.getOrder(), CONSENSUS_TIMESTAMP));
 
         return connectorId != null
                 ? messageRepository.findByChannelIdAndConnectorIdAndTimestampBetween(
-                        channelId, connectorId, bounds.lower(), bounds.upper(), typeNumber, page)
+                        channelId,
+                        connectorId,
+                        bounds.lower(),
+                        bounds.upper(),
+                        typeNumber,
+                        request.getOrder(),
+                        request.getLimit())
                 : messageRepository.findByChannelIdAndTimestampBetween(
-                        channelId, bounds.lower(), bounds.upper(), typeNumber, page);
+                        channelId, bounds.lower(), bounds.upper(), typeNumber, request.getOrder(), request.getLimit());
     }
     /** Validates the timestamp and returns its inclusive bounds. */
     private TimestampBounds getBounds(Bound timestamp) {

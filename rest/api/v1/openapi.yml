@@ -2739,8 +2739,14 @@ components:
       required:
         - acknowledged
         - channel_id
+        - connector_id
+        - message_data
         - message_id
+        - reply_status
+        - reply_to_message_id
         - running_hash
+        - sender
+        - target_application
         - timestamp
         - type
       properties:
@@ -2750,16 +2756,19 @@ components:
         channel_id:
           description: The id of the channel the message belongs to. Never null
           type: string
+          format: binary
           pattern: "^0x[0-9a-fA-F]*$"
           example: "0x1a2b3c"
         connector_id:
           description: The id of the connector that authorized the message. Null for Response and Control messages, which have no connector
           type: [string, "null"]
+          format: binary
           pattern: "^0x[0-9a-fA-F]*$"
           example: "0x4d5e6f"
         message_data:
           description: The opaque application payload. Null when the message has no payload, such as a Control message
           type: [string, "null"]
+          format: binary
           pattern: "^0x[0-9a-fA-F]*$"
           example: "0xdeadbeef"
         message_id:
@@ -2778,22 +2787,27 @@ components:
         running_hash:
           description: The running hash of the queue after processing the message. Never null
           type: string
+          format: binary
           pattern: "^0x[0-9a-fA-F]*$"
           example: "0xaa11"
         sender:
           description: The sender of a Data message. Null for Response and Control messages
           type: [string, "null"]
+          format: binary
           pattern: "^0x[0-9a-fA-F]*$"
           example: "0x4d5e6f"
         target_application:
           description: The application a Data message is addressed to. Null for Response and Control messages
           type: [string, "null"]
+          format: binary
           pattern: "^0x[0-9a-fA-F]*$"
           example: "0x7788"
         timestamp:
           $ref: "#/components/schemas/Timestamp"
+          description: The consensus timestamp of the message
         type:
           $ref: "#/components/schemas/ClprMessageType"
+          description: The message type
       example:
         acknowledged: false
         channel_id: "0x1a2b3c"

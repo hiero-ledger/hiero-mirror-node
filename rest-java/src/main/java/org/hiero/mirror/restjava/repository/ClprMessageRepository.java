@@ -6,14 +6,14 @@ import java.util.List;
 import org.hiero.mirror.common.domain.clpr.ClprMessage;
 import org.hiero.mirror.restjava.dto.ClprMessageDto;
 import org.jspecify.annotations.Nullable;
-import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort.Direction;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
 
 /**
  * Every query is filtered by {@code channel_id}, the distribution column in {@code v2}, so it's routed to a single
  * shard, and by a {@code consensus_timestamp} range, which prunes the time partitions. {@code consensus_timestamp} is
- * the sort key. All bounds are inclusive and computed by the service.
+ * the sort key, and the order and limit are part of the queries. All bounds are inclusive and computed by the service.
  */
 public interface ClprMessageRepository extends Repository<ClprMessage, ClprMessage.Id> {
 
@@ -38,10 +38,10 @@ public interface ClprMessageRepository extends Repository<ClprMessage, ClprMessa
             """;
 
     /**
-     * Returns the channel's messages dispatched for the connector within the bounds, optionally of the given type,
-     * served by the {@code (channel_id, connector_id, consensus_timestamp)} index.
+     * The messages dispatched for a connector within the bounds, optionally of the given type, served by the
+     * {@code (channel_id, connector_id, consensus_timestamp)} index.
      */
-    @Query(value = """
+    String SELECT_BY_CONNECTOR = """
             select
             """ + MESSAGE_COLUMNS + """
             from clpr_message m
@@ -51,20 +51,13 @@ public interface ClprMessageRepository extends Repository<ClprMessage, ClprMessa
             and m.consensus_timestamp >= :lowerBound
             and m.consensus_timestamp <= :upperBound
             and (cast(:type as integer) is null or m.message_type = cast(:type as integer))
-            """, nativeQuery = true)
-    List<ClprMessageDto> findByChannelIdAndConnectorIdAndTimestampBetween(
-            byte[] channelId,
-            byte[] connectorId,
-            long lowerBound,
-            long upperBound,
-            @Nullable Integer type,
-            Pageable pageable);
+            """;
 
     /**
-     * Returns the channel's messages within the bounds, optionally of the given type, served by the
+     * The messages within the bounds, optionally of the given type, served by the
      * {@code (channel_id, consensus_timestamp)} index.
      */
-    @Query(value = """
+    String SELECT_BY_CHANNEL = """
             select
             """ + MESSAGE_COLUMNS + """
             from clpr_message m
@@ -73,7 +66,43 @@ public interface ClprMessageRepository extends Repository<ClprMessage, ClprMessa
             and m.consensus_timestamp >= :lowerBound
             and m.consensus_timestamp <= :upperBound
             and (cast(:type as integer) is null or m.message_type = cast(:type as integer))
-            """, nativeQuery = true)
-    List<ClprMessageDto> findByChannelIdAndTimestampBetween(
-            byte[] channelId, long lowerBound, long upperBound, @Nullable Integer type, Pageable pageable);
+            """;
+
+    @Query(value = SELECT_BY_CONNECTOR + "order by m.consensus_timestamp asc limit :limit", nativeQuery = true)
+    List<ClprMessageDto> findByChannelIdAndConnectorIdAsc(
+            byte[] channelId, byte[] connectorId, long lowerBound, long upperBound, @Nullable Integer type, int limit);
+
+    @Query(value = SELECT_BY_CONNECTOR + "order by m.consensus_timestamp desc limit :limit", nativeQuery = true)
+    List<ClprMessageDto> findByChannelIdAndConnectorIdDesc(
+            byte[] channelId, byte[] connectorId, long lowerBound, long upperBound, @Nullable Integer type, int limit);
+
+    @Query(value = SELECT_BY_CHANNEL + "order by m.consensus_timestamp asc limit :limit", nativeQuery = true)
+    List<ClprMessageDto> findByChannelIdAsc(
+            byte[] channelId, long lowerBound, long upperBound, @Nullable Integer type, int limit);
+
+    @Query(value = SELECT_BY_CHANNEL + "order by m.consensus_timestamp desc limit :limit", nativeQuery = true)
+    List<ClprMessageDto> findByChannelIdDesc(
+            byte[] channelId, long lowerBound, long upperBound, @Nullable Integer type, int limit);
+
+    /** Returns the channel's messages dispatched for the connector within the bounds, in the given order. */
+    default List<ClprMessageDto> findByChannelIdAndConnectorIdAndTimestampBetween(
+            byte[] channelId,
+            byte[] connectorId,
+            long lowerBound,
+            long upperBound,
+            @Nullable Integer type,
+            Direction order,
+            int limit) {
+        return order.isAscending()
+                ? findByChannelIdAndConnectorIdAsc(channelId, connectorId, lowerBound, upperBound, type, limit)
+                : findByChannelIdAndConnectorIdDesc(channelId, connectorId, lowerBound, upperBound, type, limit);
+    }
+
+    /** Returns the channel's messages within the bounds, in the given order. */
+    default List<ClprMessageDto> findByChannelIdAndTimestampBetween(
+            byte[] channelId, long lowerBound, long upperBound, @Nullable Integer type, Direction order, int limit) {
+        return order.isAscending()
+                ? findByChannelIdAsc(channelId, lowerBound, upperBound, type, limit)
+                : findByChannelIdDesc(channelId, lowerBound, upperBound, type, limit);
+    }
 }
