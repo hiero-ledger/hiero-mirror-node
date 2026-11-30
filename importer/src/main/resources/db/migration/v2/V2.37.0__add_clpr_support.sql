@@ -1,45 +1,71 @@
 -- HIP-1535 CLPR Mirror Node Support
 
-create type clpr_connector_status as enum ('ACTIVE', 'DELETED');
+create type clpr_pending_commitment_status as enum ('OPEN', 'COMPLETED', 'DELETED');
+create type clpr_connector_status as enum ('PENDING', 'ACTIVE', 'DELETED');
+
+create table if not exists clpr_channel_pending_commitment
+(
+    created_timestamp     bigint                           not null,
+    timestamp_range       int8range                        not null,
+    status                clpr_pending_commitment_status   not null default 'OPEN',
+    ownership_commitment  bytea                            not null,
+
+    primary key (ownership_commitment)
+);
+
+-- Partial index backing the Pending Channels API filter
+create index if not exists clpr_channel_pending_commitment__created_timestamp
+    on clpr_channel_pending_commitment (created_timestamp)
+    where status = 'OPEN';
+
+create table if not exists clpr_channel_pending_commitment_history
+(
+    like clpr_channel_pending_commitment including defaults
+);
+
+create index if not exists clpr_channel_pending_commitment_history__timestamp_range
+    on clpr_channel_pending_commitment_history using gist (timestamp_range);
 
 create table if not exists clpr_channel
 (
-    acked_message_id                  bigint                not null default 0,
-    created_timestamp                 bigint                not null,
-    endpoint_manifest_proof_timestamp bigint,
-    endpoint_manifest_version         bigint                not null default 0,
-    last_config_timestamp             bigint,
-    next_message_id                   bigint                not null default 1,
-    peer_config_timestamp             bigint,
-    peer_max_gas_per_message          bigint,
-    peer_max_local_endpoints          bigint,
-    peer_max_message_payload_bytes    bigint,
-    peer_max_messages_per_bundle      bigint,
-    peer_max_peer_endpoints           bigint,
-    peer_max_queue_depth              bigint,
-    peer_max_sync_bytes               bigint,
-    received_message_id               bigint                not null default 0,
-    verifier_contract_id              bigint                not null,
-    timestamp_range                   int8range             not null,
-    channel_context                   bytea                 not null,
-    channel_id                        bytea                 not null,
-    chain_id                          varchar               not null,
-    config_proof_bytes                bytea                 not null,
-    endpoint_manifest                 jsonb                 not null,
-    endpoint_manifest_proof_bytes     bytea                 not null,
-    peer_verifier                     bytea                 not null,
-    received_running_hash             bytea                 not null,
-    salt                              bytea                 not null,
-    sent_running_hash                 bytea                 not null,
-    trust_anchor                      bytea                 not null,
-    trust_anchor_id                   bytea                 not null,
-    verifier_fingerprint              bytea                 not null,
+    acked_message_id                bigint                not null default 0,
+    created_timestamp               bigint                not null,
+    endpoint_manifest_version       bigint                not null default 0,
+    last_config_timestamp           bigint,
+    next_message_id                 bigint                not null default 1,
+    peer_config_timestamp           bigint,
+    peer_max_gas_per_message        bigint,
+    peer_max_local_endpoints        bigint,
+    peer_max_message_payload_bytes  bigint,
+    peer_max_messages_per_bundle    bigint,
+    peer_max_peer_endpoints         bigint,
+    peer_max_queue_depth            bigint,
+    peer_max_sync_bytes             bigint,
+    received_message_id             bigint                not null default 0,
+    verifier_contract_id            bigint                not null,
+    timestamp_range                 int8range             not null,
+    channel_context                 bytea                 not null,
+    channel_id                      bytea                 not null,
+    chain_id                        varchar               not null,
+    config_proof_bytes              bytea                 not null,
+    endpoint_manifest               jsonb                 not null,
+    endpoint_manifest_proof_bytes   bytea                 not null,
+    ownership_commitment            bytea                 not null,
+    public_key                      bytea                 not null,
+    received_running_hash           bytea                 not null,
+    sent_running_hash               bytea                 not null,
+    signature                       bytea                 not null,
+    trust_anchor                    bytea                 not null,
+    trust_anchor_id                 bytea                 not null,
+    verifier_fingerprint            bytea                 not null,
     -- Raw com.hederahashgraph.api.proto.java.ClprChannelStatus wire number (0=PENDING, 1=ACTIVE, 2=PAUSED,
     -- 3=CLOSING, 4=DRAINED, 5=CLOSED, or an unrecognized number for a newer value) -- stored as-is rather than a
-    -- native enum so an unrecognized value from a newer consensus node isn't lost. Keep the narrow columns
-    -- last to avoid alignment padding in front of the wider columns above.
-    status                            smallint              not null default 1,
-    peer_manifest_recovered           boolean               not null default false,
+    -- native enum so an unrecognized value from a newer consensus node isn't lost. smallint and ordered last so
+    -- this 2-byte column doesn't force alignment padding in front of the wider columns above.
+    status                          smallint              not null default 1,
+    -- Raw com.hederahashgraph.api.proto.java.ClprSignatureScheme wire number (0=ECDSA_SECP256K1, 1=ED25519), same
+    -- reasoning as status above.
+    signature_scheme                smallint              not null,
 
     primary key (channel_id)
 );
@@ -63,20 +89,31 @@ select create_distributed_table('clpr_channel_history', 'channel_id', colocate_w
 
 create table if not exists clpr_connector
 (
-    connector_contract_id    bigint                  not null,
+    connector_contract_id    bigint,
     created_timestamp        bigint                  not null,
     in_flight_message_count  bigint                  not null default 0,
     locked_stake             bigint                  not null default 0,
     slash_count              bigint                  not null default 0,
     stake_recipient_id       bigint,
     timestamp_range          int8range               not null,
-    status                   clpr_connector_status   not null default 'ACTIVE',
-    admin_key                bytea                   not null,
+    status                   clpr_connector_status   not null default 'PENDING',
+    admin_key                bytea,
     channel_id               bytea                   not null,
-    connector_id             bytea                   not null,
+    commitment               bytea                   not null,
+    connector_id             bytea,
+    public_key               bytea,
+    salt                     bytea,
+    signature                bytea,
+    -- Raw com.hederahashgraph.api.proto.java.ClprSignatureScheme wire number, same reasoning as clpr_channel's
+    -- signature_scheme column. smallint and ordered last, same reasoning as clpr_channel's status column.
+    signature_scheme         smallint,
 
-    primary key (channel_id, connector_id)
+    primary key (channel_id, commitment)
 );
+
+create unique index if not exists clpr_connector__channel_id_connector_id
+    on clpr_connector (channel_id, connector_id)
+    where connector_id is not null;
 
 create index if not exists clpr_connector__channel_id_created_timestamp
     on clpr_connector (channel_id, created_timestamp);
@@ -97,8 +134,6 @@ select create_distributed_table('clpr_connector_history', 'channel_id', colocate
 
 create table if not exists clpr_ledger_configuration
 (
-    -- Source configuration timestamp (not the consensus timestamp of the externalizing transaction).
-    configuration_timestamp     bigint      not null,
     consensus_timestamp         bigint      not null,
     max_gas_per_message         bigint,
     max_local_endpoints         bigint,
