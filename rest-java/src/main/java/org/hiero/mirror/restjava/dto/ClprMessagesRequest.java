@@ -16,20 +16,20 @@ import org.springframework.data.domain.Sort.Direction;
 @Value
 public class ClprMessagesRequest {
 
-    byte[] channelId;
+    private byte[] channelId;
 
     @Nullable
-    byte[] connectorId;
+    private byte[] connectorId;
 
     @Builder.Default
-    int limit = Integer.parseInt(DEFAULT_LIMIT);
+    private int limit = Integer.parseInt(DEFAULT_LIMIT);
 
     @Builder.Default
-    Direction order = Direction.DESC;
+    private Direction order = Direction.DESC;
 
     @Builder.Default
-    Bound timestamp = Bound.EMPTY;
+    private Bound timestamp = Bound.EMPTY;
 
     @Nullable
-    ClprMessageType type;
+    private ClprMessageType type;
 }

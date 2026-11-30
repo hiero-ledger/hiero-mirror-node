@@ -8,6 +8,7 @@ import static com.hederahashgraph.api.proto.java.ClprChannelStatus.PAUSED_VALUE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
@@ -37,15 +38,12 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Sort;
 import org.springframework.data.domain.Sort.Direction;
 
 final class ClprServiceTest {
 
     private static final byte[] CHANNEL_ID = new byte[] {1, 2, 3};
     private static final byte[] CONNECTOR_ID = new byte[] {4, 5, 6};
-    private static final String CONSENSUS_TIMESTAMP = "consensusTimestamp";
     private static final String CREATED_TIMESTAMP = "createdTimestamp";
     private static final long LOWER = 100L;
 
@@ -194,8 +192,7 @@ final class ClprServiceTest {
     @Test
     void getMessages() {
         // given
-        final var page = PageRequest.of(0, 25, Sort.by(Direction.DESC, CONSENSUS_TIMESTAMP));
-        when(messageRepository.findByChannelIdAndTimestampBetween(CHANNEL_ID, 100L, 200L, null, page))
+        when(messageRepository.findByChannelIdAndTimestampBetween(CHANNEL_ID, 100L, 200L, null, Direction.DESC, 25))
                 .thenReturn(List.of(message(150L, PayloadCase.MESSAGE.getNumber())));
         final var request = ClprMessagesRequest.builder()
                 .channelId(CHANNEL_ID)
@@ -214,9 +211,8 @@ final class ClprServiceTest {
     @Test
     void getMessagesByConnectorAndType() {
         // given
-        final var page = PageRequest.of(0, 10, Sort.by(Direction.ASC, CONSENSUS_TIMESTAMP));
         when(messageRepository.findByChannelIdAndConnectorIdAndTimestampBetween(
-                        CHANNEL_ID, CONNECTOR_ID, 100L, 200L, PayloadCase.MESSAGE.getNumber(), page))
+                        CHANNEL_ID, CONNECTOR_ID, 100L, 200L, PayloadCase.MESSAGE.getNumber(), Direction.ASC, 10))
                 .thenReturn(List.of(message(150L, PayloadCase.MESSAGE.getNumber())));
         final var request = ClprMessagesRequest.builder()
                 .channelId(CHANNEL_ID)
@@ -231,7 +227,7 @@ final class ClprServiceTest {
         assertThat(service.getMessages(request).messages()).hasSize(1);
         verify(messageRepository)
                 .findByChannelIdAndConnectorIdAndTimestampBetween(
-                        CHANNEL_ID, CONNECTOR_ID, 100L, 200L, PayloadCase.MESSAGE.getNumber(), page);
+                        CHANNEL_ID, CONNECTOR_ID, 100L, 200L, PayloadCase.MESSAGE.getNumber(), Direction.ASC, 10);
     }
 
     @Test
@@ -246,13 +242,7 @@ final class ClprServiceTest {
         service.getMessages(request);
 
         // then
-        verify(messageRepository)
-                .findByChannelIdAndTimestampBetween(
-                        CHANNEL_ID,
-                        101L,
-                        199L,
-                        null,
-                        PageRequest.of(0, 25, Sort.by(Direction.DESC, CONSENSUS_TIMESTAMP)));
+        verify(messageRepository).findByChannelIdAndTimestampBetween(CHANNEL_ID, 101L, 199L, null, Direction.DESC, 25);
     }
 
     @Test
@@ -512,12 +502,12 @@ final class ClprServiceTest {
         if (withConnector) {
             verify(messageRepository)
                     .findByChannelIdAndConnectorIdAndTimestampBetween(
-                            eq(CHANNEL_ID), eq(CONNECTOR_ID), eq(lower), eq(upper), isNull(), any());
+                            eq(CHANNEL_ID), eq(CONNECTOR_ID), eq(lower), eq(upper), isNull(), any(), anyInt());
             return;
         }
 
         verify(messageRepository)
-                .findByChannelIdAndTimestampBetween(eq(CHANNEL_ID), eq(lower), eq(upper), isNull(), any());
+                .findByChannelIdAndTimestampBetween(eq(CHANNEL_ID), eq(lower), eq(upper), isNull(), any(), anyInt());
     }
 
     private static ClprMessageDto message(long consensusTimestamp, int type) {
@@ -533,7 +523,8 @@ final class ClprServiceTest {
         final var lower = ArgumentCaptor.forClass(Long.class);
         final var upper = ArgumentCaptor.forClass(Long.class);
         verify(messageRepository)
-                .findByChannelIdAndTimestampBetween(eq(CHANNEL_ID), lower.capture(), upper.capture(), isNull(), any());
+                .findByChannelIdAndTimestampBetween(
+                        eq(CHANNEL_ID), lower.capture(), upper.capture(), isNull(), any(), anyInt());
         return new MessageBounds(lower.getValue(), upper.getValue());
     }
 
