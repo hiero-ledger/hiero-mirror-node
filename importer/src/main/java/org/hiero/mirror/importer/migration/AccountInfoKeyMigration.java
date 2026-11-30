@@ -15,7 +15,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
@@ -29,13 +28,10 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.jdbc.core.JdbcOperations;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcOperations;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Backfills {@code entity.key} and {@code entity.public_key} from {@code accountKey.csv}. Each row is an account id and
@@ -166,12 +162,7 @@ final class AccountInfoKeyMigration extends RepeatableMigration implements Recor
 
     private void updateAccountKeys() throws IOException {
         final var keys = loadAccountKeys();
-        final var jdbcTemplate = (JdbcTemplate) jdbcOperationsProvider.getObject();
-        final var transactionManager =
-                new DataSourceTransactionManager(Objects.requireNonNull(jdbcTemplate.getDataSource()));
-        final int updated = keys.isEmpty()
-                ? 0
-                : new TransactionTemplate(transactionManager).execute(status -> update(keys, CN_DUMP_TIMESTAMP_NANOS));
+        final int updated = update(keys, CN_DUMP_TIMESTAMP_NANOS);
         log.info("Updated {} of {} account keys", updated, keys.size());
     }
 
@@ -193,6 +184,10 @@ final class AccountInfoKeyMigration extends RepeatableMigration implements Recor
     }
 
     private int update(final List<AccountKey> keys, final long timestamp) {
+        if (keys.isEmpty()) {
+            return 0;
+        }
+
         final var parameters = new SqlParameterSource[keys.size()];
         for (int i = 0; i < keys.size(); i++) {
             final var accountKey = keys.get(i);
