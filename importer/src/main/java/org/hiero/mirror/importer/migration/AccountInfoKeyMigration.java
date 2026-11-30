@@ -9,7 +9,6 @@ import jakarta.inject.Named;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.sql.Types;
 import java.time.Instant;
@@ -17,27 +16,24 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
-import lombok.Getter;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.importer.ImporterProperties;
 import org.hiero.mirror.importer.config.Owner;
-import org.hiero.mirror.importer.db.DBProperties;
 import org.hiero.mirror.importer.exception.ImporterException;
 import org.hiero.mirror.importer.parser.record.RecordStreamFileListener;
 import org.hiero.mirror.importer.repository.RecordFileRepository;
-import org.jspecify.annotations.NonNull;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcOperations;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -46,16 +42,20 @@ import org.springframework.transaction.support.TransactionTemplate;
  * and whose {@code lower(timestamp_range)} is before {@link #CN_DUMP_TIMESTAMP} are updated, so a key set at or after
  * the dump is left as it is.
  *
- * <p>At startup the update runs when {@code record_file} is already at the dump. Otherwise {@link #onEnd} runs it after
- * the first record file at or after the dump, when the previous file is still before it. Flyway keeps a negative
- * checksum until the update finishes, then stores {@link #getSuccessChecksum()}.
+ * <p>{@link #doMigrate()} applies the keys when {@code record_file} is already at the dump. Otherwise {@link #onEnd}
+ * calls {@code updateAccountKeys} on the parser thread after the first record file at or after the dump, when the
+ * previous file is still before it. The update runs once.
  */
 @Named
-final class AccountInfoKeyMigration extends AsyncJavaMigration<Long> implements RecordStreamFileListener {
+final class AccountInfoKeyMigration extends RepeatableMigration implements RecordStreamFileListener {
 
     // The timestamp from the consensus node dump that was used to compare the keys.
     static final Instant CN_DUMP_TIMESTAMP = Instant.parse("2026-10-19T20:00:00.767739Z");
     private static final long CN_DUMP_TIMESTAMP_NANOS = DomainUtils.convertToNanosMax(CN_DUMP_TIMESTAMP);
+
+    private static final String LATEST_RECORD_FILE_SQL = """
+            select consensus_end from record_file order by consensus_end desc limit 1
+            """;
 
     private static final String UPDATE_SQL = """
             update entity
@@ -69,20 +69,18 @@ final class AccountInfoKeyMigration extends AsyncJavaMigration<Long> implements 
     private final Resource accountKey;
     private final AtomicBoolean executed = new AtomicBoolean(false);
     private final ImporterProperties importerProperties;
+    private final ObjectProvider<JdbcOperations> jdbcOperationsProvider;
     private final ObjectProvider<RecordFileRepository> recordFileRepositoryProvider;
-
-    @Getter(lazy = true)
-    private final TransactionOperations transactionOperations = transactionOperations();
 
     AccountInfoKeyMigration(
             @Value("classpath:accountKey.csv") final Resource accountKey,
-            final DBProperties dbProperties,
             final ImporterProperties importerProperties,
             @Owner final ObjectProvider<JdbcOperations> jdbcOperationsProvider,
             final ObjectProvider<RecordFileRepository> recordFileRepositoryProvider) {
-        super(importerProperties.getMigration(), jdbcOperationsProvider, dbProperties.getSchema());
+        super(importerProperties.getMigration());
         this.accountKey = accountKey;
         this.importerProperties = importerProperties;
+        this.jdbcOperationsProvider = jdbcOperationsProvider;
         this.recordFileRepositoryProvider = recordFileRepositoryProvider;
     }
 
@@ -98,9 +96,10 @@ final class AccountInfoKeyMigration extends AsyncJavaMigration<Long> implements 
         }
 
         try {
-            if (streamFile.getConsensusEnd() != null
+            if (isMainnet()
+                    && streamFile.getConsensusEnd() != null
                     && streamFile.getConsensusEnd() >= CN_DUMP_TIMESTAMP_NANOS
-                    && executed.compareAndSet(false, true)) {
+                    && !executed.get()) {
                 final var previousFile =
                         recordFileRepositoryProvider.getObject().findLatestBefore(streamFile.getConsensusStart());
                 if (previousFile
@@ -108,7 +107,7 @@ final class AccountInfoKeyMigration extends AsyncJavaMigration<Long> implements 
                                 file.getConsensusEnd() != null && file.getConsensusEnd() < CN_DUMP_TIMESTAMP_NANOS)
                         .isPresent()) {
                     log.info("Run migration after the first record file at or after {} is parsed", CN_DUMP_TIMESTAMP);
-                    runMigrateAsync();
+                    updateAccountKeys();
                 }
             }
         } catch (final Exception e) {
@@ -116,33 +115,27 @@ final class AccountInfoKeyMigration extends AsyncJavaMigration<Long> implements 
         }
     }
 
-    @NonNull
     @Override
-    protected Long getInitial() {
-        return CN_DUMP_TIMESTAMP_NANOS;
-    }
-
-    @NonNull
-    @Override
-    protected Optional<Long> migratePartial(final Long timestamp) {
-        if (!isMainnet()) {
-            log.info("Skipping migration since it only applies to mainnet");
-            return Optional.empty();
+    protected void doMigrate() throws IOException {
+        if (isMainnet() && !hasReachedDump()) {
+            return;
         }
-
-        try {
-            final var keys = loadAccountKeys();
-            final int updated = keys.isEmpty() ? 0 : update(keys, timestamp);
-            log.info("Updated {} of {} account keys", updated, keys.size());
-            return Optional.empty();
-        } catch (final IOException e) {
-            throw new UncheckedIOException(e);
-        }
+        updateAccountKeys();
     }
 
     @VisibleForTesting
     void setExecuted(final boolean executed) {
         this.executed.set(executed);
+    }
+
+    private boolean hasReachedDump() {
+        final var consensusEnds =
+                namedJdbc().query(LATEST_RECORD_FILE_SQL, (rs, rowNum) -> rs.getLong("consensus_end"));
+        return !consensusEnds.isEmpty() && consensusEnds.getFirst() >= CN_DUMP_TIMESTAMP_NANOS;
+    }
+
+    private boolean isMainnet() {
+        return MAINNET.equalsIgnoreCase(importerProperties.getNetwork());
     }
 
     private List<AccountKey> loadAccountKeys() throws IOException {
@@ -161,15 +154,33 @@ final class AccountInfoKeyMigration extends AsyncJavaMigration<Long> implements 
         return List.copyOf(keys);
     }
 
-    private boolean isMainnet() {
-        return MAINNET.equalsIgnoreCase(importerProperties.getNetwork());
+    private NamedParameterJdbcOperations namedJdbc() {
+        return new NamedParameterJdbcTemplate(jdbcOperationsProvider.getObject());
     }
 
-    private TransactionOperations transactionOperations() {
-        final var jdbcTemplate = (JdbcTemplate) getJdbcOperations();
-        final var transactionManager =
-                new DataSourceTransactionManager(Objects.requireNonNull(jdbcTemplate.getDataSource()));
-        return new TransactionTemplate(transactionManager);
+    private void updateAccountKeys() throws IOException {
+        if (!isMainnet()) {
+            log.info("Skipping migration since it only applies to mainnet");
+            return;
+        }
+        if (!executed.compareAndSet(false, true)) {
+            return;
+        }
+
+        try {
+            final var keys = loadAccountKeys();
+            final var jdbcTemplate = (JdbcTemplate) jdbcOperationsProvider.getObject();
+            final var transactionManager =
+                    new DataSourceTransactionManager(Objects.requireNonNull(jdbcTemplate.getDataSource()));
+            final int updated = keys.isEmpty()
+                    ? 0
+                    : new TransactionTemplate(transactionManager)
+                            .execute(status -> update(keys, CN_DUMP_TIMESTAMP_NANOS));
+            log.info("Updated {} of {} account keys", updated, keys.size());
+        } catch (final RuntimeException e) {
+            executed.set(false);
+            throw e;
+        }
     }
 
     private static AccountKey parseLine(final String line) {
@@ -190,7 +201,7 @@ final class AccountInfoKeyMigration extends AsyncJavaMigration<Long> implements 
     }
 
     private int update(final List<AccountKey> keys, final long timestamp) {
-        final var jdbcOperations = getNamedParameterJdbcOperations();
+        final var jdbcOperations = namedJdbc();
         int updated = 0;
         for (final var accountKey : keys) {
             final int count = jdbcOperations.update(

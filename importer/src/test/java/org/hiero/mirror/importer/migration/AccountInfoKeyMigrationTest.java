@@ -8,10 +8,10 @@ import static org.hiero.mirror.importer.ImporterProperties.HederaNetwork.TESTNET
 import static org.hiero.mirror.importer.migration.AccountInfoKeyMigration.CN_DUMP_TIMESTAMP;
 
 import java.util.HexFormat;
-import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.common.util.DomainUtils;
+import org.hiero.mirror.importer.ImporterIntegrationTest;
 import org.hiero.mirror.importer.ImporterProperties;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,7 +20,7 @@ import org.junit.jupiter.api.Test;
 
 @RequiredArgsConstructor
 @Tag("migration")
-final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<AccountInfoKeyMigration> {
+final class AccountInfoKeyMigrationTest extends ImporterIntegrationTest {
 
     private static final long AFTER_TIMESTAMP_ACCOUNT_ID = 1038L;
     private static final long BEFORE_TIMESTAMP_ACCOUNT_ID = 1022L;
@@ -41,7 +41,6 @@ final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<A
     private static final String SIMPLE_PUBLIC_KEY = "b5238a7964882fe1ac664ae32f41bdbe726a058773559e197cbd17abaf00e647";
     private static final long UNLISTED_ACCOUNT_ID = 2_000_000L;
 
-    @Getter
     private final AccountInfoKeyMigration migration;
 
     private final ImporterProperties importerProperties;
@@ -52,9 +51,7 @@ final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<A
     void setup() {
         network = importerProperties.getNetwork();
         importerProperties.setNetwork(MAINNET);
-        resetChecksum();
         migration.setExecuted(false);
-        migration.setComplete(false);
     }
 
     @AfterEach
@@ -64,7 +61,7 @@ final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<A
 
     @Test
     void checksum() {
-        assertThat(migration.getSuccessChecksum()).isEqualTo(1);
+        assertThat(migration.getChecksum()).isEqualTo(1);
     }
 
     @Test
@@ -74,7 +71,6 @@ final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<A
 
         migration.doMigrate();
         assertAccount(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale");
-        assertThat(latestChecksum()).isEqualTo(-1);
 
         domainBuilder
                 .recordFile()
@@ -83,44 +79,40 @@ final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<A
         migration.doMigrate();
 
         assertAccount(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale");
-        assertThat(latestChecksum()).isEqualTo(-1);
     }
 
     @Test
-    void doesNotUpdateAccountWithoutHistoryButOutsideOfFile() {
+    void doesNotUpdateAccountWithoutHistoryButOutsideOfFile() throws Exception {
         ingestThroughDump();
         insertEntity(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale");
         insertEntity(UNLISTED_ACCOUNT_ID, new byte[] {3}, "keep");
 
-        runMigration();
-        waitForCompletion();
+        migration.doMigrate();
 
         assertAccount(SIMPLE_ACCOUNT_ID, HexFormat.of().parseHex(SIMPLE_KEY_HEX), SIMPLE_PUBLIC_KEY);
         assertAccount(UNLISTED_ACCOUNT_ID, new byte[] {3}, "keep");
     }
 
     @Test
-    void doesNotUpdateAccountsWithHistory() {
+    void doesNotUpdateAccountsWithHistory() throws Exception {
         ingestThroughDump();
         insertEntity(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale");
         insertEntity(HISTORY_ACCOUNT_ID, new byte[] {4}, "keep");
         insertHistory(HISTORY_ACCOUNT_ID);
 
-        runMigration();
-        waitForCompletion();
+        migration.doMigrate();
 
         assertAccount(SIMPLE_ACCOUNT_ID, HexFormat.of().parseHex(SIMPLE_KEY_HEX), SIMPLE_PUBLIC_KEY);
         assertAccount(HISTORY_ACCOUNT_ID, new byte[] {4}, "keep");
     }
 
     @Test
-    void keepsKeysUpdatedAfterDump() {
+    void keepsKeysUpdatedAfterDump() throws Exception {
         final long timestamp = DomainUtils.convertToNanosMax(CN_DUMP_TIMESTAMP);
         ingestThroughDump();
         insertEntity(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale", timestamp - 1);
 
-        runMigration();
-        waitForCompletion();
+        migration.doMigrate();
         assertAccount(SIMPLE_ACCOUNT_ID, HexFormat.of().parseHex(SIMPLE_KEY_HEX), SIMPLE_PUBLIC_KEY);
 
         final byte[] laterKey = new byte[] {9};
@@ -130,21 +122,19 @@ final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<A
                 "later",
                 timestamp,
                 SIMPLE_ACCOUNT_ID);
-        resetChecksum();
-        runMigration();
-        waitForCompletion();
+        migration.setExecuted(false);
+        migration.doMigrate();
 
         assertAccount(SIMPLE_ACCOUNT_ID, laterKey, "later");
     }
 
     @Test
-    void onEndSkipsWhenPreviousFileIsAlreadyPastDump() {
+    void onEndSkipsWhenPreviousFileIsAlreadyPastDump() throws Exception {
         final long timestamp = DomainUtils.convertToNanosMax(CN_DUMP_TIMESTAMP);
         ingestThroughDump();
         insertEntity(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale");
 
-        runMigration();
-        waitForCompletion();
+        migration.doMigrate();
         jdbcOperations.update(
                 "update entity set key = ?, public_key = ? where id = ?", new byte[] {9}, "changed", SIMPLE_ACCOUNT_ID);
         migration.setExecuted(false);
@@ -163,7 +153,6 @@ final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<A
         migration.onEnd(recordFile(timestamp - 1));
 
         assertAccount(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale");
-        assertThat(latestChecksum()).isEqualTo(-1);
 
         domainBuilder
                 .recordFile()
@@ -173,10 +162,8 @@ final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<A
                 .consensusStart(timestamp)
                 .consensusEnd(timestamp)
                 .build());
-        waitForCompletion();
 
         assertAccount(SIMPLE_ACCOUNT_ID, HexFormat.of().parseHex(SIMPLE_KEY_HEX), SIMPLE_PUBLIC_KEY);
-        assertThat(latestChecksum()).isEqualTo(migration.getSuccessChecksum());
 
         jdbcOperations.update(
                 "update entity set key = ?, public_key = ? where id = ?", new byte[] {9}, "changed", SIMPLE_ACCOUNT_ID);
@@ -186,15 +173,14 @@ final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<A
     }
 
     @Test
-    void skipsEntitiesAtOrAfterTimestamp() {
+    void skipsEntitiesAtOrAfterTimestamp() throws Exception {
         final long timestamp = DomainUtils.convertToNanosMax(CN_DUMP_TIMESTAMP);
         ingestThroughDump();
         insertEntity(BEFORE_TIMESTAMP_ACCOUNT_ID, new byte[] {1}, "stale", timestamp - 1);
         insertEntity(ON_TIMESTAMP_ACCOUNT_ID, new byte[] {2}, "stale", timestamp);
         insertEntity(AFTER_TIMESTAMP_ACCOUNT_ID, new byte[] {3}, "stale", timestamp + 1);
 
-        runMigration();
-        waitForCompletion();
+        migration.doMigrate();
 
         assertAccount(
                 BEFORE_TIMESTAMP_ACCOUNT_ID,
@@ -205,20 +191,19 @@ final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<A
     }
 
     @Test
-    void skipsNonMainnet() {
+    void skipsNonMainnet() throws Exception {
         importerProperties.setNetwork(TESTNET);
         insertEntity(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale");
         ingestThroughDump();
 
-        runMigration();
-        waitForCompletion();
+        migration.doMigrate();
         migration.onEnd(recordFile(DomainUtils.convertToNanosMax(CN_DUMP_TIMESTAMP)));
 
         assertAccount(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale");
     }
 
     @Test
-    void updatesAccountsWithoutHistory() {
+    void updatesAccountsWithoutHistory() throws Exception {
         ingestThroughDump();
         insertEntity(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale");
         insertEntity(COMPLEX_ACCOUNT_ID, new byte[] {2}, "stale");
@@ -226,11 +211,9 @@ final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<A
         insertEntity(HISTORY_ACCOUNT_ID, new byte[] {4}, "keep");
         insertHistory(HISTORY_ACCOUNT_ID);
 
-        runMigration();
-        waitForCompletion();
-        resetChecksum();
-        runMigration();
-        waitForCompletion();
+        migration.doMigrate();
+        migration.setExecuted(false);
+        migration.doMigrate();
 
         assertAccount(SIMPLE_ACCOUNT_ID, HexFormat.of().parseHex(SIMPLE_KEY_HEX), SIMPLE_PUBLIC_KEY);
         assertAccount(COMPLEX_ACCOUNT_ID, HexFormat.of().parseHex(COMPLEX_KEY_HEX), null);
@@ -240,13 +223,12 @@ final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<A
     }
 
     @Test
-    void updatesFirstAndLastAccount() {
+    void updatesFirstAndLastAccount() throws Exception {
         ingestThroughDump();
         insertEntity(COMPLEX_ACCOUNT_ID, new byte[] {1}, "stale");
         insertEntity(LAST_ACCOUNT_ID, new byte[] {2}, "stale");
 
-        runMigration();
-        waitForCompletion();
+        migration.doMigrate();
 
         assertAccount(COMPLEX_ACCOUNT_ID, HexFormat.of().parseHex(COMPLEX_KEY_HEX), null);
         assertAccount(LAST_ACCOUNT_ID, HexFormat.of().parseHex(LAST_KEY_HEX), LAST_PUBLIC_KEY);
@@ -293,15 +275,6 @@ final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<A
                 insert into entity_history (created_timestamp, id, num, realm, shard, timestamp_range, type)
                 values (1, ?, ?, 0, 0, '[0,1)', 'ACCOUNT')
                 """, id, id);
-    }
-
-    private Integer latestChecksum() {
-        return jdbcOperations.queryForObject("""
-                select checksum from flyway_schema_history
-                where description = ?
-                order by installed_rank desc
-                limit 1
-                """, Integer.class, migration.getDescription());
     }
 
     private static RecordFile recordFile(long consensusEnd) {
