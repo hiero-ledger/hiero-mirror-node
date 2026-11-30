@@ -619,6 +619,7 @@ class RecordFileParserIntegrationTest extends ImporterIntegrationTest {
         // given -- protocol_version/chain_id differ between the submitted body and the state change to confirm the
         // persisted row comes from the state change, not the submitted body
         final var realConfiguration = ClprLedgerConfiguration.newBuilder()
+                .setTimestamp(Timestamp.newBuilder().setSeconds(1L))
                 .setProtocolVersion(1)
                 .setChainId("hedera:mainnet")
                 .setServiceAddress(DomainUtils.fromBytes(domainBuilder.bytes(20)))
@@ -648,6 +649,7 @@ class RecordFileParserIntegrationTest extends ImporterIntegrationTest {
                 .orElseThrow();
         assertThat(persisted.getProtocolVersion()).isEqualTo(1L);
         assertThat(persisted.getChainId()).isEqualTo("hedera:mainnet");
+        assertThat(persisted.getConfigurationTimestamp()).isEqualTo(1_000_000_000L);
     }
 
     @Test

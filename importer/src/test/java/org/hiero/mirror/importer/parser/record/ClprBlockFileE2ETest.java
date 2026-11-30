@@ -344,8 +344,10 @@ final class ClprBlockFileE2ETest extends ImporterIntegrationTest {
                 .setMaxQueueDepth(1_000)
                 .setMaxSyncBytes(1_048_576L)
                 .build();
+        final var configurationTimestamp = recordItemBuilder.timestamp(ChronoUnit.NANOS);
         final var configuration = com.hederahashgraph.api.proto.java.ClprLedgerConfiguration.newBuilder()
                 .setChainId("eip155:298")
+                .setTimestamp(configurationTimestamp)
                 .setProtocolVersion(1)
                 .setServiceAddress(serviceAddress)
                 .setInitialTrustAnchor(anchor)
@@ -356,6 +358,7 @@ final class ClprBlockFileE2ETest extends ImporterIntegrationTest {
         final var configUpdate = recordItemBuilder
                 .clprUpdateLedgerConfiguration()
                 .transactionBody(b -> b.setConfiguration(configuration))
+                .record(r -> r.setConsensusTimestamp(configurationTimestamp))
                 .recordItem(r -> r.clprContextBuilder()
                         .clprLedgerConfigurationUpdate(SingletonUpdateChange.newBuilder()
                                 .setClprLedgerConfigurationValue(configuration)
@@ -418,6 +421,7 @@ final class ClprBlockFileE2ETest extends ImporterIntegrationTest {
                 .orElseThrow();
         assertThat(persistedConfiguration)
                 .returns(configUpdate.getConsensusTimestamp(), ClprLedgerConfiguration::getConsensusTimestamp)
+                .returns(configUpdate.getConsensusTimestamp(), ClprLedgerConfiguration::getConfigurationTimestamp)
                 .returns("eip155:298", ClprLedgerConfiguration::getChainId)
                 .returns(1L, ClprLedgerConfiguration::getProtocolVersion)
                 .satisfies(c ->
@@ -1602,10 +1606,7 @@ final class ClprBlockFileE2ETest extends ImporterIntegrationTest {
         final var throttles = configuration.getThrottles();
         return ClprLedgerConfiguration.builder()
                 .chainId(configuration.getChainId())
-                .configurationTimestamp(
-                        configuration.hasTimestamp()
-                                ? DomainUtils.timestampInNanosMax(configuration.getTimestamp())
-                                : null)
+                .configurationTimestamp(DomainUtils.timestampInNanosMax(configuration.getTimestamp()))
                 .consensusTimestamp(consensusTimestamp)
                 .initialTrustAnchor(DomainUtils.toBytes(configuration.getInitialTrustAnchor()))
                 .initialTrustAnchorId(DomainUtils.toBytes(configuration.getInitialTrustAnchorId()))

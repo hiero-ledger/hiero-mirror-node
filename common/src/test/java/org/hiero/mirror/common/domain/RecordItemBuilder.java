@@ -520,13 +520,16 @@ public final class RecordItemBuilder {
     }
 
     public Builder<ClprUpdateLedgerConfigurationTransactionBody.Builder> clprUpdateLedgerConfiguration() {
+        final var configurationTimestamp = timestamp(ChronoUnit.NANOS);
         final var configuration = clprLedgerConfigurationValue();
         final var builder =
                 ClprUpdateLedgerConfigurationTransactionBody.newBuilder().setConfiguration(configuration);
         return new Builder<>(TransactionType.CLPRUPDATELEDGERCONFIGURATION, builder)
+                .record(r -> r.setConsensusTimestamp(configurationTimestamp))
                 .recordItem(r -> r.clprContextBuilder()
                         .clprLedgerConfigurationUpdate(SingletonUpdateChange.newBuilder()
-                                .setClprLedgerConfigurationValue(configuration)
+                                .setClprLedgerConfigurationValue(
+                                        configuration.toBuilder().setTimestamp(configurationTimestamp))
                                 .build()));
     }
 

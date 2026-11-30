@@ -452,14 +452,16 @@ public final class ClprStateChangeHandler {
     private @Nullable ClprLedgerConfiguration toLedgerConfiguration(
             SingletonUpdateChange update, long consensusTimestamp) {
         final var value = update.getClprLedgerConfigurationValue();
-        // Keep the source timestamp distinct from the local transaction timestamp; do not synthesize one
-        // if CN omits or explicitly clears it.
-        final var configurationTimestamp =
-                value.hasTimestamp() ? DomainUtils.timestampInNanosMax(value.getTimestamp()) : null;
         if (!update.getPartial()) {
+            if (!value.hasTimestamp()) {
+                Utility.handleRecoverableError(
+                        "Missing CLPR ledger configuration timestamp in full singleton update at {}",
+                        consensusTimestamp);
+                return null;
+            }
             return ClprLedgerConfiguration.builder()
                     .chainId(value.getChainId())
-                    .configurationTimestamp(configurationTimestamp)
+                    .configurationTimestamp(DomainUtils.timestampInNanosMax(value.getTimestamp()))
                     .consensusTimestamp(consensusTimestamp)
                     .initialTrustAnchor(DomainUtils.toBytes(value.getInitialTrustAnchor()))
                     .initialTrustAnchorId(DomainUtils.toBytes(value.getInitialTrustAnchorId()))
@@ -477,14 +479,22 @@ public final class ClprStateChangeHandler {
             return null;
         }
 
+        final var clearsTimestamp =
+                update.getClearedFieldsList().contains(CLPR_LEDGER_CONFIGURATION_TIMESTAMP.fieldNumber());
+        if (clearsTimestamp) {
+            Utility.handleRecoverableError(
+                    "CLPR ledger configuration state change unexpectedly clears configuration timestamp at {}",
+                    consensusTimestamp);
+        }
+
         return ClprLedgerConfiguration.builder()
                 .chainId(
                         CLPR_LEDGER_CONFIGURATION_CHAIN_ID.isPresent(update, value)
                                 ? value.getChainId()
                                 : baseline.getChainId())
                 .configurationTimestamp(
-                        CLPR_LEDGER_CONFIGURATION_TIMESTAMP.isPresent(update, value)
-                                ? configurationTimestamp
+                        !clearsTimestamp && value.hasTimestamp()
+                                ? DomainUtils.timestampInNanosMax(value.getTimestamp())
                                 : baseline.getConfigurationTimestamp())
                 .consensusTimestamp(consensusTimestamp)
                 .initialTrustAnchor(

@@ -1370,8 +1370,8 @@ final class ClprStateChangeHandlerTest {
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
-    void processLedgerConfigurationPartialMergesWithBaseline(boolean clearTimestamp) {
-        // A chain ID migration preserves the timestamp unless the diff explicitly clears it.
+    void processLedgerConfigurationPartialMergesWithBaseline(boolean clearTimestamp, CapturedOutput output) {
+        // A chain ID migration preserves the timestamp; an unexpected clear is reported and ignored.
         mockEmptyClprState();
         final var baseline = domainBuilder.clprLedgerConfiguration().get();
         when(clprLedgerConfigurationService.lookup()).thenReturn(baseline);
@@ -1393,7 +1393,7 @@ final class ClprStateChangeHandlerTest {
         assertThat(captor.getValue())
                 .returns("eip155:1", org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration::getChainId)
                 .returns(
-                        clearTimestamp ? null : baseline.getConfigurationTimestamp(),
+                        baseline.getConfigurationTimestamp(),
                         org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration::getConfigurationTimestamp)
                 .returns(
                         baseline.getProtocolVersion(),
@@ -1410,6 +1410,32 @@ final class ClprStateChangeHandlerTest {
                 .returns(
                         baseline.getThrottle(),
                         org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration::getThrottle);
+        if (clearTimestamp) {
+            assertThat(output.getAll()).contains("unexpectedly clears configuration timestamp");
+        } else {
+            assertThat(output.getAll()).doesNotContain("unexpectedly clears configuration timestamp");
+        }
+    }
+
+    @Test
+    void processLedgerConfigurationFullMissingTimestamp(CapturedOutput output) {
+        // given
+        mockEmptyClprState();
+        final var value = ClprLedgerConfiguration.newBuilder()
+                .setChainId("hedera:mainnet")
+                .build();
+        when(clprContext.getClprLedgerConfigurationUpdate())
+                .thenReturn(SingletonUpdateChange.newBuilder()
+                        .setClprLedgerConfigurationValue(value)
+                        .build());
+
+        // when
+        clprStateChangeHandler.process(recordItem);
+
+        // then
+        verify(entityListener, never()).onClprLedgerConfiguration(any());
+        verifyNoInteractions(clprLedgerConfigurationService);
+        assertThat(output.getAll()).contains("Missing CLPR ledger configuration timestamp");
     }
 
     @Test

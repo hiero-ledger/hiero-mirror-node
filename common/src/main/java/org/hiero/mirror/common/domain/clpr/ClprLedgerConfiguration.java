@@ -30,7 +30,7 @@ public class ClprLedgerConfiguration implements Persistable<Long> {
 
     // The timestamp embedded in the CN configuration, in nanos. Genesis and schema migrations can retain
     // a timestamp different from the consensus timestamp of the transaction externalizing the state.
-    private Long configurationTimestamp;
+    private long configurationTimestamp;
 
     @Id
     private long consensusTimestamp;
