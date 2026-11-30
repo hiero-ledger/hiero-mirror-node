@@ -236,6 +236,15 @@ public class RecordFileParser extends AbstractStreamFileParser<RecordFile> {
             return;
         }
 
+        // A scheduled transaction is separate from its triggering transaction, even though in block stream its parent
+        // is set to the triggering transaction
+        if (recordItem.getTransactionRecord().hasScheduleRef()) {
+            if (hasPositiveGasUsed(recordItem)) {
+                recordItem.claimEvmTransactionIndex();
+            }
+            return;
+        }
+
         final var scheduledExecution = findScheduledExecution(recordItem);
         final var contractRelatedParent =
                 scheduledExecution != null ? scheduledExecution : recordItem.getContractRelatedParent();
