@@ -317,6 +317,11 @@ public class RecordItem implements StreamItem {
     }
 
     public RecordItem getContractRelatedParent() {
+        // A scheduled transaction is separate from its triggering transaction, even though in block stream its parent
+        // is set to the triggering transaction
+        if (transactionRecord.hasScheduleRef()) {
+            return null;
+        }
         if (hookParent != null) {
             return hookParent;
         }
