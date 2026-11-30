@@ -33,6 +33,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcOperations;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -43,8 +44,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * the dump is left as it is.
  *
  * <p>{@link #doMigrate()} applies the keys when {@code record_file} is already at the dump. Otherwise {@link #onEnd}
- * calls {@code updateAccountKeys} on the parser thread after the first record file at or after the dump, when the
- * previous file is still before it. The update runs once.
+ * calls {@code updateAccountKeys} on the parser thread for the first record file at or after the dump whose previous
+ * file is still before it. After that file, {@code onEnd} does not look up the previous record file again.
  */
 @Named
 final class AccountInfoKeyMigration extends RepeatableMigration implements RecordStreamFileListener {
@@ -91,25 +92,25 @@ final class AccountInfoKeyMigration extends RepeatableMigration implements Recor
 
     @Override
     public void onEnd(final RecordFile streamFile) throws ImporterException {
-        if (streamFile == null) {
+        if (streamFile == null || executed.get()) {
             return;
         }
 
         try {
-            if (isMainnet()
-                    && streamFile.getConsensusEnd() != null
-                    && streamFile.getConsensusEnd() >= CN_DUMP_TIMESTAMP_NANOS
-                    && !executed.get()) {
-                final var previousFile =
-                        recordFileRepositoryProvider.getObject().findLatestBefore(streamFile.getConsensusStart());
-                if (previousFile
-                        .filter(file ->
-                                file.getConsensusEnd() != null && file.getConsensusEnd() < CN_DUMP_TIMESTAMP_NANOS)
-                        .isPresent()) {
-                    log.info("Run migration after the first record file at or after {} is parsed", CN_DUMP_TIMESTAMP);
-                    updateAccountKeys();
-                }
+            if (!isMainnet()
+                    || streamFile.getConsensusEnd() == null
+                    || streamFile.getConsensusEnd() < CN_DUMP_TIMESTAMP_NANOS) {
+                return;
             }
+            final var previousFile =
+                    recordFileRepositoryProvider.getObject().findLatestBefore(streamFile.getConsensusStart());
+            if (previousFile
+                    .filter(file -> file.getConsensusEnd() != null && file.getConsensusEnd() < CN_DUMP_TIMESTAMP_NANOS)
+                    .isPresent()) {
+                log.info("Run migration after the first record file at or after {} is parsed", CN_DUMP_TIMESTAMP);
+                updateAccountKeys();
+            }
+            executed.set(true);
         } catch (final Exception e) {
             log.error("Error executing the migration again after consensus_timestamp {}", streamFile.getConsensusEnd());
         }
@@ -117,10 +118,15 @@ final class AccountInfoKeyMigration extends RepeatableMigration implements Recor
 
     @Override
     protected void doMigrate() throws IOException {
-        if (isMainnet() && !hasReachedDump()) {
+        if (!isMainnet()) {
+            log.info("Skipping migration since it only applies to mainnet");
+            return;
+        }
+        if (!hasReachedDump()) {
             return;
         }
         updateAccountKeys();
+        executed.set(true);
     }
 
     @VisibleForTesting
@@ -159,28 +165,14 @@ final class AccountInfoKeyMigration extends RepeatableMigration implements Recor
     }
 
     private void updateAccountKeys() throws IOException {
-        if (!isMainnet()) {
-            log.info("Skipping migration since it only applies to mainnet");
-            return;
-        }
-        if (!executed.compareAndSet(false, true)) {
-            return;
-        }
-
-        try {
-            final var keys = loadAccountKeys();
-            final var jdbcTemplate = (JdbcTemplate) jdbcOperationsProvider.getObject();
-            final var transactionManager =
-                    new DataSourceTransactionManager(Objects.requireNonNull(jdbcTemplate.getDataSource()));
-            final int updated = keys.isEmpty()
-                    ? 0
-                    : new TransactionTemplate(transactionManager)
-                            .execute(status -> update(keys, CN_DUMP_TIMESTAMP_NANOS));
-            log.info("Updated {} of {} account keys", updated, keys.size());
-        } catch (final RuntimeException e) {
-            executed.set(false);
-            throw e;
-        }
+        final var keys = loadAccountKeys();
+        final var jdbcTemplate = (JdbcTemplate) jdbcOperationsProvider.getObject();
+        final var transactionManager =
+                new DataSourceTransactionManager(Objects.requireNonNull(jdbcTemplate.getDataSource()));
+        final int updated = keys.isEmpty()
+                ? 0
+                : new TransactionTemplate(transactionManager).execute(status -> update(keys, CN_DUMP_TIMESTAMP_NANOS));
+        log.info("Updated {} of {} account keys", updated, keys.size());
     }
 
     private static AccountKey parseLine(final String line) {
@@ -201,16 +193,19 @@ final class AccountInfoKeyMigration extends RepeatableMigration implements Recor
     }
 
     private int update(final List<AccountKey> keys, final long timestamp) {
-        final var jdbcOperations = namedJdbc();
+        final var parameters = new SqlParameterSource[keys.size()];
+        for (int i = 0; i < keys.size(); i++) {
+            final var accountKey = keys.get(i);
+            parameters[i] = new MapSqlParameterSource()
+                    .addValue("id", accountKey.id())
+                    .addValue("key", accountKey.key(), Types.BINARY)
+                    .addValue("publicKey", accountKey.publicKey(), Types.VARCHAR)
+                    .addValue("timestamp", timestamp);
+        }
+
+        final int[] counts = namedJdbc().batchUpdate(UPDATE_SQL, parameters);
         int updated = 0;
-        for (final var accountKey : keys) {
-            final int count = jdbcOperations.update(
-                    UPDATE_SQL,
-                    new MapSqlParameterSource()
-                            .addValue("id", accountKey.id())
-                            .addValue("key", accountKey.key(), Types.BINARY)
-                            .addValue("publicKey", accountKey.publicKey(), Types.VARCHAR)
-                            .addValue("timestamp", timestamp));
+        for (final int count : counts) {
             if (count > 0) {
                 updated += count;
             }
