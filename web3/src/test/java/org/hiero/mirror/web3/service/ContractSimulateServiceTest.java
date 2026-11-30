@@ -16,12 +16,14 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import org.hiero.mirror.common.domain.entity.Entity;
+import org.hiero.mirror.rest.model.SimulateCallError;
 import org.hiero.mirror.rest.model.SimulateCallResult;
 import org.hiero.mirror.rest.model.SimulateLog;
 import org.hiero.mirror.rest.model.SimulateResponse;
 import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.exception.BlockNumberNotFoundException;
+import org.hiero.mirror.web3.exception.InvalidParametersException;
 import org.hiero.mirror.web3.service.model.CallServiceParameters;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.BlockType;
@@ -35,6 +37,8 @@ import org.hiero.mirror.web3.web3j.generated.StorageContract;
 import org.hiero.mirror.web3.web3j.generated.TestNestedAddressThis;
 import org.hyperledger.besu.datatypes.Address;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.web3j.abi.FunctionReturnDecoder;
@@ -112,16 +116,75 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
     }
 
     @Test
-    void stateOverrideAppliesToEveryCallOfTheEntry() {
+    void stateOverrideAppliesOnceBeforeTheEntry() {
         final var contract = testWeb3jService.deploy(StorageContract::deploy);
-        final var request = requestWithSingleEntry(getSlot0Call(contract), getSlot0Call(contract));
+        final var request =
+                requestWithSingleEntry(getSlot0Call(contract), setSlot0Call(contract, 42), getSlot0Call(contract));
         request.getBlockStateCalls().getFirst().setStateOverrides(List.of(storageOverride(contract, 999)));
 
-        final var response = simulate(request);
+        final var results = simulate(request).getResult();
 
-        assertThat(response.getResult()).hasSize(2);
-        assertThat(decodeUint256(response.getResult().get(0).getReturnData())).isEqualTo(BigInteger.valueOf(999));
-        assertThat(decodeUint256(response.getResult().get(1).getReturnData())).isEqualTo(BigInteger.valueOf(999));
+        assertThat(decodeUint256(results.get(0).getReturnData())).isEqualTo(BigInteger.valueOf(999));
+        // The override is not applied again, so the third call sees the second call's write.
+        assertThat(decodeUint256(results.get(2).getReturnData())).isEqualTo(BigInteger.valueOf(42));
+    }
+
+    @Test
+    void laterEntrySeesEarlierOverridesAndWritesPlusItsOwnOverrides() {
+        final var contract = testWeb3jService.deploy(StorageContract::deploy);
+        final var first =
+                entry(List.of(storageOverride(contract, 999)), getSlot0Call(contract), setSlot0Call(contract, 5));
+        final var balanceOverride = codeOverride(SELF_BALANCE_CONTRACT, SELF_BALANCE_RUNTIME_CODE);
+        balanceOverride.setBalance(1000L);
+        final var second = entry(List.of(balanceOverride), getSlot0Call(contract), selfBalanceCall());
+        final var request = new SimulateRequest();
+        request.setBlockStateCalls(List.of(first, second));
+
+        final var results = simulate(request).getResult();
+
+        assertThat(decodeUint256(results.get(0).getReturnData())).isEqualTo(BigInteger.valueOf(999));
+        assertThat(decodeUint256(results.get(2).getReturnData())).isEqualTo(BigInteger.valueOf(5));
+        assertThat(decodeUint256(results.get(3).getReturnData())).isEqualTo(BigInteger.valueOf(1000));
+    }
+
+    @Test
+    void laterOverrideKeepsTheUnreadFieldsOfAnEarlierOverride() {
+        final var earlier = codeOverride(SELF_BALANCE_CONTRACT, SELF_BALANCE_RUNTIME_CODE);
+        earlier.setBalance(1000L);
+        final var storageOnly = new StateOverride();
+        storageOnly.setAddress(SELF_BALANCE_CONTRACT);
+        storageOnly.setStateDiff(List.of(storageEntry(7)));
+        final var request = new SimulateRequest();
+        request.setBlockStateCalls(List.of(
+                entry(
+                        List.of(earlier, codeOverride(BLOCK_NUMBER_CONTRACT, BLOCK_NUMBER_RUNTIME_CODE)),
+                        blockNumberCall()),
+                entry(List.of(storageOnly), selfBalanceCall())));
+
+        final var result = simulate(request).getResult().getLast();
+
+        // The second entry does not override the code and balance, so the first entry's still apply.
+        assertThat(decodeUint256(result.getReturnData())).isEqualTo(BigInteger.valueOf(1000));
+    }
+
+    @Test
+    void laterOverrideKeepsTheUnreadSlotsOfAnEarlierOverride() {
+        final var contract = testWeb3jService.deploy(StorageContract::deploy);
+        final var balanceOnly = new StateOverride();
+        balanceOnly.setAddress(contract.getContractAddress());
+        balanceOnly.setBalance(1L);
+        final var request = new SimulateRequest();
+        request.setBlockStateCalls(List.of(
+                entry(
+                        List.of(
+                                storageOverride(contract, 999),
+                                codeOverride(BLOCK_NUMBER_CONTRACT, BLOCK_NUMBER_RUNTIME_CODE)),
+                        blockNumberCall()),
+                entry(List.of(balanceOnly), getSlot0Call(contract))));
+
+        final var result = simulate(request).getResult().getLast();
+
+        assertThat(decodeUint256(result.getReturnData())).isEqualTo(BigInteger.valueOf(999));
     }
 
     @Test
@@ -156,7 +219,7 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
         final var results = response.getResult();
         assertThat(results).hasSize(3);
         assertThat(results.get(0).getSuccess()).isTrue();
-        assertThat(results.get(0).getError()).isNull();
+        assertThat(results.get(0).getError()).isEqualTo(new SimulateCallError());
         assertThat(results.get(1).getSuccess()).isFalse();
         assertThat(results.get(1).getLogs()).isEmpty();
         assertThat(results.get(1).getError().getCode()).isEqualTo(3);
@@ -561,6 +624,52 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
                 .containsExactly(256L, 1_700_000_000L, 257L, 1_700_000_002L, 258L, 1_800_000_000L);
     }
 
+    @ParameterizedTest
+    @CsvSource({"256,1700000000,255,", "256,1700000000,256,", "256,1700000000,,1700000000", "256,1700000000,,1699999999"
+    })
+    void laterBlockOverrideMustIncrease(
+            final long firstNumber, final long firstTime, final Long laterNumber, final Long laterTime) {
+        final var first = new SimulateBlockStateCall();
+        first.setBlockOverride(
+                BlockOverride.builder().blockNumber(firstNumber).time(firstTime).build());
+        first.setCalls(List.of(blockNumberCall()));
+        final var later = new SimulateBlockStateCall();
+        later.setBlockOverride(
+                BlockOverride.builder().blockNumber(laterNumber).time(laterTime).build());
+        later.setCalls(List.of(blockNumberCall()));
+        final var request = new SimulateRequest();
+        request.setBlockStateCalls(List.of(first, later));
+
+        assertThat(refundableGasAfterFailure(request, InvalidParametersException.class))
+                .isEqualTo(totalGas(request));
+    }
+
+    @Test
+    void laterBlockOverrideBelowTheAnchorIsRejected() {
+        final var later = new SimulateBlockStateCall();
+        later.setBlockOverride(BlockOverride.builder()
+                .blockNumber(genesisRecordFile.getIndex())
+                .build());
+        later.setCalls(List.of(blockNumberCall()));
+        final var request = requestWithSingleEntry(blockNumberCall());
+        request.setBlockStateCalls(List.of(request.getBlockStateCalls().getFirst(), later));
+
+        assertThat(refundableGasAfterFailure(request, InvalidParametersException.class))
+                .isEqualTo(totalGas(request));
+    }
+
+    @Test
+    void successfulCallHasAnEmptyError() {
+        final var contract = testWeb3jService.deploy(StorageContract::deploy);
+
+        final var result = simulate(requestWithSingleEntry(getSlot0Call(contract)))
+                .getResult()
+                .getFirst();
+
+        assertThat(result.getSuccess()).isTrue();
+        assertThat(result.getError()).isEqualTo(new SimulateCallError());
+    }
+
     @Test
     void contractLogTopicsAreFullWords() {
         final var call = new ContractCallRequest();
@@ -624,7 +733,7 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
         final var request = requestWithSingleEntry(firstCall, secondCall);
 
         ContractCallContext.run(context -> {
-            context.setRefundableGas(request.totalGas());
+            context.setRefundableGas(totalGas(request));
             final var results =
                     contractSimulateService.simulate(request, context).getResult();
             final var gasUsed =
@@ -710,6 +819,14 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
         return "0x6000600060006000600173" + target.substring(2) + "5af100";
     }
 
+    private static SimulateBlockStateCall entry(
+            final List<StateOverride> stateOverrides, final ContractCallRequest... calls) {
+        final var entry = new SimulateBlockStateCall();
+        entry.setStateOverrides(stateOverrides);
+        entry.setCalls(List.of(calls));
+        return entry;
+    }
+
     private static StateOverride codeOverride(final String address, final String code) {
         final var stateOverride = new StateOverride();
         stateOverride.setAddress(address);
@@ -721,6 +838,12 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
     private static ContractCallRequest blockNumberCall() {
         final var call = new ContractCallRequest();
         call.setTo(BLOCK_NUMBER_CONTRACT);
+        return call;
+    }
+
+    private static ContractCallRequest selfBalanceCall() {
+        final var call = new ContractCallRequest();
+        call.setTo(SELF_BALANCE_CONTRACT);
         return call;
     }
 
@@ -817,7 +940,7 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
 
     private long refundableGasAfterFailure(final SimulateRequest request, final Class<? extends Throwable> failure) {
         return ContractCallContext.run(context -> {
-            context.setRefundableGas(request.totalGas());
+            context.setRefundableGas(totalGas(request));
             assertThatThrownBy(() -> contractSimulateService.simulate(request, context))
                     .isInstanceOf(failure);
             return context.getRefundableGas();
@@ -826,7 +949,7 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
 
     private SimulateResponse simulate(final SimulateRequest request) {
         return ContractCallContext.run(context -> {
-            context.setRefundableGas(request.totalGas());
+            context.setRefundableGas(totalGas(request));
             return contractSimulateService.simulate(request, context);
         });
     }
@@ -846,6 +969,17 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
         final var request = new SimulateRequest();
         request.setBlockStateCalls(entries);
         return request;
+    }
+
+    // The gas the controller throttles and holds as refundable before the simulation runs.
+    private static long totalGas(final SimulateRequest request) {
+        long gas = 0L;
+        for (final var blockStateCall : request.getBlockStateCalls()) {
+            for (final var call : blockStateCall.getCalls()) {
+                gas += call.getGas();
+            }
+        }
+        return gas;
     }
 
     @SuppressWarnings("unchecked")

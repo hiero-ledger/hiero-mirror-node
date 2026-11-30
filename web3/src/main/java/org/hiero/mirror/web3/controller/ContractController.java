@@ -70,10 +70,10 @@ class ContractController {
         }
         validateSimulateRequest(request);
 
-        throttleManager.throttle(request);
+        final long gas = throttleManager.throttle(request);
         return ContractCallContext.run(context -> {
             // Until the EVM runs, none of the reserved gas has been used, so all of it is refundable.
-            context.setRefundableGas(request.totalGas());
+            context.setRefundableGas(gas);
             try {
                 return contractSimulateService.simulate(request, context);
             } finally {

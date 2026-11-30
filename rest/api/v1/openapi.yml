@@ -3224,12 +3224,9 @@ components:
           format: int64
           type: integer
     SimulateCallError:
-      description: Why a call failed. Null for a successful call.
-      type: [object, "null"]
-      required:
-        - code
-        - data
-        - message
+      description: Why a call failed. Empty for a successful call.
+      type: object
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
       properties:
         code:
           description: 3 for a reverted call, -32015 for any other failed execution.

@@ -10,9 +10,11 @@ import jakarta.validation.constraints.Size;
 import java.util.List;
 import lombok.Data;
 import org.hiero.mirror.web3.convert.BlockTypeSerializer;
+import org.jspecify.annotations.NullMarked;
 import tools.jackson.databind.annotation.JsonSerialize;
 
 @Data
+@NullMarked
 public class SimulateRequest {
 
     public static final int MAX_BLOCK_STATE_CALLS = 16;
@@ -28,14 +30,4 @@ public class SimulateRequest {
     private List<@NotNull SimulateBlockStateCall> blockStateCalls = List.of();
 
     private boolean traceTransfers;
-
-    public long totalGas() {
-        long totalGas = 0L;
-        for (final var blockCall : blockStateCalls) {
-            for (final var call : blockCall.getCalls()) {
-                totalGas += call.getGas();
-            }
-        }
-        return totalGas;
-    }
 }

@@ -10,9 +10,11 @@ public interface ThrottleManager {
     void throttle(ContractCallRequest request);
 
     /**
-     * Throttles the request once for the gas of all of its calls, and applies the request filters to each call.
+     * Applies the request filters to each call, then throttles the request once for the gas of all of its calls.
+     *
+     * @return the gas of all calls
      */
-    void throttle(SimulateRequest request);
+    long throttle(SimulateRequest request);
 
     void restore(long gas);
 }

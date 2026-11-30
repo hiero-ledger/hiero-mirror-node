@@ -30,6 +30,8 @@ public class SimulateActionTracer implements ActionSidecarContentTracer {
     /** Where a contract log was emitted. The call's result replaces it with the log, in order. */
     public static final SimulateLog CONTRACT_LOG = new SimulateLog();
 
+    private static final int LOG0_OPCODE = 0xA0;
+    private static final int LOG4_OPCODE = 0xA4;
     private static final int SELFDESTRUCT_OPCODE = 0xFF;
     private static final String TRANSFER_EVENT_EMITTER = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     private static final String TRANSFER_EVENT_TOPIC0 = Hash.keccak256(
@@ -62,7 +64,7 @@ public class SimulateActionTracer implements ActionSidecarContentTracer {
             return;
         }
 
-        final var succeeded = frame.getState() == MessageFrame.State.COMPLETED_SUCCESS;
+        final boolean succeeded = frame.getState() == MessageFrame.State.COMPLETED_SUCCESS;
         if (succeeded) {
             // A system contract adds its logs without executing an operation.
             addContractLogs(context, frame);
@@ -101,7 +103,10 @@ public class SimulateActionTracer implements ActionSidecarContentTracer {
     @Override
     public void tracePostExecution(
             final @NonNull MessageFrame frame, final Operation.@NonNull OperationResult operationResult) {
-        addContractLogs(ContractCallContext.get(), frame);
+        final var operation = frame.getCurrentOperation();
+        if (operation != null && operation.getOpcode() >= LOG0_OPCODE && operation.getOpcode() <= LOG4_OPCODE) {
+            addContractLogs(ContractCallContext.get(), frame);
+        }
     }
 
     // SELFDESTRUCT sends the originator's whole balance to the beneficiary.

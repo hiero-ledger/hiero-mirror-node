@@ -32,18 +32,22 @@ final class ThrottleManagerImpl implements ThrottleManager {
 
     @Override
     public void throttle(ContractCallRequest request) {
-        throttle(request.getGas());
+        // Filters run first, so a rejected request takes no gas from the bucket.
         applyRequestFilters(request);
+        throttle(request.getGas());
     }
 
     @Override
-    public void throttle(SimulateRequest request) {
-        throttle(request.totalGas());
+    public long throttle(SimulateRequest request) {
+        long gas = 0L;
         for (final var blockStateCall : request.getBlockStateCalls()) {
             for (final var call : blockStateCall.getCalls()) {
                 applyRequestFilters(call);
+                gas += call.getGas();
             }
         }
+        throttle(gas);
+        return gas;
     }
 
     @Override

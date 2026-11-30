@@ -1189,12 +1189,14 @@ final class ContractControllerTest {
     void simulateFailureRestoresAllGasOfCallsThatDidNotRun() throws Exception {
         enableSimulate(true);
         final var request = simulateRequest(2);
+        final long throttledGas = 30_000_000L;
+        given(throttleManager.throttle(any(SimulateRequest.class))).willReturn(throttledGas);
         given(contractSimulateService.simulate(any(SimulateRequest.class), any()))
                 .willThrow(new BlockNumberNotFoundException());
 
         simulate(request).andExpect(status().isBadRequest());
 
-        verify(throttleManager).restore(request.totalGas());
+        verify(throttleManager).restore(throttledGas);
         verify(throttleManager).restore(anyLong());
     }
 

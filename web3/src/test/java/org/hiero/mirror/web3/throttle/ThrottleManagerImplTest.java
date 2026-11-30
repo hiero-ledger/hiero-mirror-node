@@ -286,9 +286,18 @@ final class ThrottleManagerImplTest {
     }
 
     @Test
+    void rejectedRequestConsumesNoGas() {
+        requestProperties.setAction(ActionType.REJECT);
+        final var request = request();
+        assertThatThrownBy(() -> throttleManager.throttle(request)).isInstanceOf(ThrottleException.class);
+        requestProperties.setAction(ActionType.LOG);
+        throttleManager.throttle(request);
+    }
+
+    @Test
     void simulateConsumesOneRequestAndTheTotalGas() {
         final var request = simulateRequest(50_000L, 50_000L);
-        throttleManager.throttle(request);
+        assertThat(throttleManager.throttle(request)).isEqualTo(100_000L);
         assertThatThrownBy(() -> throttleManager.throttle(request))
                 .isInstanceOf(ThrottleException.class)
                 .hasMessageContaining(GAS_PER_SECOND_LIMIT_EXCEEDED);
