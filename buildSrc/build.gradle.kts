@@ -39,7 +39,7 @@ dependencies {
     implementation("org.cyclonedx:cyclonedx-gradle-plugin:3.6.1")
     // Also update version in db.go & globalSetup.js
     implementation("org.flywaydb:flyway-database-postgresql:13.13.0")
-    implementation("org.graalvm.buildtools:native-gradle-plugin:1.1.19")
+    implementation("org.graalvm.buildtools:native-gradle-plugin:1.1.20")
     implementation("org.gradle:test-retry-gradle-plugin:1.6.6")
     implementation("org.jooq:jooq-codegen-gradle:$jooqVersion")
     implementation("org.jooq:jooq-meta:$jooqVersion")
