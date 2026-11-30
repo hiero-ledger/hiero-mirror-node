@@ -132,12 +132,32 @@ final class TssVerifierTest {
     }
 
     @Test
-    void verifyWithoutLedger() {
-        // given. when, then
+    void verifyWithLedgerFromDbAfterNotFound() {
+        // given
+        when(ledgerRepository.findLatest())
+                .thenReturn(Optional.empty())
+                .thenReturn(Optional.of(TEST_ARTIFACT.toLedger()));
+
+        // when, then
         assertThatThrownBy(() -> tssVerifier.verify(0, TEST_ARTIFACT.message, TEST_ARTIFACT.signatureWithWraps))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessage("Ledger id not found");
-        verify(ledgerRepository).findLatest();
+        assertThatCode(() -> tssVerifier.verify(0, TEST_ARTIFACT.message, TEST_ARTIFACT.signatureWithWraps))
+                .doesNotThrowAnyException();
+        assertThatCode(() -> tssVerifier.verify(0, TEST_ARTIFACT.message, TEST_ARTIFACT.signatureWithWraps))
+                .doesNotThrowAnyException();
+        verify(ledgerRepository, times(2)).findLatest();
+    }
+
+    @Test
+    void verifyWithoutLedger() {
+        // given. when, then
+        for (int i = 0; i < 2; i++) {
+            assertThatThrownBy(() -> tssVerifier.verify(0, TEST_ARTIFACT.message, TEST_ARTIFACT.signatureWithWraps))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessage("Ledger id not found");
+        }
+        verify(ledgerRepository, times(2)).findLatest();
     }
 
     @SneakyThrows
