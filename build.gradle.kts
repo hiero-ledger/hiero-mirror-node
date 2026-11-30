@@ -19,7 +19,7 @@ extra.apply {
     set("besuVersion", "26.2.0")
     set("blockNodeVersion", "0.46.0")
     set("commons-codec.version", "1.23.0") // Temporary until next Spring Boot
-    set("consensusNodeVersion", "0.79.2")
+    set("consensusNodeVersion", "0.79.4")
     set("hederaCryptographyVersion", "3.29.1")
     set("jackson-bom.version", "3.3.0") // Temporary until next Spring Boot
     set("jackson-2-bom.version", "2.23.0") // Temporary until next Spring Boot
@@ -42,13 +42,13 @@ dependencies {
 
         api("com.asarkar.grpc:grpc-test:2.0.1")
         api("com.esaulpaugh:headlong:13.3.1")
-        api("com.github.luben:zstd-jni:1.5.7-28")
+        api("com.github.luben:zstd-jni:1.6.0-1")
         api("com.github.meanbeanlib:meanbean:3.0.0-M9")
         api("com.github.vertical-blank:sql-formatter:2.0.5")
         api("com.bucket4j:bucket4j-core:8.10.1")
         api("com.google.guava:guava:33.8.0-jre")
-        api("com.graphql-java-generator:graphql-java-client-runtime:4.0.2")
-        api("com.graphql-java:graphql-java-extended-scalars:24.0")
+        api("com.graphql-java-generator:graphql-java-client-runtime:4.0.3")
+        api("com.graphql-java:graphql-java-extended-scalars:24.1")
         api("com.graphql-java:graphql-java-extended-validation:24.0")
         api("com.hedera.cryptography:hedera-cryptography-wraps:$hederaCryptographyVersion")
         api("com.hedera.cryptography:libsecp256k1:$hederaCryptographyVersion")
@@ -87,7 +87,7 @@ dependencies {
         api("org.msgpack:jackson-dataformat-msgpack:0.9.12")
         api("org.web3j:core:6.1.0")
         api("org.xerial.snappy:snappy-java:1.1.10.12") // Temporary until next Besu
-        api("software.amazon.awssdk:bom:2.59.7")
+        api("software.amazon.awssdk:bom:2.59.10")
         api("tech.pegasys:jc-kzg-4844:1.0.0")
         api("uk.org.webcompere:system-stubs-jupiter:2.1.8")
     }
