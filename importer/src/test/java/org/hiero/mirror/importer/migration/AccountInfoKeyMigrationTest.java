@@ -3,7 +3,6 @@
 package org.hiero.mirror.importer.migration;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hiero.mirror.importer.ImporterProperties.HederaNetwork.MAINNET;
 import static org.hiero.mirror.importer.ImporterProperties.HederaNetwork.TESTNET;
 import static org.hiero.mirror.importer.migration.AccountInfoKeyMigration.CN_DUMP_TIMESTAMP;
@@ -11,6 +10,7 @@ import static org.hiero.mirror.importer.migration.AccountInfoKeyMigration.CN_DUM
 import java.util.HexFormat;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
+import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.importer.ImporterProperties;
 import org.junit.jupiter.api.AfterEach;
@@ -53,12 +53,13 @@ final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<A
         network = importerProperties.getNetwork();
         importerProperties.setNetwork(MAINNET);
         resetChecksum();
+        migration.setExecuted(false);
+        migration.setComplete(false);
     }
 
     @AfterEach
     void restoreNetwork() {
         importerProperties.setNetwork(network);
-        migration.migrationProperties.getParams().remove("batchSize");
     }
 
     @Test
@@ -137,14 +138,51 @@ final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<A
     }
 
     @Test
-    void rejectsNonPositiveBatchSize() {
-        migration.migrationProperties.getParams().put("batchSize", "0");
+    void onEndSkipsWhenPreviousFileIsAlreadyPastDump() {
+        final long timestamp = DomainUtils.convertToNanosMax(CN_DUMP_TIMESTAMP);
         ingestThroughDump();
         insertEntity(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale");
 
-        assertThatThrownBy(migration::doMigrate).isInstanceOf(IllegalArgumentException.class);
+        runMigration();
+        waitForCompletion();
+        jdbcOperations.update(
+                "update entity set key = ?, public_key = ? where id = ?", new byte[] {9}, "changed", SIMPLE_ACCOUNT_ID);
+        migration.setExecuted(false);
+
+        migration.onEnd(recordFile(timestamp + 1));
+
+        assertAccount(SIMPLE_ACCOUNT_ID, new byte[] {9}, "changed");
+    }
+
+    @Test
+    void onEndUpdatesKeysOnceDumpIsReached() {
+        final long timestamp = DomainUtils.convertToNanosMax(CN_DUMP_TIMESTAMP);
+        insertEntity(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale");
+
+        migration.onEnd(null);
+        migration.onEnd(recordFile(timestamp - 1));
 
         assertAccount(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale");
+        assertThat(latestChecksum()).isEqualTo(-1);
+
+        domainBuilder
+                .recordFile()
+                .customize(r -> r.consensusStart(timestamp - 2).consensusEnd(timestamp - 1))
+                .persist();
+        migration.onEnd(RecordFile.builder()
+                .consensusStart(timestamp)
+                .consensusEnd(timestamp)
+                .build());
+        waitForCompletion();
+
+        assertAccount(SIMPLE_ACCOUNT_ID, HexFormat.of().parseHex(SIMPLE_KEY_HEX), SIMPLE_PUBLIC_KEY);
+        assertThat(latestChecksum()).isEqualTo(migration.getSuccessChecksum());
+
+        jdbcOperations.update(
+                "update entity set key = ?, public_key = ? where id = ?", new byte[] {9}, "changed", SIMPLE_ACCOUNT_ID);
+        migration.onEnd(recordFile(timestamp + 1));
+
+        assertAccount(SIMPLE_ACCOUNT_ID, new byte[] {9}, "changed");
     }
 
     @Test
@@ -174,6 +212,7 @@ final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<A
 
         runMigration();
         waitForCompletion();
+        migration.onEnd(recordFile(DomainUtils.convertToNanosMax(CN_DUMP_TIMESTAMP)));
 
         assertAccount(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale");
     }
@@ -201,8 +240,7 @@ final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<A
     }
 
     @Test
-    void updatesInSmallBatches() {
-        migration.migrationProperties.getParams().put("batchSize", "1");
+    void updatesFirstAndLastAccount() {
         ingestThroughDump();
         insertEntity(COMPLEX_ACCOUNT_ID, new byte[] {1}, "stale");
         insertEntity(LAST_ACCOUNT_ID, new byte[] {2}, "stale");
@@ -264,6 +302,13 @@ final class AccountInfoKeyMigrationTest extends AbstractAsyncJavaMigrationTest<A
                 order by installed_rank desc
                 limit 1
                 """, Integer.class, migration.getDescription());
+    }
+
+    private static RecordFile recordFile(long consensusEnd) {
+        return RecordFile.builder()
+                .consensusStart(consensusEnd - 1)
+                .consensusEnd(consensusEnd)
+                .build();
     }
 
     private record AccountRow(byte[] key, String publicKey) {}
