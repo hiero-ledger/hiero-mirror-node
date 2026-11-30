@@ -16,6 +16,9 @@ dependencies {
         add("implementation", "org.apache.ant:ant") {
             version { require("1.10.18") }
         }
+        add("implementation", "org.bouncycastle:bcprov-jdk18on") {
+            version { require("1.87") } // docker-java is out of date
+        }
     }
 
     val dockerJavaVersion = "3.7.1"
