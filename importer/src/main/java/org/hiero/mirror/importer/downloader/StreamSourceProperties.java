@@ -26,6 +26,8 @@ public class StreamSourceProperties {
 
     private SourceCredentials credentials;
 
+    private boolean forcePathStyle = true;
+
     @Min(0)
     private int maxConcurrency = 1000; // aws sdk default = 50
 

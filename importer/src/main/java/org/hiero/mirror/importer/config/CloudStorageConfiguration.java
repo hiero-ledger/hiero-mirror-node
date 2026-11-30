@@ -102,7 +102,7 @@ class CloudStorageConfiguration {
         return S3AsyncClient.builder()
                 .credentialsProvider(awsCredentialsProvider(sourceProperties))
                 .endpointOverride(sourceProperties.getUri())
-                .forcePathStyle(true)
+                .forcePathStyle(sourceProperties.isForcePathStyle())
                 .httpClient(httpClient)
                 .overrideConfiguration(overrideConfiguration(sourceProperties))
                 .region(Region.of(sourceProperties.getRegion()))
