@@ -2492,9 +2492,58 @@ components:
     ClprChannel:
       type: object
       required:
+        - acked_message_id
+        - chain_id
+        - channel_context
+        - channel_id
+        - config_proof_bytes
         - created_timestamp
+        - endpoint_manifest
+        - endpoint_manifest_proof_bytes
+        - endpoint_manifest_version
+        - last_config_timestamp
+        - next_message_id
         - ownership_commitment
+        - peer_config_timestamp
+        - peer_throttles
+        - public_key
+        - received_message_id
+        - received_running_hash
+        - sent_running_hash
+        - signature
+        - signature_scheme
         - status
+        - timestamp
+        - trust_anchor
+        - trust_anchor_id
+        - verifier_contract_id
+        - verifier_fingerprint
+        - acked_message_id
+        - chain_id
+        - channel_context
+        - channel_id
+        - config_proof_bytes
+        - created_timestamp
+        - endpoint_manifest
+        - endpoint_manifest_proof_bytes
+        - endpoint_manifest_version
+        - last_config_timestamp
+        - next_message_id
+        - ownership_commitment
+        - peer_config_timestamp
+        - peer_throttles
+        - public_key
+        - received_message_id
+        - received_running_hash
+        - sent_running_hash
+        - signature
+        - signature_scheme
+        - status
+        - timestamp
+        - trust_anchor
+        - trust_anchor_id
+        - verifier_contract_id
+        - verifier_fingerprint
       properties:
         acked_message_id:
           description: The highest message id acknowledged by the peer ledger
@@ -2622,6 +2671,9 @@ components:
     ClprChannelEndpointManifest:
       description: The peer ledger's endpoint manifest as recorded on the channel
       type: [object, "null"]
+      required:
+        - endpoints
+        - version
       properties:
         endpoints:
           type: array
@@ -2657,6 +2709,14 @@ components:
     ClprPeerThrottles:
       description: The throttle limits advertised by the peer ledger
       type: [object, "null"]
+      required:
+        - max_gas_per_message
+        - max_local_endpoints
+        - max_message_payload_bytes
+        - max_messages_per_bundle
+        - max_peer_endpoints
+        - max_queue_depth
+        - max_sync_bytes
       properties:
         max_gas_per_message:
           format: int64
