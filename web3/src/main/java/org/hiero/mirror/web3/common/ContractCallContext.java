@@ -4,8 +4,8 @@ package org.hiero.mirror.web3.common;
 
 import com.hedera.hapi.node.state.common.EntityNumber;
 import com.hedera.pbj.runtime.io.buffer.Bytes;
+import java.time.Duration;
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.HashMap;
@@ -29,6 +29,8 @@ import org.hiero.mirror.web3.state.Utils;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hiero.mirror.web3.viewmodel.StateOverride;
+import org.jspecify.annotations.Nullable;
+import org.springframework.dao.QueryTimeoutException;
 
 @SuppressWarnings("deprecation")
 @Getter
@@ -82,15 +84,26 @@ public class ContractCallContext {
     @Setter
     private long gasRequirement;
 
-    @Setter
     private boolean traceTransfers;
 
-    private final List<SimulateLog> transferLogs = new ArrayList<>();
+    /**
+     * Logs of the current simulated call. The transfer tracer adds to them during execution, and the call's result
+     * takes the list.
+     */
+    @Setter
+    private List<SimulateLog> logs = List.of();
 
     /**
-     * Index into {@link #transferLogs} where each currently open frame's transfer logs begin, innermost on top.
+     * Index into {@link #logs} where each currently open frame's logs begin, innermost on top. Only created to trace
+     * transfers.
      */
-    private final Deque<Integer> transferLogSnapshots = new ArrayDeque<>();
+    private @Nullable Deque<Integer> logSnapshots;
+
+    /**
+     * Number of logs of each currently open frame that are already in {@link #logs}, innermost on top. Only created to
+     * trace transfers.
+     */
+    private @Nullable Deque<Integer> frameLogCounts;
 
     @Setter
     private Supplier<RecordFile> blockSupplier = () -> null;
@@ -167,6 +180,16 @@ public class ContractCallContext {
         return ++overriddenAccountCount;
     }
 
+    /**
+     * Throws a {@link QueryTimeoutException} once the request has run for {@code timeout}.
+     */
+    public void failIfTimedOut(final Duration timeout) {
+        final long elapsed = System.currentTimeMillis() - startTime;
+        if (elapsed >= timeout.toMillis()) {
+            throw new QueryTimeoutException("Transaction timed out after %s ms".formatted(elapsed));
+        }
+    }
+
     public void reset() {
         writeCache.clear();
     }
@@ -177,6 +200,14 @@ public class ContractCallContext {
      */
     public void commit() {
         writeCache.moveTo(readCache);
+    }
+
+    public void setTraceTransfers(final boolean traceTransfers) {
+        this.traceTransfers = traceTransfers;
+        if (traceTransfers && logSnapshots == null) {
+            logSnapshots = new ArrayDeque<>();
+            frameLogCounts = new ArrayDeque<>();
+        }
     }
 
     public boolean useHistorical() {

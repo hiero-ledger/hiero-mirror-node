@@ -18,7 +18,6 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
 import static org.springframework.http.HttpStatus.NOT_FOUND;
@@ -122,6 +121,9 @@ final class ContractControllerTest {
     private JsonMapper jsonMapper;
 
     @Resource
+    private EvmProperties evmProperties;
+
+    @Resource
     private Web3Properties web3Properties;
 
     @MockitoBean
@@ -205,7 +207,7 @@ final class ContractControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(content()
                         .string(convert(new GenericErrorResponse(BAD_REQUEST.getReasonPhrase(), errorString))));
-        verify(throttleManager, never()).throttle(any());
+        verify(throttleManager, never()).throttle(any(ContractCallRequest.class));
         verify(throttleManager, never()).restore(anyLong());
     }
 
@@ -583,7 +585,7 @@ final class ContractControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string(new StringContains("Odd number of characters")));
 
-        verify(throttleManager, never()).throttle(any());
+        verify(throttleManager, never()).throttle(any(ContractCallRequest.class));
         verify(throttleManager, never()).restore(anyLong());
         verify(service, never()).processCall(any(), any());
     }
@@ -597,7 +599,7 @@ final class ContractControllerTest {
 
         contractCall(request).andExpect(status().isBadRequest());
 
-        verify(throttleManager, never()).throttle(any());
+        verify(throttleManager, never()).throttle(any(ContractCallRequest.class));
         verify(throttleManager, never()).restore(anyLong());
         verify(service, never()).processCall(any(), any());
     }
@@ -611,7 +613,7 @@ final class ContractControllerTest {
 
         contractCall(request).andExpect(status().isBadRequest());
 
-        verify(throttleManager, never()).throttle(any());
+        verify(throttleManager, never()).throttle(any(ContractCallRequest.class));
         verify(throttleManager, never()).restore(anyLong());
         verify(service, never()).processCall(any(), any());
     }
@@ -1165,7 +1167,7 @@ final class ContractControllerTest {
     }
 
     @Test
-    void simulateThrottlesEachCallAndRestoresRefundableGas() throws Exception {
+    void simulateThrottlesOnceAndRestoresRefundableGas() throws Exception {
         enableSimulate(true);
         final var request = simulateRequest(2);
         final long refundableGas = 21_000L;
@@ -1177,7 +1179,8 @@ final class ContractControllerTest {
 
         simulate(request).andExpect(status().isOk());
 
-        verify(throttleManager, times(2)).throttle(any(ContractCallRequest.class));
+        verify(throttleManager).throttle(request);
+        verify(throttleManager, never()).throttle(any(ContractCallRequest.class));
         verify(throttleManager).restore(refundableGas);
         verify(throttleManager).restore(anyLong());
     }
@@ -1196,13 +1199,47 @@ final class ContractControllerTest {
     }
 
     @Test
+    void simulateMultipleEntriesDisabledIsNotImplementedWithoutConsumingThrottle() throws Exception {
+        enableSimulate(true);
+        final var request = simulateRequest(1);
+        request.setBlockStateCalls(List.of(
+                request.getBlockStateCalls().getFirst(),
+                simulateRequest(1).getBlockStateCalls().getFirst()));
+
+        simulate(request).andExpect(status().isNotImplemented());
+
+        verify(throttleManager, never()).throttle(any(SimulateRequest.class));
+        verify(contractSimulateService, never()).simulate(any(SimulateRequest.class), any());
+    }
+
+    @Test
+    void simulateMultipleEntriesEnabled() throws Exception {
+        enableSimulate(true);
+        evmProperties.setSimulateMultipleBlocks(true);
+        final var request = simulateRequest(1);
+        request.setBlockStateCalls(List.of(
+                request.getBlockStateCalls().getFirst(),
+                simulateRequest(1).getBlockStateCalls().getFirst()));
+        given(contractSimulateService.simulate(any(SimulateRequest.class), any()))
+                .willReturn(new SimulateResponse().result(List.of()));
+
+        try {
+            simulate(request).andExpect(status().isOk());
+        } finally {
+            evmProperties.setSimulateMultipleBlocks(false);
+        }
+
+        verify(throttleManager).throttle(request);
+    }
+
+    @Test
     void simulateDisabledIsNotImplementedWithoutConsumingThrottle() throws Exception {
         enableSimulate(false);
         final var request = simulateRequest(1);
 
         simulate(request).andExpect(status().isNotImplemented());
 
-        verify(throttleManager, never()).throttle(any(ContractCallRequest.class));
+        verify(throttleManager, never()).throttle(any(SimulateRequest.class));
     }
 
     @Test
@@ -1217,7 +1254,7 @@ final class ContractControllerTest {
 
         simulate(request).andExpect(status().isBadRequest());
 
-        verify(throttleManager, never()).throttle(any(ContractCallRequest.class));
+        verify(throttleManager, never()).throttle(any(SimulateRequest.class));
     }
 
     @Test
@@ -1230,7 +1267,7 @@ final class ContractControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string(containsString(numberErrorString("gas", "less", 15_000_000L))));
 
-        verify(throttleManager, never()).throttle(any(ContractCallRequest.class));
+        verify(throttleManager, never()).throttle(any(SimulateRequest.class));
     }
 
     @Test
@@ -1241,7 +1278,7 @@ final class ContractControllerTest {
 
         simulate(request).andExpect(status().isBadRequest());
 
-        verify(throttleManager, never()).throttle(any(ContractCallRequest.class));
+        verify(throttleManager, never()).throttle(any(SimulateRequest.class));
         verify(contractSimulateService, never()).simulate(any(SimulateRequest.class), any());
     }
 
@@ -1285,7 +1322,7 @@ final class ContractControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string(containsString("Block overrides are not supported.")));
 
-        verify(throttleManager, never()).throttle(any(ContractCallRequest.class));
+        verify(throttleManager, never()).throttle(any(SimulateRequest.class));
     }
 
     @Test
@@ -1413,7 +1450,7 @@ final class ContractControllerTest {
 
         simulate(body).andExpect(status().isBadRequest());
 
-        verify(throttleManager, never()).throttle(any(ContractCallRequest.class));
+        verify(throttleManager, never()).throttle(any(SimulateRequest.class));
     }
 
     private static Stream<String> invalidSimulateBodies() {

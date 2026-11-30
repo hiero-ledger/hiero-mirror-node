@@ -13,7 +13,6 @@ import org.hiero.mirror.web3.common.ContractCallContext;
 import org.springframework.boot.hibernate.autoconfigure.HibernatePropertiesCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.dao.QueryTimeoutException;
 
 @CustomLog
 @Configuration(proxyBeanMethods = false)
@@ -35,15 +34,8 @@ class HibernateConfiguration implements HibernatePropertiesCustomizer {
             }
 
             final var context = ContractCallContext.get();
-            final var timeout =
-                    web3Properties.getApi(context.getApi()).getResponse().getTimeout();
-            final long timeoutMs = timeout.toMillis();
-            final long elapsed = System.currentTimeMillis() - context.getStartTime();
-
-            if (elapsed >= timeoutMs) {
-                throw new QueryTimeoutException("Transaction timed out after %s ms".formatted(elapsed));
-            }
-
+            context.failIfTimedOut(
+                    web3Properties.getApi(context.getApi()).getResponse().getTimeout());
             return sql;
         };
     }

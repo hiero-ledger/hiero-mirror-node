@@ -15,7 +15,7 @@ import tools.jackson.databind.annotation.JsonSerialize;
 @Data
 public class SimulateRequest {
 
-    public static final int MAX_BLOCK_STATE_CALLS = 1;
+    public static final int MAX_BLOCK_STATE_CALLS = 16;
 
     @JsonSerialize(using = BlockTypeSerializer.class)
     @JsonSetter(nulls = Nulls.SKIP)

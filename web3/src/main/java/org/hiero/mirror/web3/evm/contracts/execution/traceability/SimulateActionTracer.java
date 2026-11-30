@@ -23,8 +23,12 @@ import org.hyperledger.besu.evm.operation.Operation;
 import org.jspecify.annotations.NonNull;
 
 // Emits ERC20 Transfer logs for value transfers, as Besu's EthTransferLogOperationTracer does for eth_simulateV1.
+// Contract logs get a placeholder when they appear, so the call's logs keep the order they were emitted in.
 @Named
 public class SimulateActionTracer implements ActionSidecarContentTracer {
+
+    /** Where a contract log was emitted. The call's result replaces it with the log, in order. */
+    public static final SimulateLog CONTRACT_LOG = new SimulateLog();
 
     private static final int SELFDESTRUCT_OPCODE = 0xFF;
     private static final String TRANSFER_EVENT_EMITTER = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
@@ -45,7 +49,8 @@ public class SimulateActionTracer implements ActionSidecarContentTracer {
     @Override
     public void traceContextEnter(@NonNull final MessageFrame frame) {
         final var context = ContractCallContext.get();
-        context.getTransferLogSnapshots().push(context.getTransferLogs().size());
+        context.getLogSnapshots().push(context.getLogs().size());
+        context.getFrameLogCounts().push(0);
         addTransferLog(context, frame.getSenderAddress(), frame.getRecipientAddress(), frame.getValue());
     }
 
@@ -53,15 +58,28 @@ public class SimulateActionTracer implements ActionSidecarContentTracer {
     @Override
     public void traceContextExit(@NonNull final MessageFrame frame) {
         final var context = ContractCallContext.get();
-        if (context.getTransferLogSnapshots().isEmpty()) {
+        if (context.getLogSnapshots().isEmpty()) {
             return;
         }
 
-        final int snapshot = context.getTransferLogSnapshots().pop();
-        if (frame.getState() != MessageFrame.State.COMPLETED_SUCCESS) {
-            // A failed frame reverts its own and its sub-calls' transfers.
-            final var transferLogs = context.getTransferLogs();
-            transferLogs.subList(snapshot, transferLogs.size()).clear();
+        final var succeeded = frame.getState() == MessageFrame.State.COMPLETED_SUCCESS;
+        if (succeeded) {
+            // A system contract adds its logs without executing an operation.
+            addContractLogs(context, frame);
+        }
+        final int snapshot = context.getLogSnapshots().pop();
+        context.getFrameLogCounts().pop();
+        if (!succeeded) {
+            // A failed frame reverts its own and its sub-calls' logs.
+            final var logs = context.getLogs();
+            logs.subList(snapshot, logs.size()).clear();
+            return;
+        }
+
+        // The parent frame receives this frame's logs, which are already in place.
+        final var parentLogCounts = context.getFrameLogCounts();
+        if (!parentLogCounts.isEmpty()) {
+            parentLogCounts.push(parentLogCounts.pop() + frame.getLogs().size());
         }
     }
 
@@ -83,7 +101,7 @@ public class SimulateActionTracer implements ActionSidecarContentTracer {
     @Override
     public void tracePostExecution(
             final @NonNull MessageFrame frame, final Operation.@NonNull OperationResult operationResult) {
-        // NO-OP
+        addContractLogs(ContractCallContext.get(), frame);
     }
 
     // SELFDESTRUCT sends the originator's whole balance to the beneficiary.
@@ -113,12 +131,29 @@ public class SimulateActionTracer implements ActionSidecarContentTracer {
         // NO-OP
     }
 
+    private static void addContractLogs(final ContractCallContext context, final MessageFrame frame) {
+        final var frameLogCounts = context.getFrameLogCounts();
+        if (frameLogCounts.isEmpty()) {
+            return;
+        }
+        final int known = frameLogCounts.peek();
+        final int current = frame.getLogs().size();
+        if (current <= known) {
+            return;
+        }
+        for (int i = known; i < current; i++) {
+            context.getLogs().add(CONTRACT_LOG);
+        }
+        frameLogCounts.pop();
+        frameLogCounts.push(current);
+    }
+
     private static void addTransferLog(
             final ContractCallContext context, final Address sender, final Address recipient, final Wei value) {
         if (value.compareTo(Wei.ZERO) <= 0 || recipient.equals(sender)) {
             return;
         }
-        context.getTransferLogs()
+        context.getLogs()
                 .add(new SimulateLog()
                         .address(TRANSFER_EVENT_EMITTER)
                         .data(value.toHexString())

@@ -11,6 +11,7 @@ import lombok.CustomLog;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.web3.exception.ThrottleException;
 import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
+import org.hiero.mirror.web3.viewmodel.SimulateRequest;
 import org.springframework.beans.factory.annotation.Qualifier;
 
 @CustomLog
@@ -31,15 +32,16 @@ final class ThrottleManagerImpl implements ThrottleManager {
 
     @Override
     public void throttle(ContractCallRequest request) {
-        if (!rateLimitBucket.tryConsume(1)) {
-            throw new ThrottleException(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
-        } else if (!gasLimitBucket.tryConsume(throttleProperties.scaleGas(request.getGas()))) {
-            throw new ThrottleException(GAS_PER_SECOND_LIMIT_EXCEEDED);
-        }
+        throttle(request.getGas());
+        applyRequestFilters(request);
+    }
 
-        for (var requestFilter : throttleProperties.getRequest()) {
-            if (requestFilter.test(request)) {
-                action(requestFilter, request);
+    @Override
+    public void throttle(SimulateRequest request) {
+        throttle(request.totalGas());
+        for (final var blockStateCall : request.getBlockStateCalls()) {
+            for (final var call : blockStateCall.getCalls()) {
+                applyRequestFilters(call);
             }
         }
     }
@@ -61,6 +63,22 @@ final class ThrottleManagerImpl implements ThrottleManager {
                     throw new ThrottleException(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
                 }
             }
+        }
+    }
+
+    private void applyRequestFilters(ContractCallRequest request) {
+        for (var requestFilter : throttleProperties.getRequest()) {
+            if (requestFilter.test(request)) {
+                action(requestFilter, request);
+            }
+        }
+    }
+
+    private void throttle(long gas) {
+        if (!rateLimitBucket.tryConsume(1)) {
+            throw new ThrottleException(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
+        } else if (!gasLimitBucket.tryConsume(throttleProperties.scaleGas(gas))) {
+            throw new ThrottleException(GAS_PER_SECOND_LIMIT_EXCEEDED);
         }
     }
 }

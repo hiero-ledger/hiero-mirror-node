@@ -134,11 +134,4 @@ public class Utils {
                 .fileNum(entityId.getNum())
                 .build();
     }
-
-    public static String withHexPrefix(final String hex) {
-        if (hex == null) {
-            return null;
-        }
-        return hex.startsWith(HEX_PREFIX) ? hex : HEX_PREFIX + hex;
-    }
 }

@@ -13,6 +13,7 @@ import static org.mockito.Mockito.doThrow;
 import jakarta.annotation.Resource;
 import java.math.BigInteger;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import org.hiero.mirror.common.domain.entity.Entity;
 import org.hiero.mirror.rest.model.SimulateCallResult;
@@ -54,7 +55,21 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
     private static final String FORWARDER_TO_REVERTER = "0x00000000000000000000000000000000000b0003";
     private static final String REVERTER = "0x00000000000000000000000000000000000b0004";
     private static final String SELF_DESTRUCTOR = "0x00000000000000000000000000000000000b0006";
+    private static final String LOGGER = "0x00000000000000000000000000000000000b0007";
+    private static final String TRANSFER_EMITTER = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    private static final String STORE_OR_READ = "0x00000000000000000000000000000000000b0008";
+    // With call data: SSTORE(0, 0x63) then REVERT. Without call data: return SLOAD(0).
+    private static final String STORE_AND_REVERT_OR_READ_CODE =
+            "0x3615600f57606360005560006000fd5b60005460005260206000f3";
+    // PUSH1 0 PUSH1 1 PUSH1 1 PUSH1 31 LOG2 STOP: logs one zero byte with topics 0x01 and 0x00.
+    private static final String LOGGER_RUNTIME_CODE = "0x600060016001601fa200";
     // PUSH1 0 PUSH1 0 REVERT
+    private static final String SELF_BALANCE_CONTRACT = "0x00000000000000000000000000000000000b0005";
+    // SELFBALANCE PUSH1 0 MSTORE PUSH1 32 PUSH1 0 RETURN: returns the contract's own balance.
+    private static final String SELF_BALANCE_RUNTIME_CODE = "0x4760005260206000f3";
+    private static final String TIMESTAMP_CONTRACT = "0x00000000000000000000000000000000000b0009";
+    // TIMESTAMP PUSH1 0 MSTORE PUSH1 32 PUSH1 0 RETURN: returns block.timestamp.
+    private static final String TIMESTAMP_RUNTIME_CODE = "0x4260005260206000f3";
     private static final String REVERT_RUNTIME_CODE = "0x60006000fd";
     private static final String STORAGE_SLOT_0_KEY =
             "0x0000000000000000000000000000000000000000000000000000000000000000";
@@ -317,6 +332,275 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
     }
 
     @Test
+    void revertedCallChangesAreNotSeenByLaterCalls() {
+        final var contract = testWeb3jService.deploy(StorageContract::deploy);
+        final var storeAndRevert = new ContractCallRequest();
+        storeAndRevert.setTo(STORE_OR_READ);
+        storeAndRevert.setData("0x01");
+        final var read = new ContractCallRequest();
+        read.setTo(STORE_OR_READ);
+        final var request =
+                requestWithSingleEntry(setSlot0Call(contract, 7), getSlot0Call(contract), storeAndRevert, read);
+        request.getBlockStateCalls()
+                .getFirst()
+                .setStateOverrides(List.of(codeOverride(STORE_OR_READ, STORE_AND_REVERT_OR_READ_CODE)));
+
+        final var results = simulate(request).getResult();
+
+        assertThat(results).extracting(SimulateCallResult::getSuccess).containsExactly(true, true, false, true);
+        // The second call sees the first call's write.
+        assertThat(decodeUint256(results.get(1).getReturnData())).isEqualTo(BigInteger.valueOf(7));
+        assertThat(results.get(2).getError().getCode()).isEqualTo(3);
+        // The fourth call does not see the reverted call's write.
+        assertThat(decodeUint256(results.get(3).getReturnData())).isZero();
+    }
+
+    @Test
+    void revertedCallHasNoTransferLogs() {
+        final var sender = accountEntityPersistCustomizable(e -> e.balance(DEFAULT_ACCOUNT_BALANCE));
+        final var request = requestWithSingleEntry(
+                valueCall(getAliasAddressFromEntity(sender).toHexString(), REVERTER));
+        request.getBlockStateCalls().getFirst().setStateOverrides(List.of(codeOverride(REVERTER, REVERT_RUNTIME_CODE)));
+        request.setTraceTransfers(true);
+
+        final var result = simulate(request).getResult().getFirst();
+
+        assertThat(result.getSuccess()).isFalse();
+        assertThat(result.getLogs()).isEmpty();
+    }
+
+    @Test
+    void logsKeepTheOrderTheyWereEmittedIn() {
+        final var sender = accountEntityPersistCustomizable(e -> e.balance(DEFAULT_ACCOUNT_BALANCE));
+        final var senderAddress = getAliasAddressFromEntity(sender).toHexString();
+        final var receiverAddress =
+                getAliasAddressFromEntity(accountEntityWithEvmAddressPersist()).toHexString();
+        // LOG0, CALL(value = 1) to the receiver, LOG0.
+        final var code = "0x60006000a0" + forwardOneTinybarCode(receiverAddress).substring(2, 68) + "60006000a000";
+        final var request = requestWithSingleEntry(valueCall(senderAddress, LOGGER));
+        request.getBlockStateCalls().getFirst().setStateOverrides(List.of(codeOverride(LOGGER, code)));
+        request.setTraceTransfers(true);
+
+        final var logs = simulate(request).getResult().getFirst().getLogs();
+
+        assertThat(logs)
+                .extracting(ContractSimulateServiceTest::describeLog)
+                .containsExactly(
+                        transfer(senderAddress, LOGGER, 2),
+                        "log by " + lastAddressBytes(LOGGER),
+                        transfer(LOGGER, receiverAddress, 1),
+                        "log by " + lastAddressBytes(LOGGER));
+        assertThat(logs).extracting(SimulateLog::getIndex).containsExactly(0L, 1L, 2L, 3L);
+    }
+
+    @Test
+    void laterEntryBuildsOnEarlierEntrysState() {
+        final var contract = testWeb3jService.deploy(StorageContract::deploy);
+        final var request = requestWithEntries(List.of(setSlot0Call(contract, 42)), List.of(getSlot0Call(contract)));
+
+        final var response = simulate(request);
+
+        assertThat(response.getResult()).hasSize(2);
+        assertThat(response.getResult().get(0).getSuccess()).isTrue();
+        assertThat(decodeUint256(response.getResult().get(1).getReturnData())).isEqualTo(BigInteger.valueOf(42));
+    }
+
+    @Test
+    void stateOverridePersistsIntoLaterEntries() {
+        final var contract = testWeb3jService.deploy(StorageContract::deploy);
+
+        final var overriddenEntry = new SimulateBlockStateCall();
+        overriddenEntry.setCalls(List.of(getSlot0Call(contract)));
+        overriddenEntry.setStateOverrides(List.of(storageOverride(contract, 999)));
+
+        final var plainEntry = new SimulateBlockStateCall();
+        plainEntry.setCalls(List.of(getSlot0Call(contract)));
+
+        final var request = new SimulateRequest();
+        request.setBlockStateCalls(List.of(overriddenEntry, plainEntry));
+
+        final var response = simulate(request);
+
+        assertThat(response.getResult()).hasSize(2);
+        assertThat(decodeUint256(response.getResult().get(0).getReturnData())).isEqualTo(BigInteger.valueOf(999));
+        assertThat(decodeUint256(response.getResult().get(1).getReturnData())).isEqualTo(BigInteger.valueOf(999));
+    }
+
+    @Test
+    void laterEntryStorageOverrideReplacesEarlierEntrysWrite() {
+        final var contract = testWeb3jService.deploy(StorageContract::deploy);
+        final var stateDiffOverride = new StateOverride();
+        stateDiffOverride.setAddress(contract.getContractAddress());
+        stateDiffOverride.setStateDiff(List.of(storageEntry(7)));
+
+        final var writingEntry = new SimulateBlockStateCall();
+        writingEntry.setCalls(List.of(setSlot0Call(contract, 42)));
+        final var overridingEntry = new SimulateBlockStateCall();
+        overridingEntry.setStateOverrides(List.of(stateDiffOverride));
+        overridingEntry.setCalls(List.of(getSlot0Call(contract)));
+        final var request = new SimulateRequest();
+        request.setBlockStateCalls(List.of(writingEntry, overridingEntry));
+
+        final var response = simulate(request);
+
+        assertThat(decodeUint256(response.getResult().get(1).getReturnData())).isEqualTo(BigInteger.valueOf(7));
+    }
+
+    @Test
+    void laterEntryBalanceOverrideReplacesEarlierEntrysTransfer() {
+        final var sender = accountEntityPersistCustomizable(e -> e.balance(DEFAULT_ACCOUNT_BALANCE));
+        final var receivingEntry = new SimulateBlockStateCall();
+        receivingEntry.setStateOverrides(List.of(codeOverride(SELF_BALANCE_CONTRACT, SELF_BALANCE_RUNTIME_CODE)));
+        receivingEntry.setCalls(
+                List.of(valueCall(getAliasAddressFromEntity(sender).toHexString(), SELF_BALANCE_CONTRACT)));
+        final var balanceOverride = codeOverride(SELF_BALANCE_CONTRACT, SELF_BALANCE_RUNTIME_CODE);
+        balanceOverride.setBalance(1000L);
+        final var overridingEntry = new SimulateBlockStateCall();
+        overridingEntry.setStateOverrides(List.of(balanceOverride));
+        final var balanceCall = new ContractCallRequest();
+        balanceCall.setTo(SELF_BALANCE_CONTRACT);
+        overridingEntry.setCalls(List.of(balanceCall));
+        final var request = new SimulateRequest();
+        request.setBlockStateCalls(List.of(receivingEntry, overridingEntry));
+
+        final var response = simulate(request);
+
+        assertThat(response.getResult().get(1).getSuccess()).isTrue();
+        assertThat(decodeUint256(response.getResult().get(1).getReturnData())).isEqualTo(BigInteger.valueOf(1000));
+    }
+
+    @Test
+    void createsInSeparateEntriesGetDistinctAddresses() {
+        final var request = requestWithEntries(List.of(loggingCreateCall()), List.of(loggingCreateCall()));
+
+        final var response = simulate(request);
+
+        final var results = response.getResult();
+        assertThat(results).hasSize(2);
+        assertThat(results.get(0).getSuccess()).isTrue();
+        assertThat(results.get(1).getSuccess()).isTrue();
+        assertThat(createdAddress(results.get(0))).isNotEqualTo(createdAddress(results.get(1)));
+    }
+
+    @Test
+    void eachEntryRunsAndIsReportedAsItsOwnBlockAfterTheAnchor() {
+        final var firstEntry = new SimulateBlockStateCall();
+        firstEntry.setStateOverrides(List.of(codeOverride(BLOCK_NUMBER_CONTRACT, BLOCK_NUMBER_RUNTIME_CODE)));
+        firstEntry.setCalls(List.of(blockNumberCall(), loggingCreateCall()));
+        final var secondEntry = new SimulateBlockStateCall();
+        secondEntry.setCalls(List.of(blockNumberCall(), loggingCreateCall()));
+        final var request = new SimulateRequest();
+        request.setBlockStateCalls(List.of(firstEntry, secondEntry));
+
+        final var response = simulate(request);
+
+        final var results = response.getResult();
+        assertThat(results).hasSize(4);
+        final long anchorNumber = genesisRecordFile.getIndex();
+        assertThat(decodeUint256(results.get(0).getReturnData())).isEqualTo(BigInteger.valueOf(anchorNumber));
+        assertThat(decodeUint256(results.get(2).getReturnData())).isEqualTo(BigInteger.valueOf(anchorNumber + 1));
+        final var firstEntryLog = createdLog(results.get(1));
+        final var secondEntryLog = createdLog(results.get(3));
+        assertThat(firstEntryLog.getBlockNumber()).isEqualTo(anchorNumber);
+        assertThat(firstEntryLog.getBlockHash())
+                .isEqualTo("0x" + genesisRecordFile.getHash().substring(0, 64));
+        assertThat(secondEntryLog.getBlockNumber()).isEqualTo(anchorNumber + 1);
+        assertThat(secondEntryLog.getBlockHash()).hasSize(66).isNotEqualTo(firstEntryLog.getBlockHash());
+    }
+
+    @Test
+    void transactionAndLogIndicesRestartPerEntry() {
+        final var sender = accountEntityPersistCustomizable(e -> e.balance(DEFAULT_ACCOUNT_BALANCE));
+        final var receiver = accountEntityWithEvmAddressPersist();
+
+        final var request = requestWithEntries(
+                List.of(transferCall(sender, receiver), transferCall(sender, receiver)),
+                List.of(transferCall(sender, receiver)));
+        request.setTraceTransfers(true);
+
+        final var response = simulate(request);
+
+        final var results = response.getResult();
+        assertThat(results).hasSize(3);
+
+        final var firstEntryFirstLog = results.get(0).getLogs().getFirst();
+        final var firstEntrySecondLog = results.get(1).getLogs().getFirst();
+        final var secondEntryLog = results.get(2).getLogs().getFirst();
+
+        assertThat(firstEntryFirstLog.getTransactionIndex()).isZero();
+        assertThat(firstEntryFirstLog.getIndex()).isZero();
+        assertThat(firstEntrySecondLog.getTransactionIndex()).isEqualTo(1L);
+        assertThat(firstEntrySecondLog.getIndex()).isEqualTo(1L);
+        assertThat(secondEntryLog.getTransactionIndex()).isZero();
+        assertThat(secondEntryLog.getIndex()).isZero();
+        assertThat(secondEntryLog.getBlockNumber()).isEqualTo(firstEntryFirstLog.getBlockNumber() + 1);
+        assertThat(secondEntryLog.getTransactionHash()).isNotEqualTo(firstEntryFirstLog.getTransactionHash());
+    }
+
+    @Test
+    void laterEntriesContinueTheBlockNumberAndTime() {
+        final var first = new SimulateBlockStateCall();
+        first.setBlockOverride(
+                BlockOverride.builder().blockNumber(256L).time(1_700_000_000L).build());
+        first.setStateOverrides(List.of(
+                codeOverride(BLOCK_NUMBER_CONTRACT, BLOCK_NUMBER_RUNTIME_CODE),
+                codeOverride(TIMESTAMP_CONTRACT, TIMESTAMP_RUNTIME_CODE)));
+        first.setCalls(List.of(blockNumberCall(), timestampCall()));
+        final var second = new SimulateBlockStateCall();
+        second.setCalls(List.of(blockNumberCall(), timestampCall()));
+        final var third = new SimulateBlockStateCall();
+        third.setBlockOverride(BlockOverride.builder().time(1_800_000_000L).build());
+        third.setCalls(List.of(blockNumberCall(), timestampCall()));
+        final var request = new SimulateRequest();
+        request.setBlockStateCalls(List.of(first, second, third));
+
+        final var results = simulate(request).getResult();
+
+        assertThat(results)
+                .extracting(result -> decodeUint256(result.getReturnData()).longValue())
+                .containsExactly(256L, 1_700_000_000L, 257L, 1_700_000_002L, 258L, 1_800_000_000L);
+    }
+
+    @Test
+    void contractLogTopicsAreFullWords() {
+        final var call = new ContractCallRequest();
+        call.setTo(LOGGER);
+        final var request = requestWithSingleEntry(call);
+        request.getBlockStateCalls().getFirst().setStateOverrides(List.of(codeOverride(LOGGER, LOGGER_RUNTIME_CODE)));
+
+        final var log = simulate(request).getResult().getFirst().getLogs().getFirst();
+
+        assertThat(log.getTopics())
+                .containsExactly(
+                        "0x0000000000000000000000000000000000000000000000000000000000000001",
+                        "0x0000000000000000000000000000000000000000000000000000000000000000");
+        assertThat(log.getData()).isEqualTo("0x00");
+    }
+
+    @Test
+    void transferLogPrecedesContractLogsOfTheSameCall() {
+        final var sender = accountEntityPersistCustomizable(e -> e.balance(DEFAULT_ACCOUNT_BALANCE));
+        final var senderAddress = getAliasAddressFromEntity(sender).toHexString();
+        final var request = requestWithSingleEntry(valueCall(senderAddress, LOGGER), valueCall(senderAddress, LOGGER));
+        request.getBlockStateCalls().getFirst().setStateOverrides(List.of(codeOverride(LOGGER, LOGGER_RUNTIME_CODE)));
+        request.setTraceTransfers(true);
+
+        final var results = simulate(request).getResult();
+
+        final var firstLogs = results.get(0).getLogs();
+        final var secondLogs = results.get(1).getLogs();
+        assertThat(firstLogs).extracting(SimulateLog::getAddress).containsExactly(TRANSFER_EMITTER, LOGGER);
+        assertThat(firstLogs).extracting(SimulateLog::getIndex).containsExactly(0L, 1L);
+        assertThat(secondLogs).extracting(SimulateLog::getIndex).containsExactly(2L, 3L);
+        assertThat(firstLogs).extracting(SimulateLog::getTransactionIndex).containsOnly(0L);
+        assertThat(secondLogs).extracting(SimulateLog::getTransactionIndex).containsOnly(1L);
+        assertThat(firstLogs.get(0).getTransactionHash())
+                .isEqualTo(firstLogs.get(1).getTransactionHash());
+        assertThat(secondLogs.get(0).getTransactionHash())
+                .isNotEqualTo(firstLogs.get(0).getTransactionHash());
+    }
+
+    @Test
     void traceTransfersDisabledProducesNoTransferLog() {
         final var sender = accountEntityPersistCustomizable(e -> e.balance(DEFAULT_ACCOUNT_BALANCE));
         final var receiver = accountEntityWithEvmAddressPersist();
@@ -440,12 +724,24 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
         return call;
     }
 
+    private static ContractCallRequest timestampCall() {
+        final var call = new ContractCallRequest();
+        call.setTo(TIMESTAMP_CONTRACT);
+        return call;
+    }
+
     private static ContractCallRequest valueCall(final String from, final String to) {
         final var call = new ContractCallRequest();
         call.setFrom(from);
         call.setTo(to);
         call.setValue(2L);
         return call;
+    }
+
+    private static String describeLog(final SimulateLog log) {
+        return TRANSFER_EMITTER.equals(log.getAddress())
+                ? describeTransfer(log)
+                : "log by " + lastAddressBytes(log.getAddress());
     }
 
     private static String describeTransfer(final SimulateLog log) {
@@ -536,10 +832,19 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
     }
 
     private SimulateRequest requestWithSingleEntry(final ContractCallRequest... calls) {
-        final var entry = new SimulateBlockStateCall();
-        entry.setCalls(List.of(calls));
+        return requestWithEntries(List.of(calls));
+    }
+
+    @SafeVarargs
+    private SimulateRequest requestWithEntries(final List<ContractCallRequest>... entryCalls) {
+        final var entries = new ArrayList<SimulateBlockStateCall>(entryCalls.length);
+        for (final var calls : entryCalls) {
+            final var entry = new SimulateBlockStateCall();
+            entry.setCalls(calls);
+            entries.add(entry);
+        }
         final var request = new SimulateRequest();
-        request.setBlockStateCalls(List.of(entry));
+        request.setBlockStateCalls(entries);
         return request;
     }
 

@@ -532,13 +532,13 @@ paths:
     post:
       summary: Simulate a bundle of smart contract calls
       description:
-        Backs `eth_simulateV1`. Each `block_state_calls` entry executes as its own virtual block against the
-        anchor block selected by `block` - state accumulates across all calls and entries, each entry building on
-        the previous one. `state_overrides` persist and accumulate across entries (later entries win per address). Results are returned as a
-        single flat list; entry `i` is reported as block `anchor + i`, and `transaction_index` and `index`
-        restart from 0 at the beginning of every entry. A reverted call does not abort the rest of
-        the batch. `state_overrides` reuses the same schema as `POST /api/v1/contracts/call` and is subject to
-        the same feature flag.
+        Backs `eth_simulateV1`. Each `block_state_calls` entry executes as one virtual block on top of the block
+        selected by `block`, and each call sees the state changes of the calls before it, also across entries. The
+        first entry is the selected block, and each later entry is the next block, 2 seconds later, unless its
+        `block_override` sets them. An entry's `state_overrides` apply from that entry on. A reverted call does not
+        abort the rest of the batch. `state_overrides` and `block_override` reuse the schemas of
+        `POST /api/v1/contracts/call` and are subject to the same feature flags. More than one entry requires
+        `hiero.mirror.web3.evm.simulateMultipleBlocks`.
       operationId: contractsSimulate
       requestBody:
         required: true
@@ -3147,7 +3147,7 @@ components:
           minItems: 1
           type: array
         state_overrides:
-          description: State overrides applied before the calls of this entry.
+          description: State overrides applied before the calls of this entry. They persist into later entries.
           items:
             $ref: "#/components/schemas/StateOverride"
           maxItems: 10
@@ -3158,10 +3158,10 @@ components:
         block:
           $ref: "#/components/schemas/BlockType"
         block_state_calls:
-          description: Each entry executes as its own virtual block on top of the previous entry, with state accumulating across entries. Limited to 1 entry.
+          description: The blocks to simulate, in order. More than one requires multiple block simulation to be enabled.
           items:
             $ref: "#/components/schemas/SimulateBlockStateCall"
-          maxItems: 1
+          maxItems: 16
           minItems: 1
           type: array
         trace_transfers:
@@ -3170,45 +3170,66 @@ components:
           type: [boolean, "null"]
     SimulateLog:
       type: object
+      required:
+        - address
+        - block_hash
+        - block_number
+        - data
+        - index
+        - topics
+        - transaction_hash
+        - transaction_index
       properties:
         address:
-          description: The 20-byte hexadecimal EVM address that emitted this log.
+          description: The 20-byte hexadecimal EVM address that emitted this log. Transfer logs use 0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.
+          example: "0x00000000000000000000000000000000000004e4"
           format: binary
           type: string
         block_hash:
-          description: The anchor block hash for the first block_state_calls entry, and a synthetic hash derived from it for every later entry.
+          description: The anchor block hash for the first entry, or a synthetic hash derived from it for an overridden or later block.
+          example: "0x5e28f54a56dc9df973a058cd54b3eeef8c67a1a613cb5db1df8a0a434c931d56"
           format: binary
           type: string
         block_number:
-          description: The anchor block number plus the index of the block_state_calls entry this log belongs to.
+          description: The number of the simulated block of the entry.
           example: 20784967
           format: int64
           type: integer
         data:
+          description: Hexadecimal non-indexed data of this log. For a transfer log, the transferred value as a 32-byte word.
+          example: "0x0000000000000000000000000000000000000000000000000000000000000001"
           format: binary
           type: string
         index:
-          description: Position of this log within its block_state_calls entry, restarting at 0 for every entry.
+          description: Position of this log within the simulated block of its entry.
           example: 0
           format: int64
           type: integer
         topics:
+          description: Hexadecimal 32-byte indexed topics of this log.
+          example:
+            - "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
           items:
             format: binary
             type: string
           type: array
         transaction_hash:
           description: Synthetic identifier - simulated calls are never mined, so there is no real transaction hash.
+          example: "0xe7217784e0c3f7b35d39303b1165046e9b7e8af9b9cf80d5d5f96c3163de8f51"
           format: binary
           type: string
         transaction_index:
-          description: Position of the call within its block_state_calls entry, restarting at 0 for every entry.
+          description: Position of the call within the simulated block of its entry.
           example: 0
           format: int64
           type: integer
     SimulateCallError:
       description: Why a call failed. Null for a successful call.
-      type: object
+      type: [object, "null"]
+      required:
+        - code
+        - data
+        - message
       properties:
         code:
           description: 3 for a reverted call, -32015 for any other failed execution.
@@ -3225,6 +3246,12 @@ components:
           type: string
     SimulateCallResult:
       type: object
+      required:
+        - error
+        - gas_used
+        - logs
+        - return_data
+        - success
       properties:
         error:
           $ref: "#/components/schemas/SimulateCallError"
@@ -3234,6 +3261,7 @@ components:
           format: int64
           type: integer
         logs:
+          description: The transfer logs of a successful call when trace_transfers is set, followed by the logs it emitted.
           items:
             $ref: "#/components/schemas/SimulateLog"
           type: array
@@ -3248,9 +3276,11 @@ components:
           type: boolean
     SimulateResponse:
       type: object
+      required:
+        - result
       properties:
         result:
-          description: One result per call across all block_state_calls entries, in request order. Entries are distinguished by block_number and block_hash.
+          description: One result per call across all entries, in request order.
           items:
             $ref: "#/components/schemas/SimulateCallResult"
           type: array

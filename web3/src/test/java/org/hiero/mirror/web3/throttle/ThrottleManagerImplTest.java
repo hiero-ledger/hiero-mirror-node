@@ -10,6 +10,7 @@ import static org.hiero.mirror.web3.throttle.ThrottleManagerImpl.REQUEST_PER_SEC
 import io.github.bucket4j.Bandwidth;
 import io.github.bucket4j.Bucket;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import org.hiero.mirror.web3.exception.ThrottleException;
 import org.hiero.mirror.web3.throttle.RequestFilter.FilterField;
@@ -17,6 +18,8 @@ import org.hiero.mirror.web3.throttle.RequestFilter.FilterType;
 import org.hiero.mirror.web3.throttle.RequestProperties.ActionType;
 import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
+import org.hiero.mirror.web3.viewmodel.SimulateBlockStateCall;
+import org.hiero.mirror.web3.viewmodel.SimulateRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -282,6 +285,47 @@ final class ThrottleManagerImplTest {
         return Bucket.builder().addLimit(limit).build();
     }
 
+    @Test
+    void simulateConsumesOneRequestAndTheTotalGas() {
+        final var request = simulateRequest(50_000L, 50_000L);
+        throttleManager.throttle(request);
+        assertThatThrownBy(() -> throttleManager.throttle(request))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining(GAS_PER_SECOND_LIMIT_EXCEEDED);
+    }
+
+    @Test
+    void simulateCountsAsOneRequest() {
+        final var request = simulateRequest(21_000L, 21_000L);
+        throttleManager.throttle(request);
+        throttleManager.throttle(request);
+        assertThatThrownBy(() -> throttleManager.throttle(request))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
+    }
+
+    @Test
+    void simulateOverTheGasLimitConsumesNoGas() {
+        assertThatThrownBy(() -> throttleManager.throttle(simulateRequest(GAS_PER_SECOND, 21_000L)))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining(GAS_PER_SECOND_LIMIT_EXCEEDED);
+        throttleManager.throttle(request());
+    }
+
+    @Test
+    void simulateAppliesTheRequestFiltersToEachCall() {
+        requestFilter.setExpression("cafe");
+        requestFilter.setField(FilterField.DATA);
+        requestFilter.setType(FilterType.CONTAINS);
+        requestProperties.setAction(ActionType.REJECT);
+        final var request = simulateRequest(21_000L, 21_000L);
+        request.getBlockStateCalls().getFirst().getCalls().getLast().setData("0xcafe");
+
+        assertThatThrownBy(() -> throttleManager.throttle(request))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining("Invalid request");
+    }
+
     private ContractCallRequest request() {
         var request = new ContractCallRequest();
         request.setBlock(BlockType.LATEST);
@@ -313,5 +357,19 @@ final class ThrottleManagerImplTest {
         var gasLimitBucket = createBucket(throttleProperties.getGasPerSecond());
         var rateLimitBucket = createBucket(throttleProperties.getRequestsPerSecond());
         return new ThrottleManagerImpl(gasLimitBucket, rateLimitBucket, throttleProperties);
+    }
+
+    private SimulateRequest simulateRequest(final long... gas) {
+        final var calls = new ArrayList<ContractCallRequest>(gas.length);
+        for (final var callGas : gas) {
+            final var call = request();
+            call.setGas(callGas);
+            calls.add(call);
+        }
+        final var blockStateCall = new SimulateBlockStateCall();
+        blockStateCall.setCalls(calls);
+        final var request = new SimulateRequest();
+        request.setBlockStateCalls(List.of(blockStateCall));
+        return request;
     }
 }

@@ -2,12 +2,15 @@
 
 package org.hiero.mirror.web3.service.model;
 
+import static org.hiero.mirror.web3.convert.BytesDecoder.hexToBytes;
+
 import java.util.List;
 import lombok.Builder;
 import lombok.Value;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.TracerType;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.BlockType;
+import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
 import org.hiero.mirror.web3.viewmodel.StateOverride;
 import org.hyperledger.besu.datatypes.Address;
 
@@ -33,6 +36,28 @@ public class ContractExecutionParameters implements CallServiceParameters {
 
     private final TracerType tracerType = TracerType.OPERATION;
     private final long value;
+
+    public static ContractExecutionParameters from(
+            final ContractCallRequest request, final BlockType block, final CallType callType) {
+        // An empty "to" is a contract create, sent to the zero address.
+        final var to = request.getTo();
+        final var receiver = to == null || to.isEmpty() ? Address.ZERO : Address.fromHexString(to);
+        final var sender = request.getFrom() != null ? Address.fromHexString(request.getFrom()) : Address.ZERO;
+        return ContractExecutionParameters.builder()
+                .block(block)
+                .blockOverride(request.getBlockOverride())
+                .callData(hexToBytes(request.getData()))
+                .callType(callType)
+                .gas(request.getGas())
+                .gasPrice(request.getGasPrice())
+                .isEstimate(callType == CallType.ETH_ESTIMATE_GAS)
+                .isStatic(false)
+                .receiver(receiver)
+                .sender(sender)
+                .stateOverrides(request.getStateOverrides())
+                .value(request.getValue())
+                .build();
+    }
 
     @Override
     public byte[] getEthereumData() {
