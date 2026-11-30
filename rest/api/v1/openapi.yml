@@ -2748,13 +2748,20 @@ components:
     ClprEndpoint:
       description: An endpoint participating in CLPR syncs
       type: object
+      required:
+        - account_id
+        - service_endpoint
+        - tls_certificate
       properties:
         account_id:
           $ref: "#/components/schemas/ClprHexBytes"
+          description: The account id of the endpoint
         service_endpoint:
           $ref: "#/components/schemas/ClprServiceEndpoint"
+          description: The network address of the endpoint
         tls_certificate:
           $ref: "#/components/schemas/ClprHexBytes"
+          description: The TLS certificate of the endpoint
     ClprEndpointManifest:
       type: object
       required:
@@ -2765,12 +2772,14 @@ components:
       properties:
         consensus_timestamp:
           $ref: "#/components/schemas/Timestamp"
+          description: The consensus timestamp when the endpoint manifest was recorded
         endpoints:
           type: array
           items:
             $ref: "#/components/schemas/ClprEndpoint"
         service_address:
           $ref: "#/components/schemas/ClprHexBytes"
+          description: The service address of the endpoint manifest
         version:
           format: int64
           type: integer
@@ -2785,24 +2794,33 @@ components:
       required:
         - chain_id
         - consensus_timestamp
+        - initial_trust_anchor
+        - initial_trust_anchor_id
         - protocol_version
+        - service_address
+        - throttles
       properties:
         chain_id:
           type: string
           example: "eip155:1"
         consensus_timestamp:
           $ref: "#/components/schemas/Timestamp"
+          description: The consensus timestamp when the ledger configuration was recorded
         initial_trust_anchor:
           $ref: "#/components/schemas/ClprHexBytes"
+          description: The initial trust anchor of the ledger
         initial_trust_anchor_id:
           $ref: "#/components/schemas/ClprHexBytes"
+          description: The id of the initial trust anchor
         protocol_version:
           format: int64
           type: integer
         service_address:
           $ref: "#/components/schemas/ClprHexBytes"
+          description: The service address of the ledger
         throttles:
           $ref: "#/components/schemas/ClprPeerThrottles"
+          description: The throttle limits of the ledger
     ClprPeerThrottles:
       description: The throttle limits advertised by the peer ledger
       type: [object, "null"]
@@ -2839,6 +2857,9 @@ components:
     ClprServiceEndpoint:
       description: The network address of a CLPR endpoint
       type: [object, "null"]
+      required:
+        - ip_address
+        - port
       properties:
         ip_address:
           type: string

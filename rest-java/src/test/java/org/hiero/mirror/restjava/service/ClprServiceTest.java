@@ -48,10 +48,7 @@ final class ClprServiceTest {
         channelRepository = mock(ClprChannelRepository.class);
         endpointManifestRepository = mock(ClprEndpointManifestRepository.class);
         ledgerConfigurationRepository = mock(ClprLedgerConfigurationRepository.class);
-        service = new ClprServiceImpl(
-                channelRepository,
-                endpointManifestRepository,
-                ledgerConfigurationRepository);
+        service = new ClprServiceImpl(channelRepository, endpointManifestRepository, ledgerConfigurationRepository);
     }
 
     @Test
