@@ -44,7 +44,7 @@ dependencies {
     implementation("org.jooq:jooq-codegen-gradle:$jooqVersion")
     implementation("org.jooq:jooq-meta:$jooqVersion")
     implementation("org.jooq:jooq-postgres-extensions:${jooqVersion}")
-    implementation("org.openapitools:openapi-generator-gradle-plugin:7.27.0")
+    implementation("org.openapitools:openapi-generator-gradle-plugin:7.28.0")
     implementation("org.owasp:dependency-check-gradle:13.0.0")
     implementation("org.springframework.boot:spring-boot-gradle-plugin:4.2.0")
     implementation("org.testcontainers:testcontainers-postgresql:2.0.5")
