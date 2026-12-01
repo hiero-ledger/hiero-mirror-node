@@ -975,7 +975,7 @@ resource "grafana_rule_group" "rule_group_importer" {
 
     no_data_state  = "OK"
     exec_err_state = "Error"
-    for            = "1m"
+    for            = "5m"
     annotations = {
       description = "High average database query latency of {{ (index $values \"A\").Value| humanizeDuration }} for {{ $labels.pod }}"
       summary     = "Mirror Importer query latency exceeds 1s"
@@ -1033,7 +1033,7 @@ resource "grafana_rule_group" "rule_group_importer" {
 
     no_data_state  = "OK"
     exec_err_state = "Error"
-    for            = "1m"
+    for            = "5m"
     annotations = {
       description = "Averaging {{ (index $values \"A\").Value| humanizeDuration }} trying to parse record stream files for {{ $labels.pod }}"
       summary     = "Took longer than 2s to parse record stream files"
@@ -1580,14 +1580,14 @@ resource "grafana_rule_group" "rule_group_rest" {
       }
 
       datasource_uid = var.prometheus_datasource_uid
-      model          = "{\"editorMode\":\"code\",\"expr\":\"sum by (cluster, namespace, env_category, pod) (rate(api_request_duration_milliseconds_sum{container=\\\"rest\\\"}[5m])) / sum by (cluster, namespace, env_category, pod) (rate(api_request_duration_milliseconds_count{container=\\\"rest\\\"}[5m])) > 2000\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
+      model          = "{\"editorMode\":\"code\",\"expr\":\"sum by (cluster, namespace, env_category) (rate(api_request_duration_milliseconds_sum{container=\\\"rest\\\"}[5m])) / sum by (cluster, namespace, env_category) (rate(api_request_duration_milliseconds_count{container=\\\"rest\\\"}[5m])) > 2000\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
     }
 
     no_data_state  = "OK"
     exec_err_state = "Error"
-    for            = "1m"
+    for            = "5m"
     annotations = {
-      description = "{{ $labels.pod }} is taking {{ $value }} ms to generate a response"
+      description = "REST API in {{ $labels.cluster }} is taking {{ $value }} ms to generate a response"
       summary     = "Mirror REST API request latency exceeds 2s"
     }
     labels = {

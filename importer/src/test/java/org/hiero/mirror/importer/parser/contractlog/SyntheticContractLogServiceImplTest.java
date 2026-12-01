@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hiero.mirror.importer.parser.contractlog.SyntheticContractLogServiceImpl.HAPI_SYNTHETIC_LOG_VERSION;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -472,6 +473,46 @@ final class SyntheticContractLogServiceImplTest {
         verify(entityListener).onContractLog(contractLogCaptor.capture());
         final var contractLog = contractLogCaptor.getValue();
         assertThat(contractLog.getTransactionHash()).isEqualTo(recordHash);
+        assertContractIds(contractLog, recordItem, entityTokenId);
+    }
+
+    @Test
+    @DisplayName("Should use the scheduled execution's own timestamp and hash when a contract call triggered it")
+    void useOwnTimestampAndHashForContractTriggeredScheduledExecution() {
+        // given
+        final var parentRecordItem = recordItemBuilder.contractCall().build();
+        final long parentTimestamp = parentRecordItem.getConsensusTimestamp();
+        final var recordHash = new byte[32];
+        Arrays.fill(recordHash, (byte) 0x66);
+        recordItem = recordItemBuilder
+                .tokenMint(TokenType.FUNGIBLE_COMMON)
+                .record(r -> r.setTransactionHash(ByteString.copyFrom(recordHash))
+                        .setScheduleRef(recordItemBuilder.scheduleId())
+                        .setParentConsensusTimestamp(Timestamp.newBuilder()
+                                .setSeconds(parentTimestamp / 1_000_000_000)
+                                .setNanos((int) (parentTimestamp % 1_000_000_000))))
+                .recordItem(r -> r.previous(parentRecordItem))
+                .build();
+        entityTokenId =
+                EntityId.of(recordItem.getTransactionBody().getTokenMint().getToken());
+        receiverId =
+                EntityId.of(recordItem.getTransactionBody().getTransactionID().getAccountID());
+        amount = recordItem.getTransactionBody().getTokenMint().getAmount();
+
+        // when
+        syntheticContractLogService.create(
+                new TransferContractLog(recordItem, entityTokenId, senderId, receiverId, amount));
+
+        // then
+        assertThat(recordItem.getParent()).isSameAs(parentRecordItem);
+        assertThat(recordItem.getContractRelatedParent()).isNull();
+        verify(parserContext, never()).get(eq(ContractResult.class), eq(parentTimestamp));
+        verify(entityListener).onContractLog(contractLogCaptor.capture());
+        final var contractLog = contractLogCaptor.getValue();
+        assertThat(contractLog.getConsensusTimestamp()).isEqualTo(recordItem.getConsensusTimestamp());
+        assertThat(contractLog.getContractResult()).isNull();
+        assertThat(contractLog.getTransactionHash()).isEqualTo(recordHash);
+        assertThat(contractLog.getTransactionIndex()).isZero();
         assertContractIds(contractLog, recordItem, entityTokenId);
     }
 

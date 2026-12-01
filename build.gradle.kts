@@ -25,8 +25,10 @@ extra.apply {
     set("jackson-2-bom.version", "2.23.0") // Temporary until next Spring Boot
     set("jooq.version", "3.21.10") // Must match buildSrc/build.gradle.kts
     set("mapStructVersion", "1.6.3")
+    set("postgresql.version", "42.7.15") // Temporary until next Spring Boot
     set("nodeJsVersion", "26.13.1")
     set("tuweniVersion", "2.3.1")
+    set("web3jVersion", "6.1.0")
 }
 
 // Creates a platform/BOM with specific versions so subprojects don't need to specify a version when
@@ -39,6 +41,7 @@ dependencies {
         val hederaCryptographyVersion = rootProject.extra["hederaCryptographyVersion"] as String
         val mapStructVersion = rootProject.extra["mapStructVersion"] as String
         val tuweniVersion = rootProject.extra["tuweniVersion"] as String
+        val web3jVersion = rootProject.extra["web3jVersion"] as String
 
         api("com.asarkar.grpc:grpc-test:2.0.1")
         api("com.esaulpaugh:headlong:13.3.1")
@@ -85,7 +88,8 @@ dependencies {
         api("org.mapstruct:mapstruct:$mapStructVersion")
         api("org.mapstruct:mapstruct-processor:$mapStructVersion")
         api("org.msgpack:jackson-dataformat-msgpack:0.9.12")
-        api("org.web3j:core:6.1.0")
+        api("org.web3j:core:$web3jVersion")
+        api("org.web3j:utils:$web3jVersion")
         api("org.xerial.snappy:snappy-java:1.1.10.12") // Temporary until next Besu
         api("software.amazon.awssdk:bom:2.59.10")
         api("tech.pegasys:jc-kzg-4844:1.0.0")
