@@ -3712,6 +3712,23 @@ final class SqlEntityListenerTest extends ImporterIntegrationTest {
     }
 
     @Test
+    void onTokenAirdropSameTimestamp() {
+        final var timestamp = domainBuilder.timestamp();
+        final var first = domainBuilder
+                .tokenAirdrop(TokenTypeEnum.FUNGIBLE_COMMON)
+                .customize(a -> a.amount(5L).timestampRange(Range.atLeast(timestamp)))
+                .get();
+        final var second = first.toBuilder().amount(7L).build();
+
+        sqlEntityListener.onTokenAirdrop(first);
+        sqlEntityListener.onTokenAirdrop(second);
+        completeFileAndCommit();
+
+        assertThat(tokenAirdropRepository.findAll()).containsExactly(second);
+        assertThat(findHistory(TokenAirdrop.class)).isEmpty();
+    }
+
+    @Test
     void onTokenAirdrop() {
         // given
         var tokenAirdrop =

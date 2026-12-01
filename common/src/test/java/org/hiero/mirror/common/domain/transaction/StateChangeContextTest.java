@@ -108,6 +108,9 @@ final class StateChangeContextTest {
         assertThat(context.getAccountAlias(accountId2)).isEqualTo(account2Alias);
         assertThat(context.getAccountAlias(accountId3)).isNull();
         assertThat(context.getAccountAlias(noAlias)).isNull();
+        assertThat(context.getAccountId(account1Alias)).isEqualTo(accountId1);
+        assertThat(context.getAccountId(account2Alias)).isEqualTo(accountId2);
+        assertThat(context.getAccountId(ByteString.copyFromUtf8("missing"))).isNull();
         assertThat(context.getAccountEthereumNonce(accountId1)).isZero();
         assertThat(context.getAccountEthereumNonce(noAlias)).isZero();
         assertThat(context.getAccountEthereumNonce(accountId3)).isNull();
@@ -141,6 +144,7 @@ final class StateChangeContextTest {
         assertThat(context.getAccountAlias(nonceCleared)).isNull();
         assertThat(context.getAccountEthereumNonce(nonceCleared)).isZero();
         assertThat(context.getAccountAlias(aliasChanged)).isEqualTo(aliasChangedAlias);
+        assertThat(context.getAccountId(aliasChangedAlias)).isEqualTo(aliasChanged);
         assertThat(context.getAccountEthereumNonce(aliasChanged)).isNull();
         assertThat(context.getAccountAlias(aliasCleared)).isNull();
     }
