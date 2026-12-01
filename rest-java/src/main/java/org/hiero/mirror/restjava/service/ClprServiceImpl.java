@@ -105,17 +105,46 @@ final class ClprServiceImpl implements ClprService {
         final var type = request.getType();
         final var typeNumber = type != null ? getPayloadNumber(type) : null;
 
+        final var messageId = getMessageIdBounds(request.getMessageId());
+
         return connectorId != null
                 ? messageRepository.findByChannelIdAndConnectorIdAndTimestampBetween(
                         channelId,
                         connectorId,
                         bounds.lower(),
                         bounds.upper(),
+                        messageId.lower(),
+                        messageId.upper(),
                         typeNumber,
                         request.getOrder(),
                         request.getLimit())
                 : messageRepository.findByChannelIdAndTimestampBetween(
-                        channelId, bounds.lower(), bounds.upper(), typeNumber, request.getOrder(), request.getLimit());
+                        channelId,
+                        bounds.lower(),
+                        bounds.upper(),
+                        messageId.lower(),
+                        messageId.upper(),
+                        typeNumber,
+                        request.getOrder(),
+                        request.getLimit());
+    }
+
+    /**
+     * Messages of one bundle share a timestamp, so the message id is the tie breaker a next link continues from. Only
+     * ranges are supported, and since ids increase with the timestamp the range narrows the page like a timestamp does.
+     */
+    private TimestampBounds getMessageIdBounds(Bound messageId) {
+        messageId.verifyUnsupported(RangeOperator.EQ);
+        messageId.verifyUnsupported(RangeOperator.NE);
+        messageId.verifySingleOccurrence();
+
+        final long lowerBound = messageId.getAdjustedLowerRangeValue();
+        final long upperBound = messageId.adjustUpperBound();
+        if (lowerBound > upperBound) {
+            throw new IllegalArgumentException("Invalid range provided for message.id");
+        }
+
+        return new TimestampBounds(lowerBound, upperBound);
     }
     /** Validates the timestamp and returns its inclusive bounds. */
     private TimestampBounds getBounds(Bound timestamp) {
