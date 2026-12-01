@@ -76,7 +76,7 @@ public abstract class StatementInterceptingDataSource extends DelegatingDataSour
                     final Object result;
                     try {
                         result = method.invoke(target, args);
-                    } catch (InvocationTargetException e) {
+                    } catch (final InvocationTargetException e) {
                         throw e.getTargetException();
                     }
 

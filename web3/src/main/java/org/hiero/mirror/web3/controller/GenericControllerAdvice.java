@@ -27,6 +27,7 @@ import java.util.Set;
 import lombok.CustomLog;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.hiero.mirror.common.CommonProperties;
 import org.hiero.mirror.web3.ApiEndpointName;
 import org.hiero.mirror.web3.Web3Properties;
@@ -117,6 +118,18 @@ class GenericControllerAdvice extends ResponseEntityExceptionHandler {
         return handleExceptionInternal(e, null, null, BAD_REQUEST, request);
     }
 
+    // A transaction obtains its connection when it begins, so a deadline that passes before then surfaces wrapped
+    @ExceptionHandler
+    private ResponseEntity<?> cannotCreateTransactionException(
+            final CannotCreateTransactionException e, final WebRequest request) {
+        final var queryTimeoutException = ExceptionUtils.throwableOfType(e, QueryTimeoutException.class);
+        if (queryTimeoutException != null) {
+            return queryTimeoutException(queryTimeoutException, request);
+        }
+
+        return defaultExceptionHandler(e, request);
+    }
+
     @ExceptionHandler
     private ResponseEntity<?> mirrorEvmTransactionError(
             final MirrorEvmTransactionException e, final WebRequest request) {
@@ -139,17 +152,6 @@ class GenericControllerAdvice extends ResponseEntityExceptionHandler {
     @ExceptionHandler
     private ResponseEntity<?> notFoundException(final EntityNotFoundException e, final WebRequest request) {
         return handleExceptionInternal(e, null, null, NOT_FOUND, request);
-    }
-
-    // A transaction obtains its connection when it begins, so a deadline that passes before then surfaces wrapped
-    @ExceptionHandler
-    private ResponseEntity<?> cannotCreateTransactionException(
-            final CannotCreateTransactionException e, final WebRequest request) {
-        if (e.getMostSpecificCause() instanceof QueryTimeoutException queryTimeoutException) {
-            return queryTimeoutException(queryTimeoutException, request);
-        }
-
-        return defaultExceptionHandler(e, request);
     }
 
     @ExceptionHandler

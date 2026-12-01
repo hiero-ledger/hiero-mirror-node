@@ -21,7 +21,9 @@ import org.springframework.dao.QueryTimeoutException;
  * Checks the per-API response timeout ({@link Web3Properties#getApi(ApiEndpointName)}) before acquiring a connection
  * and at the SQL entry points intercepted by {@link StatementInterceptingDataSource}. During a contract call,
  * an expired deadline aborts with a {@link QueryTimeoutException}. These checks do not interrupt connection acquisition
- * or SQL execution already in progress. Operations outside a {@link ContractCallContext} are unaffected.
+ * or SQL execution already in progress. Operations outside a {@link ContractCallContext} are unaffected. Only the
+ * DataSource bean named {@code dataSource} is wrapped, so a primary DataSource registered under another name is not
+ * checked.
  */
 @Configuration(proxyBeanMethods = false)
 @NullMarked

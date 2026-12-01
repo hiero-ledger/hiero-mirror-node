@@ -29,6 +29,7 @@ import com.hedera.hapi.node.base.ResponseCodeEnum;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.annotation.Resource;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -654,6 +655,21 @@ final class ContractControllerTest {
 
     @Test
     @SneakyThrows
+    void handlesQueryTimeoutBeginningTransaction(final CapturedOutput capturedOutput) {
+        final var request = request();
+        given(service.processCall(any(), any()))
+                .willThrow(new CannotCreateTransactionException(
+                        "Could not open JPA EntityManager for transaction",
+                        new QueryTimeoutException("Query timeout")));
+
+        contractCall(request)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(content().string(convert(new GenericErrorResponse("Service Unavailable"))));
+        assertThat(capturedOutput.getOut()).contains("503 Query timeout");
+    }
+
+    @Test
+    @SneakyThrows
     void handlesQueryTimeoutException(CapturedOutput capturedOutput) {
         final var request = request();
         given(service.processCall(any(), any())).willThrow(new QueryTimeoutException("Query timeout"));
@@ -669,12 +685,12 @@ final class ContractControllerTest {
 
     @Test
     @SneakyThrows
-    void handlesQueryTimeoutBeginningTransaction(CapturedOutput capturedOutput) {
+    void handlesQueryTimeoutWithCauseBeginningTransaction(final CapturedOutput capturedOutput) {
         final var request = request();
         given(service.processCall(any(), any()))
                 .willThrow(new CannotCreateTransactionException(
                         "Could not open JPA EntityManager for transaction",
-                        new QueryTimeoutException("Query timeout")));
+                        new QueryTimeoutException("Query timeout", new SQLException("canceling statement", "57014"))));
 
         contractCall(request)
                 .andExpect(status().isServiceUnavailable())

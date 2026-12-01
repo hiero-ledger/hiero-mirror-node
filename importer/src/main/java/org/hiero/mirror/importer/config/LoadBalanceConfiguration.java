@@ -17,7 +17,8 @@ import org.springframework.context.annotation.Configuration;
  * read-after-write issue. When load balancing is disabled, the primary DataSource is wrapped so SQL passing through
  * the entry points intercepted by {@link StatementInterceptingDataSource} is prefixed with the comment. SQL issued
  * through unwrapped connections or vendor APIs is not intercepted. When load balancing is enabled, the DataSource
- * is left as is. The flyway DataSource is never wrapped.
+ * is left as is. The flyway DataSource is never wrapped. Only the DataSource bean named {@code dataSource} is wrapped,
+ * so a primary DataSource registered under another name is not intercepted.
  */
 @Configuration(proxyBeanMethods = false)
 @NullMarked
