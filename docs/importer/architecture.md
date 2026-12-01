@@ -1,6 +1,6 @@
 # Importer Architecture
 
-The importer downloads or receives stream files produced by Hedera consensus nodes, cryptographically verifies
+The importer downloads or receives stream files produced by consensus nodes, cryptographically verifies
 them, and ingests the normalized data into PostgreSQL, notifying Redis of new topic messages along the way. It is the
 only mirror node component with write access to the database. This document is the entry point into the importer's
 architecture; each linked document goes deeper into one part of the system.
@@ -24,7 +24,7 @@ flowchart LR
     Importer -->|"topic message pub/sub"| Redis
 ```
 
-Only one input is active for a given stream of blocks at a time — see [Block Streams Cutover](docs/importer/cutover.md).
+Only one input is active for a given stream of blocks at a time — see [Block Streams Cutover](../cutover.md).
 Everything downstream of verification (parsing, persistence, Redis publishing) is shared by both inputs.
 
 ## Flow
@@ -59,10 +59,10 @@ _before_ notification, so parsing, persistence, and Redis publishing have no sou
 
 ## Detail Documents
 
-| Document                              | Covers                                                                                                                                          |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Record Streams](record-streams.md)   | Downloading signature/data files from S3-compatible storage, stake-weighted consensus verification, hash-chain validation                       |
-| [Block Streams](block-streams.md)     | gRPC subscription to block nodes, file-based block source, node selection, TSS verification, transformation into `RecordFile`                   |
-| [Cutover](../cutover.md)              | Detects transition from record streams to block streams and changes the application flow                                                        |
-| [Parser](parser.md)                   | Responsible for ... stream file into database rows: item listeners, entity listeners, transaction handlers, batch persistence, Redis publishing |
-| [Threading Model](threading-model.md) | Which thread pool runs which stage, the queues connecting them, and the single-instance concurrency assumptions                                 |
+| Document                              | Covers                                                                                                                        |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| [Record Streams](record-streams.md)   | Downloading signature/data files from S3-compatible storage, stake-weighted consensus verification, hash-chain validation     |
+| [Block Streams](block-streams.md)     | gRPC subscription to block nodes, file-based block source, node selection, TSS verification, transformation into `RecordFile` |
+| [Cutover](../cutover.md)              | Detects transition from record streams to block streams and changes the application flow                                      |
+| [Parser](parser.md)                   | Responsible for persisting stream files to the database                                                                       |
+| [Threading Model](threading-model.md) | Which thread pool runs which stage, the queues connecting them, and the single-instance concurrency assumptions               |

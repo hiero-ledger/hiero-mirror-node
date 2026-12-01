@@ -42,6 +42,7 @@ overall pipeline.
   | 2     | `SyntheticLogListener`             | Resolves synthetic contract-log entity aliases         |
   | 3     | `SqlEntityListener`                | Stages rows into `ParserContext` for batch persistence |
   | 4     | `TopicMessageLookupEntityListener` | Builds `TopicMessageLookup` partition-range rows       |
+  | Last  | `FileDataServiceImpl`              | Caches partial file data for bytecode retrieval        |
 
 ## Transaction Handlers
 
@@ -65,12 +66,11 @@ classDiagram
     }
     class AbstractStreamFileParser {
         <<abstract>>
-        #shouldParse(previous, current)
         #doParse(streamFile)
-        #doFlush()
     }
     class RecordFileParser {
-        +doParse(recordFile) @Transactional
+        +parse(recordFile) @Transactional
+        +parse(recordFiles) @Transactional
     }
     class RecordItemListener {
         <<interface>>
@@ -96,7 +96,6 @@ classDiagram
     }
     class CompositeEntityListener
     class SqlEntityListener
-    class RedisPublisher
     class ParserContext {
         +add(item)
         +merge(key, value, mergeFn)
@@ -117,7 +116,6 @@ classDiagram
     EntityListener <|.. CompositeEntityListener
     CompositeEntityListener --> EntityListener : fans out to
     EntityListener <|.. SqlEntityListener
-    EntityListener <|.. RedisPublisher
     SqlEntityListener --> ParserContext : stages into
 ```
 

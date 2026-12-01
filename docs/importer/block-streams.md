@@ -3,7 +3,7 @@
 Block streams are the successor to record streams (see [HIP-1056](https://hips.hedera.com/hip/hip-1056) and
 [HIP-1081](https://hips.hedera.com/hip/hip-1081)). A block node exposes blocks over gRPC, each carrying its own
 cryptographic proof rather than relying on a separate quorum of signature files. See [Architecture](architecture.md)
-for how block streams fit into the overall pipeline and the [cutover](cutover.md) guide for how the importer
+for how block streams fit into the overall pipeline and the [cutover](../cutover.md) guide for how the importer
 switches between record and block streams over time.
 
 ## Two Sources, One Selector
