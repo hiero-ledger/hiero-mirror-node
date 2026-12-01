@@ -68,7 +68,9 @@ final class TokenAirdropTransformer extends AbstractBlockTransactionTransformer 
     /**
      * Get potential token airdrops from the token transfer lists in transaction body and transaction result. Note any
      * credit transfer of a token to an account indicates that there should be no such pending airdrop for the account
-     * and the token pair.
+     * and the token pair. Likewise, a receiver paying a custom fee denominated in the token indicates the transfer has
+     * been executed, since custom fees of a pending airdrop are prepaid by the sender. The latter covers the case where
+     * a receiver-paid fractional fee consumes the whole credit, so the receiver is absent from the result.
      *
      * @param tokenAirdrop
      * @param transactionResult
@@ -76,7 +78,7 @@ final class TokenAirdropTransformer extends AbstractBlockTransactionTransformer 
      */
     private List<PendingAirdrop> getPendingAirdrops(
             TokenAirdropTransactionBody tokenAirdrop, TransactionResult transactionResult) {
-        var tokenCreditsInResult = getTokenCredits(transactionResult);
+        final var settledTokenCredits = getSettledTokenCredits(transactionResult);
         var pendingAirdrops = new ArrayList<PendingAirdrop>();
         for (var tokenTransfer : tokenAirdrop.getTokenTransfersList()) {
             AccountID sender = null;
@@ -87,9 +89,9 @@ final class TokenAirdropTransformer extends AbstractBlockTransactionTransformer 
                 if (aa.getAmount() < 0) {
                     // a valid token airdrop transaction should have only one sender for a fungible token
                     sender = aa.getAccountID();
-                } else {
+                } else if (aa.getAmount() > 0) {
                     var tokenCredit = new TokenCredit(aa.getAccountID(), tokenId);
-                    if (tokenCreditsInResult.contains(tokenCredit)) {
+                    if (settledTokenCredits.contains(tokenCredit)) {
                         continue;
                     }
 
@@ -108,7 +110,7 @@ final class TokenAirdropTransformer extends AbstractBlockTransactionTransformer 
 
             for (var nftTransfer : tokenTransfer.getNftTransfersList()) {
                 var tokenCredit = new TokenCredit(nftTransfer.getReceiverAccountID(), tokenId);
-                if (tokenCreditsInResult.contains(tokenCredit)) {
+                if (settledTokenCredits.contains(tokenCredit)) {
                     continue;
                 }
 
@@ -126,8 +128,19 @@ final class TokenAirdropTransformer extends AbstractBlockTransactionTransformer 
         return pendingAirdrops;
     }
 
-    private Set<TokenCredit> getTokenCredits(TransactionResult transactionResult) {
-        var tokenCredits = new HashSet<TokenCredit>();
+    private Set<TokenCredit> getSettledTokenCredits(TransactionResult transactionResult) {
+        final var tokenCredits = new HashSet<TokenCredit>();
+        for (var assessedCustomFee : transactionResult.getAssessedCustomFeesList()) {
+            if (!assessedCustomFee.hasTokenId()) {
+                continue;
+            }
+
+            final var tokenId = assessedCustomFee.getTokenId();
+            for (var payer : assessedCustomFee.getEffectivePayerAccountIdList()) {
+                tokenCredits.add(new TokenCredit(payer, tokenId));
+            }
+        }
+
         for (var tokenTransfers : transactionResult.getTokenTransferListsList()) {
             var tokenId = tokenTransfers.getToken();
 
