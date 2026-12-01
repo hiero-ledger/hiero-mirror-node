@@ -3,10 +3,6 @@
 package org.hiero.mirror.web3.service;
 
 import static com.hedera.hapi.node.base.ResponseCodeEnum.CONTRACT_REVERT_EXECUTED;
-import static com.hedera.node.app.blocks.schemas.V0560BlockStreamSchema.BLOCK_STREAM_INFO_STATE_ID;
-import static com.hedera.node.app.records.schemas.V0490BlockRecordSchema.BLOCKS_STATE_ID;
-import static com.hedera.node.app.service.contract.impl.schemas.V0490ContractSchema.BYTECODE_STATE_ID;
-import static com.hedera.node.app.service.contract.impl.schemas.V0490ContractSchema.STORAGE_STATE_ID;
 import static org.hiero.mirror.web3.ApiEndpointName.SIMULATE;
 import static org.hiero.mirror.web3.evm.contracts.execution.traceability.SimulateActionTracer.CONTRACT_LOG;
 import static org.hiero.mirror.web3.service.model.CallServiceParameters.CallType.ETH_SIMULATE;
@@ -15,24 +11,15 @@ import static org.hiero.mirror.web3.validation.HexValidator.HEX_PREFIX;
 import com.google.common.base.Suppliers;
 import com.hedera.hapi.node.base.ContractID;
 import com.hedera.hapi.node.contract.ContractLoginfo;
-import com.hedera.hapi.node.state.contract.SlotKey;
-import com.hedera.hapi.node.state.token.Account;
-import com.hedera.pbj.runtime.io.buffer.Bytes;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.inject.Named;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import org.apache.commons.lang3.StringUtils;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
-import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.rest.model.SimulateCallError;
 import org.hiero.mirror.rest.model.SimulateCallResult;
 import org.hiero.mirror.rest.model.SimulateLog;
@@ -42,22 +29,17 @@ import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.evm.utils.EvmTokenUtils;
 import org.hiero.mirror.web3.exception.BlockNumberNotFoundException;
-import org.hiero.mirror.web3.exception.InvalidParametersException;
 import org.hiero.mirror.web3.exception.MirrorEvmTransactionException;
 import org.hiero.mirror.web3.service.model.ContractExecutionParameters;
 import org.hiero.mirror.web3.service.model.EvmTransactionResult;
-import org.hiero.mirror.web3.state.AccountStateOverrideApplier;
-import org.hiero.mirror.web3.state.Utils;
-import org.hiero.mirror.web3.state.keyvalue.AccountReadableKVState;
+import org.hiero.mirror.web3.state.BlockOverrides;
+import org.hiero.mirror.web3.state.BlockStateOverrides;
 import org.hiero.mirror.web3.throttle.ThrottleProperties;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.SimulateRequest;
-import org.hiero.mirror.web3.viewmodel.StateOverride;
-import org.hiero.mirror.web3.viewmodel.StorageEntry;
 import org.hyperledger.besu.crypto.Hash;
 import org.hyperledger.besu.datatypes.Address;
 import org.jspecify.annotations.NullMarked;
-import org.jspecify.annotations.Nullable;
 
 @Named
 @NullMarked
@@ -67,11 +49,6 @@ public class ContractSimulateService extends ContractCallService {
     private static final int EXECUTION_ERROR_CODE = -32015;
     private static final String EXECUTION_REVERTED = "execution reverted";
     private static final int REVERT_ERROR_CODE = 3;
-
-    // A later block follows the previous one by the network's block interval, unless its block_override sets the time.
-    private static final long BLOCK_INTERVAL_SECONDS = 2L;
-    // The block singletons are built from the block override, so a new block rebuilds them.
-    private static final List<Integer> BLOCK_STATE_IDS = List.of(BLOCKS_STATE_ID, BLOCK_STREAM_INFO_STATE_ID);
 
     private final Web3Properties web3Properties;
 
@@ -93,21 +70,6 @@ public class ContractSimulateService extends ContractCallService {
      */
     public SimulateResponse simulate(final SimulateRequest request, final ContractCallContext context) {
         return new SimulateResponse().result(runSimulation(request, context));
-    }
-
-    // The address's long-zero number and the numbers of cached accounts aliased by it.
-    private Set<Long> accountNums(final Map<Object, Object> accounts, final Bytes address) {
-        final var accountNums = new HashSet<Long>();
-        final var longZeroId = DomainUtils.fromEvmAddress(address.toByteArray());
-        if (longZeroId != null) {
-            accountNums.add(longZeroId.getNum());
-        }
-        for (final var cached : accounts.values()) {
-            if (cached instanceof Account account && address.equals(account.alias()) && account.hasAccountId()) {
-                accountNums.add(account.accountIdOrThrow().accountNumOrElse(0L));
-            }
-        }
-        return accountNums;
     }
 
     // The tracer reserved a place for each contract log in the order logs were emitted. Without it, contract logs
@@ -136,91 +98,6 @@ public class ContractSimulateService extends ContractCallService {
         for (final var contractLog : contractLogs) {
             logs.add(toSimulateLog(contractLog));
         }
-    }
-
-    // An entry's overrides apply once, before its first call, and persist into later entries. They are read lazily:
-    // what is not cached yet is read through the merged overrides of all entries so far, and what is cached, which
-    // includes the writes of earlier calls, is updated with this entry's overrides only.
-    private void applyStateOverrides(
-            final ContractCallContext context,
-            final Map<Bytes, StateOverride> activeOverrides,
-            final List<StateOverride> overrides) {
-        // The last override of an address in the entry wins, as for /contracts/call.
-        final var entryOverrides = new LinkedHashMap<Bytes, StateOverride>(overrides.size());
-        for (final var override : overrides) {
-            entryOverrides.put(Bytes.wrap(Utils.parseHex(override.getAddress())), override);
-        }
-        if (entryOverrides.isEmpty()) {
-            return;
-        }
-
-        final var accounts = context.getReadCacheState(AccountReadableKVState.STATE_ID);
-        for (final var entryOverride : entryOverrides.entrySet()) {
-            final var address = entryOverride.getKey();
-            final var stateOverride = entryOverride.getValue();
-            activeOverrides.merge(address, stateOverride, ContractSimulateService::merge);
-            final var accountNums = accountNums(accounts, address);
-
-            // Other committed account changes are kept.
-            for (final var cached : accounts.entrySet()) {
-                if (cached.getValue() instanceof Account account && isOverridden(account, address, accountNums)) {
-                    cached.setValue(AccountStateOverrideApplier.withStateOverride(account, stateOverride));
-                }
-            }
-
-            // Dropped code and slots are read again through the override.
-            if (stateOverride.getCode() != null) {
-                context.getReadCacheState(BYTECODE_STATE_ID)
-                        .keySet()
-                        .removeIf(cachedKey -> cachedKey instanceof ContractID contractId
-                                && isOverridden(contractId, address, accountNums));
-            }
-            context.getReadCacheState(STORAGE_STATE_ID)
-                    .keySet()
-                    .removeIf(cachedKey -> cachedKey instanceof SlotKey slotKey
-                            && isOverridden(slotKey.contractID(), address, accountNums)
-                            && isOverriddenSlot(stateOverride, slotKey));
-        }
-        context.setStateOverrides(activeOverrides);
-    }
-
-    // Each entry is its own block. The first one is the anchor block unless overridden, and each later one follows the
-    // previous block by default. Overridden block numbers and times must increase, as HIP-1485 requires.
-    private List<BlockOverride> blockOverrides(final SimulateRequest request, final RecordFile anchor) {
-        final var blockStateCalls = request.getBlockStateCalls();
-        final var blockOverrides = new ArrayList<BlockOverride>(blockStateCalls.size());
-        final long anchorTime = anchor.getConsensusStart() / DomainUtils.NANOS_PER_SECOND;
-        long previousNumber = 0L;
-        long previousTime = 0L;
-        for (final var blockStateCall : blockStateCalls) {
-            final var override = blockStateCall.getBlockOverride();
-            final BlockOverride blockOverride;
-            if (blockOverrides.isEmpty()) {
-                blockOverride = override;
-            } else {
-                if (override.blockNumber() != null && override.blockNumber() <= previousNumber) {
-                    throw new InvalidParametersException(
-                            "block_override.block_number must be greater than the previous block's");
-                }
-                if (override.time() != null && override.time() <= previousTime) {
-                    throw new InvalidParametersException(
-                            "block_override.time must be greater than the previous block's");
-                }
-                blockOverride = BlockOverride.builder()
-                        .baseFeePerGas(override.baseFeePerGas())
-                        .blobBaseFee(override.blobBaseFee())
-                        .blockNumber(override.blockNumber() != null ? override.blockNumber() : previousNumber + 1)
-                        .feeRecipient(override.feeRecipient())
-                        .gasLimit(override.gasLimit())
-                        .prevRandao(override.prevRandao())
-                        .time(override.time() != null ? override.time() : previousTime + BLOCK_INTERVAL_SECONDS)
-                        .build();
-            }
-            previousNumber = blockOverride.blockNumber() != null ? blockOverride.blockNumber() : anchor.getIndex();
-            previousTime = blockOverride.time() != null ? blockOverride.time() : anchorTime;
-            blockOverrides.add(blockOverride);
-        }
-        return blockOverrides;
     }
 
     private Address contractAddress(final ContractID contractID) {
@@ -264,64 +141,6 @@ public class ContractSimulateService extends ContractCallService {
                 .success(false);
     }
 
-    private boolean isOverridden(final Account account, final Bytes address, final Set<Long> accountNums) {
-        return address.equals(account.alias())
-                || (account.hasAccountId()
-                        && accountNums.contains(account.accountIdOrThrow().accountNumOrElse(0L)));
-    }
-
-    private boolean isOverridden(
-            @Nullable final ContractID contractId, final Bytes address, final Set<Long> accountNums) {
-        if (contractId == null) {
-            return false;
-        }
-        return contractId.hasEvmAddress()
-                ? address.equals(contractId.evmAddressOrThrow())
-                : accountNums.contains(contractId.contractNumOrElse(0L));
-    }
-
-    private boolean isOverriddenSlot(final StateOverride stateOverride, final SlotKey slotKey) {
-        if (!stateOverride.getState().isEmpty()) {
-            return true;
-        }
-        for (final var storageEntry : stateOverride.getStateDiff()) {
-            if (Utils.hexEqualsBytes(storageEntry.getKey(), slotKey.key())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    // A later override of the same address changes only the fields it sets. Its storage replaces all earlier storage
-    // when it sets state, and otherwise only the slots it lists.
-    private static StateOverride merge(final StateOverride earlier, final StateOverride later) {
-        final var merged = new StateOverride();
-        merged.setAddress(later.getAddress());
-        merged.setBalance(later.getBalance() != null ? later.getBalance() : earlier.getBalance());
-        merged.setCode(later.getCode() != null ? later.getCode() : earlier.getCode());
-        merged.setNonce(later.getNonce() != null ? later.getNonce() : earlier.getNonce());
-        if (!later.getState().isEmpty()) {
-            merged.setState(later.getState());
-            return merged;
-        }
-
-        final var earlierStorage = earlier.getState().isEmpty() ? earlier.getStateDiff() : earlier.getState();
-        final var storage = new LinkedHashMap<Bytes, StorageEntry>();
-        for (final var storageEntry : earlierStorage) {
-            storage.put(Bytes.wrap(Utils.parseHex(storageEntry.getKey())), storageEntry);
-        }
-        for (final var storageEntry : later.getStateDiff()) {
-            storage.put(Bytes.wrap(Utils.parseHex(storageEntry.getKey())), storageEntry);
-        }
-        final var mergedStorage = List.copyOf(storage.values());
-        if (earlier.getState().isEmpty()) {
-            merged.setStateDiff(mergedStorage);
-        } else {
-            merged.setState(mergedStorage);
-        }
-        return merged;
-    }
-
     private List<SimulateCallResult> runSimulation(final SimulateRequest request, final ContractCallContext context) {
         if (evmProperties.isSharedWritableState()) {
             // Otherwise writes flush into a cross-request cache shared by other users' calls.
@@ -336,25 +155,25 @@ public class ContractSimulateService extends ContractCallService {
         context.setBlockSupplier(() -> anchor);
         context.setTraceTransfers(request.isTraceTransfers());
 
-        final var blockOverrides = blockOverrides(request, anchor);
+        final var blockStateCalls = request.getBlockStateCalls();
+        final var requestedBlockOverrides = new ArrayList<BlockOverride>(blockStateCalls.size());
+        for (final var blockStateCall : blockStateCalls) {
+            requestedBlockOverrides.add(blockStateCall.getBlockOverride());
+        }
+        final var blockOverrides = BlockOverrides.resolve(requestedBlockOverrides, anchor);
         final var timeout = web3Properties.getApi(SIMULATE).getResponse().getTimeout();
-        final var activeOverrides = new HashMap<Bytes, StateOverride>();
         final var results = new ArrayList<SimulateCallResult>();
         long refundedGas = 0L; // refundable gas of the calls that ran
         long unexecutedGas = context.getRefundableGas(); // gas of the calls that have not run yet
         int entryIndex = 0;
 
         try {
-            for (final var blockStateCall : request.getBlockStateCalls()) {
+            for (final var blockStateCall : blockStateCalls) {
                 final var blockOverride = blockOverrides.get(entryIndex);
                 final long blockNumber =
                         blockOverride.blockNumber() != null ? blockOverride.blockNumber() : anchor.getIndex();
                 context.setBlockOverride(blockOverride);
-                for (final var blockStateId : BLOCK_STATE_IDS) {
-                    context.getReadCacheState(blockStateId).clear();
-                    context.getWriteCacheState(blockStateId).clear();
-                }
-                applyStateOverrides(context, activeOverrides, blockStateCall.getStateOverrides());
+                BlockStateOverrides.apply(context, blockStateCall.getStateOverrides());
 
                 final var block = new SimulatedBlock(anchor, entryIndex, blockNumber);
                 final var logIndex = new AtomicLong();
