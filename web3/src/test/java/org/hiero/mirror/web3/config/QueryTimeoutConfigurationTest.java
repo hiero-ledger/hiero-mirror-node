@@ -32,8 +32,6 @@ import org.springframework.dao.QueryTimeoutException;
 @MockitoSettings(strictness = Strictness.LENIENT)
 final class QueryTimeoutConfigurationTest {
 
-    private final Web3Properties web3Properties = new Web3Properties();
-
     @Mock
     private Connection connection;
 
@@ -43,88 +41,10 @@ final class QueryTimeoutConfigurationTest {
     @Mock
     private Statement statement;
 
+    private final Web3Properties web3Properties = new Web3Properties();
+
     @Mock
     private ObjectProvider<Web3Properties> web3PropertiesProvider;
-
-    @Test
-    void nonDataSourceBeanIsLeftUntouched() {
-        var bean = new Object();
-        assertThat(postProcessor().postProcessAfterInitialization(bean, "bean")).isSameAs(bean);
-    }
-
-    @Test
-    void otherDataSourceBeanIsLeftUntouched() {
-        assertThat(postProcessor().postProcessAfterInitialization(dataSource, "otherDataSource"))
-                .isSameAs(dataSource);
-    }
-
-    @Test
-    void noTimeoutOutsideContractCallContext() throws SQLException {
-        web3Properties.getApi().put(ApiEndpointName.CALL, apiProperties(Duration.ZERO));
-        wrap().getConnection().prepareStatement("select 1");
-        verify(connection).prepareStatement("select 1");
-    }
-
-    @Test
-    void noTimeoutBeforeDeadline() throws SQLException {
-        var wrapped = wrap();
-        ContractCallContext.run(context -> {
-            context.setApi(ApiEndpointName.CALL);
-            prepareStatement(wrapped);
-            return null;
-        });
-        verify(connection).prepareStatement("select 1");
-    }
-
-    @Test
-    void timesOutPastDeadline() {
-        web3Properties.getApi().put(ApiEndpointName.CALL, apiProperties(Duration.ZERO));
-        var wrapped = wrap();
-        ContractCallContext.run(context -> {
-            context.setApi(ApiEndpointName.CALL);
-            assertThatThrownBy(() -> prepareStatement(wrapped))
-                    .isInstanceOf(QueryTimeoutException.class)
-                    .hasMessageContaining("Transaction timed out after");
-            return null;
-        });
-    }
-
-    @Test
-    void plainStatementTimesOutPastDeadline() throws SQLException {
-        // given
-        web3Properties.getApi().put(ApiEndpointName.CALL, apiProperties(Duration.ZERO));
-        when(connection.createStatement()).thenReturn(statement);
-        final var wrapped = wrap();
-
-        // when, then — the deadline is checked when the SQL is executed, not when the statement is created
-        ContractCallContext.run(context -> {
-            context.setApi(ApiEndpointName.CALL);
-            final var created = createStatement(wrapped);
-            assertThatThrownBy(() -> created.executeQuery("select 1"))
-                    .isInstanceOf(QueryTimeoutException.class)
-                    .hasMessageContaining("Transaction timed out after");
-            return null;
-        });
-        verify(statement, never()).executeQuery("select 1");
-    }
-
-    @Test
-    void endpointTimeoutIsUsed() throws SQLException {
-        // given — the call endpoint timeout has already elapsed, but the opcodes endpoint allows more time
-        web3Properties.getApi().put(ApiEndpointName.CALL, apiProperties(Duration.ZERO));
-        web3Properties.getApi().put(ApiEndpointName.OPCODES, apiProperties(Duration.ofSeconds(10L)));
-        final var wrapped = wrap();
-
-        // when
-        ContractCallContext.run(context -> {
-            context.setApi(ApiEndpointName.OPCODES);
-            prepareStatement(wrapped);
-            return null;
-        });
-
-        // then
-        verify(connection).prepareStatement("select 1");
-    }
 
     @Test
     void endpointTimeoutAppliesOnlyToItsEndpoint() {
@@ -146,10 +66,155 @@ final class QueryTimeoutConfigurationTest {
         });
     }
 
+    @Test
+    void endpointTimeoutIsUsed() throws SQLException {
+        // given — the call endpoint timeout has already elapsed, but the opcodes endpoint allows more time
+        web3Properties.getApi().put(ApiEndpointName.CALL, apiProperties(Duration.ZERO));
+        web3Properties.getApi().put(ApiEndpointName.OPCODES, apiProperties(Duration.ofSeconds(10L)));
+        final var wrapped = wrap();
+
+        // when
+        ContractCallContext.run(context -> {
+            context.setApi(ApiEndpointName.OPCODES);
+            prepareStatement(wrapped);
+            return null;
+        });
+
+        // then
+        verify(connection).prepareStatement("select 1");
+    }
+
+    @Test
+    void noTimeoutBeforeDeadline() throws SQLException {
+        final var wrapped = wrap();
+        ContractCallContext.run(context -> {
+            context.setApi(ApiEndpointName.CALL);
+            prepareStatement(wrapped);
+            return null;
+        });
+        verify(connection).prepareStatement("select 1");
+    }
+
+    @Test
+    void noTimeoutOutsideContractCallContext() throws SQLException {
+        web3Properties.getApi().put(ApiEndpointName.CALL, apiProperties(Duration.ZERO));
+        wrap().getConnection().prepareStatement("select 1");
+        verify(connection).prepareStatement("select 1");
+    }
+
+    @Test
+    void noTimeoutWithCredentialsOutsideContractCallContext() throws SQLException {
+        web3Properties.getApi().put(ApiEndpointName.CALL, apiProperties(Duration.ZERO));
+        when(dataSource.getConnection("user", "password")).thenReturn(connection);
+        wrap().getConnection("user", "password").prepareStatement("select 1");
+        verify(dataSource).getConnection("user", "password");
+        verify(connection).prepareStatement("select 1");
+    }
+
+    @Test
+    void nonDataSourceBeanIsLeftUntouched() {
+        final var bean = new Object();
+        assertThat(postProcessor().postProcessAfterInitialization(bean, "bean")).isSameAs(bean);
+    }
+
+    @Test
+    void otherDataSourceBeanIsLeftUntouched() {
+        assertThat(postProcessor().postProcessAfterInitialization(dataSource, "otherDataSource"))
+                .isSameAs(dataSource);
+    }
+
+    @Test
+    void plainStatementTimesOutPastDeadline() throws SQLException {
+        // given
+        web3Properties.getApi().put(ApiEndpointName.CALL, apiProperties(Duration.ZERO));
+        when(connection.createStatement()).thenReturn(statement);
+        final var wrappedConnection = wrap().getConnection();
+
+        // when, then — the deadline is checked when the SQL is executed, not when the statement is created
+        ContractCallContext.run(context -> {
+            context.setApi(ApiEndpointName.CALL);
+            final var created = createStatement(wrappedConnection);
+            assertThatThrownBy(() -> created.executeQuery("select 1"))
+                    .isInstanceOf(QueryTimeoutException.class)
+                    .hasMessageContaining("Transaction timed out after");
+            return null;
+        });
+        verify(statement, never()).executeQuery("select 1");
+    }
+
+    @Test
+    void preparedStatementTimesOutPastDeadline() throws SQLException {
+        // given — the connection was obtained before the deadline passed
+        web3Properties.getApi().put(ApiEndpointName.CALL, apiProperties(Duration.ZERO));
+        final var wrappedConnection = wrap().getConnection();
+
+        // when, then
+        ContractCallContext.run(context -> {
+            context.setApi(ApiEndpointName.CALL);
+            assertThatThrownBy(() -> wrappedConnection.prepareStatement("select 1"))
+                    .isInstanceOf(QueryTimeoutException.class)
+                    .hasMessageContaining("Transaction timed out after");
+            return null;
+        });
+        verify(connection, never()).prepareStatement("select 1");
+    }
+
+    @Test
+    void timesOutBeforeObtainingConnectionPastDeadline() throws SQLException {
+        // given
+        web3Properties.getApi().put(ApiEndpointName.CALL, apiProperties(Duration.ZERO));
+        final var wrapped = wrap();
+
+        // when, then — fails without taking a connection from the pool
+        ContractCallContext.run(context -> {
+            context.setApi(ApiEndpointName.CALL);
+            assertThatThrownBy(wrapped::getConnection)
+                    .isInstanceOf(QueryTimeoutException.class)
+                    .hasMessageContaining("Transaction timed out after");
+            return null;
+        });
+        verify(dataSource, never()).getConnection();
+    }
+
+    @Test
+    void timesOutBeforeObtainingConnectionWithCredentialsPastDeadline() throws SQLException {
+        // given
+        web3Properties.getApi().put(ApiEndpointName.CALL, apiProperties(Duration.ZERO));
+        final var wrapped = wrap();
+
+        // when, then — fails without taking a connection from the pool
+        ContractCallContext.run(context -> {
+            context.setApi(ApiEndpointName.CALL);
+            assertThatThrownBy(() -> wrapped.getConnection("user", "password"))
+                    .isInstanceOf(QueryTimeoutException.class)
+                    .hasMessageContaining("Transaction timed out after");
+            return null;
+        });
+        verify(dataSource, never()).getConnection("user", "password");
+    }
+
+    @Test
+    void timesOutPastDeadline() {
+        web3Properties.getApi().put(ApiEndpointName.CALL, apiProperties(Duration.ZERO));
+        final var wrapped = wrap();
+        ContractCallContext.run(context -> {
+            context.setApi(ApiEndpointName.CALL);
+            assertThatThrownBy(() -> prepareStatement(wrapped))
+                    .isInstanceOf(QueryTimeoutException.class)
+                    .hasMessageContaining("Transaction timed out after");
+            return null;
+        });
+    }
+
     private static ApiProperties apiProperties(final Duration timeout) {
         final var apiProperties = new ApiProperties();
         apiProperties.getResponse().setTimeout(timeout);
         return apiProperties;
+    }
+
+    @SneakyThrows
+    private Statement createStatement(final Connection wrapped) {
+        return wrapped.createStatement();
     }
 
     private BeanPostProcessor postProcessor() {
@@ -158,18 +223,13 @@ final class QueryTimeoutConfigurationTest {
     }
 
     @SneakyThrows
+    private void prepareStatement(final DataSource wrapped) {
+        wrapped.getConnection().prepareStatement("select 1");
+    }
+
+    @SneakyThrows
     private DataSource wrap() {
         when(dataSource.getConnection()).thenReturn(connection);
         return (DataSource) postProcessor().postProcessAfterInitialization(dataSource, "dataSource");
-    }
-
-    @SneakyThrows
-    private Statement createStatement(DataSource wrapped) {
-        return wrapped.getConnection().createStatement();
-    }
-
-    @SneakyThrows
-    private void prepareStatement(DataSource wrapped) {
-        wrapped.getConnection().prepareStatement("select 1");
     }
 }

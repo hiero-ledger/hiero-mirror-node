@@ -48,6 +48,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageConversionException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
 import org.springframework.web.ErrorResponse;
@@ -138,6 +139,17 @@ class GenericControllerAdvice extends ResponseEntityExceptionHandler {
     @ExceptionHandler
     private ResponseEntity<?> notFoundException(final EntityNotFoundException e, final WebRequest request) {
         return handleExceptionInternal(e, null, null, NOT_FOUND, request);
+    }
+
+    // A transaction obtains its connection when it begins, so a deadline that passes before then surfaces wrapped
+    @ExceptionHandler
+    private ResponseEntity<?> cannotCreateTransactionException(
+            final CannotCreateTransactionException e, final WebRequest request) {
+        if (e.getMostSpecificCause() instanceof QueryTimeoutException queryTimeoutException) {
+            return queryTimeoutException(queryTimeoutException, request);
+        }
+
+        return defaultExceptionHandler(e, request);
     }
 
     @ExceptionHandler

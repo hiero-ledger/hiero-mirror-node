@@ -14,9 +14,10 @@ import org.springframework.context.annotation.Configuration;
 /**
  * https://www.pgpool.net/docs/latest/en/html/runtime-config-load-balancing.html pgpool disables load balancing for SQL
  * statements beginning with an arbitrary comment and sends them to the primary node. This is used to prevent the stale
- * read-after-write issue. When load balancing is disabled, the primary DataSource is wrapped so the SQL of every
- * statement is prefixed with the comment, whichever component issues it. When load balancing is enabled, the
- * DataSource is left as is. The flyway DataSource is never wrapped.
+ * read-after-write issue. When load balancing is disabled, the primary DataSource is wrapped so SQL passing through
+ * the entry points intercepted by {@link StatementInterceptingDataSource} is prefixed with the comment. SQL issued
+ * through unwrapped connections or vendor APIs is not intercepted. When load balancing is enabled, the DataSource
+ * is left as is. The flyway DataSource is never wrapped.
  */
 @Configuration(proxyBeanMethods = false)
 @NullMarked

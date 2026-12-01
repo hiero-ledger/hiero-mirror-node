@@ -88,6 +88,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.CannotCreateTransactionException;
 import tools.jackson.databind.json.JsonMapper;
 
 @ExtendWith({MockitoExtension.class, SpringExtension.class, OutputCaptureExtension.class})
@@ -664,6 +665,32 @@ final class ContractControllerTest {
                                 CommonProperties.getInstance().getClusterId()))
                 .andExpect(content().string(convert(new GenericErrorResponse("Service Unavailable"))));
         assertThat(capturedOutput.getOut()).contains("503 Query timeout");
+    }
+
+    @Test
+    @SneakyThrows
+    void handlesQueryTimeoutBeginningTransaction(CapturedOutput capturedOutput) {
+        final var request = request();
+        given(service.processCall(any(), any()))
+                .willThrow(new CannotCreateTransactionException(
+                        "Could not open JPA EntityManager for transaction",
+                        new QueryTimeoutException("Query timeout")));
+
+        contractCall(request)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(content().string(convert(new GenericErrorResponse("Service Unavailable"))));
+        assertThat(capturedOutput.getOut()).contains("503 Query timeout");
+    }
+
+    @Test
+    @SneakyThrows
+    void handlesUnrelatedTransactionFailure() {
+        final var request = request();
+        given(service.processCall(any(), any()))
+                .willThrow(new CannotCreateTransactionException(
+                        "Could not open JPA EntityManager for transaction", new IllegalStateException("Pool closed")));
+
+        contractCall(request).andExpect(status().isInternalServerError());
     }
 
     // ── State override tests ──────────────────────────────────────────────────

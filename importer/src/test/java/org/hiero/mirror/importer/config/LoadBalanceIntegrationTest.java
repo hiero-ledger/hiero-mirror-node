@@ -17,8 +17,8 @@ import org.springframework.test.context.TestPropertySource;
 @TestPropertySource(properties = "hiero.mirror.importer.db.load-balance=false")
 final class LoadBalanceIntegrationTest extends ImporterIntegrationTest {
 
-    private static final String SQL = "select current_query()";
     private static final String PREFIX = "/* NO PGPOOL LOAD BALANCE */\n";
+    private static final String SQL = "select current_query()";
 
     @PersistenceContext
     private EntityManager entityManager;

@@ -24,8 +24,8 @@ import org.springframework.aot.hint.predicate.RuntimeHintsPredicates;
 @ExtendWith(MockitoExtension.class)
 final class StatementInterceptingDataSourceTest {
 
-    private static final String SQL = "select 1";
     private static final String PREFIX = "/* intercepted */ ";
+    private static final String SQL = "select 1";
 
     @Mock
     private Connection connection;
@@ -37,13 +37,22 @@ final class StatementInterceptingDataSourceTest {
     private Statement statement;
 
     @Test
-    void interceptsPreparedStatementOverloads() throws SQLException {
-        final var wrapped = wrap().getConnection();
-        wrapped.prepareStatement(SQL);
-        wrapped.prepareStatement(SQL, new String[] {"id"});
+    void doesNotInterceptStatementMethodsWithoutSql() throws SQLException {
+        // given
+        final var wrapper = wrap();
+        when(connection.createStatement()).thenReturn(statement);
+        final var wrapped = wrapper.getConnection().createStatement();
 
-        verify(connection).prepareStatement(PREFIX + SQL);
-        verify(connection).prepareStatement(PREFIX + SQL, new String[] {"id"});
+        // when
+        wrapped.setFetchSize(10);
+        wrapped.executeBatch();
+        wrapped.close();
+
+        // then
+        verify(statement).setFetchSize(10);
+        verify(statement).executeBatch();
+        verify(statement).close();
+        assertThat(wrapper.intercepted).isEmpty();
     }
 
     @Test
@@ -51,6 +60,15 @@ final class StatementInterceptingDataSourceTest {
         wrap().getConnection().prepareCall(SQL);
 
         verify(connection).prepareCall(PREFIX + SQL);
+    }
+
+    @Test
+    void interceptsConnectionsWithCredentials() throws SQLException {
+        when(dataSource.getConnection("user", "password")).thenReturn(connection);
+        new TestDataSource(dataSource).getConnection("user", "password").prepareStatement(SQL);
+
+        verify(dataSource).getConnection("user", "password");
+        verify(connection).prepareStatement(PREFIX + SQL);
     }
 
     @Test
@@ -79,47 +97,13 @@ final class StatementInterceptingDataSourceTest {
     }
 
     @Test
-    void wrapsStatementsFromCreateStatementOverloads() throws SQLException {
-        // given
-        final var wrapper = wrap();
-        when(connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY))
-                .thenReturn(statement);
+    void interceptsPreparedStatementOverloads() throws SQLException {
+        final var wrapped = wrap().getConnection();
+        wrapped.prepareStatement(SQL);
+        wrapped.prepareStatement(SQL, new String[] {"id"});
 
-        // when
-        wrapper.getConnection()
-                .createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)
-                .executeQuery(SQL);
-
-        // then
-        verify(statement).executeQuery(PREFIX + SQL);
-    }
-
-    @Test
-    void doesNotInterceptStatementMethodsWithoutSql() throws SQLException {
-        // given
-        final var wrapper = wrap();
-        when(connection.createStatement()).thenReturn(statement);
-        final var wrapped = wrapper.getConnection().createStatement();
-
-        // when
-        wrapped.setFetchSize(10);
-        wrapped.executeBatch();
-        wrapped.close();
-
-        // then
-        verify(statement).setFetchSize(10);
-        verify(statement).executeBatch();
-        verify(statement).close();
-        assertThat(wrapper.intercepted).isEmpty();
-    }
-
-    @Test
-    void interceptsConnectionsWithCredentials() throws SQLException {
-        when(dataSource.getConnection("user", "password")).thenReturn(connection);
-        new TestDataSource(dataSource).getConnection("user", "password").prepareStatement(SQL);
-
-        verify(dataSource).getConnection("user", "password");
         verify(connection).prepareStatement(PREFIX + SQL);
+        verify(connection).prepareStatement(PREFIX + SQL, new String[] {"id"});
     }
 
     @Test
@@ -146,21 +130,6 @@ final class StatementInterceptingDataSourceTest {
     }
 
     @Test
-    void proxiesUseIdentityEquality() throws SQLException {
-        // given
-        final var wrapper = wrap();
-        when(connection.createStatement()).thenReturn(statement);
-        final var wrappedConnection = wrapper.getConnection();
-        final var wrappedStatement = wrappedConnection.createStatement();
-
-        // then
-        assertThat(wrappedConnection).isEqualTo(wrappedConnection).isNotEqualTo(connection);
-        assertThat(wrappedConnection.hashCode()).isEqualTo(System.identityHashCode(wrappedConnection));
-        assertThat(wrappedStatement).isEqualTo(wrappedStatement).isNotEqualTo(statement);
-        assertThat(wrappedStatement.hashCode()).isEqualTo(System.identityHashCode(wrappedStatement));
-    }
-
-    @Test
     void propagatesOriginalJdbcException() throws SQLException {
         final var wrapped = wrap().getConnection();
         final var failure = new SQLException("Query failed", "42000");
@@ -183,6 +152,21 @@ final class StatementInterceptingDataSourceTest {
     }
 
     @Test
+    void proxiesUseIdentityEquality() throws SQLException {
+        // given
+        final var wrapper = wrap();
+        when(connection.createStatement()).thenReturn(statement);
+        final var wrappedConnection = wrapper.getConnection();
+        final var wrappedStatement = wrappedConnection.createStatement();
+
+        // then
+        assertThat(wrappedConnection).isEqualTo(wrappedConnection).isNotEqualTo(connection);
+        assertThat(wrappedConnection.hashCode()).isEqualTo(System.identityHashCode(wrappedConnection));
+        assertThat(wrappedStatement).isEqualTo(wrappedStatement).isNotEqualTo(statement);
+        assertThat(wrappedStatement.hashCode()).isEqualTo(System.identityHashCode(wrappedStatement));
+    }
+
+    @Test
     void registersProxiesForNativeImage() {
         final var hints = new RuntimeHints();
         new CommonRuntimeHints().registerHints(hints, getClass().getClassLoader());
@@ -195,6 +179,22 @@ final class StatementInterceptingDataSourceTest {
                         .forInterfaces(Statement.class)
                         .test(hints))
                 .isTrue();
+    }
+
+    @Test
+    void wrapsStatementsFromCreateStatementOverloads() throws SQLException {
+        // given
+        final var wrapper = wrap();
+        when(connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY))
+                .thenReturn(statement);
+
+        // when
+        wrapper.getConnection()
+                .createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)
+                .executeQuery(SQL);
+
+        // then
+        verify(statement).executeQuery(PREFIX + SQL);
     }
 
     private TestDataSource wrap() throws SQLException {

@@ -13,12 +13,17 @@ import org.jspecify.annotations.NullMarked;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
 
 /**
- * A {@link DelegatingDataSource} that intercepts the SQL of every statement executed on the connections it hands out,
- * whichever component (Hibernate, JdbcTemplate, etc.) issues it. Connections are wrapped in a dynamic proxy that passes
- * the SQL of {@code prepareStatement} and {@code prepareCall} through {@link #onSql(String)}. The plain
- * {@link Statement}s returned by {@code createStatement} are wrapped too, so the SQL given to their {@code execute*}
+ * A {@link DelegatingDataSource} that intercepts SQL passed through JDBC connections obtained from its
+ * {@code getConnection} methods, including calls from Hibernate and JdbcTemplate. Connections are wrapped in a
+ * dynamic proxy that passes the SQL of {@code prepareStatement} and {@code prepareCall} through {@link #onSql(String)}.
+ * The plain {@link Statement}s returned by {@code createStatement} are wrapped too, so the SQL given to their {@code execute*}
  * and {@code addBatch} methods is intercepted as well. Subclasses use the hook to enforce a deadline, rewrite the SQL,
  * etc.
+ *
+ * <p>Interception is limited to these entry points. Objects returned by JDBC back-references such as
+ * {@code Statement.getConnection} and {@code ResultSet.getStatement}, explicit {@code unwrap} calls, and
+ * {@code createConnectionBuilder} are not wrapped. SQL issued through those objects or vendor APIs, such as
+ * PostgreSQL COPY, bypasses the hook. Prepared statement execution and batch execution do not invoke the hook again.
  */
 @NullMarked
 public abstract class StatementInterceptingDataSource extends DelegatingDataSource {
@@ -43,7 +48,7 @@ public abstract class StatementInterceptingDataSource extends DelegatingDataSour
     }
 
     /**
-     * Invoked with the SQL of each statement before it's handed to the driver.
+     * Invoked with SQL passed to the intercepted preparation, execution, or batch-addition methods.
      *
      * @param sql the SQL about to be prepared or executed
      * @return the SQL to use instead, or the given SQL to leave it unchanged

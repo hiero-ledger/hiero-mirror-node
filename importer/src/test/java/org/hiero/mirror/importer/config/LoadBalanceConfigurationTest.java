@@ -27,13 +27,13 @@ final class LoadBalanceConfigurationTest {
     private static final String NO_LOAD_BALANCE = "/* NO PGPOOL LOAD BALANCE */\n";
     private static final String SQL = "select 1";
 
-    private final DBProperties dbProperties = new DBProperties();
-
     @Mock
     private Connection connection;
 
     @Mock
     private DataSource dataSource;
+
+    private final DBProperties dbProperties = new DBProperties();
 
     @Mock
     private ObjectProvider<DBProperties> dbPropertiesProvider;
@@ -49,6 +49,12 @@ final class LoadBalanceConfigurationTest {
     }
 
     @Test
+    void notWrappedWhenLoadBalanceEnabled() {
+        assertThat(postProcessor().postProcessAfterInitialization(dataSource, "dataSource"))
+                .isSameAs(dataSource);
+    }
+
+    @Test
     void otherDataSourceBeanIsLeftUntouched() {
         dbProperties.setLoadBalance(false);
         assertThat(postProcessor().postProcessAfterInitialization(dataSource, "flywayDataSource"))
@@ -56,16 +62,11 @@ final class LoadBalanceConfigurationTest {
     }
 
     @Test
-    void notWrappedWhenLoadBalanceEnabled() {
-        assertThat(postProcessor().postProcessAfterInitialization(dataSource, "dataSource"))
-                .isSameAs(dataSource);
-    }
-
-    @Test
-    void prefixPreparedStatementWhenLoadBalanceDisabled() throws SQLException {
+    void prefixPlainStatementWhenLoadBalanceDisabled() throws SQLException {
         dbProperties.setLoadBalance(false);
-        wrap().getConnection().prepareStatement(SQL);
-        verify(connection).prepareStatement(NO_LOAD_BALANCE + SQL);
+        when(connection.createStatement()).thenReturn(statement);
+        wrap().getConnection().createStatement().executeQuery(SQL);
+        verify(statement).executeQuery(NO_LOAD_BALANCE + SQL);
     }
 
     @Test
@@ -76,11 +77,10 @@ final class LoadBalanceConfigurationTest {
     }
 
     @Test
-    void prefixPlainStatementWhenLoadBalanceDisabled() throws SQLException {
+    void prefixPreparedStatementWhenLoadBalanceDisabled() throws SQLException {
         dbProperties.setLoadBalance(false);
-        when(connection.createStatement()).thenReturn(statement);
-        wrap().getConnection().createStatement().executeQuery(SQL);
-        verify(statement).executeQuery(NO_LOAD_BALANCE + SQL);
+        wrap().getConnection().prepareStatement(SQL);
+        verify(connection).prepareStatement(NO_LOAD_BALANCE + SQL);
     }
 
     private BeanPostProcessor postProcessor() {

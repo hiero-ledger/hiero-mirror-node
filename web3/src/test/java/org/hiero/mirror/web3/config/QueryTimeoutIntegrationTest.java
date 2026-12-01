@@ -15,6 +15,7 @@ import org.hiero.mirror.web3.repository.EntityRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.jdbc.core.JdbcOperations;
+import org.springframework.transaction.CannotCreateTransactionException;
 
 @RequiredArgsConstructor
 final class QueryTimeoutIntegrationTest extends Web3IntegrationTest {
@@ -22,11 +23,6 @@ final class QueryTimeoutIntegrationTest extends Web3IntegrationTest {
     private final EntityRepository entityRepository;
     private final JdbcOperations jdbcOperations;
     private final Web3Properties web3Properties;
-
-    @Test
-    void rejectsJpaQueryAfterDeadline() {
-        assertExpired(entityRepository::findMaxId);
-    }
 
     @Test
     void rejectsJdbcPreparedQueryAfterDeadline() {
@@ -40,15 +36,35 @@ final class QueryTimeoutIntegrationTest extends Web3IntegrationTest {
         assertExpired(() -> jdbcOperations.queryForObject("select 1", Integer.class));
     }
 
-    private void assertExpired(ThrowingCallable query) {
+    @Test
+    void rejectsJpaQueryAfterDeadline() {
+        assertExpired(entityRepository::findMaxId);
+    }
+
+    @Test
+    void rejectsTransactionalJpaQueryAfterDeadline() {
+        // CrudRepository methods begin a read-only transaction, which obtains its connection up front. Spring wraps the
+        // timeout raised there, and GenericControllerAdvice maps it to the same response as an unwrapped one
+        withExpiredDeadline(() -> assertThatThrownBy(() -> entityRepository.findById(1L))
+                .isInstanceOf(CannotCreateTransactionException.class)
+                .rootCause()
+                .isInstanceOf(QueryTimeoutException.class)
+                .hasMessageContaining("Transaction timed out after"));
+    }
+
+    private void assertExpired(final ThrowingCallable query) {
+        withExpiredDeadline(() -> assertThatThrownBy(query)
+                .isInstanceOf(QueryTimeoutException.class)
+                .hasMessageContaining("Transaction timed out after"));
+    }
+
+    private void withExpiredDeadline(final Runnable assertion) {
         ContractCallContext.get().setApi(ApiEndpointName.CALL);
-        var response = web3Properties.getApi(ApiEndpointName.CALL).getResponse();
-        var timeout = response.getTimeout();
+        final var response = web3Properties.getApi(ApiEndpointName.CALL).getResponse();
+        final var timeout = response.getTimeout();
         try {
             response.setTimeout(Duration.ZERO);
-            assertThatThrownBy(query)
-                    .isInstanceOf(QueryTimeoutException.class)
-                    .hasMessageContaining("Transaction timed out after");
+            assertion.run();
         } finally {
             response.setTimeout(timeout);
         }

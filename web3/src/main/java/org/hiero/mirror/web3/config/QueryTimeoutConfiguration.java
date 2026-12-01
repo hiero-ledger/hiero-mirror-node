@@ -2,6 +2,8 @@
 
 package org.hiero.mirror.web3.config;
 
+import java.sql.Connection;
+import java.sql.SQLException;
 import javax.sql.DataSource;
 import org.hiero.mirror.common.config.StatementInterceptingDataSource;
 import org.hiero.mirror.web3.ApiEndpointName;
@@ -16,10 +18,10 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.dao.QueryTimeoutException;
 
 /**
- * Enforces the per-API response timeout ({@link Web3Properties#getApi(ApiEndpointName)}) on every SQL statement
- * issued during a contract call. The DataSource is wrapped so each statement, whichever component issues it, checks
- * the elapsed request time and aborts with a {@link QueryTimeoutException} once the deadline has passed.
- * Statements issued outside a {@link ContractCallContext} are unaffected.
+ * Checks the per-API response timeout ({@link Web3Properties#getApi(ApiEndpointName)}) before acquiring a connection
+ * and at the SQL entry points intercepted by {@link StatementInterceptingDataSource}. During a contract call,
+ * an expired deadline aborts with a {@link QueryTimeoutException}. These checks do not interrupt connection acquisition
+ * or SQL execution already in progress. Operations outside a {@link ContractCallContext} are unaffected.
  */
 @Configuration(proxyBeanMethods = false)
 @NullMarked
@@ -44,13 +46,25 @@ class QueryTimeoutConfiguration {
 
     private static final class QueryTimeoutDataSource extends StatementInterceptingDataSource {
 
-        private final ObjectProvider<Web3Properties> web3PropertiesProvider;
         private volatile @Nullable Web3Properties web3Properties;
+        private final ObjectProvider<Web3Properties> web3PropertiesProvider;
 
         private QueryTimeoutDataSource(
                 final DataSource targetDataSource, final ObjectProvider<Web3Properties> web3PropertiesProvider) {
             super(targetDataSource);
             this.web3PropertiesProvider = web3PropertiesProvider;
+        }
+
+        @Override
+        public Connection getConnection() throws SQLException {
+            checkDeadline();
+            return super.getConnection();
+        }
+
+        @Override
+        public Connection getConnection(final String username, final String password) throws SQLException {
+            checkDeadline();
+            return super.getConnection(username, password);
         }
 
         @Override
