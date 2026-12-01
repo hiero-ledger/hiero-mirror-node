@@ -64,7 +64,7 @@
     "pgsql-parser": "18.4.6",
     "sinon": "22.1.0",
     "supertest": "7.3.2",
-    "tar": "7.5.23"
+    "tar": "8.0.0"
   },
   "peerDependencies": {
     "ansi-regex": "6.6.0",
