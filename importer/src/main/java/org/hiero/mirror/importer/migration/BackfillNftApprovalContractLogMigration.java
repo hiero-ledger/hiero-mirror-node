@@ -117,8 +117,8 @@ final class BackfillNftApprovalContractLogMigration extends AsyncJavaMigration<L
     // Materialize the transaction subset before joining the local snapshot in v2. Serial approvals are sparse, so
     // look the transactions up by the snapshot timestamps instead of scanning every transaction in the range.
     // NFT history retains the effective, deduplicated serial approvals even when transaction bytes were not saved.
-    // The logs of a scheduled approval triggered by a contract call belong to that call, at its timestamp and
-    // transaction index, so such an approval is skipped like any other transaction of contract origin.
+    // A scheduled approval is a native transaction with its own logs and transaction index, even when the block stream
+    // parents it to a triggering contract call.
     private static final String SELECT_APPROVALS = """
             with approvals as materialized (
               select consensus_timestamp, payer_account_id, transaction_hash
@@ -133,7 +133,7 @@ final class BackfillNftApprovalContractLogMigration extends AsyncJavaMigration<L
                     and consensus_timestamp = any(:timestamps::bigint[])
                     and (gas_used is not null or child)
                 )
-                and (parent_consensus_timestamp is null or parent_consensus_timestamp not in (
+                and (scheduled or parent_consensus_timestamp is null or parent_consensus_timestamp not in (
                   select consensus_timestamp from contract_result
                   where consensus_timestamp between :start and :end and gas_used is not null
                 ))

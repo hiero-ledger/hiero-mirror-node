@@ -589,7 +589,7 @@ final class BackfillNftApprovalContractLogMigrationTest
         transaction(start + 200);
         nft(start + 100, 1, EntityId.of(1001), 1002);
         nft(start + 200, 2, EntityId.of(1001), 1002);
-        // Scheduled HAPI approvals also claim their own index, unless a contract call triggered them.
+        // Scheduled HAPI approvals also claim their own index.
         jdbcOperations.update("""
                 update transaction set nonce = 1, scheduled = true, parent_consensus_timestamp = ?
                 where consensus_timestamp = ?
@@ -611,6 +611,32 @@ final class BackfillNftApprovalContractLogMigrationTest
         assertThat(logs()).extracting(ContractLog::getIndex).containsExactly(0, 1, 0);
         assertThat(logs()).extracting(ContractLog::getTransactionIndex).containsExactly(0, 1, 0);
         assertThat(logs().getFirst().getTopic1()).isEqualTo(trim(DomainUtils.toEvmAddress(EntityId.of(1001))));
+    }
+
+    @Test
+    void restoresScheduledApprovalTriggeredByContractCall() {
+        // given
+        final long start = domainBuilder.timestamp();
+        block(start);
+        result(start + 100, 0, 100L);
+        transaction(start + 200);
+        nft(start + 200, 1, EntityId.of(1001), 1002);
+        // The block stream parents the scheduled approval to the contract call that triggered it
+        jdbcOperations.update("""
+                update transaction set scheduled = true, parent_consensus_timestamp = ?
+                where consensus_timestamp = ?
+                """, start + 100, start + 200);
+
+        // when
+        runMigration();
+        waitForCompletion();
+
+        // then
+        assertThat(logs()).singleElement().satisfies(l -> {
+            assertThat(l.getConsensusTimestamp()).isEqualTo(start + 200);
+            assertThat(l.getTransactionIndex()).isOne();
+        });
+        assertResultIndex(start + 100, 0);
     }
 
     @Test
@@ -646,7 +672,7 @@ final class BackfillNftApprovalContractLogMigrationTest
     void skipsFailedContractOriginAndOtherTransactions() {
         long start = domainBuilder.timestamp();
         block(start);
-        for (int i = 1; i <= 5; i++) {
+        for (int i = 1; i <= 4; i++) {
             long timestamp = start + i * 100;
             transaction(timestamp);
             nft(timestamp, i, EntityId.of(1001), 1002);
@@ -658,12 +684,6 @@ final class BackfillNftApprovalContractLogMigrationTest
                 "update transaction set type = ? where consensus_timestamp = ?",
                 TransactionType.CRYPTOTRANSFER.getProtoId(),
                 start + 400);
-        // A scheduled approval triggered by a contract call, whose logs belong to that call
-        result(start + 450, 0, 100L);
-        jdbcOperations.update("""
-                update transaction set nonce = 1, scheduled = true, parent_consensus_timestamp = ?
-                where consensus_timestamp = ?
-                """, start + 450, start + 500);
 
         runMigration();
         waitForCompletion();

@@ -4,9 +4,6 @@ package org.hiero.mirror.importer.downloader.block.tss;
 
 import com.hedera.cryptography.tss.TSS;
 import jakarta.inject.Named;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.concurrent.atomic.AtomicReference;
 import lombok.CustomLog;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.codec.binary.Hex;
@@ -22,12 +19,10 @@ import org.jspecify.annotations.Nullable;
 @RequiredArgsConstructor
 final class TssVerifierImpl implements TssVerifier {
 
-    private static final Ledger EMPTY = new Ledger();
-    private final AtomicReference<Optional<Ledger>> ledger = new AtomicReference<>(Optional.empty());
+    private @Nullable Ledger ledger;
+    private @Nullable Ledger ledgerConfig;
+    private @Nullable Ledger ledgerOnChain;
     private final LedgerRepository ledgerRepository;
-
-    private volatile @Nullable Ledger ledgerConfig;
-    private volatile @Nullable Ledger ledgerOnChain;
 
     @Override
     public synchronized void setLedger(final Ledger ledger, final boolean fromConfig) {
@@ -37,7 +32,7 @@ final class TssVerifierImpl implements TssVerifier {
             ledgerOnChain = ledger;
         }
 
-        this.ledger.set(Optional.empty());
+        this.ledger = null;
     }
 
     @Override
@@ -58,16 +53,21 @@ final class TssVerifierImpl implements TssVerifier {
     }
 
     private Ledger getLedger() {
-        return Objects.requireNonNull(ledger.get())
-                .or(() -> {
-                    final var resolved = Optional.ofNullable(ledgerOnChain)
-                            .or(ledgerRepository::findLatest)
-                            .or(() -> Optional.ofNullable(ledgerConfig))
-                            .or(() -> Optional.of(EMPTY));
-                    ledger.set(resolved);
-                    return resolved;
-                })
-                .filter(l -> l != EMPTY)
-                .orElseThrow(() -> new IllegalStateException("Ledger id not found"));
+        if (ledger != null) {
+            return ledger;
+        }
+
+        // Don't cache a missing ledger, so one later persisted by the parser can be picked up. If there's something
+        // wrong and none of the sources can provide a ledger, the slowdown from the repeated repository calls is of a
+        // lesser concern.
+        final var resolved = ledgerOnChain != null
+                ? ledgerOnChain
+                : ledgerRepository.findLatest().orElse(ledgerConfig);
+        if (resolved == null) {
+            throw new IllegalStateException("Ledger id not found");
+        }
+
+        ledger = resolved;
+        return resolved;
     }
 }

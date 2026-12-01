@@ -14,6 +14,8 @@ import org.hibernate.validator.constraints.time.DurationMin;
 @Data
 public class StreamSourceProperties {
 
+    private Boolean allowAnonymousAccess;
+
     @DurationMin(seconds = 5)
     @NotNull
     private Duration backoff = Duration.ofSeconds(60L);
@@ -23,6 +25,8 @@ public class StreamSourceProperties {
     private Duration connectionTimeout = Duration.ofSeconds(5L);
 
     private SourceCredentials credentials;
+
+    private boolean forcePathStyle = true;
 
     @Min(0)
     private int maxConcurrency = 1000; // aws sdk default = 50
