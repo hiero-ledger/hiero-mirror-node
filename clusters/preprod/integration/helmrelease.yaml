@@ -37,7 +37,7 @@ spec:
       image:
         pullPolicy: Always
       podAnnotations:
-        git.commit: 8f3ea04d1c71f412113ee20516aa90702aad03a3
+        git.commit: 060d885e53322939e5d095b406f0859959da272b
     graphql:
       enabled: true
     importer:
