@@ -31,8 +31,8 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
         persist(domainBuilder.bytes(32), 200L, 1L, PayloadCase.MESSAGE.getNumber()); // another channel
 
         // when
-        final var actual =
-                repository.findByChannelIdAndTimestampBetween(channelId, 150L, 250L, null, Direction.ASC, 10);
+        final var actual = repository.findByChannelIdAndTimestampBetween(
+                channelId, 150L, 250L, 0L, Long.MAX_VALUE, null, Direction.ASC, 10);
 
         // then
         assertThat(actual).extracting(ClprMessageDto::messageId).containsExactly(inRange.getMessageId());
@@ -46,8 +46,8 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
         persist(channelId, 200L, 2L, PayloadCase.MESSAGE.getNumber());
 
         // when
-        final var actual =
-                repository.findByChannelIdAndTimestampBetween(channelId, 100L, 200L, null, Direction.ASC, 10);
+        final var actual = repository.findByChannelIdAndTimestampBetween(
+                channelId, 100L, 200L, 0L, Long.MAX_VALUE, null, Direction.ASC, 10);
 
         // then
         assertThat(actual).extracting(ClprMessageDto::messageId).containsExactly(1L, 2L);
@@ -62,12 +62,41 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
         persist(channelId, 300L, 3L, PayloadCase.MESSAGE.getNumber());
 
         // when / then
-        assertThat(repository.findByChannelIdAndTimestampBetween(channelId, 0L, 1000L, null, Direction.DESC, 2))
+        assertThat(repository.findByChannelIdAndTimestampBetween(
+                        channelId, 0L, 1000L, 0L, Long.MAX_VALUE, null, Direction.DESC, 2))
                 .extracting(ClprMessageDto::messageId)
                 .containsExactly(3L, 2L);
-        assertThat(repository.findByChannelIdAndTimestampBetween(channelId, 0L, 1000L, null, Direction.ASC, 2))
+        assertThat(repository.findByChannelIdAndTimestampBetween(
+                        channelId, 0L, 1000L, 0L, Long.MAX_VALUE, null, Direction.ASC, 2))
                 .extracting(ClprMessageDto::messageId)
                 .containsExactly(1L, 2L);
+    }
+
+    @Test
+    void findByChannelIdAndTimestampBetweenOrdersByMessageIdWithinTimestampAndFiltersIt() {
+        // given: messages of one bundle share a timestamp
+        final var channelId = persistChannel(0L);
+        persist(channelId, 200L, 3L, PayloadCase.MESSAGE.getNumber());
+        persist(channelId, 200L, 1L, PayloadCase.MESSAGE.getNumber());
+        persist(channelId, 200L, 2L, PayloadCase.MESSAGE.getNumber());
+
+        // when / then
+        assertThat(repository.findByChannelIdAndTimestampBetween(
+                        channelId, 0L, 1000L, 0L, Long.MAX_VALUE, null, Direction.ASC, 10))
+                .extracting(ClprMessageDto::messageId)
+                .containsExactly(1L, 2L, 3L);
+        assertThat(repository.findByChannelIdAndTimestampBetween(
+                        channelId, 0L, 1000L, 0L, Long.MAX_VALUE, null, Direction.DESC, 10))
+                .extracting(ClprMessageDto::messageId)
+                .containsExactly(3L, 2L, 1L);
+        assertThat(repository.findByChannelIdAndTimestampBetween(
+                        channelId, 200L, 200L, 0L, 2L, null, Direction.DESC, 1))
+                .extracting(ClprMessageDto::messageId)
+                .containsExactly(2L);
+        assertThat(repository.findByChannelIdAndTimestampBetween(
+                        channelId, 200L, 200L, 2L, Long.MAX_VALUE, null, Direction.ASC, 10))
+                .extracting(ClprMessageDto::messageId)
+                .containsExactly(2L, 3L);
     }
 
     @Test
@@ -80,10 +109,18 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
 
         // when / then
         assertThat(repository.findByChannelIdAndTimestampBetween(
-                        channelId, 0L, 1000L, PayloadCase.MESSAGE_REPLY.getNumber(), Direction.ASC, 10))
+                        channelId,
+                        0L,
+                        1000L,
+                        0L,
+                        Long.MAX_VALUE,
+                        PayloadCase.MESSAGE_REPLY.getNumber(),
+                        Direction.ASC,
+                        10))
                 .extracting(ClprMessageDto::messageId)
                 .containsExactly(2L);
-        assertThat(repository.findByChannelIdAndTimestampBetween(channelId, 0L, 1000L, null, Direction.ASC, 10))
+        assertThat(repository.findByChannelIdAndTimestampBetween(
+                        channelId, 0L, 1000L, 0L, Long.MAX_VALUE, null, Direction.ASC, 10))
                 .hasSize(3);
     }
 
@@ -98,12 +135,20 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
 
         // when
         final var actual = repository.findByChannelIdAndConnectorIdAndTimestampBetween(
-                channelId, connectorId, 0L, 1000L, null, Direction.ASC, 10);
+                channelId, connectorId, 0L, 1000L, 0L, Long.MAX_VALUE, null, Direction.ASC, 10);
 
         // then
         assertThat(actual).extracting(ClprMessageDto::messageId).containsExactly(match.getMessageId());
         assertThat(repository.findByChannelIdAndConnectorIdAndTimestampBetween(
-                        channelId, connectorId, 0L, 1000L, PayloadCase.MESSAGE_REPLY.getNumber(), Direction.ASC, 10))
+                        channelId,
+                        connectorId,
+                        0L,
+                        1000L,
+                        0L,
+                        Long.MAX_VALUE,
+                        PayloadCase.MESSAGE_REPLY.getNumber(),
+                        Direction.ASC,
+                        10))
                 .isEmpty();
     }
 
@@ -123,7 +168,8 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
                 .persist();
 
         // when
-        final var actual = repository.findByChannelIdAndTimestampBetween(channelId, 0L, 1000L, null, Direction.ASC, 10);
+        final var actual = repository.findByChannelIdAndTimestampBetween(
+                channelId, 0L, 1000L, 0L, Long.MAX_VALUE, null, Direction.ASC, 10);
 
         // then
         assertThat(actual).singleElement().satisfies(dto -> {
@@ -151,7 +197,8 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
         persist(channelId, 300L, 3L, PayloadCase.MESSAGE.getNumber());
 
         // when
-        final var actual = repository.findByChannelIdAndTimestampBetween(channelId, 0L, 1000L, null, Direction.ASC, 10);
+        final var actual = repository.findByChannelIdAndTimestampBetween(
+                channelId, 0L, 1000L, 0L, Long.MAX_VALUE, null, Direction.ASC, 10);
 
         // then
         assertThat(actual).extracting(ClprMessageDto::acknowledged).containsExactly(true, true, false);

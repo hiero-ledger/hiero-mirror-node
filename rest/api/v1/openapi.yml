@@ -498,15 +498,16 @@ paths:
     get:
       summary: List CLPR messages on a channel
       description: >-
-        Returns the messages (Data, Response and Control) of a channel's queue, ordered by consensus `timestamp`.
-        `timestamp` defaults to the configured maximum range ending now, and a range with both a lower and an upper bound can't exceed that maximum.
+        Returns the messages (Data, Response and Control) of a channel's queue, ordered by consensus `timestamp` and
+        then by `message_id`, since the messages of one bundle share a timestamp.
+        `timestamp` defaults to the configured maximum range ending now, and a wider range is truncated.
         `connector.id` only matches Data messages since Response and Control messages have no connector.
-        `acknowledged` is true when the peer ledger has acknowledged the message. A page boundary inside a group of
-        messages dispatched by one bundle, which share a timestamp, can skip or repeat messages in that group.
+        `acknowledged` is true when the peer ledger has acknowledged the message.
       operationId: getClprMessages
       parameters:
         - $ref: "#/components/parameters/clprChannelIdPathParam"
         - $ref: "#/components/parameters/clprConnectorIdQueryParam"
+        - $ref: "#/components/parameters/clprMessageIdQueryParam"
         - $ref: "#/components/parameters/clprMessageTypeQueryParam"
         - $ref: "#/components/parameters/limitQueryParam"
         - $ref: "#/components/parameters/orderQueryParamDesc"
@@ -5662,6 +5663,23 @@ components:
         connectorId:
           summary: Example of a connector id
           value: 0x4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c
+    clprMessageIdQueryParam:
+      name: message.id
+      description: The message id with a comparison operator. Messages sent in one bundle share a timestamp, so it's used with `timestamp` to continue from a specific message, and `links.next` sets both.
+      in: query
+      explode: true
+      examples:
+        gtOperator:
+          summary: Example of message id greater than operator
+          value: gt:5
+        lteOperator:
+          summary: Example of message id less than or equals operator
+          value: lte:10
+      schema:
+        type: array
+        items:
+          type: string
+          pattern: ^(gt|gte|lt|lte):\d{1,19}$
     clprMessageTimestampQueryParam:
       description: The consensus timestamp as a Unix timestamp in seconds.nanoseconds format with an optional comparison operator. A range wider than the configured maximum (30 days by default) is truncated, to its newest part when descending or its oldest part when ascending, and `links.next` continues from where it was truncated.
       name: timestamp

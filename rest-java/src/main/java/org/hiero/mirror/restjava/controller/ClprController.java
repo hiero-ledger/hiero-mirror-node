@@ -7,6 +7,7 @@ import static org.hiero.mirror.restjava.common.Constants.CHANNEL_ID;
 import static org.hiero.mirror.restjava.common.Constants.CONNECTOR_ID;
 import static org.hiero.mirror.restjava.common.Constants.DEFAULT_LIMIT;
 import static org.hiero.mirror.restjava.common.Constants.MAX_LIMIT;
+import static org.hiero.mirror.restjava.common.Constants.MESSAGE_ID;
 import static org.hiero.mirror.restjava.common.Constants.STATUS;
 import static org.hiero.mirror.restjava.common.Constants.TIMESTAMP;
 import static org.hiero.mirror.restjava.common.Constants.TYPE;
@@ -33,6 +34,7 @@ import org.hiero.mirror.restjava.dto.ClprMessagesRequest;
 import org.hiero.mirror.restjava.mapper.ClprChannelMapper;
 import org.hiero.mirror.restjava.mapper.ClprMessageMapper;
 import org.hiero.mirror.restjava.parameter.ClprId;
+import org.hiero.mirror.restjava.parameter.NumberRangeParameter;
 import org.hiero.mirror.restjava.parameter.TimestampParameter;
 import org.hiero.mirror.restjava.service.Bound;
 import org.hiero.mirror.restjava.service.ClprService;
@@ -57,7 +59,8 @@ final class ClprController {
     private static final Function<ClprChannel, Map<String, String>> EXTRACTOR =
             channel -> ImmutableSortedMap.of(TIMESTAMP, channel.getCreatedTimestamp());
     private static final Function<ClprMessage, Map<String, String>> MESSAGE_EXTRACTOR =
-            message -> ImmutableSortedMap.of(TIMESTAMP, message.getTimestamp());
+            message -> ImmutableSortedMap.of(
+                    MESSAGE_ID, String.valueOf(message.getMessageId()), TIMESTAMP, message.getTimestamp());
 
     private final ClprChannelMapper clprChannelMapper;
     private final ClprMessageMapper clprMessageMapper;
@@ -98,6 +101,8 @@ final class ClprController {
             @PathVariable ClprId channelId,
             @RequestParam(name = CONNECTOR_ID, required = false) @Nullable ClprId connectorId,
             @RequestParam(defaultValue = DEFAULT_LIMIT) @Positive @Max(MAX_LIMIT) int limit,
+            @RequestParam(name = MESSAGE_ID, required = false, defaultValue = "") @Size(max = 2)
+                    NumberRangeParameter[] messageIds,
             @RequestParam(defaultValue = "desc") Direction order,
             @RequestParam(name = TIMESTAMP, required = false, defaultValue = "") @Size(max = 2)
                     TimestampParameter[] timestamps,
@@ -106,6 +111,7 @@ final class ClprController {
                 .channelId(channelId.bytes())
                 .connectorId(connectorId != null ? connectorId.bytes() : null)
                 .limit(limit)
+                .messageId(new Bound(messageIds, false, MESSAGE_ID, null))
                 .order(order)
                 .timestamp(getTimestampBound(false, timestamps))
                 .type(type)
@@ -113,7 +119,7 @@ final class ClprController {
 
         final var result = clprService.getMessages(request);
         final var messages = clprMessageMapper.map(result.messages());
-        final var page = PageRequest.of(0, limit, Sort.by(order, TIMESTAMP));
+        final var page = PageRequest.of(0, limit, Sort.by(order, TIMESTAMP, MESSAGE_ID));
         final var resumeTimestamp = result.resumeTimestamp();
 
         // A full page links on from its last message. A short page of a default window may still have messages past
@@ -121,7 +127,7 @@ final class ClprController {
         final var links = messages.size() < limit && resumeTimestamp != null
                 ? linkFactory.create(
                         List.of(resumeTimestamp),
-                        PageRequest.of(0, 1, page.getSort()),
+                        PageRequest.of(0, 1, Sort.by(order, TIMESTAMP)),
                         timestamp -> ImmutableSortedMap.of(TIMESTAMP, DomainUtils.toTimestamp(timestamp)))
                 : linkFactory.create(messages, page, MESSAGE_EXTRACTOR);
 

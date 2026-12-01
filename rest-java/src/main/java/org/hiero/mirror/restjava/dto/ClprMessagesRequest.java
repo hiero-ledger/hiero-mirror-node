@@ -25,6 +25,9 @@ public class ClprMessagesRequest {
     private int limit = Integer.parseInt(DEFAULT_LIMIT);
 
     @Builder.Default
+    private Bound messageId = Bound.EMPTY;
+
+    @Builder.Default
     private Direction order = Direction.DESC;
 
     @Builder.Default

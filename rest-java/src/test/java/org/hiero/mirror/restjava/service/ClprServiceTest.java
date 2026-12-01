@@ -28,6 +28,7 @@ import org.hiero.mirror.restjava.common.RangeOperator;
 import org.hiero.mirror.restjava.dto.ClprChannelsRequest;
 import org.hiero.mirror.restjava.dto.ClprMessageDto;
 import org.hiero.mirror.restjava.dto.ClprMessagesRequest;
+import org.hiero.mirror.restjava.parameter.NumberRangeParameter;
 import org.hiero.mirror.restjava.parameter.TimestampParameter;
 import org.hiero.mirror.restjava.repository.ClprChannelRepository;
 import org.hiero.mirror.restjava.repository.ClprMessageRepository;
@@ -36,6 +37,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.data.domain.Sort.Direction;
@@ -192,7 +194,8 @@ final class ClprServiceTest {
     @Test
     void getMessages() {
         // given
-        when(messageRepository.findByChannelIdAndTimestampBetween(CHANNEL_ID, 100L, 200L, null, Direction.DESC, 25))
+        when(messageRepository.findByChannelIdAndTimestampBetween(
+                        CHANNEL_ID, 100L, 200L, 0L, Long.MAX_VALUE, null, Direction.DESC, 25))
                 .thenReturn(List.of(message(150L, PayloadCase.MESSAGE.getNumber())));
         final var request = ClprMessagesRequest.builder()
                 .channelId(CHANNEL_ID)
@@ -209,10 +212,60 @@ final class ClprServiceTest {
     }
 
     @Test
+    void getMessagesWithMessageIdBounds() {
+        // given
+        final var request = ClprMessagesRequest.builder()
+                .channelId(CHANNEL_ID)
+                .messageId(new Bound(
+                        new NumberRangeParameter[] {
+                            new NumberRangeParameter(RangeOperator.GT, 5L),
+                            new NumberRangeParameter(RangeOperator.LTE, 9L)
+                        },
+                        false,
+                        "message.id",
+                        null))
+                .timestamp(timestamp(param(RangeOperator.GTE, 100L), param(RangeOperator.LTE, 200L)))
+                .build();
+
+        // when
+        service.getMessages(request);
+
+        // then
+        verify(messageRepository)
+                .findByChannelIdAndTimestampBetween(CHANNEL_ID, 100L, 200L, 6L, 9L, null, Direction.DESC, 25);
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = RangeOperator.class,
+            names = {"EQ", "NE"})
+    void getMessagesRejectsUnsupportedMessageIdOperator(RangeOperator operator) {
+        // given
+        final var request = ClprMessagesRequest.builder()
+                .channelId(CHANNEL_ID)
+                .messageId(new Bound(
+                        new NumberRangeParameter[] {new NumberRangeParameter(operator, 5L)}, false, "message.id", null))
+                .timestamp(timestamp(param(RangeOperator.GTE, 100L), param(RangeOperator.LTE, 200L)))
+                .build();
+
+        // when / then
+        assertThatThrownBy(() -> service.getMessages(request)).isInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(messageRepository);
+    }
+
+    @Test
     void getMessagesByConnectorAndType() {
         // given
         when(messageRepository.findByChannelIdAndConnectorIdAndTimestampBetween(
-                        CHANNEL_ID, CONNECTOR_ID, 100L, 200L, PayloadCase.MESSAGE.getNumber(), Direction.ASC, 10))
+                        CHANNEL_ID,
+                        CONNECTOR_ID,
+                        100L,
+                        200L,
+                        0L,
+                        Long.MAX_VALUE,
+                        PayloadCase.MESSAGE.getNumber(),
+                        Direction.ASC,
+                        10))
                 .thenReturn(List.of(message(150L, PayloadCase.MESSAGE.getNumber())));
         final var request = ClprMessagesRequest.builder()
                 .channelId(CHANNEL_ID)
@@ -227,7 +280,15 @@ final class ClprServiceTest {
         assertThat(service.getMessages(request).messages()).hasSize(1);
         verify(messageRepository)
                 .findByChannelIdAndConnectorIdAndTimestampBetween(
-                        CHANNEL_ID, CONNECTOR_ID, 100L, 200L, PayloadCase.MESSAGE.getNumber(), Direction.ASC, 10);
+                        CHANNEL_ID,
+                        CONNECTOR_ID,
+                        100L,
+                        200L,
+                        0L,
+                        Long.MAX_VALUE,
+                        PayloadCase.MESSAGE.getNumber(),
+                        Direction.ASC,
+                        10);
     }
 
     @Test
@@ -242,7 +303,9 @@ final class ClprServiceTest {
         service.getMessages(request);
 
         // then
-        verify(messageRepository).findByChannelIdAndTimestampBetween(CHANNEL_ID, 101L, 199L, null, Direction.DESC, 25);
+        verify(messageRepository)
+                .findByChannelIdAndTimestampBetween(
+                        CHANNEL_ID, 101L, 199L, 0L, Long.MAX_VALUE, null, Direction.DESC, 25);
     }
 
     @Test
@@ -502,12 +565,21 @@ final class ClprServiceTest {
         if (withConnector) {
             verify(messageRepository)
                     .findByChannelIdAndConnectorIdAndTimestampBetween(
-                            eq(CHANNEL_ID), eq(CONNECTOR_ID), eq(lower), eq(upper), isNull(), any(), anyInt());
+                            eq(CHANNEL_ID),
+                            eq(CONNECTOR_ID),
+                            eq(lower),
+                            eq(upper),
+                            eq(0L),
+                            eq(Long.MAX_VALUE),
+                            isNull(),
+                            any(),
+                            anyInt());
             return;
         }
 
         verify(messageRepository)
-                .findByChannelIdAndTimestampBetween(eq(CHANNEL_ID), eq(lower), eq(upper), isNull(), any(), anyInt());
+                .findByChannelIdAndTimestampBetween(
+                        eq(CHANNEL_ID), eq(lower), eq(upper), eq(0L), eq(Long.MAX_VALUE), isNull(), any(), anyInt());
     }
 
     private static ClprMessageDto message(long consensusTimestamp, int type) {
@@ -524,7 +596,14 @@ final class ClprServiceTest {
         final var upper = ArgumentCaptor.forClass(Long.class);
         verify(messageRepository)
                 .findByChannelIdAndTimestampBetween(
-                        eq(CHANNEL_ID), lower.capture(), upper.capture(), isNull(), any(), anyInt());
+                        eq(CHANNEL_ID),
+                        lower.capture(),
+                        upper.capture(),
+                        eq(0L),
+                        eq(Long.MAX_VALUE),
+                        isNull(),
+                        any(),
+                        anyInt());
         return new MessageBounds(lower.getValue(), upper.getValue());
     }
 
