@@ -19,6 +19,7 @@ import java.util.stream.IntStream;
 import org.hamcrest.core.StringContains;
 import org.hiero.mirror.web3.Web3IntegrationTest;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
+import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -72,6 +73,25 @@ final class JacksonConfigurationTest extends Web3IntegrationTest {
 
         final var request = jsonMapper.readValue(body, ContractCallRequest.class);
         assertThat(request.getStateOverrides()).hasSize(STATE_OVERRIDES_MAX_SIZE);
+        assertThat(validator.validate(request)).isEmpty();
+    }
+
+    @Test
+    void ignoresUnknownProperties() {
+        final var body = """
+                {"to":"0x00000000000000000000000000000000000004e4","nonce":"0x1","chainId":"0x128","unknown":1,
+                 "blockOverride":{"time":2},"stateOverrides":[{"address":"0x00000000000000000000000000000000000004e3"}],
+                 "block_override":{"block_number":1,"unknown":1},
+                 "state_overrides":[{"address":"0x00000000000000000000000000000000000004e2","nonce":1,"unknown":1}]}
+                """;
+
+        final var request = jsonMapper.readValue(body, ContractCallRequest.class);
+        assertThat(request.getBlockOverride())
+                .isEqualTo(BlockOverride.builder().blockNumber(1L).build());
+        assertThat(request.getStateOverrides()).singleElement().satisfies(o -> {
+            assertThat(o.getAddress()).isEqualTo("0x00000000000000000000000000000000000004e2");
+            assertThat(o.getNonce()).isEqualTo(1L);
+        });
         assertThat(validator.validate(request)).isEmpty();
     }
 
