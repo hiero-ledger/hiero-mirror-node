@@ -5,7 +5,6 @@ package org.hiero.mirror.restjava.service;
 import static com.hederahashgraph.api.proto.java.ClprChannelStatus.valueOf;
 
 import jakarta.inject.Named;
-import jakarta.persistence.EntityNotFoundException;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.clpr.ClprEndpointManifest;
@@ -14,6 +13,7 @@ import org.hiero.mirror.rest.model.ClprChannelStatus;
 import org.hiero.mirror.restjava.common.RangeOperator;
 import org.hiero.mirror.restjava.dto.ClprChannelDto;
 import org.hiero.mirror.restjava.dto.ClprChannelsRequest;
+import org.hiero.mirror.restjava.exception.EntityNotFoundException;
 import org.hiero.mirror.restjava.repository.ClprChannelRepository;
 import org.hiero.mirror.restjava.repository.ClprEndpointManifestRepository;
 import org.hiero.mirror.restjava.repository.ClprLedgerConfigurationRepository;

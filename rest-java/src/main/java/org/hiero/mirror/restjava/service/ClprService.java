@@ -23,14 +23,14 @@ public interface ClprService {
     /**
      * Returns the latest endpoint manifest within the timestamp bounds.
      *
-     * @throws jakarta.persistence.EntityNotFoundException if there is none
+     * @throws org.hiero.mirror.restjava.exception.EntityNotFoundException if there is none
      */
     ClprEndpointManifest getEndpointManifest(Bound timestamp);
 
     /**
      * Returns the latest ledger configuration within the timestamp bounds.
      *
-     * @throws jakarta.persistence.EntityNotFoundException if there is none
+     * @throws org.hiero.mirror.restjava.exception.EntityNotFoundException if there is none
      */
     ClprLedgerConfiguration getLedgerConfiguration(Bound timestamp);
 }
