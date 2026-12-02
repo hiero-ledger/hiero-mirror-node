@@ -10,7 +10,6 @@ import org.hiero.mirror.web3.ApiEndpointName;
 import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.common.ContractCallContext;
 import org.jspecify.annotations.NullMarked;
-import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.context.annotation.Bean;
@@ -48,7 +47,6 @@ class QueryTimeoutConfiguration {
 
     private static final class QueryTimeoutDataSource extends StatementInterceptingDataSource {
 
-        private volatile @Nullable Web3Properties web3Properties;
         private final ObjectProvider<Web3Properties> web3PropertiesProvider;
 
         private QueryTimeoutDataSource(
@@ -81,7 +79,8 @@ class QueryTimeoutConfiguration {
             }
 
             final var context = ContractCallContext.get();
-            final long timeout = getWeb3Properties()
+            final long timeout = web3PropertiesProvider
+                    .getObject()
                     .getApi(context.getApi())
                     .getResponse()
                     .getTimeout()
@@ -90,18 +89,6 @@ class QueryTimeoutConfiguration {
             if (elapsed >= timeout) {
                 throw new QueryTimeoutException("Transaction timed out after %s ms".formatted(elapsed));
             }
-        }
-
-        // Resolved lazily since the DataSource is post-processed before Web3Properties is available. Only the bean is
-        // cached, not the timeout, as the timeout depends on the API endpoint of the current request
-        private Web3Properties getWeb3Properties() {
-            var properties = this.web3Properties;
-            if (properties == null) {
-                properties = web3PropertiesProvider.getObject();
-                web3Properties = properties;
-            }
-
-            return properties;
         }
     }
 }

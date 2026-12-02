@@ -4,6 +4,7 @@ package org.hiero.mirror.common.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -18,8 +19,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.aot.hint.RuntimeHints;
-import org.springframework.aot.hint.predicate.RuntimeHintsPredicates;
 
 @ExtendWith(MockitoExtension.class)
 final class StatementInterceptingDataSourceTest {
@@ -57,9 +56,23 @@ final class StatementInterceptingDataSourceTest {
 
     @Test
     void interceptsCallableStatements() throws SQLException {
-        wrap().getConnection().prepareCall(SQL);
+        final var wrapper = wrap();
+        final var wrapped = wrapper.getConnection();
+
+        wrapped.prepareCall(SQL);
+        wrapped.prepareCall(SQL, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
+        wrapped.prepareCall(
+                SQL, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY, ResultSet.CLOSE_CURSORS_AT_COMMIT);
 
         verify(connection).prepareCall(PREFIX + SQL);
+        verify(connection).prepareCall(PREFIX + SQL, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
+        verify(connection)
+                .prepareCall(
+                        PREFIX + SQL,
+                        ResultSet.TYPE_FORWARD_ONLY,
+                        ResultSet.CONCUR_READ_ONLY,
+                        ResultSet.CLOSE_CURSORS_AT_COMMIT);
+        assertThat(wrapper.intercepted).containsExactly(SQL, SQL, SQL);
     }
 
     @Test
@@ -81,29 +94,62 @@ final class StatementInterceptingDataSourceTest {
         // when
         wrapped.execute(SQL);
         wrapped.execute(SQL, Statement.RETURN_GENERATED_KEYS);
+        wrapped.execute(SQL, new int[] {1});
+        wrapped.execute(SQL, new String[] {"id"});
         wrapped.executeQuery(SQL);
         wrapped.executeUpdate(SQL);
+        wrapped.executeUpdate(SQL, Statement.RETURN_GENERATED_KEYS);
+        wrapped.executeUpdate(SQL, new int[] {1});
+        wrapped.executeUpdate(SQL, new String[] {"id"});
         wrapped.executeLargeUpdate(SQL);
+        wrapped.executeLargeUpdate(SQL, Statement.RETURN_GENERATED_KEYS);
+        wrapped.executeLargeUpdate(SQL, new int[] {1});
+        wrapped.executeLargeUpdate(SQL, new String[] {"id"});
         wrapped.addBatch(SQL);
 
         // then
         verify(statement).execute(PREFIX + SQL);
         verify(statement).execute(PREFIX + SQL, Statement.RETURN_GENERATED_KEYS);
+        verify(statement).execute(PREFIX + SQL, new int[] {1});
+        verify(statement).execute(PREFIX + SQL, new String[] {"id"});
         verify(statement).executeQuery(PREFIX + SQL);
         verify(statement).executeUpdate(PREFIX + SQL);
+        verify(statement).executeUpdate(PREFIX + SQL, Statement.RETURN_GENERATED_KEYS);
+        verify(statement).executeUpdate(PREFIX + SQL, new int[] {1});
+        verify(statement).executeUpdate(PREFIX + SQL, new String[] {"id"});
         verify(statement).executeLargeUpdate(PREFIX + SQL);
+        verify(statement).executeLargeUpdate(PREFIX + SQL, Statement.RETURN_GENERATED_KEYS);
+        verify(statement).executeLargeUpdate(PREFIX + SQL, new int[] {1});
+        verify(statement).executeLargeUpdate(PREFIX + SQL, new String[] {"id"});
         verify(statement).addBatch(PREFIX + SQL);
-        assertThat(wrapper.intercepted).hasSize(6);
+        assertThat(wrapper.intercepted).hasSize(14).containsOnly(SQL);
     }
 
     @Test
     void interceptsPreparedStatementOverloads() throws SQLException {
-        final var wrapped = wrap().getConnection();
+        final var wrapper = wrap();
+        final var wrapped = wrapper.getConnection();
+
         wrapped.prepareStatement(SQL);
+        wrapped.prepareStatement(SQL, Statement.RETURN_GENERATED_KEYS);
+        wrapped.prepareStatement(SQL, new int[] {1});
         wrapped.prepareStatement(SQL, new String[] {"id"});
+        wrapped.prepareStatement(SQL, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
+        wrapped.prepareStatement(
+                SQL, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY, ResultSet.CLOSE_CURSORS_AT_COMMIT);
 
         verify(connection).prepareStatement(PREFIX + SQL);
+        verify(connection).prepareStatement(PREFIX + SQL, Statement.RETURN_GENERATED_KEYS);
+        verify(connection).prepareStatement(PREFIX + SQL, new int[] {1});
         verify(connection).prepareStatement(PREFIX + SQL, new String[] {"id"});
+        verify(connection).prepareStatement(PREFIX + SQL, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY);
+        verify(connection)
+                .prepareStatement(
+                        PREFIX + SQL,
+                        ResultSet.TYPE_FORWARD_ONLY,
+                        ResultSet.CONCUR_READ_ONLY,
+                        ResultSet.CLOSE_CURSORS_AT_COMMIT);
+        assertThat(wrapper.intercepted).containsExactly(SQL, SQL, SQL, SQL, SQL, SQL);
     }
 
     @Test
@@ -152,7 +198,7 @@ final class StatementInterceptingDataSourceTest {
     }
 
     @Test
-    void proxiesUseIdentityEquality() throws SQLException {
+    void wrappersUseIdentityEquality() throws SQLException {
         // given
         final var wrapper = wrap();
         when(connection.createStatement()).thenReturn(statement);
@@ -167,34 +213,26 @@ final class StatementInterceptingDataSourceTest {
     }
 
     @Test
-    void registersProxiesForNativeImage() {
-        final var hints = new RuntimeHints();
-        new CommonRuntimeHints().registerHints(hints, getClass().getClassLoader());
-
-        assertThat(RuntimeHintsPredicates.proxies()
-                        .forInterfaces(Connection.class)
-                        .test(hints))
-                .isTrue();
-        assertThat(RuntimeHintsPredicates.proxies()
-                        .forInterfaces(Statement.class)
-                        .test(hints))
-                .isTrue();
-    }
-
-    @Test
     void wrapsStatementsFromCreateStatementOverloads() throws SQLException {
-        // given
         final var wrapper = wrap();
+        when(connection.createStatement()).thenReturn(statement);
         when(connection.createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY))
                 .thenReturn(statement);
+        when(connection.createStatement(
+                        ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY, ResultSet.CLOSE_CURSORS_AT_COMMIT))
+                .thenReturn(statement);
 
-        // when
+        wrapper.getConnection().createStatement().executeQuery(SQL);
         wrapper.getConnection()
                 .createStatement(ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)
                 .executeQuery(SQL);
+        wrapper.getConnection()
+                .createStatement(
+                        ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY, ResultSet.CLOSE_CURSORS_AT_COMMIT)
+                .executeQuery(SQL);
 
-        // then
-        verify(statement).executeQuery(PREFIX + SQL);
+        verify(statement, times(3)).executeQuery(PREFIX + SQL);
+        assertThat(wrapper.intercepted).containsExactly(SQL, SQL, SQL);
     }
 
     private TestDataSource wrap() throws SQLException {

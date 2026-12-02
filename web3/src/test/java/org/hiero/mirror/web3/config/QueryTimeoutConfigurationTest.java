@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.sql.Connection;
@@ -100,6 +101,7 @@ final class QueryTimeoutConfigurationTest {
         web3Properties.getApi().put(ApiEndpointName.CALL, apiProperties(Duration.ZERO));
         wrap().getConnection().prepareStatement("select 1");
         verify(connection).prepareStatement("select 1");
+        verifyNoInteractions(web3PropertiesProvider);
     }
 
     @Test
@@ -157,6 +159,24 @@ final class QueryTimeoutConfigurationTest {
             return null;
         });
         verify(connection, never()).prepareStatement("select 1");
+    }
+
+    @Test
+    void resolvesPropertiesForEachDeadlineCheck() throws SQLException {
+        final var wrappedConnection = wrap().getConnection();
+        final var expiredProperties = new Web3Properties();
+        expiredProperties.getApi().put(ApiEndpointName.CALL, apiProperties(Duration.ZERO));
+        when(web3PropertiesProvider.getObject()).thenReturn(web3Properties, expiredProperties);
+
+        ContractCallContext.run(context -> {
+            context.setApi(ApiEndpointName.CALL);
+            prepareStatement(wrappedConnection);
+            assertThatThrownBy(() -> wrappedConnection.prepareStatement("select 1"))
+                    .isInstanceOf(QueryTimeoutException.class);
+            return null;
+        });
+
+        verify(connection).prepareStatement("select 1");
     }
 
     @Test
@@ -225,6 +245,11 @@ final class QueryTimeoutConfigurationTest {
     @SneakyThrows
     private void prepareStatement(final DataSource wrapped) {
         wrapped.getConnection().prepareStatement("select 1");
+    }
+
+    @SneakyThrows
+    private void prepareStatement(final Connection wrapped) {
+        wrapped.prepareStatement("select 1");
     }
 
     @SneakyThrows

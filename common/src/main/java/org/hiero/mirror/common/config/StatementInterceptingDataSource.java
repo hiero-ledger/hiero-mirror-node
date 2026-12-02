@@ -2,20 +2,22 @@
 
 package org.hiero.mirror.common.config;
 
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Proxy;
+import java.sql.CallableStatement;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.util.Set;
 import javax.sql.DataSource;
+import lombok.RequiredArgsConstructor;
+import lombok.experimental.Delegate;
 import org.jspecify.annotations.NullMarked;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
 
 /**
  * A {@link DelegatingDataSource} that intercepts SQL passed through JDBC connections obtained from its
  * {@code getConnection} methods, including calls from Hibernate and JdbcTemplate. Connections are wrapped in a
- * dynamic proxy that passes the SQL of {@code prepareStatement} and {@code prepareCall} through {@link #onSql(String)}.
+ * delegate that passes the SQL of {@code prepareStatement} and {@code prepareCall} through {@link #onSql(String)}.
  * The plain {@link Statement}s returned by {@code createStatement} are wrapped too, so the SQL given to their {@code execute*}
  * and {@code addBatch} methods is intercepted as well. Subclasses use the hook to enforce a deadline, rewrite the SQL,
  * etc.
@@ -28,23 +30,18 @@ import org.springframework.jdbc.datasource.DelegatingDataSource;
 @NullMarked
 public abstract class StatementInterceptingDataSource extends DelegatingDataSource {
 
-    private static final Set<String> CONNECTION_SQL_METHODS = Set.of("prepareCall", "prepareStatement");
-    private static final String CREATE_STATEMENT = "createStatement";
-    private static final Set<String> STATEMENT_SQL_METHODS =
-            Set.of("addBatch", "execute", "executeLargeUpdate", "executeQuery", "executeUpdate");
-
     protected StatementInterceptingDataSource(final DataSource targetDataSource) {
         super(targetDataSource);
     }
 
     @Override
     public Connection getConnection() throws SQLException {
-        return proxy(Connection.class, super.getConnection(), CONNECTION_SQL_METHODS);
+        return new ConnectionDelegate(super.getConnection());
     }
 
     @Override
     public Connection getConnection(final String username, final String password) throws SQLException {
-        return proxy(Connection.class, super.getConnection(username, password), CONNECTION_SQL_METHODS);
+        return new ConnectionDelegate(super.getConnection(username, password));
     }
 
     /**
@@ -55,38 +52,162 @@ public abstract class StatementInterceptingDataSource extends DelegatingDataSour
      */
     protected abstract String onSql(String sql);
 
-    private <T> T proxy(final Class<T> type, final T target, final Set<String> sqlMethods) {
-        final var proxy =
-                Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {type}, (p, method, args) -> {
-                    final var name = method.getName();
+    @RequiredArgsConstructor
+    private final class ConnectionDelegate implements Connection {
 
-                    // Compare and hash by identity, since delegating to the target would never equal the proxy
-                    if ("equals".equals(name) && method.getParameterCount() == 1) {
-                        return args != null && p == args[0];
-                    }
+        @Delegate
+        private final Connection delegate;
 
-                    if ("hashCode".equals(name) && method.getParameterCount() == 0) {
-                        return System.identityHashCode(p);
-                    }
+        @Override
+        public Statement createStatement() throws SQLException {
+            return new StatementDelegate(delegate.createStatement());
+        }
 
-                    if (sqlMethods.contains(name) && args != null && args.length > 0 && args[0] instanceof String sql) {
-                        args[0] = onSql(sql);
-                    }
+        @Override
+        public Statement createStatement(final int resultSetType, final int resultSetConcurrency) throws SQLException {
+            return new StatementDelegate(delegate.createStatement(resultSetType, resultSetConcurrency));
+        }
 
-                    final Object result;
-                    try {
-                        result = method.invoke(target, args);
-                    } catch (final InvocationTargetException e) {
-                        throw e.getTargetException();
-                    }
+        @Override
+        public Statement createStatement(
+                final int resultSetType, final int resultSetConcurrency, final int resultSetHoldability)
+                throws SQLException {
+            return new StatementDelegate(
+                    delegate.createStatement(resultSetType, resultSetConcurrency, resultSetHoldability));
+        }
 
-                    if (CREATE_STATEMENT.equals(name) && result instanceof Statement statement) {
-                        return proxy(Statement.class, statement, STATEMENT_SQL_METHODS);
-                    }
+        @Override
+        public CallableStatement prepareCall(final String sql) throws SQLException {
+            return delegate.prepareCall(onSql(sql));
+        }
 
-                    return result;
-                });
+        @Override
+        public CallableStatement prepareCall(final String sql, final int resultSetType, final int resultSetConcurrency)
+                throws SQLException {
+            return delegate.prepareCall(onSql(sql), resultSetType, resultSetConcurrency);
+        }
 
-        return type.cast(proxy);
+        @Override
+        public CallableStatement prepareCall(
+                final String sql,
+                final int resultSetType,
+                final int resultSetConcurrency,
+                final int resultSetHoldability)
+                throws SQLException {
+            return delegate.prepareCall(onSql(sql), resultSetType, resultSetConcurrency, resultSetHoldability);
+        }
+
+        @Override
+        public PreparedStatement prepareStatement(final String sql) throws SQLException {
+            return delegate.prepareStatement(onSql(sql));
+        }
+
+        @Override
+        public PreparedStatement prepareStatement(final String sql, final int autoGeneratedKeys) throws SQLException {
+            return delegate.prepareStatement(onSql(sql), autoGeneratedKeys);
+        }
+
+        @Override
+        public PreparedStatement prepareStatement(final String sql, final int[] columnIndexes) throws SQLException {
+            return delegate.prepareStatement(onSql(sql), columnIndexes);
+        }
+
+        @Override
+        public PreparedStatement prepareStatement(final String sql, final String[] columnNames) throws SQLException {
+            return delegate.prepareStatement(onSql(sql), columnNames);
+        }
+
+        @Override
+        public PreparedStatement prepareStatement(
+                final String sql, final int resultSetType, final int resultSetConcurrency) throws SQLException {
+            return delegate.prepareStatement(onSql(sql), resultSetType, resultSetConcurrency);
+        }
+
+        @Override
+        public PreparedStatement prepareStatement(
+                final String sql,
+                final int resultSetType,
+                final int resultSetConcurrency,
+                final int resultSetHoldability)
+                throws SQLException {
+            return delegate.prepareStatement(onSql(sql), resultSetType, resultSetConcurrency, resultSetHoldability);
+        }
+    }
+
+    @RequiredArgsConstructor
+    private final class StatementDelegate implements Statement {
+
+        @Delegate
+        private final Statement delegate;
+
+        @Override
+        public void addBatch(final String sql) throws SQLException {
+            delegate.addBatch(onSql(sql));
+        }
+
+        @Override
+        public boolean execute(final String sql) throws SQLException {
+            return delegate.execute(onSql(sql));
+        }
+
+        @Override
+        public boolean execute(final String sql, final int autoGeneratedKeys) throws SQLException {
+            return delegate.execute(onSql(sql), autoGeneratedKeys);
+        }
+
+        @Override
+        public boolean execute(final String sql, final int[] columnIndexes) throws SQLException {
+            return delegate.execute(onSql(sql), columnIndexes);
+        }
+
+        @Override
+        public boolean execute(final String sql, final String[] columnNames) throws SQLException {
+            return delegate.execute(onSql(sql), columnNames);
+        }
+
+        @Override
+        public long executeLargeUpdate(final String sql) throws SQLException {
+            return delegate.executeLargeUpdate(onSql(sql));
+        }
+
+        @Override
+        public long executeLargeUpdate(final String sql, final int autoGeneratedKeys) throws SQLException {
+            return delegate.executeLargeUpdate(onSql(sql), autoGeneratedKeys);
+        }
+
+        @Override
+        public long executeLargeUpdate(final String sql, final int[] columnIndexes) throws SQLException {
+            return delegate.executeLargeUpdate(onSql(sql), columnIndexes);
+        }
+
+        @Override
+        public long executeLargeUpdate(final String sql, final String[] columnNames) throws SQLException {
+            return delegate.executeLargeUpdate(onSql(sql), columnNames);
+        }
+
+        @Override
+        public ResultSet executeQuery(final String sql) throws SQLException {
+            return delegate.executeQuery(onSql(sql));
+        }
+
+        @Override
+        public int executeUpdate(final String sql) throws SQLException {
+            return delegate.executeUpdate(onSql(sql));
+        }
+
+        @Override
+        public int executeUpdate(final String sql, final int autoGeneratedKeys) throws SQLException {
+            return delegate.executeUpdate(onSql(sql), autoGeneratedKeys);
+        }
+
+        @Override
+        public int executeUpdate(final String sql, final int[] columnIndexes) throws SQLException {
+            return delegate.executeUpdate(onSql(sql), columnIndexes);
+        }
+
+        @Override
+        public int executeUpdate(final String sql, final String[] columnNames) throws SQLException {
+            return delegate.executeUpdate(onSql(sql), columnNames);
+        }
     }
 }
