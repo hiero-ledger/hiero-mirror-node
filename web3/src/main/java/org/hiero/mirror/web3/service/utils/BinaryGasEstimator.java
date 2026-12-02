@@ -31,8 +31,7 @@ public class BinaryGasEstimator {
         long totalGasUsed = 0;
 
         // Any slack left between hi and the true minimum adds to the 5% safety margin below, and stopping once the
-        // range
-        // is within errorRatio of hi bounds that slack.
+        // range is within errorRatio of hi bounds that slack.
         final var contractCallContext = ContractCallContext.get();
         while (lo < hi - 1 && hi - lo >= hi * errorRatio && iterationsMade < maxIterations) {
             contractCallContext.reset();
