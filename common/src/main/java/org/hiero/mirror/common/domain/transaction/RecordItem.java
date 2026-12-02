@@ -79,6 +79,10 @@ public class RecordItem implements StreamItem {
     private final ClprContext clprContext;
 
     private final Long congestionPricingMultiplier;
+
+    @Nullable
+    private final String errorDetails;
+
     private final RecordItem hookParent;
     private final RecordItem parent;
     private final EntityId payerAccountId;
@@ -317,6 +321,11 @@ public class RecordItem implements StreamItem {
     }
 
     public RecordItem getContractRelatedParent() {
+        // A scheduled transaction is separate from its triggering transaction, even though in block stream its parent
+        // is set to the triggering transaction
+        if (transactionRecord.hasScheduleRef()) {
+            return null;
+        }
         if (hookParent != null) {
             return hookParent;
         }

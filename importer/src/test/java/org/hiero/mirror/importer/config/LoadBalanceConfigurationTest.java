@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.Statement;
 import javax.sql.DataSource;
 import org.hiero.mirror.importer.db.DBProperties;
 import org.junit.jupiter.api.Test;
@@ -21,11 +22,10 @@ import org.springframework.beans.factory.config.BeanPostProcessor;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
-class LoadBalanceConfigurationTest {
+final class LoadBalanceConfigurationTest {
 
+    private static final String NO_LOAD_BALANCE = "/* NO PGPOOL LOAD BALANCE */\n";
     private static final String SQL = "select 1";
-
-    private final DBProperties dbProperties = new DBProperties();
 
     @Mock
     private Connection connection;
@@ -33,32 +33,54 @@ class LoadBalanceConfigurationTest {
     @Mock
     private DataSource dataSource;
 
+    private final DBProperties dbProperties = new DBProperties();
+
     @Mock
     private ObjectProvider<DBProperties> dbPropertiesProvider;
 
+    @Mock
+    private Statement statement;
+
     @Test
     void nonDataSourceBeanIsLeftUntouched() {
-        var bean = new Object();
+        dbProperties.setLoadBalance(false);
+        final var bean = new Object();
         assertThat(postProcessor().postProcessAfterInitialization(bean, "bean")).isSameAs(bean);
     }
 
     @Test
+    void notWrappedWhenLoadBalanceEnabled() {
+        assertThat(postProcessor().postProcessAfterInitialization(dataSource, "dataSource"))
+                .isSameAs(dataSource);
+    }
+
+    @Test
     void otherDataSourceBeanIsLeftUntouched() {
+        dbProperties.setLoadBalance(false);
         assertThat(postProcessor().postProcessAfterInitialization(dataSource, "flywayDataSource"))
                 .isSameAs(dataSource);
     }
 
     @Test
-    void noPrefixWhenLoadBalanceEnabled() throws SQLException {
-        wrap().getConnection().prepareStatement(SQL);
-        verify(connection).prepareStatement(SQL);
+    void prefixPlainStatementWhenLoadBalanceDisabled() throws SQLException {
+        dbProperties.setLoadBalance(false);
+        when(connection.createStatement()).thenReturn(statement);
+        wrap().getConnection().createStatement().executeQuery(SQL);
+        verify(statement).executeQuery(NO_LOAD_BALANCE + SQL);
     }
 
     @Test
-    void prefixWhenLoadBalanceDisabled() throws SQLException {
+    void prefixPrepareCallWhenLoadBalanceDisabled() throws SQLException {
+        dbProperties.setLoadBalance(false);
+        wrap().getConnection().prepareCall(SQL);
+        verify(connection).prepareCall(NO_LOAD_BALANCE + SQL);
+    }
+
+    @Test
+    void prefixPreparedStatementWhenLoadBalanceDisabled() throws SQLException {
         dbProperties.setLoadBalance(false);
         wrap().getConnection().prepareStatement(SQL);
-        verify(connection).prepareStatement("/* NO PGPOOL LOAD BALANCE */\n" + SQL);
+        verify(connection).prepareStatement(NO_LOAD_BALANCE + SQL);
     }
 
     private BeanPostProcessor postProcessor() {
@@ -68,6 +90,8 @@ class LoadBalanceConfigurationTest {
 
     private DataSource wrap() throws SQLException {
         when(dataSource.getConnection()).thenReturn(connection);
-        return (DataSource) postProcessor().postProcessAfterInitialization(dataSource, "dataSource");
+        final var wrapped = (DataSource) postProcessor().postProcessAfterInitialization(dataSource, "dataSource");
+        assertThat(wrapped).isNotSameAs(dataSource);
+        return wrapped;
     }
 }

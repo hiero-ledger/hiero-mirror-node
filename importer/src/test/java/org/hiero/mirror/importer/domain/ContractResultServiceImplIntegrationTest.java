@@ -790,6 +790,22 @@ final class ContractResultServiceImplIntegrationTest extends ImporterIntegration
     }
 
     @Test
+    void processContractCallFailureWithErrorDetails() {
+        final var recordItem = recordItemBuilder
+                .contractCall()
+                .receipt(r -> r.setStatus(ResponseCodeEnum.CONTRACT_REVERT_EXECUTED))
+                .recordItem(r -> r.blockstream(true).errorDetails("custom error InsufficientBalance(uint256)"))
+                .build();
+
+        process(recordItem);
+
+        assertContractResult(recordItem);
+        assertContractLogs(recordItem);
+        assertContractActions(recordItem);
+        assertContractStateChanges(recordItem);
+    }
+
+    @Test
     void processContractCreateFailure() {
         RecordItem recordItem = recordItemBuilder
                 .contractCreate()
@@ -942,6 +958,7 @@ final class ContractResultServiceImplIntegrationTest extends ImporterIntegration
                 .returns(expectedBloom, ContractResult::getBloom)
                 .returns(toBytes(functionResult.getContractCallResult()), ContractResult::getCallResult)
                 .returns(createdIds, ContractResult::getCreatedContractIds)
+                .returns(recordItem.getErrorDetails(), ContractResult::getErrorDetails)
                 .returns(parseContractResultStrings(functionResult.getErrorMessage()), ContractResult::getErrorMessage)
                 .returns(parseContractResultLongs(functionResult.getGasUsed()), ContractResult::getGasUsed)
                 .returns(toBytes(failedInitcode), ContractResult::getFailedInitcode)

@@ -258,6 +258,7 @@ final class ContractResultServiceImpl implements ContractResultService {
         contractResult.setChild(recordItem.isEvmChild());
         contractResult.setConsensusTimestamp(recordItem.getConsensusTimestamp());
         contractResult.setContractId(contractEntityId.getId());
+        contractResult.setErrorDetails(recordItem.getErrorDetails());
         contractResult.setPayerAccountId(payerAccountId);
         // senderId defaults to payerAccountId
         contractResult.setSenderId(payerAccountId);
