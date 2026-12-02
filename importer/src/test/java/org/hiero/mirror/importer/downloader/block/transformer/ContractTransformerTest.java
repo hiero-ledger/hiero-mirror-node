@@ -637,6 +637,33 @@ final class ContractTransformerTest extends AbstractTransformerTest {
     }
 
     @Test
+    void contractCallUnsuccessfulWithErrorDetails() {
+        // given
+        var expectedRecordItem = recordItemBuilder
+                .contractCall()
+                .record(EXPLICIT_CONTRACT_RESULT_CUSTOMIZER)
+                .record(r -> r.getContractCallResultBuilder()
+                        .clearBloom()
+                        .clearLogInfo()
+                        .clearContractNonces()
+                        .clearSignerNonce())
+                .recordItem(r -> r.errorDetails("custom error InsufficientBalance(uint256)"))
+                .sidecarRecords(records -> customizeSidecarRecords(records, true, this::simpleContractStateChanges))
+                .status(ResponseCodeEnum.CONTRACT_REVERT_EXECUTED)
+                .customize(this::finalize)
+                .build();
+        var blockTransaction =
+                blockTransactionBuilder.contractCall(expectedRecordItem, false).build();
+        var blockFile = blockFileBuilder.items(List.of(blockTransaction)).build();
+
+        // when
+        var recordFile = blockFileTransformer.transform(blockFile);
+
+        // then
+        assertRecordFile(recordFile, blockFile, items -> assertThat(items).containsExactly(expectedRecordItem));
+    }
+
+    @Test
     void contractCallInvalidContractId() {
         // given
         var expectedRecordItem = recordItemBuilder

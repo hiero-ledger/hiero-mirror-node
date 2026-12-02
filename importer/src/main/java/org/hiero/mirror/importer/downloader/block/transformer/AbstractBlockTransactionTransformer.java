@@ -200,7 +200,12 @@ abstract class AbstractBlockTransactionTransformer implements BlockTransactionTr
             ContractFunctionResult.Builder contractResultBuilder,
             RecordItem.RecordItemBuilder recordItemBuilder,
             EvmTransactionResult evmTransactionResult) {
-        transformEvmTransactionLogs(contractResultBuilder, blockTransaction.getEvmTraceData());
+        final var evmTraceData = blockTransaction.getEvmTraceData();
+        if (evmTraceData != null && !evmTraceData.getErrorDetails().isEmpty()) {
+            recordItemBuilder.errorDetails(evmTraceData.getErrorDetails());
+        }
+
+        transformEvmTransactionLogs(contractResultBuilder, evmTraceData);
         transformSidecarRecords(
                 blockTransaction, contractResultBuilder.getContractID(), recordItemBuilder, evmTransactionResult);
     }

@@ -79,6 +79,10 @@ public class RecordItem implements StreamItem {
     private final ClprContext clprContext;
 
     private final Long congestionPricingMultiplier;
+
+    @Nullable
+    private final String errorDetails;
+
     private final RecordItem hookParent;
     private final RecordItem parent;
     private final EntityId payerAccountId;

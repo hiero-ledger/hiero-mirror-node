@@ -586,6 +586,7 @@ public class DomainBuilder {
                 .consensusTimestamp(timestamp())
                 .contractId(entityId().getId())
                 .createdContractIds(List.of(entityId().getId()))
+                .errorDetails(text(32))
                 .errorMessage("")
                 .functionParameters(bytes(64))
                 .functionResult(bytes(128))
