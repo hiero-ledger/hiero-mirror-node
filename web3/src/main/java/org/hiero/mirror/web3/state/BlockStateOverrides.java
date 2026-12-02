@@ -5,8 +5,10 @@ package org.hiero.mirror.web3.state;
 import static com.hedera.node.app.service.contract.impl.schemas.V0490ContractSchema.BYTECODE_STATE_ID;
 import static com.hedera.node.app.service.contract.impl.schemas.V0490ContractSchema.STORAGE_STATE_ID;
 
+import com.hedera.hapi.node.base.AccountID;
 import com.hedera.hapi.node.base.ContractID;
 import com.hedera.hapi.node.state.contract.SlotKey;
+import com.hedera.hapi.node.state.primitives.ProtoBytes;
 import com.hedera.hapi.node.state.token.Account;
 import com.hedera.pbj.runtime.io.buffer.Bytes;
 import java.util.HashMap;
@@ -19,6 +21,7 @@ import lombok.experimental.UtilityClass;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.state.keyvalue.AccountReadableKVState;
+import org.hiero.mirror.web3.state.keyvalue.AliasesReadableKVState;
 import org.hiero.mirror.web3.viewmodel.StateOverride;
 import org.hiero.mirror.web3.viewmodel.StorageEntry;
 import org.jspecify.annotations.NullMarked;
@@ -51,11 +54,22 @@ public class BlockStateOverrides {
         }
 
         final var accounts = context.getReadCacheState(AccountReadableKVState.STATE_ID);
+        final var aliases = context.getReadCacheState(AliasesReadableKVState.STATE_ID);
         for (final var blockOverride : blockOverrides.entrySet()) {
             final var address = blockOverride.getKey();
             final var stateOverride = blockOverride.getValue();
             activeOverrides.merge(address, stateOverride, BlockStateOverrides::merge);
             final var accountNums = accountNums(accounts, address);
+
+            // An earlier call found no account for the address. Read it again, so that the override can create it.
+            final var aliasKey = ProtoBytes.newBuilder().value(address).build();
+            if (!(aliases.get(aliasKey) instanceof AccountID)) {
+                aliases.remove(aliasKey);
+            }
+            accounts.entrySet()
+                    .removeIf(cached -> !(cached.getValue() instanceof Account)
+                            && cached.getKey() instanceof AccountID accountId
+                            && accountNums.contains(accountId.accountNumOrElse(0L)));
 
             // Other account changes of earlier transactions are kept.
             for (final var cached : accounts.entrySet()) {

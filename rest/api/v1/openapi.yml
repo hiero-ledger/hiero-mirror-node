@@ -532,11 +532,12 @@ paths:
     post:
       summary: Simulate a bundle of smart contract calls
       description:
-        Backs `eth_simulateV1`. Each `block_state_calls` entry executes as one virtual block on top of the block
-        selected by `block`, and each call sees the state changes of the calls before it, also across entries. The
-        first entry is the selected block, and each later entry is the next block, 2 seconds later, unless its
-        `block_override` sets them. An entry's `state_overrides` apply from that entry on. A reverted call does not
-        abort the rest of the batch. `state_overrides` and `block_override` reuse the schemas of
+        Backs `eth_simulateV1`. Each `block_state_calls` entry executes as a new virtual block on top of the block
+        selected by `block`, and each call sees the state changes of the calls before it, also across entries. Each
+        entry is the next block number, 2 seconds after the previous block, unless its `block_override` sets them.
+        Block numbers and times must increase, and a block number can be at most 256 blocks ahead of the selected
+        block. An entry's `state_overrides` apply from that entry on. A reverted call does not abort the rest of the
+        batch. `state_overrides` and `block_override` reuse the schemas of
         `POST /api/v1/contracts/call` and are subject to the same feature flags. More than one entry requires
         `hiero.mirror.web3.evm.simulateMultipleBlocks`.
       operationId: contractsSimulate
@@ -3186,7 +3187,7 @@ components:
           format: binary
           type: string
         block_hash:
-          description: The anchor block hash for the first entry, or a synthetic hash derived from it for an overridden or later block.
+          description: A synthetic hash of the simulated block of the entry, derived from the hash of the selected block.
           example: "0x5e28f54a56dc9df973a058cd54b3eeef8c67a1a613cb5db1df8a0a434c931d56"
           format: binary
           type: string
@@ -3258,7 +3259,7 @@ components:
           format: int64
           type: integer
         logs:
-          description: The transfer logs of a successful call when trace_transfers is set, followed by the logs it emitted.
+          description: The logs of a successful call in the order they were emitted, including its transfer logs when trace_transfers is set.
           items:
             $ref: "#/components/schemas/SimulateLog"
           type: array

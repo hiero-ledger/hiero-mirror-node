@@ -15,9 +15,11 @@ import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.inject.Named;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.tuweni.bytes.Bytes;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.rest.model.SimulateCallError;
@@ -105,8 +107,7 @@ public class ContractSimulateService extends ContractCallService {
             return Address.ZERO;
         }
         if (contractID.hasEvmAddress()) {
-            return Address.wrap(org.apache.tuweni.bytes.Bytes.wrap(
-                    contractID.evmAddressOrThrow().toByteArray()));
+            return Address.wrap(Bytes.wrap(contractID.evmAddressOrThrow().toByteArray()));
         }
         final var entityId =
                 EntityId.of(contractID.shardNum(), contractID.realmNum(), contractID.contractNumOrElse(0L));
@@ -170,12 +171,11 @@ public class ContractSimulateService extends ContractCallService {
         try {
             for (final var blockStateCall : blockStateCalls) {
                 final var blockOverride = blockOverrides.get(entryIndex);
-                final long blockNumber =
-                        blockOverride.blockNumber() != null ? blockOverride.blockNumber() : anchor.getIndex();
+                final long blockNumber = Objects.requireNonNull(blockOverride.blockNumber());
                 context.setBlockOverride(blockOverride);
                 BlockStateOverrides.apply(context, blockStateCall.getStateOverrides());
 
-                final var block = new SimulatedBlock(anchor, entryIndex, blockNumber);
+                final var block = new SimulatedBlock(anchor, blockNumber);
                 final var logIndex = new AtomicLong();
                 long transactionIndex = 0L;
                 for (final var call : blockStateCall.getCalls()) {
@@ -223,14 +223,14 @@ public class ContractSimulateService extends ContractCallService {
     // Derived from the call's inputs and its position, so it differs between calls.
     private String syntheticTransactionHash(
             final ContractExecutionParameters params, final SimulatedBlock block, final long transactionIndex) {
-        final var seed = org.apache.tuweni.bytes.Bytes.concatenate(
+        final var seed = Bytes.concatenate(
                 params.getSender().getBytes(),
                 params.getReceiver().getBytes(),
-                org.apache.tuweni.bytes.Bytes.ofUnsignedLong(params.getValue()),
-                org.apache.tuweni.bytes.Bytes.ofUnsignedLong(params.getGas()),
-                org.apache.tuweni.bytes.Bytes.wrap(params.getCallData()),
-                org.apache.tuweni.bytes.Bytes.ofUnsignedLong(block.number()),
-                org.apache.tuweni.bytes.Bytes.ofUnsignedLong(transactionIndex));
+                Bytes.ofUnsignedLong(params.getValue()),
+                Bytes.ofUnsignedLong(params.getGas()),
+                Bytes.wrap(params.getCallData()),
+                Bytes.ofUnsignedLong(block.number()),
+                Bytes.ofUnsignedLong(transactionIndex));
         return Hash.keccak256(seed).toHexString();
     }
 
@@ -257,22 +257,17 @@ public class ContractSimulateService extends ContractCallService {
                 .topics(topics);
     }
 
-    // Blocks other than the anchor get a synthetic hash. Hashes are truncated to 32 bytes, as BLOCKHASH does.
+    // A simulated block gets a synthetic hash derived from the selected block's. Hashes are truncated to 32 bytes, as
+    // BLOCKHASH does.
     private record SimulatedBlock(String hash, long number) {
 
-        SimulatedBlock(final RecordFile anchor, final long entryIndex, final long number) {
-            this(blockHash(anchor, entryIndex, number), number);
+        SimulatedBlock(final RecordFile anchor, final long number) {
+            this(blockHash(anchor, number), number);
         }
 
-        private static String blockHash(final RecordFile anchor, final long entryIndex, final long number) {
+        private static String blockHash(final RecordFile anchor, final long number) {
             final var anchorHash = HEX_PREFIX + StringUtils.substring(anchor.getHash(), 0, 64);
-            if (entryIndex == 0 && number == anchor.getIndex()) {
-                return anchorHash;
-            }
-            final var seed = org.apache.tuweni.bytes.Bytes.concatenate(
-                    org.apache.tuweni.bytes.Bytes.fromHexString(anchorHash),
-                    org.apache.tuweni.bytes.Bytes.ofUnsignedLong(entryIndex),
-                    org.apache.tuweni.bytes.Bytes.ofUnsignedLong(number));
+            final var seed = Bytes.concatenate(Bytes.fromHexString(anchorHash), Bytes.ofUnsignedLong(number));
             return Hash.keccak256(seed).toHexString();
         }
     }

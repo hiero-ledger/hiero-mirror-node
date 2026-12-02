@@ -13,47 +13,48 @@ import org.jspecify.annotations.NullMarked;
 
 /**
  * Resolves the {@code block_override} of each block of a request that executes several blocks, such as
- * {@code eth_simulateV1}. The first block is the anchor block unless overridden, and each later block follows the previous
- * one by default. Overridden block numbers and times must increase, as HIP-1485 requires.
+ * {@code eth_simulateV1}. The blocks follow the selected block: each one is the next block number, one block interval
+ * later, unless its override sets them. Block numbers and times must increase, and a block number can be at most
+ * {@link #MAX_BLOCK_SPAN} blocks ahead of the selected block.
  */
 @NullMarked
 @UtilityClass
 public class BlockOverrides {
 
-    // A later block follows the previous one by the network's block interval, unless its block_override sets the time.
+    // The number of blocks a request can simulate ahead of the selected block, as in Ethereum clients.
+    static final long MAX_BLOCK_SPAN = 256L;
+    // A block follows the previous one by the network's block interval, unless its block_override sets the time.
     static final long BLOCK_INTERVAL_SECONDS = 2L;
 
     public static List<BlockOverride> resolve(final List<BlockOverride> overrides, final RecordFile anchor) {
         final var resolved = new ArrayList<BlockOverride>(overrides.size());
-        final long anchorTime = anchor.getConsensusStart() / DomainUtils.NANOS_PER_SECOND;
-        long previousNumber = 0L;
-        long previousTime = 0L;
+        long previousNumber = anchor.getIndex();
+        long previousTime = anchor.getConsensusStart() / DomainUtils.NANOS_PER_SECOND;
         for (final var override : overrides) {
-            final BlockOverride blockOverride;
-            if (resolved.isEmpty()) {
-                blockOverride = override;
-            } else {
-                if (override.blockNumber() != null && override.blockNumber() <= previousNumber) {
-                    throw new InvalidParametersException(
-                            "block_override.block_number must be greater than the previous block's");
-                }
-                if (override.time() != null && override.time() <= previousTime) {
-                    throw new InvalidParametersException(
-                            "block_override.time must be greater than the previous block's");
-                }
-                blockOverride = BlockOverride.builder()
-                        .baseFeePerGas(override.baseFeePerGas())
-                        .blobBaseFee(override.blobBaseFee())
-                        .blockNumber(override.blockNumber() != null ? override.blockNumber() : previousNumber + 1)
-                        .feeRecipient(override.feeRecipient())
-                        .gasLimit(override.gasLimit())
-                        .prevRandao(override.prevRandao())
-                        .time(override.time() != null ? override.time() : previousTime + BLOCK_INTERVAL_SECONDS)
-                        .build();
+            final long number = override.blockNumber() != null ? override.blockNumber() : previousNumber + 1;
+            final long time = override.time() != null ? override.time() : previousTime + BLOCK_INTERVAL_SECONDS;
+            if (number <= previousNumber) {
+                throw new InvalidParametersException(
+                        "block_override.block_number must be greater than the previous block's");
             }
-            previousNumber = blockOverride.blockNumber() != null ? blockOverride.blockNumber() : anchor.getIndex();
-            previousTime = blockOverride.time() != null ? blockOverride.time() : anchorTime;
-            resolved.add(blockOverride);
+            if (time <= previousTime) {
+                throw new InvalidParametersException("block_override.time must be greater than the previous block's");
+            }
+            if (number - anchor.getIndex() > MAX_BLOCK_SPAN) {
+                throw new InvalidParametersException(
+                        "block_override.block_number is too far ahead of the selected block");
+            }
+            resolved.add(BlockOverride.builder()
+                    .baseFeePerGas(override.baseFeePerGas())
+                    .blobBaseFee(override.blobBaseFee())
+                    .blockNumber(number)
+                    .feeRecipient(override.feeRecipient())
+                    .gasLimit(override.gasLimit())
+                    .prevRandao(override.prevRandao())
+                    .time(time)
+                    .build());
+            previousNumber = number;
+            previousTime = time;
         }
         return resolved;
     }

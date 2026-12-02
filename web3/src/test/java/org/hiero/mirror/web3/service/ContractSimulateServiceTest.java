@@ -5,6 +5,7 @@ package org.hiero.mirror.web3.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hiero.mirror.web3.ApiEndpointName.SIMULATE;
+import static org.hiero.mirror.web3.validation.HexValidator.HEX_PREFIX;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doCallRealMethod;
@@ -16,6 +17,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import org.hiero.mirror.common.domain.entity.Entity;
+import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.rest.model.SimulateCallError;
 import org.hiero.mirror.rest.model.SimulateCallResult;
 import org.hiero.mirror.rest.model.SimulateLog;
@@ -39,6 +41,7 @@ import org.hyperledger.besu.datatypes.Address;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.web3j.abi.FunctionReturnDecoder;
@@ -62,9 +65,9 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
     private static final String LOGGER = "0x00000000000000000000000000000000000b0007";
     private static final String TRANSFER_EMITTER = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     private static final String STORE_OR_READ = "0x00000000000000000000000000000000000b0008";
-    // With call data: SSTORE(0, 0x63) then REVERT. Without call data: return SLOAD(0).
-    private static final String STORE_AND_REVERT_OR_READ_CODE =
-            "0x3615600f57606360005560006000fd5b60005460005260206000f3";
+    // 32 bytes of call data: SSTORE(0, data). Other call data: SSTORE(0, 0x63) then REVERT. None: return SLOAD(0).
+    private static final String STORE_OR_REVERT_OR_READ_CODE =
+            "0x368015601e576020146016576063600055600060" + "00fd5b600035600055005b60005460005260206000f3";
     // PUSH1 0 PUSH1 1 PUSH1 1 PUSH1 31 LOG2 STOP: logs one zero byte with topics 0x01 and 0x00.
     private static final String LOGGER_RUNTIME_CODE = "0x600060016001601fa200";
     // PUSH1 0 PUSH1 0 REVERT
@@ -260,21 +263,24 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
     }
 
     @Test
-    void entryIsReportedAsTheAnchorBlock() {
-        final var request = requestWithSingleEntry(blockNumberCall(), loggingCreateCall());
+    void entryIsTheBlockAfterTheAnchor() {
+        final var request = requestWithSingleEntry(blockNumberCall(), timestampCall(), loggingCreateCall());
         request.getBlockStateCalls()
                 .getFirst()
-                .setStateOverrides(List.of(codeOverride(BLOCK_NUMBER_CONTRACT, BLOCK_NUMBER_RUNTIME_CODE)));
+                .setStateOverrides(List.of(
+                        codeOverride(BLOCK_NUMBER_CONTRACT, BLOCK_NUMBER_RUNTIME_CODE),
+                        codeOverride(TIMESTAMP_CONTRACT, TIMESTAMP_RUNTIME_CODE)));
 
-        final var response = simulate(request);
+        final var results = simulate(request).getResult();
 
-        final var results = response.getResult();
         final long anchorNumber = genesisRecordFile.getIndex();
-        assertThat(decodeUint256(results.get(0).getReturnData())).isEqualTo(BigInteger.valueOf(anchorNumber));
-        final var log = createdLog(results.get(1));
-        assertThat(log.getBlockNumber()).isEqualTo(anchorNumber);
+        assertThat(decodeUint256(results.get(0).getReturnData())).isEqualTo(BigInteger.valueOf(anchorNumber + 1));
+        assertThat(decodeUint256(results.get(1).getReturnData())).isEqualTo(BigInteger.valueOf(anchorTime() + 2));
+        final var log = createdLog(results.get(2));
+        assertThat(log.getBlockNumber()).isEqualTo(anchorNumber + 1);
         assertThat(log.getBlockHash())
-                .isEqualTo("0x" + genesisRecordFile.getHash().substring(0, 64));
+                .hasSize(66)
+                .isNotEqualTo("0x" + genesisRecordFile.getHash().substring(0, 64));
     }
 
     @Test
@@ -396,26 +402,38 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
 
     @Test
     void revertedCallChangesAreNotSeenByLaterCalls() {
-        final var contract = testWeb3jService.deploy(StorageContract::deploy);
-        final var storeAndRevert = new ContractCallRequest();
-        storeAndRevert.setTo(STORE_OR_READ);
-        storeAndRevert.setData("0x01");
-        final var read = new ContractCallRequest();
-        read.setTo(STORE_OR_READ);
-        final var request =
-                requestWithSingleEntry(setSlot0Call(contract, 7), getSlot0Call(contract), storeAndRevert, read);
+        final var request = requestWithSingleEntry(
+                storeCall("0x" + "%064x".formatted(7)), storeCall(null), storeCall("0x01"), storeCall(null));
         request.getBlockStateCalls()
                 .getFirst()
-                .setStateOverrides(List.of(codeOverride(STORE_OR_READ, STORE_AND_REVERT_OR_READ_CODE)));
+                .setStateOverrides(List.of(codeOverride(STORE_OR_READ, STORE_OR_REVERT_OR_READ_CODE)));
 
         final var results = simulate(request).getResult();
 
+        // All calls use the same contract and slot.
         assertThat(results).extracting(SimulateCallResult::getSuccess).containsExactly(true, true, false, true);
         // The second call sees the first call's write.
         assertThat(decodeUint256(results.get(1).getReturnData())).isEqualTo(BigInteger.valueOf(7));
         assertThat(results.get(2).getError().getCode()).isEqualTo(3);
-        // The fourth call does not see the reverted call's write.
-        assertThat(decodeUint256(results.get(3).getReturnData())).isZero();
+        // The fourth call sees the first call's write, not the reverted call's.
+        assertThat(decodeUint256(results.get(3).getReturnData())).isEqualTo(BigInteger.valueOf(7));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0xabcabcabcabcabcabcabcabcabcabcabcabcabca", "0x00000000000000000000000000000000000c0f0f"})
+    void missingAccountGetsTheOverrideOfALaterEntry(final String address) {
+        final var call = new ContractCallRequest();
+        call.setTo(address);
+        final var request = new SimulateRequest();
+        request.setBlockStateCalls(List.of(
+                entry(List.of(), call), entry(List.of(codeOverride(address, BLOCK_NUMBER_RUNTIME_CODE)), call)));
+
+        final var results = simulate(request).getResult();
+
+        // The first call finds no account. The second one runs the overridden code.
+        assertThat(results.get(0).getReturnData()).isEqualTo(HEX_PREFIX);
+        assertThat(decodeUint256(results.get(1).getReturnData()))
+                .isEqualTo(BigInteger.valueOf(genesisRecordFile.getIndex() + 2));
     }
 
     @Test
@@ -555,19 +573,16 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
         final var request = new SimulateRequest();
         request.setBlockStateCalls(List.of(firstEntry, secondEntry));
 
-        final var response = simulate(request);
+        final var results = simulate(request).getResult();
 
-        final var results = response.getResult();
         assertThat(results).hasSize(4);
         final long anchorNumber = genesisRecordFile.getIndex();
-        assertThat(decodeUint256(results.get(0).getReturnData())).isEqualTo(BigInteger.valueOf(anchorNumber));
-        assertThat(decodeUint256(results.get(2).getReturnData())).isEqualTo(BigInteger.valueOf(anchorNumber + 1));
+        assertThat(decodeUint256(results.get(0).getReturnData())).isEqualTo(BigInteger.valueOf(anchorNumber + 1));
+        assertThat(decodeUint256(results.get(2).getReturnData())).isEqualTo(BigInteger.valueOf(anchorNumber + 2));
         final var firstEntryLog = createdLog(results.get(1));
         final var secondEntryLog = createdLog(results.get(3));
-        assertThat(firstEntryLog.getBlockNumber()).isEqualTo(anchorNumber);
-        assertThat(firstEntryLog.getBlockHash())
-                .isEqualTo("0x" + genesisRecordFile.getHash().substring(0, 64));
-        assertThat(secondEntryLog.getBlockNumber()).isEqualTo(anchorNumber + 1);
+        assertThat(firstEntryLog.getBlockNumber()).isEqualTo(anchorNumber + 1);
+        assertThat(secondEntryLog.getBlockNumber()).isEqualTo(anchorNumber + 2);
         assertThat(secondEntryLog.getBlockHash()).hasSize(66).isNotEqualTo(firstEntryLog.getBlockHash());
     }
 
@@ -602,9 +617,10 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
 
     @Test
     void laterEntriesContinueTheBlockNumberAndTime() {
+        final long time = anchorTime() + 100;
         final var first = new SimulateBlockStateCall();
         first.setBlockOverride(
-                BlockOverride.builder().blockNumber(256L).time(1_700_000_000L).build());
+                BlockOverride.builder().blockNumber(200L).time(time).build());
         first.setStateOverrides(List.of(
                 codeOverride(BLOCK_NUMBER_CONTRACT, BLOCK_NUMBER_RUNTIME_CODE),
                 codeOverride(TIMESTAMP_CONTRACT, TIMESTAMP_RUNTIME_CODE)));
@@ -612,7 +628,7 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
         final var second = new SimulateBlockStateCall();
         second.setCalls(List.of(blockNumberCall(), timestampCall()));
         final var third = new SimulateBlockStateCall();
-        third.setBlockOverride(BlockOverride.builder().time(1_800_000_000L).build());
+        third.setBlockOverride(BlockOverride.builder().time(time + 1000).build());
         third.setCalls(List.of(blockNumberCall(), timestampCall()));
         final var request = new SimulateRequest();
         request.setBlockStateCalls(List.of(first, second, third));
@@ -621,21 +637,25 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
 
         assertThat(results)
                 .extracting(result -> decodeUint256(result.getReturnData()).longValue())
-                .containsExactly(256L, 1_700_000_000L, 257L, 1_700_000_002L, 258L, 1_800_000_000L);
+                .containsExactly(200L, time, 201L, time + 2, 202L, time + 1000);
     }
 
     @ParameterizedTest
-    @CsvSource({"256,1700000000,255,", "256,1700000000,256,", "256,1700000000,,1700000000", "256,1700000000,,1699999999"
-    })
+    @CsvSource({"20,10,19,", "20,10,20,", "20,10,,10", "20,10,,9"})
     void laterBlockOverrideMustIncrease(
             final long firstNumber, final long firstTime, final Long laterNumber, final Long laterTime) {
+        final long anchorTime = anchorTime();
         final var first = new SimulateBlockStateCall();
-        first.setBlockOverride(
-                BlockOverride.builder().blockNumber(firstNumber).time(firstTime).build());
+        first.setBlockOverride(BlockOverride.builder()
+                .blockNumber(firstNumber)
+                .time(anchorTime + firstTime)
+                .build());
         first.setCalls(List.of(blockNumberCall()));
         final var later = new SimulateBlockStateCall();
-        later.setBlockOverride(
-                BlockOverride.builder().blockNumber(laterNumber).time(laterTime).build());
+        later.setBlockOverride(BlockOverride.builder()
+                .blockNumber(laterNumber)
+                .time(laterTime != null ? anchorTime + laterTime : null)
+                .build());
         later.setCalls(List.of(blockNumberCall()));
         final var request = new SimulateRequest();
         request.setBlockStateCalls(List.of(first, later));
@@ -853,6 +873,13 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
         return call;
     }
 
+    private static ContractCallRequest storeCall(final String data) {
+        final var call = new ContractCallRequest();
+        call.setTo(STORE_OR_READ);
+        call.setData(data);
+        return call;
+    }
+
     private static ContractCallRequest valueCall(final String from, final String to) {
         final var call = new ContractCallRequest();
         call.setFrom(from);
@@ -969,6 +996,10 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
         final var request = new SimulateRequest();
         request.setBlockStateCalls(entries);
         return request;
+    }
+
+    private long anchorTime() {
+        return genesisRecordFile.getConsensusStart() / DomainUtils.NANOS_PER_SECOND;
     }
 
     // The gas the controller throttles and holds as refundable before the simulation runs.
