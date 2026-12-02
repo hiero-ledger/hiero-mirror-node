@@ -19,6 +19,7 @@ import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.tuweni.bytes.Bytes;
+import org.hiero.mirror.common.converter.WeiBarTinyBarConverter;
 import org.hiero.mirror.common.domain.contract.ContractResult;
 import org.hiero.mirror.common.domain.entity.Entity;
 import org.hiero.mirror.common.domain.entity.EntityId;
@@ -36,6 +37,7 @@ import org.hiero.mirror.web3.evm.contracts.execution.OpcodesProcessingResult;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.OpcodeContext;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.TraceMemoryBudget;
 import org.hiero.mirror.web3.exception.EntityNotFoundException;
+import org.hiero.mirror.web3.exception.InvalidParametersException;
 import org.hiero.mirror.web3.repository.ContractResultRepository;
 import org.hiero.mirror.web3.repository.EthereumTransactionRepository;
 import org.hiero.mirror.web3.repository.TransactionRepository;
@@ -45,6 +47,7 @@ import org.hiero.mirror.web3.state.CommonEntityAccessor;
 import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hyperledger.besu.datatypes.Address;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -57,7 +60,6 @@ public class OpcodeServiceImpl implements OpcodeService {
     static final String STORAGE_METRIC = "hiero.mirror.web3.opcodes.storage";
 
     private static final Address EMPTY_ADDRESS = Address.ZERO;
-    private static final BigInteger ZERO = BigInteger.ZERO;
 
     private final RecordFileService recordFileService;
     private final ContractDebugService contractDebugService;
@@ -213,7 +215,7 @@ public class OpcodeServiceImpl implements OpcodeService {
                 .gas(getGasLimit(ethTransaction, contractResult))
                 .receiver(getReceiverAddress(ethTransaction, contractResult, transactionType, consensusTimestamp))
                 .sender(getSenderAddress(contractResult, consensusTimestamp))
-                .value(getValue(ethTransaction, contractResult).longValue())
+                .value(getValue(ethTransaction, contractResult))
                 .build();
     }
 
@@ -256,14 +258,16 @@ public class OpcodeServiceImpl implements OpcodeService {
         return ethereumTransaction != null ? ethereumTransaction.getGasLimit() : contractResult.getGasLimit();
     }
 
-    private BigInteger getValue(EthereumTransaction ethereumTransaction, ContractResult contractResult) {
+    /**
+     * Returns the value sent with the transaction in tinybars, the unit the simulation expects. Ethereum transactions
+     * store the raw RLP value in weibars, while other contract transactions already store tinybars.
+     */
+    private long getValue(EthereumTransaction ethereumTransaction, ContractResult contractResult) {
         if (ethereumTransaction != null) {
-            return new BigInteger(ethereumTransaction.getValue());
+            return weibarToTinybar(ethereumTransaction.getValue());
         }
-        if (contractResult.getAmount() != null) {
-            return BigInteger.valueOf(contractResult.getAmount());
-        }
-        return ZERO;
+        final var amount = contractResult.getAmount();
+        return amount != null ? amount : 0L;
     }
 
     private byte[] getCallDataBytes(EthereumTransaction ethereumTransaction, ContractResult contractResult) {
@@ -289,5 +293,24 @@ public class OpcodeServiceImpl implements OpcodeService {
             return Address.wrap(Bytes.wrap(entity.getAlias()));
         }
         return EntityId.isEmpty(entity.toEntityId()) ? EMPTY_ADDRESS : toAddress(entity.toEntityId());
+    }
+
+    /**
+     * Converts an Ethereum value in weibars to tinybars (1 tinybar = 10^10 weibars), rounding down like the importer
+     * does for the contract result amount. The value is an unsigned RLP integer, so the bytes are read as a magnitude
+     * rather than two's complement. Every amount that can exist on ledger fits in a long once converted, so a value
+     * that does not is rejected explicitly instead of being truncated.
+     */
+    private long weibarToTinybar(byte @Nullable [] weibar) {
+        final var tinybar = WeiBarTinyBarConverter.INSTANCE.convert(weibar, false);
+        if (tinybar == null) {
+            return 0L;
+        }
+        if (tinybar.bitLength() >= Long.SIZE) {
+            throw new InvalidParametersException(
+                    "Transaction value of %s weibars exceeds the maximum supported value of %d tinybars"
+                            .formatted(new BigInteger(1, weibar), Long.MAX_VALUE));
+        }
+        return tinybar.longValueExact();
     }
 }
