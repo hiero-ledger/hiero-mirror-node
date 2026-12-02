@@ -30,6 +30,7 @@ import org.hyperledger.besu.datatypes.Address;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.QueryTimeoutException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.web3j.protocol.core.RemoteFunctionCall;
 
 /**
@@ -209,6 +210,11 @@ class CrossRequestStateIsolationTest extends AbstractContractCallServiceTest {
             inRequest(() -> call(params(contract.call_storedValue())));
         } catch (final MirrorEvmTransactionException | QueryTimeoutException e) {
             // Only a cold start is expected to fail here.
+        } catch (final CannotCreateTransactionException e) {
+            // A cold start can also time out while a transaction is obtaining its connection
+            if (!e.contains(QueryTimeoutException.class)) {
+                throw e;
+            }
         }
     }
 
