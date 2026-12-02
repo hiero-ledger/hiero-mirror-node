@@ -12,6 +12,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.inject.Named;
 import java.util.HashMap;
 import java.util.Objects;
+import java.util.function.LongConsumer;
 import lombok.CustomLog;
 import org.apache.tuweni.bytes.Bytes;
 import org.hiero.mirror.web3.common.ContractCallContext;
@@ -47,6 +48,23 @@ public class ContractExecutionService extends ContractCallService {
      */
     public String processCall(final ContractExecutionParameters params, final ContractCallContext ctx) {
         return processCallWithGas(params, ctx).result();
+    }
+
+    /**
+     * Runs the call in a new {@link ContractCallContext} and returns only the result hex string. Once the call finishes,
+     * successfully or not, {@code restoreGas} receives the {@link ContractCallContext#getRefundableGas() refundable
+     * gas}, so the caller can restore the throttle gas it did not use.
+     */
+    public String processCall(final ContractExecutionParameters params, final LongConsumer restoreGas) {
+        return ContractCallContext.run(ctx -> {
+            // Until the EVM runs, none of the reserved gas has been used, so all of it is refundable.
+            ctx.setRefundableGas(params.getGas());
+            try {
+                return processCall(params, ctx);
+            } finally {
+                restoreGas.accept(ctx.getRefundableGas());
+            }
+        });
     }
 
     /**

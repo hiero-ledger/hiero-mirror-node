@@ -11,7 +11,6 @@ import jakarta.validation.Valid;
 import lombok.CustomLog;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.web3.Web3Properties;
-import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.exception.InvalidParametersException;
 import org.hiero.mirror.web3.service.ContractExecutionService;
@@ -50,15 +49,7 @@ class ContractController {
         }
 
         throttleManager.throttle(request);
-        return ContractCallContext.run(ctx -> {
-            // Until the EVM runs, none of the reserved gas has been used, so all of it is refundable.
-            ctx.setRefundableGas(request.getGas());
-            try {
-                return new ContractCallResponse(contractExecutionService.processCall(params, ctx));
-            } finally {
-                throttleManager.restore(ctx.getRefundableGas());
-            }
-        });
+        return new ContractCallResponse(contractExecutionService.processCall(params, throttleManager::restore));
     }
 
     private ContractExecutionParameters constructServiceParameters(ContractCallRequest request) {

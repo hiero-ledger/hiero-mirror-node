@@ -37,7 +37,11 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import com.google.common.collect.Range;
 import com.hedera.hapi.node.contract.ContractFunctionResult;
@@ -51,6 +55,7 @@ import java.time.YearMonth;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongConsumer;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.apache.tuweni.bytes.Bytes;
@@ -1227,6 +1232,62 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
         assertThat(output.getAll().contains(INTERNAL_DETAIL)).isEqualTo(!estimate);
         // With no result, the whole gas limit is refundable, but gas estimation iterations do not record it.
         assertThat(ContractCallContext.get().getRefundableGas()).isEqualTo(estimate ? 0L : params.getGas());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true", "false"})
+    void processCallRestoresRefundableGas(final boolean successful) {
+        // Given
+        final var throttleProperties = new ThrottleProperties();
+        throttleProperties.setGasLimitRefundPercent(50);
+        final var functionResult =
+                ContractFunctionResult.newBuilder().gasUsed(800_000L).build();
+        final var mockedTransactionExecutionService = mock(TransactionExecutionService.class);
+        given(mockedTransactionExecutionService.execute(any(), anyLong()))
+                .willReturn(new EvmTransactionResult(successful ? SUCCESS : FAIL_INVALID, functionResult));
+        final var service = new ContractExecutionService(
+                meterRegistry,
+                binaryGasEstimator,
+                recordFileService,
+                evmProperties,
+                throttleProperties,
+                mockedTransactionExecutionService);
+        final var params = contractExecutionParametersBuilder(
+                        BlockType.LATEST, HEX_PREFIX, Address.ZERO, Address.ZERO, ETH_CALL, 0L)
+                .gas(1_000_000L)
+                .build();
+        final var restoreGas = mock(LongConsumer.class);
+
+        // When
+        try {
+            service.processCall(params, restoreGas);
+        } catch (MirrorEvmTransactionException e) {
+            // Failed executions still restore their refundable gas.
+        }
+
+        // Then
+        verify(restoreGas).accept(200_000L);
+        verifyNoMoreInteractions(restoreGas);
+    }
+
+    @Test
+    void processCallRestoresAllGasWhenFailingBeforeExecution() {
+        // Given
+        final var service = spy(new ContractExecutionService(
+                meterRegistry,
+                binaryGasEstimator,
+                recordFileService,
+                evmProperties,
+                new ThrottleProperties(),
+                mock(TransactionExecutionService.class)));
+        doThrow(new IllegalArgumentException(INTERNAL_DETAIL)).when(service).processCallWithGas(any(), any());
+        final var params = getContractExecutionParameters(HEX_PREFIX, Address.ZERO);
+        final var restoreGas = mock(LongConsumer.class);
+
+        // When / Then
+        assertThatThrownBy(() -> service.processCall(params, restoreGas)).isInstanceOf(IllegalArgumentException.class);
+        verify(restoreGas).accept(params.getGas());
+        verifyNoMoreInteractions(restoreGas);
     }
 
     private double getGasUsedBeforeExecution(final CallType callType) {
