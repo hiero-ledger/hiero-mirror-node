@@ -5,6 +5,7 @@ package org.hiero.mirror.web3.service;
 import static com.hedera.node.app.service.entityid.impl.schemas.V0490EntityIdSchema.ENTITY_ID_STATE_ID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hiero.mirror.web3.ApiEndpointName.CALL;
 import static org.hiero.mirror.web3.evm.utils.EvmTokenUtils.toAddress;
 import static org.hiero.mirror.web3.service.model.CallServiceParameters.CallType.ETH_CALL;
 import static org.hiero.mirror.web3.utils.ContractCallTestUtil.TRANSACTION_GAS_LIMIT;
@@ -160,7 +161,10 @@ class CrossRequestStateIsolationTest extends AbstractContractCallServiceTest {
     }
 
     private String call(final ContractExecutionParameters params) {
-        return contractExecutionService.processCall(params, ContractCallContext.get());
+        // Calls in the same request share its context, so they run directly in the bound one.
+        final var context = ContractCallContext.get();
+        context.setApi(CALL);
+        return contractExecutionService.callContract(params, context).contractCallResult();
     }
 
     /** Writes contract storage, charges the payer and creates a contract, which advances the entity number. */

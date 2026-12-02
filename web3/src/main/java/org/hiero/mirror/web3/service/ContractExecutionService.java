@@ -12,6 +12,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.inject.Named;
 import java.util.HashMap;
 import java.util.Objects;
+import java.util.function.LongConsumer;
 import lombok.CustomLog;
 import org.apache.tuweni.bytes.Bytes;
 import org.hiero.mirror.web3.common.ContractCallContext;
@@ -41,59 +42,56 @@ public class ContractExecutionService extends ContractCallService {
     }
 
     /**
-     * Runs the call in {@code ctx}, which must be the bound {@link ContractCallContext}, and returns only the result hex
-     * string. Afterwards {@code ctx} holds the {@link ContractCallContext#getRefundableGas() refundable gas} of the
-     * executed call, or of the first call of a gas estimate, so the caller can return the throttle gas it did not use.
+     * Runs the call in a new {@link ContractCallContext} and returns both the result and the gas used. Once the call
+     * finishes, successfully or not, {@code restoreGas} receives the
+     * {@link ContractCallContext#getRefundableGas() refundable gas} of the executed call, or of the first call of a gas
+     * estimate, so the caller can restore the throttle gas it did not use.
      */
-    public String processCall(final ContractExecutionParameters params, final ContractCallContext ctx) {
-        return processCallWithGas(params, ctx).result();
-    }
+    public ContractExecutionResult processCall(
+            final ContractExecutionParameters params, final LongConsumer restoreGas) {
+        return ContractCallContext.run(ctx -> {
+            ctx.setApi(CALL);
+            // Until the EVM runs, none of the reserved gas has been used, so all of it is refundable.
+            ctx.setRefundableGas(params.getGas());
+            final var stopwatch = Stopwatch.createStarted();
+            var stringResult = "";
 
-    /**
-     * Runs the call in {@code ctx}, which must be the bound {@link ContractCallContext}, and returns both the result and
-     * the gas used.
-     */
-    public ContractExecutionResult processCallWithGas(
-            final ContractExecutionParameters params, final ContractCallContext ctx) {
-        ctx.setApi(CALL);
-        final var stopwatch = Stopwatch.createStarted();
-        var stringResult = "";
-        long gasUsed;
+            try {
+                updateGasLimitMetric(params);
 
-        try {
-            updateGasLimitMetric(params);
+                if (!params.getStateOverrides().isEmpty()) {
+                    final var addressToAccounts = new HashMap<com.hedera.pbj.runtime.io.buffer.Bytes, StateOverride>(
+                            params.getStateOverrides().size());
+                    for (final var stateOverride : params.getStateOverrides()) {
+                        final var address = stateOverride.getAddress();
+                        addressToAccounts.put(
+                                com.hedera.pbj.runtime.io.buffer.Bytes.wrap(parseHex(address)), stateOverride);
+                    }
 
-            if (!params.getStateOverrides().isEmpty()) {
-                final var addressToAccounts = new HashMap<com.hedera.pbj.runtime.io.buffer.Bytes, StateOverride>(
-                        params.getStateOverrides().size());
-                for (final var stateOverride : params.getStateOverrides()) {
-                    final var address = stateOverride.getAddress();
-                    addressToAccounts.put(
-                            com.hedera.pbj.runtime.io.buffer.Bytes.wrap(parseHex(address)), stateOverride);
+                    ctx.setStateOverrides(addressToAccounts);
                 }
 
-                ctx.setStateOverrides(addressToAccounts);
+                ctx.setBlockOverride(params.getBlockOverride());
+
+                final Bytes result;
+                final long gasUsed;
+                if (params.isEstimate()) {
+                    result = estimateGas(params, ctx);
+                    gasUsed = result.toLong();
+                } else {
+                    final var ethCallTxnResult = callContract(params, ctx);
+                    result = Objects.requireNonNullElse(
+                            Bytes.fromHexString(ethCallTxnResult.contractCallResult()), Bytes.EMPTY);
+                    gasUsed = ethCallTxnResult.gasUsed();
+                }
+
+                stringResult = result.toHexString();
+                return new ContractExecutionResult(stringResult, gasUsed);
+            } finally {
+                log.debug("Processed request {} in {}: {}", params, stopwatch, stringResult);
+                restoreGas.accept(ctx.getRefundableGas());
             }
-
-            ctx.setBlockOverride(params.getBlockOverride());
-
-            Bytes result;
-            if (params.isEstimate()) {
-                result = estimateGas(params, ctx);
-                gasUsed = result.toLong();
-            } else {
-                final var ethCallTxnResult = callContract(params, ctx);
-                result = Objects.requireNonNullElse(
-                        Bytes.fromHexString(ethCallTxnResult.contractCallResult()), Bytes.EMPTY);
-                gasUsed = ethCallTxnResult.gasUsed();
-            }
-
-            stringResult = result.toHexString();
-        } finally {
-            log.debug("Processed request {} in {}: {}", params, stopwatch, stringResult);
-        }
-
-        return new ContractExecutionResult(stringResult, gasUsed);
+        });
     }
 
     /**
