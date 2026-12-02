@@ -274,8 +274,8 @@ public class DomainBuilder {
                 .consensusTimestamp(timestamp())
                 .ipAddressV4(ipAddress)
                 .nodeId(number())
-                .port(50211)
-                .domainName("");
+                .domainName("")
+                .port(50211);
         return new DomainWrapperImpl<>(builder, builder::build);
     }
 
@@ -546,9 +546,9 @@ public class DomainBuilder {
                 .callOperationType(CallOperationType.OP_CALL.getNumber())
                 .callType(ContractActionType.CALL.getNumber())
                 .consensusTimestamp(timestamp())
-                .index((int) number())
                 .gas(100L)
                 .gasUsed(50L)
+                .index((int) number())
                 .input(bytes(256))
                 .payerAccountId(entityId())
                 .recipientAccount(entityId())
@@ -1124,10 +1124,10 @@ public class DomainBuilder {
 
         var builder = NodeStake.builder()
                 .consensusTimestamp(timestamp)
-                .nodeId(number())
                 .epochDay(getEpochDay(timestamp))
                 .maxStake(maxStake)
                 .minStake(maxStake / 2L)
+                .nodeId(number())
                 .rewardRate(number())
                 .stake(stake)
                 .stakeNotRewarded(TINYBARS_IN_ONE_HBAR)

@@ -11,6 +11,7 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
+import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 import org.hiero.mirror.common.domain.DigestAlgorithm;
@@ -68,6 +69,11 @@ public class RecordFile implements StreamFile<RecordItem> {
     private Integer hapiVersionMajor;
     private Integer hapiVersionMinor;
     private Integer hapiVersionPatch;
+
+    @Getter(lazy = true)
+    @JsonIgnore
+    @Transient
+    private final Version hapiVersion = hapiVersion();
 
     @ToString.Exclude
     private String hash;
@@ -135,14 +141,6 @@ public class RecordFile implements StreamFile<RecordItem> {
     @ToString.Exclude
     private byte[] wrappedRecordBlockHash;
 
-    @JsonIgnore
-    public Version getHapiVersion() {
-        if (hapiVersionMajor == null || hapiVersionMinor == null || hapiVersionPatch == null) {
-            return HAPI_VERSION_NOT_SET;
-        }
-        return new Version(hapiVersionMajor, hapiVersionMinor, hapiVersionPatch);
-    }
-
     @Override
     public RecordFile clear() {
         StreamFile.super.clear();
@@ -165,6 +163,14 @@ public class RecordFile implements StreamFile<RecordItem> {
     @JsonIgnore
     public boolean isEmpty() {
         return this == EMPTY;
+    }
+
+    private Version hapiVersion() {
+        if (hapiVersionMajor == null || hapiVersionMinor == null || hapiVersionPatch == null) {
+            return HAPI_VERSION_NOT_SET;
+        }
+
+        return new Version(hapiVersionMajor, hapiVersionMinor, hapiVersionPatch);
     }
 
     public record InitialState(

@@ -95,7 +95,6 @@ tasks.bootBuildImage {
         listOf(
             "--enable-compression",
             "-H:NativeLinkerOption=-s",
-            "-H:ServiceLoaderFeatureExcludeServices=org.hibernate.bytecode.spi.BytecodeProvider",
             "-H:+SharedArenaSupport", // For Netty used via AWS SDK
             "-H:+StripDebugInfo",
             "-H:+UnlockExperimentalVMOptions",

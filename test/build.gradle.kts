@@ -33,7 +33,7 @@ dependencies {
     testImplementation(project(":common")) {
         exclude("com.google.protobuf", "protobuf-java")
         exclude("com.hedera.hashgraph", "hedera-protobuf-java-api")
-        exclude("org.springframework.boot", "spring-boot-starter-data-jpa")
+        exclude("org.springframework.boot", "spring-boot-starter-data-jdbc")
     }
     testImplementation("commons-codec:commons-codec")
     testImplementation("io.cucumber:cucumber-junit-platform-engine")
