@@ -534,7 +534,8 @@ paths:
       description:
         Backs `eth_simulateV1`. Each `block_state_calls` entry executes as a new virtual block on top of the block
         selected by `block`, and each call sees the state changes of the calls before it, also across entries. Each
-        entry is the next block number, 2 seconds after the previous block, unless its `block_override` sets them.
+        entry is the next block number, one selected block duration after the previous block, unless its
+        `block_override` sets them.
         Block numbers and times must increase, and a block number can be at most 256 blocks ahead of the selected
         block. An entry's `state_overrides` apply from that entry on. A reverted call does not abort the rest of the
         batch. `state_overrides` and `block_override` reuse the schemas of

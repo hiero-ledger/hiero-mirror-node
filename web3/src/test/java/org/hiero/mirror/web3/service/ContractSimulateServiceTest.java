@@ -275,7 +275,8 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
 
         final long anchorNumber = genesisRecordFile.getIndex();
         assertThat(decodeUint256(results.get(0).getReturnData())).isEqualTo(BigInteger.valueOf(anchorNumber + 1));
-        assertThat(decodeUint256(results.get(1).getReturnData())).isEqualTo(BigInteger.valueOf(anchorTime() + 2));
+        assertThat(decodeUint256(results.get(1).getReturnData()))
+                .isEqualTo(BigInteger.valueOf(anchorTime() + anchorInterval()));
         final var log = createdLog(results.get(2));
         assertThat(log.getBlockNumber()).isEqualTo(anchorNumber + 1);
         assertThat(log.getBlockHash())
@@ -637,7 +638,7 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
 
         assertThat(results)
                 .extracting(result -> decodeUint256(result.getReturnData()).longValue())
-                .containsExactly(200L, time, 201L, time + 2, 202L, time + 1000);
+                .containsExactly(200L, time, 201L, time + anchorInterval(), 202L, time + 1000);
     }
 
     @ParameterizedTest
@@ -996,6 +997,12 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
         final var request = new SimulateRequest();
         request.setBlockStateCalls(entries);
         return request;
+    }
+
+    // The anchor block's duration in whole seconds, at least one, which simulated blocks follow each other by.
+    private long anchorInterval() {
+        final long duration = genesisRecordFile.getConsensusEnd() - genesisRecordFile.getConsensusStart();
+        return Math.max(1L, (duration + DomainUtils.NANOS_PER_SECOND / 2) / DomainUtils.NANOS_PER_SECOND);
     }
 
     private long anchorTime() {

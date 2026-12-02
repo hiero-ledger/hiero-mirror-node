@@ -5,7 +5,6 @@ package org.hiero.mirror.web3.viewmodel;
 import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.annotation.Nulls;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.util.List;
@@ -23,7 +22,8 @@ public class SimulateBlockStateCall {
     @JsonSetter(nulls = Nulls.SKIP)
     @NotNull
     @Valid
-    private BlockOverride blockOverride = BlockOverride.EMPTY;
+    // Its own instance, as the simulation completes it.
+    private BlockOverride blockOverride = new BlockOverride();
 
     @JsonSetter(nulls = Nulls.AS_EMPTY)
     @Size(min = 1, max = MAX_CALLS)
@@ -34,24 +34,4 @@ public class SimulateBlockStateCall {
     @Size(max = ContractCallRequest.STATE_OVERRIDES_MAX_SIZE)
     @Valid
     private List<@NotNull StateOverride> stateOverrides = List.of();
-
-    @AssertTrue(message = "block_override is only supported on the entry, not on a call")
-    private boolean hasNoCallBlockOverrides() {
-        for (final var call : calls) {
-            if (call != null && !call.getBlockOverride().isEmpty()) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    @AssertTrue(message = "state_overrides are only supported on the entry, not on a call")
-    private boolean hasNoCallStateOverrides() {
-        for (final var call : calls) {
-            if (call != null && !call.getStateOverrides().isEmpty()) {
-                return false;
-            }
-        }
-        return true;
-    }
 }

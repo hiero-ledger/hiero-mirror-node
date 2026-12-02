@@ -374,7 +374,7 @@ public class TransactionExecutionService {
         if (context.getOpcodeContext() != null) {
             return new ActionSidecarContentTracer[] {opcodeActionTracer};
         }
-        if (context.isTraceTransfers()) {
+        if (context.getSimulateContext() != null) {
             return new ActionSidecarContentTracer[] {mirrorOperationActionTracer, simulateActionTracer};
         }
         return new ActionSidecarContentTracer[] {mirrorOperationActionTracer};

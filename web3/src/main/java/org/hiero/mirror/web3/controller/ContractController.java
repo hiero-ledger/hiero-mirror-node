@@ -105,6 +105,15 @@ class ContractController {
             validateStateOverrides(blockCall.getStateOverrides());
             for (final var call : blockCall.getCalls()) {
                 validateContractMaxGasLimit(call);
+                // HIP-1485 allows them on the entry only.
+                if (!call.getBlockOverride().isEmpty()) {
+                    throw new InvalidParametersException(
+                            "block_override is only supported on the entry, not on a call");
+                }
+                if (!call.getStateOverrides().isEmpty()) {
+                    throw new InvalidParametersException(
+                            "state_overrides are only supported on the entry, not on a call");
+                }
             }
         }
     }

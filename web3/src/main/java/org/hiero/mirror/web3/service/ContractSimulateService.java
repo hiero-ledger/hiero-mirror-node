@@ -4,13 +4,10 @@ package org.hiero.mirror.web3.service;
 
 import static com.hedera.hapi.node.base.ResponseCodeEnum.CONTRACT_REVERT_EXECUTED;
 import static org.hiero.mirror.web3.ApiEndpointName.SIMULATE;
-import static org.hiero.mirror.web3.evm.contracts.execution.traceability.SimulateActionTracer.CONTRACT_LOG;
 import static org.hiero.mirror.web3.service.model.CallServiceParameters.CallType.ETH_SIMULATE;
 import static org.hiero.mirror.web3.validation.HexValidator.HEX_PREFIX;
 
 import com.google.common.base.Suppliers;
-import com.hedera.hapi.node.base.ContractID;
-import com.hedera.hapi.node.contract.ContractLoginfo;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.inject.Named;
 import java.util.ArrayList;
@@ -20,7 +17,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.tuweni.bytes.Bytes;
-import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.rest.model.SimulateCallError;
 import org.hiero.mirror.rest.model.SimulateCallResult;
@@ -28,19 +24,16 @@ import org.hiero.mirror.rest.model.SimulateLog;
 import org.hiero.mirror.rest.model.SimulateResponse;
 import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.common.ContractCallContext;
+import org.hiero.mirror.web3.common.SimulateContext;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
-import org.hiero.mirror.web3.evm.utils.EvmTokenUtils;
 import org.hiero.mirror.web3.exception.BlockNumberNotFoundException;
 import org.hiero.mirror.web3.exception.MirrorEvmTransactionException;
 import org.hiero.mirror.web3.service.model.ContractExecutionParameters;
-import org.hiero.mirror.web3.service.model.EvmTransactionResult;
-import org.hiero.mirror.web3.state.BlockOverrides;
 import org.hiero.mirror.web3.state.BlockStateOverrides;
 import org.hiero.mirror.web3.throttle.ThrottleProperties;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.SimulateRequest;
 import org.hyperledger.besu.crypto.Hash;
-import org.hyperledger.besu.datatypes.Address;
 import org.jspecify.annotations.NullMarked;
 
 @Named
@@ -74,54 +67,15 @@ public class ContractSimulateService extends ContractCallService {
         return new SimulateResponse().result(runSimulation(request, context));
     }
 
-    // The tracer reserved a place for each contract log in the order logs were emitted. Without it, contract logs
-    // follow the transfer logs.
-    private void addContractLogs(final EvmTransactionResult result, final List<SimulateLog> logs) {
-        final var functionResult = result.functionResult();
-        final var contractLogs = functionResult != null ? functionResult.logInfo() : List.<ContractLoginfo>of();
-        int reserved = 0;
-        for (final var log : logs) {
-            if (log == CONTRACT_LOG) {
-                reserved++;
-            }
-        }
-
-        if (reserved == contractLogs.size()) {
-            int next = 0;
-            for (int i = 0; i < logs.size(); i++) {
-                if (logs.get(i) == CONTRACT_LOG) {
-                    logs.set(i, toSimulateLog(contractLogs.get(next++)));
-                }
-            }
-            return;
-        }
-
-        logs.removeIf(log -> log == CONTRACT_LOG);
-        for (final var contractLog : contractLogs) {
-            logs.add(toSimulateLog(contractLog));
-        }
-    }
-
-    private Address contractAddress(final ContractID contractID) {
-        if (contractID == null) {
-            return Address.ZERO;
-        }
-        if (contractID.hasEvmAddress()) {
-            return Address.wrap(Bytes.wrap(contractID.evmAddressOrThrow().toByteArray()));
-        }
-        final var entityId =
-                EntityId.of(contractID.shardNum(), contractID.realmNum(), contractID.contractNumOrElse(0L));
-        return EvmTokenUtils.toAddress(entityId);
-    }
-
     private SimulateCallResult executeCall(
             final ContractExecutionParameters params,
             final ContractCallContext context,
+            final SimulateContext simulateContext,
             final Consumer<SimulateLog> logFinalizer) {
         context.setCallServiceParameters(params);
         final var result = doProcessCall(params, params.getGas(), false);
-        final var logs = context.getLogs();
-        addContractLogs(result, logs);
+        // The tracer collected the logs of the call in the order they were emitted.
+        final var logs = simulateContext.getLogs();
         logs.forEach(logFinalizer);
         return new SimulateCallResult()
                 .error(new SimulateCallError())
@@ -154,23 +108,25 @@ public class ContractSimulateService extends ContractCallService {
 
         context.setApi(SIMULATE);
         context.setBlockSupplier(() -> anchor);
-        context.setTraceTransfers(request.isTraceTransfers());
+        final var simulateContext = new SimulateContext(request.isTraceTransfers());
+        context.setSimulateContext(simulateContext);
 
+        // Validated before any call runs.
         final var blockStateCalls = request.getBlockStateCalls();
-        final var requestedBlockOverrides = new ArrayList<BlockOverride>(blockStateCalls.size());
+        BlockOverride previousBlock = null;
         for (final var blockStateCall : blockStateCalls) {
-            requestedBlockOverrides.add(blockStateCall.getBlockOverride());
+            final var blockOverride = blockStateCall.getBlockOverride();
+            blockOverride.initialize(anchor, previousBlock);
+            previousBlock = blockOverride;
         }
-        final var blockOverrides = BlockOverrides.resolve(requestedBlockOverrides, anchor);
         final var timeout = web3Properties.getApi(SIMULATE).getResponse().getTimeout();
         final var results = new ArrayList<SimulateCallResult>();
         long refundedGas = 0L; // refundable gas of the calls that ran
         long unexecutedGas = context.getRefundableGas(); // gas of the calls that have not run yet
-        int entryIndex = 0;
 
         try {
             for (final var blockStateCall : blockStateCalls) {
-                final var blockOverride = blockOverrides.get(entryIndex);
+                final var blockOverride = blockStateCall.getBlockOverride();
                 final long blockNumber = Objects.requireNonNull(blockOverride.blockNumber());
                 context.setBlockOverride(blockOverride);
                 BlockStateOverrides.apply(context, blockStateCall.getStateOverrides());
@@ -183,11 +139,7 @@ public class ContractSimulateService extends ContractCallService {
                     context.failIfTimedOut(timeout);
                     final var params = ContractExecutionParameters.from(call, request.getBlock(), ETH_SIMULATE);
                     updateGasLimitMetric(params);
-                    context.setLogs(new ArrayList<>());
-                    if (request.isTraceTransfers()) {
-                        context.getLogSnapshots().clear();
-                        context.getFrameLogCounts().clear();
-                    }
+                    simulateContext.startCall();
                     final long callTransactionIndex = transactionIndex;
                     // Only computed when the call has logs.
                     final var transactionHash =
@@ -202,7 +154,7 @@ public class ContractSimulateService extends ContractCallService {
                     unexecutedGas -= call.getGas();
                     context.setRefundableGas(call.getGas());
                     try {
-                        results.add(executeCall(params, context, logFinalizer));
+                        results.add(executeCall(params, context, simulateContext, logFinalizer));
                     } catch (final MirrorEvmTransactionException e) {
                         results.add(failedResult(e));
                     } finally {
@@ -211,7 +163,6 @@ public class ContractSimulateService extends ContractCallService {
                     }
                     transactionIndex++;
                 }
-                entryIndex++;
             }
         } finally {
             context.setRefundableGas(refundedGas + unexecutedGas);
@@ -244,17 +195,6 @@ public class ContractSimulateService extends ContractCallService {
         final var message =
                 StringUtils.isBlank(e.getDetail()) ? EXECUTION_REVERTED : EXECUTION_REVERTED + ": " + e.getDetail();
         return new SimulateCallError().code(REVERT_ERROR_CODE).data(returnData).message(message);
-    }
-
-    private SimulateLog toSimulateLog(final ContractLoginfo contractLog) {
-        final var topics = new ArrayList<String>(contractLog.topic().size());
-        for (final var topic : contractLog.topic()) {
-            topics.add(HEX_PREFIX + topic.toHex());
-        }
-        return new SimulateLog()
-                .address(contractAddress(contractLog.contractID()).toHexString())
-                .data(HEX_PREFIX + contractLog.data().toHex())
-                .topics(topics);
     }
 
     // A simulated block gets a synthetic hash derived from the selected block's. Hashes are truncated to 32 bytes, as

@@ -8,9 +8,7 @@ import static com.hedera.node.app.records.schemas.V0490BlockRecordSchema.BLOCKS_
 import com.hedera.hapi.node.state.common.EntityNumber;
 import com.hedera.pbj.runtime.io.buffer.Bytes;
 import java.time.Duration;
-import java.util.ArrayDeque;
 import java.util.Arrays;
-import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -24,7 +22,6 @@ import lombok.Getter;
 import lombok.Setter;
 import lombok.SneakyThrows;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
-import org.hiero.mirror.rest.model.SimulateLog;
 import org.hiero.mirror.web3.ApiEndpointName;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.OpcodeContext;
 import org.hiero.mirror.web3.service.model.CallServiceParameters;
@@ -91,26 +88,9 @@ public class ContractCallContext {
     @Setter
     private long gasRequirement;
 
-    private boolean traceTransfers;
-
-    /**
-     * Logs of the current simulated call. The transfer tracer adds to them during execution, and the call's result
-     * takes the list.
-     */
+    /** The state of a simulate request, or null for any other request. */
     @Setter
-    private List<SimulateLog> logs = List.of();
-
-    /**
-     * Index into {@link #logs} where each currently open frame's logs begin, innermost on top. Only created to trace
-     * transfers.
-     */
-    private @Nullable Deque<Integer> logSnapshots;
-
-    /**
-     * Number of logs of each currently open frame that are already in {@link #logs}, innermost on top. Only created to
-     * trace transfers.
-     */
-    private @Nullable Deque<Integer> frameLogCounts;
+    private @Nullable SimulateContext simulateContext;
 
     @Setter
     private Supplier<RecordFile> blockSupplier = () -> null;
@@ -206,14 +186,6 @@ public class ContractCallContext {
      */
     public void commit() {
         writeCache.moveTo(readCache);
-    }
-
-    public void setTraceTransfers(final boolean traceTransfers) {
-        this.traceTransfers = traceTransfers;
-        if (traceTransfers && logSnapshots == null) {
-            logSnapshots = new ArrayDeque<>();
-            frameLogCounts = new ArrayDeque<>();
-        }
     }
 
     /**
