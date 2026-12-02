@@ -153,6 +153,33 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
     }
 
     @Test
+    void findByChannelIdAndConnectorIdStartsAtTheLaterOfChannelAndConnector() {
+        // given: the channel was created at 1 and the connector at 500
+        final var channelId = persistChannel(0L);
+        final var connectorId = domainBuilder.bytes(32);
+        persistConnector(channelId, connectorId, 500L);
+        domainBuilder
+                .clprMessage()
+                .customize(m -> m.channelId(channelId)
+                        .connectorId(connectorId)
+                        .consensusTimestamp(600L)
+                        .controlMessage(null)
+                        .messageId(1L)
+                        .messageType(PayloadCase.MESSAGE.getNumber()))
+                .persist();
+
+        // when / then
+        assertThat(repository.findByChannelIdAndConnectorIdAndTimestampBetween(
+                        channelId, connectorId, 0L, 1000L, 0L, Long.MAX_VALUE, null, Direction.ASC, 10))
+                .extracting(ClprMessageDto::startTimestamp)
+                .containsExactly(500L);
+        assertThat(repository.findByChannelIdAndTimestampBetween(
+                        channelId, 0L, 1000L, 0L, Long.MAX_VALUE, null, Direction.ASC, 10))
+                .extracting(ClprMessageDto::startTimestamp)
+                .containsExactly(1L);
+    }
+
+    @Test
     void mapsColumns() {
         // given
         final var channelId = persistChannel(0L);
@@ -225,6 +252,7 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
 
     private ClprMessage persist(
             byte[] channelId, long timestamp, long messageId, int type, byte @Nullable [] connectorId) {
+        persistConnector(channelId, connectorId, 1L);
         return domainBuilder
                 .clprMessage()
                 .customize(m -> m.channelId(channelId)
@@ -233,6 +261,21 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
                         .controlMessage(null)
                         .messageId(messageId)
                         .messageType(type))
+                .persist();
+    }
+
+    /** A connector's messages are only found through the connector, so it has to exist. */
+    private void persistConnector(byte[] channelId, byte @Nullable [] connectorId, long createdTimestamp) {
+        if (connectorId == null) {
+            return;
+        }
+
+        domainBuilder
+                .clprConnector()
+                .customize(c -> c.channelId(channelId)
+                        .connectorId(connectorId)
+                        .createdTimestamp(createdTimestamp)
+                        .timestampRange(Range.atLeast(createdTimestamp)))
                 .persist();
     }
 }

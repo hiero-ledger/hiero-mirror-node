@@ -34,8 +34,7 @@ public interface ClprMessageRepository extends Repository<ClprMessage, ClprMessa
             m.reply_to_message_id as replyToMessageId,
             m.running_hash as runningHash,
             m.sender as sender,
-            m.target_application as targetApplication
-            """;
+            m.target_application as targetApplication""";
 
     /**
      * The messages dispatched for a connector within the bounds, optionally of the given type, served by the
@@ -44,8 +43,11 @@ public interface ClprMessageRepository extends Repository<ClprMessage, ClprMessa
     String SELECT_BY_CONNECTOR = """
             select
             """ + MESSAGE_COLUMNS + """
+            ,
+            greatest(c.created_timestamp, cn.created_timestamp) as startTimestamp
             from clpr_message m
             join clpr_channel c on c.channel_id = m.channel_id
+            join clpr_connector cn on cn.channel_id = m.channel_id and cn.connector_id = m.connector_id
             where m.channel_id = :channelId
             and m.connector_id = :connectorId
             and m.consensus_timestamp >= :lowerBound
@@ -62,6 +64,8 @@ public interface ClprMessageRepository extends Repository<ClprMessage, ClprMessa
     String SELECT_BY_CHANNEL = """
             select
             """ + MESSAGE_COLUMNS + """
+            ,
+            c.created_timestamp as startTimestamp
             from clpr_message m
             join clpr_channel c on c.channel_id = m.channel_id
             where m.channel_id = :channelId

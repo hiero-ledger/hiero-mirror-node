@@ -10,6 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
@@ -356,9 +357,10 @@ final class ClprServiceTest {
     void getMessagesDefaultDescendingReturnsLatestMaximumRangeAndResumesBeforeIt() {
         // given
         final long max = properties.getMaxClprMessagesTimestampRange().toNanos();
-        when(channelRepository.findByChannelIdAndTimestampBetween(CHANNEL_ID, 0L, Long.MAX_VALUE, null))
-                .thenReturn(List.of(item(CHANNEL_ID, 1L, ACTIVE_VALUE)));
         final long before = DomainUtils.now();
+        when(messageRepository.findByChannelIdAndTimestampBetween(
+                        eq(CHANNEL_ID), anyLong(), anyLong(), eq(0L), eq(Long.MAX_VALUE), isNull(), any(), anyInt()))
+                .thenReturn(List.of(messageOfChannelCreatedAt(1L)));
 
         // when
         final var result = service.getMessages(
@@ -373,47 +375,37 @@ final class ClprServiceTest {
     }
 
     @Test
-    void getMessagesDefaultDescendingClampsToChannelCreation() {
-        // given: the channel is younger than the maximum range, so the window starts at its creation
+    void getMessagesDefaultDescendingStopsResumingOnceWindowReachesChannelCreation() {
+        // given: the channel was created inside the window, so nothing is older
         final long created = DomainUtils.now() - 1_000_000_000L;
-        when(channelRepository.findByChannelIdAndTimestampBetween(CHANNEL_ID, 0L, Long.MAX_VALUE, null))
-                .thenReturn(List.of(item(CHANNEL_ID, created, ACTIVE_VALUE)));
+        when(messageRepository.findByChannelIdAndTimestampBetween(
+                        eq(CHANNEL_ID), anyLong(), anyLong(), eq(0L), eq(Long.MAX_VALUE), isNull(), any(), anyInt()))
+                .thenReturn(List.of(messageOfChannelCreatedAt(created)));
 
         // when
         final var result = service.getMessages(
                 ClprMessagesRequest.builder().channelId(CHANNEL_ID).build());
 
         // then
-        assertThat(captureMessageBounds().lower()).isEqualTo(created);
         assertThat(result.resumeTimestamp()).isNull();
     }
 
     @Test
-    void getMessagesDefaultAscendingReturnsEarliestMaximumRangeAndResumesAfterIt() {
-        // given
-        final long max = properties.getMaxClprMessagesTimestampRange().toNanos();
-        when(channelRepository.findByChannelIdAndTimestampBetween(CHANNEL_ID, 0L, Long.MAX_VALUE, null))
-                .thenReturn(List.of(item(CHANNEL_ID, 1L, ACTIVE_VALUE)));
-
+    void getMessagesDefaultDescendingEmptyWindowHasNoResume() {
         // when
-        final var result = service.getMessages(ClprMessagesRequest.builder()
-                .channelId(CHANNEL_ID)
-                .order(Direction.ASC)
-                .build());
+        final var result = service.getMessages(
+                ClprMessagesRequest.builder().channelId(CHANNEL_ID).build());
 
         // then
-        final var bounds = captureMessageBounds();
-        assertThat(bounds.lower()).isEqualTo(1L);
-        assertThat(bounds.upper()).isEqualTo(1L + max);
-        assertThat(result.resumeTimestamp()).isEqualTo(1L + max);
+        assertThat(result.messages()).isEmpty();
+        assertThat(result.resumeTimestamp()).isNull();
+        verifyNoInteractions(channelRepository);
     }
 
     @Test
-    void getMessagesDefaultAscendingClampsToNow() {
-        // given: the channel is younger than the maximum range, so the window ends now
-        final long created = DomainUtils.now() - 1_000_000_000L;
-        when(channelRepository.findByChannelIdAndTimestampBetween(CHANNEL_ID, 0L, Long.MAX_VALUE, null))
-                .thenReturn(List.of(item(CHANNEL_ID, created, ACTIVE_VALUE)));
+    void getMessagesDefaultAscendingReturnsLatestMaximumRangeWithoutResume() {
+        // given
+        final long max = properties.getMaxClprMessagesTimestampRange().toNanos();
         final long before = DomainUtils.now();
 
         // when
@@ -425,29 +417,47 @@ final class ClprServiceTest {
         // then
         final long after = DomainUtils.now();
         final var bounds = captureMessageBounds();
-        assertThat(bounds.lower()).isEqualTo(created);
         assertThat(bounds.upper()).isBetween(before, after);
+        assertThat(bounds.upper() - bounds.lower()).isEqualTo(max);
         assertThat(result.resumeTimestamp()).isNull();
     }
 
     @Test
-    void getMessagesDefaultUnknownChannel() {
+    void getMessagesTruncatesOneSidedRanges() {
         // given
-        when(channelRepository.findByChannelIdAndTimestampBetween(CHANNEL_ID, 0L, Long.MAX_VALUE, null))
-                .thenReturn(List.of());
+        final long maxRange = properties.getMaxClprMessagesTimestampRange().toNanos();
+        final long upper = 3 * maxRange;
+        when(messageRepository.findByChannelIdAndTimestampBetween(
+                        eq(CHANNEL_ID), anyLong(), anyLong(), eq(0L), eq(Long.MAX_VALUE), isNull(), any(), anyInt()))
+                .thenReturn(List.of(messageOfChannelCreatedAt(1L)));
+        final var request = ClprMessagesRequest.builder()
+                .channelId(CHANNEL_ID)
+                .timestamp(timestamp(param(RangeOperator.LTE, upper)))
+                .build();
 
         // when
-        final var result = service.getMessages(
-                ClprMessagesRequest.builder().channelId(CHANNEL_ID).build());
+        final var result = service.getMessages(request);
 
         // then
-        assertThat(result.messages()).isEmpty();
-        assertThat(result.resumeTimestamp()).isNull();
+        assertThat(result.resumeTimestamp()).isEqualTo(upper - maxRange);
+        verifyMessagesQuery(upper - maxRange, upper, false);
+    }
+
+    @Test
+    void getMessagesLowerBoundInTheFutureIsEmpty() {
+        // given
+        final var request = ClprMessagesRequest.builder()
+                .channelId(CHANNEL_ID)
+                .timestamp(timestamp(param(RangeOperator.GTE, DomainUtils.now() + 1_000_000_000_000L)))
+                .build();
+
+        // when / then
+        assertThat(service.getMessages(request).messages()).isEmpty();
         verifyNoInteractions(messageRepository);
     }
 
     @Test
-    void getMessagesExplicitTimestampHasNoResumeAndSkipsChannelLookup() {
+    void getMessagesExplicitTimestampHasNoResume() {
         // given
         final var request = ClprMessagesRequest.builder()
                 .channelId(CHANNEL_ID)
@@ -511,45 +521,6 @@ final class ClprServiceTest {
         // then the oldest part is kept and the newest nanosecond is left to the next link
         assertThat(result.resumeTimestamp()).isEqualTo(lower + maxRange);
         verifyMessagesQuery(lower, lower + maxRange, withConnector);
-    }
-
-    @Test
-    void getMessagesTruncatesOneSidedRanges() {
-        // given
-        final long maxRange = properties.getMaxClprMessagesTimestampRange().toNanos();
-        final long upper = 3 * maxRange;
-        when(channelRepository.findByChannelIdAndTimestampBetween(CHANNEL_ID, 0L, Long.MAX_VALUE, null))
-                .thenReturn(List.of(channel(ACTIVE_VALUE)));
-        final var request = ClprMessagesRequest.builder()
-                .channelId(CHANNEL_ID)
-                .timestamp(timestamp(param(RangeOperator.LTE, upper)))
-                .build();
-
-        // when
-        final var result = service.getMessages(request);
-
-        // then
-        assertThat(result.resumeTimestamp()).isEqualTo(upper - maxRange);
-        verifyMessagesQuery(upper - maxRange, upper, false);
-    }
-
-    @Test
-    void getMessagesUpperBoundBeforeChannelCreationIsEmpty() {
-        // given
-        when(channelRepository.findByChannelIdAndTimestampBetween(CHANNEL_ID, 0L, Long.MAX_VALUE, null))
-                .thenReturn(List.of(item(CHANNEL_ID, 500L, ACTIVE_VALUE)));
-        final var request = ClprMessagesRequest.builder()
-                .channelId(CHANNEL_ID)
-                .timestamp(timestamp(param(RangeOperator.LTE, 100L)))
-                .build();
-
-        // when
-        final var result = service.getMessages(request);
-
-        // then
-        assertThat(result.messages()).isEmpty();
-        assertThat(result.resumeTimestamp()).isNull();
-        verifyNoInteractions(messageRepository);
     }
 
     @Test
@@ -624,6 +595,16 @@ final class ClprServiceTest {
         verify(messageRepository)
                 .findByChannelIdAndTimestampBetween(
                         eq(CHANNEL_ID), eq(lower), eq(upper), eq(0L), eq(Long.MAX_VALUE), isNull(), any(), anyInt());
+    }
+
+    private static ClprMessageDto messageOfChannelCreatedAt(long channelCreatedTimestamp) {
+        return ClprMessageDto.builder()
+                .startTimestamp(channelCreatedTimestamp)
+                .channelId(CHANNEL_ID)
+                .consensusTimestamp(channelCreatedTimestamp)
+                .messageId(1L)
+                .messageType(PayloadCase.MESSAGE.getNumber())
+                .build();
     }
 
     private static ClprMessageDto message(long consensusTimestamp, int type) {
