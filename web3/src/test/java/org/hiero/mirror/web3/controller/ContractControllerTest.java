@@ -1009,25 +1009,109 @@ final class ContractControllerTest {
         verify(service, never()).processCall(any(), any());
     }
 
+    // Only the snake_case name is bound; the camelCase name is accepted but ignored as an unknown property
     @ParameterizedTest
-    @ValueSource(
-            strings = {
-                "\"blockOverride\":{\"time\":1}",
-                "\"block_override\":{\"blockNumber\":1}",
-                "\"block_override\":{\"unknown\":1}",
-                "\"stateOverrides\":[]",
-                "\"state_overrides\":[{\"address\":\"0x00000000000000000000000000000000000004e2\",\"unknown\":1}]",
-                "\"unknown\":1",
-            })
-    void callRejectsUnknownField(final String field) throws Exception {
+    @CsvSource({"block_override, true", "blockOverride, false"})
+    void callAcceptsBlockOverrideFieldName(final String field, final boolean applied) throws Exception {
         mockMvc.perform(post(CALL_URI)
                         .accept(MediaType.APPLICATION_JSON)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"to":"0x00000000000000000000000000000000000004e4",%s}
+                                {"to":"0x00000000000000000000000000000000000004e4","%s":{"block_number":80,"time":1}}
                                 """.formatted(field)))
-                .andExpect(status().isBadRequest());
-        verify(service, never()).processCall(any(), any());
+                .andExpect(status().isOk());
+        verify(service)
+                .processCall(
+                        argThat(params -> {
+                            final var blockOverride = params.getBlockOverride();
+                            if (!applied) {
+                                return blockOverride.isEmpty();
+                            }
+                            return Long.valueOf(80L).equals(blockOverride.blockNumber())
+                                    && Long.valueOf(1L).equals(blockOverride.time());
+                        }),
+                        any());
+    }
+
+    // Only the snake_case name is bound; the camelCase name is accepted but ignored as an unknown property
+    @ParameterizedTest
+    @CsvSource({"state_overrides, true", "stateOverrides, false"})
+    void callAcceptsStateOverridesFieldName(final String field, final boolean applied) throws Exception {
+        mockMvc.perform(post(CALL_URI)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"to":"0x00000000000000000000000000000000000004e4",
+                                 "%s":[{"address":"0x00000000000000000000000000000000000004e2","nonce":42}]}
+                                """.formatted(field)))
+                .andExpect(status().isOk());
+        verify(service)
+                .processCall(
+                        argThat(params -> {
+                            final var stateOverrides = params.getStateOverrides();
+                            if (!applied) {
+                                return stateOverrides.isEmpty();
+                            }
+                            return stateOverrides.size() == 1
+                                    && "0x00000000000000000000000000000000000004e2"
+                                            .equals(stateOverrides.getFirst().getAddress())
+                                    && Long.valueOf(42L)
+                                            .equals(stateOverrides.getFirst().getNonce());
+                        }),
+                        any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "\"nonce\":\"0x1\"",
+                "\"nonce\":1",
+                "\"input\":\"0x1079023a\"",
+                "\"chainId\":\"0x128\"",
+                "\"type\":\"0x2\"",
+                "\"accessList\":[]",
+                "\"maxFeePerGas\":\"0x1\"",
+                "\"maxPriorityFeePerGas\":\"0x1\"",
+                "\"unknown\":{\"nested\":[1,2,3]}",
+            })
+    void callIgnoresUnknownField(final String field) throws Exception {
+        mockMvc.perform(post(CALL_URI)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"to":"0x00000000000000000000000000000000000004e4","gasPrice":100,%s}
+                                """.formatted(field)))
+                .andExpect(status().isOk());
+        verify(service)
+                .processCall(
+                        argThat(params -> params.getGasPrice() == 100L
+                                && "0x00000000000000000000000000000000000004e4"
+                                        .equals(params.getReceiver().toHexString())),
+                        any());
+    }
+
+    @Test
+    void callIgnoresUnknownNestedOverrideFields() throws Exception {
+        mockMvc.perform(post(CALL_URI)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"to":"0x00000000000000000000000000000000000004e4",
+                                 "block_override":{"time":1,"unknown":1},
+                                 "state_overrides":[{"address":"0x00000000000000000000000000000000000004e2",
+                                                     "nonce":42,"unknown":1}]}
+                                """))
+                .andExpect(status().isOk());
+        verify(service)
+                .processCall(
+                        argThat(params -> Long.valueOf(1L)
+                                        .equals(params.getBlockOverride().time())
+                                && params.getStateOverrides().size() == 1
+                                && Long.valueOf(42L)
+                                        .equals(params.getStateOverrides()
+                                                .getFirst()
+                                                .getNonce())),
+                        any());
     }
 
     @Test
