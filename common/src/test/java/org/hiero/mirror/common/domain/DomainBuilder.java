@@ -368,8 +368,10 @@ public class DomainBuilder {
                 .connectorContractId(entityId())
                 .connectorId(bytes(32))
                 .createdTimestamp(createdTimestamp)
+                .identityKey(key())
                 .inFlightMessageCount(0L)
                 .lockedStake(100_000_000L)
+                .salt(bytes(32))
                 .slashCount(0L)
                 .status(ClprConnectorStatus.ACTIVE)
                 .timestampRange(Range.atLeast(createdTimestamp));
@@ -385,8 +387,10 @@ public class DomainBuilder {
                 .connectorContractId(entityId())
                 .connectorId(bytes(32))
                 .createdTimestamp(createdTimestamp)
+                .identityKey(key())
                 .inFlightMessageCount(0L)
                 .lockedStake(100_000_000L)
+                .salt(bytes(32))
                 .slashCount(0L)
                 .status(ClprConnectorStatus.ACTIVE)
                 .timestampRange(Range.closedOpen(createdTimestamp, createdTimestamp + 10));

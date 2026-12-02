@@ -38,6 +38,7 @@ import static org.hiero.mirror.common.domain.transaction.StateFields.CLPR_LEDGER
 import static org.hiero.mirror.common.domain.transaction.StateFields.CLPR_LEDGER_CONFIGURATION_SERVICE_ADDRESS;
 import static org.hiero.mirror.common.domain.transaction.StateFields.CLPR_LEDGER_CONFIGURATION_THROTTLES;
 import static org.hiero.mirror.common.domain.transaction.StateFields.CLPR_LEDGER_CONFIGURATION_TIMESTAMP;
+import static org.hiero.mirror.importer.util.Utility.clampUint64;
 
 import com.google.common.collect.Range;
 import com.hedera.hapi.block.stream.output.protoc.SingletonUpdateChange;
@@ -258,7 +259,8 @@ public final class ClprStateChangeHandler {
             builder.endpointManifestProofTimestamp(proofTimestamp);
         }
         if (CLPR_CHANNEL_ENDPOINT_MANIFEST_VERSION.isPresent(mapUpdate, value)) {
-            builder.endpointManifestVersion(value.getEndpointManifestVersion());
+            builder.endpointManifestVersion(
+                    clampUint64("ClprChannel endpoint_manifest_version", value.getEndpointManifestVersion()));
         }
         if (CLPR_CHANNEL_LAST_CONFIG_TIMESTAMP.isPresent(mapUpdate, value)) {
             builder.lastConfigTimestamp(
@@ -329,8 +331,8 @@ public final class ClprStateChangeHandler {
 
     // A full update (partial=false) can't tell us which field actually changed, so conservatively always historize,
     // same as channelHistorizes. A partial update lists exactly the fields that changed or were cleared, so
-    // historize iff one of them is outside the counter-type fields (in_flight_message_count, locked_stake,
-    // slash_count) that churn on every message/slash.
+    // historize iff one of them is outside in_flight_message_count, which churns on every message and has no
+    // historical value. locked_stake and slash_count change rarely, so they historize.
     private static boolean connectorHistorizes(ClprConnectorEntry entry) {
         final var mapUpdate = entry.mapUpdate();
         if (!mapUpdate.getPartial()) {
@@ -339,7 +341,9 @@ public final class ClprStateChangeHandler {
 
         final var value = entry.value();
         return CLPR_CONNECTOR_CONNECTOR_CONTRACT.isPresent(mapUpdate, value)
-                || CLPR_CONNECTOR_ADMIN_KEY.isPresent(mapUpdate, value);
+                || CLPR_CONNECTOR_ADMIN_KEY.isPresent(mapUpdate, value)
+                || CLPR_CONNECTOR_LOCKED_STAKE.isPresent(mapUpdate, value)
+                || CLPR_CONNECTOR_SLASH_COUNT.isPresent(mapUpdate, value);
     }
 
     private static int toChannelStatus(int status) {

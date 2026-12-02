@@ -53,10 +53,19 @@ public abstract class AbstractClprConnector implements History {
     @Column(updatable = false)
     private Long createdTimestamp;
 
+    // The registering public key as a serialized Key; connector_id is keccak256(public key || salt).
+    @Column(updatable = false)
+    @ToString.Exclude
+    private byte[] identityKey;
+
     private Long inFlightMessageCount;
 
     // Mutable: ClprSubmitBundle slashing reduces this.
     private Long lockedStake;
+
+    @Column(updatable = false)
+    @ToString.Exclude
+    private byte[] salt;
 
     private Long slashCount;
 

@@ -428,6 +428,35 @@ final class ClprStateChangeHandlerTest {
     }
 
     @Test
+    void processChannelEndpointManifestVersionAboveSignedRangeIsClamped(CapturedOutput output) {
+        // given -- endpoint_manifest_version is the peer's cached manifest version, so a uint64 above the signed
+        // bigint range is clamped and logged instead of being stored as a negative number
+        mockEmptyClprState();
+        final var channelId = domainBuilder.bytes(32);
+        long consensusTimestamp = domainBuilder.timestamp();
+        when(recordItem.getConsensusTimestamp()).thenReturn(consensusTimestamp);
+        final var partialValue = com.hederahashgraph.api.proto.java.ClprChannel.newBuilder()
+                .setEndpointManifestVersion(-1L)
+                .build();
+        final var mapUpdate = MapUpdateChange.newBuilder()
+                .setPartial(true)
+                .setValue(MapChangeValue.newBuilder().setClprChannelValue(partialValue))
+                .build();
+        when(clprContext.getClprChannels())
+                .thenReturn(List.of(new ClprChannelEntry(DomainUtils.fromBytes(channelId), mapUpdate)));
+
+        // when
+        clprStateChangeHandler.process(recordItem);
+
+        // then
+        final var channelCaptor = ArgumentCaptor.forClass(ClprChannel.class);
+        verify(entityListener).onClprChannel(channelCaptor.capture());
+        assertThat(channelCaptor.getValue()).returns(Long.MAX_VALUE, ClprChannel::getEndpointManifestVersion);
+        assertThat(output.getAll())
+                .contains("ClprChannel endpoint_manifest_version 18446744073709551615 exceeds the signed bigint range");
+    }
+
+    @Test
     void processChannelPartialPeerConfigTimestampHistorizes() {
         // given -- a partial update touching only peer_config_timestamp (not a counter field) must historize, since
         // it tracks the peer's ledger configuration rather than per-message traffic
@@ -1124,13 +1153,12 @@ final class ClprStateChangeHandlerTest {
 
     @Test
     void processConnectorPartialCounterOnlyDoesNotHistorizeAndLeavesOtherFieldsAbsent() {
-        // given -- a partial update touching only counter-type fields (locked_stake, in_flight_message_count) must
-        // not historize, and admin_key -- absent from the partial -- must be left unset
+        // given -- a partial update touching only in_flight_message_count must not historize, and admin_key and
+        // locked_stake -- absent from the partial -- must be left unset
         mockEmptyClprState();
         final var channelId = DomainUtils.fromBytes(domainBuilder.bytes(32));
         final var connectorId = DomainUtils.fromBytes(domainBuilder.bytes(32));
         final var partialValue = com.hederahashgraph.api.proto.java.ClprConnector.newBuilder()
-                .setLockedStake(80_000_000L)
                 .setInFlightMessageCount(2)
                 .build();
         final var connectorKey = ClprConnectorKey.newBuilder()
@@ -1150,7 +1178,7 @@ final class ClprStateChangeHandlerTest {
         final var connectorCaptor = ArgumentCaptor.forClass(ClprConnector.class);
         verify(entityListener).onClprConnector(connectorCaptor.capture());
         assertThat(connectorCaptor.getValue())
-                .returns(80_000_000L, ClprConnector::getLockedStake)
+                .returns(null, ClprConnector::getLockedStake)
                 .returns(2L, ClprConnector::getInFlightMessageCount)
                 .returns(null, ClprConnector::getAdminKey)
                 .returns(null, ClprConnector::getTimestampRange);
@@ -1188,6 +1216,72 @@ final class ClprStateChangeHandlerTest {
         verify(entityListener).onClprConnector(connectorCaptor.capture());
         assertThat(connectorCaptor.getValue())
                 .returns(adminKey.toByteArray(), ClprConnector::getAdminKey)
+                .returns(Range.atLeast(consensusTimestamp), ClprConnector::getTimestampRange);
+    }
+
+    @Test
+    void processConnectorPartialLockedStakeChangeHistorizes() {
+        // given -- a partial update touching only locked_stake must historize
+        mockEmptyClprState();
+        long consensusTimestamp = domainBuilder.timestamp();
+        when(recordItem.getConsensusTimestamp()).thenReturn(consensusTimestamp);
+        final var channelId = DomainUtils.fromBytes(domainBuilder.bytes(32));
+        final var connectorId = DomainUtils.fromBytes(domainBuilder.bytes(32));
+        final var partialValue = com.hederahashgraph.api.proto.java.ClprConnector.newBuilder()
+                .setLockedStake(80_000_000L)
+                .build();
+        final var connectorKey = ClprConnectorKey.newBuilder()
+                .setChannelId(channelId)
+                .setConnectorId(connectorId)
+                .build();
+        final var mapUpdate = MapUpdateChange.newBuilder()
+                .setPartial(true)
+                .setValue(MapChangeValue.newBuilder().setClprConnectorValue(partialValue))
+                .build();
+        when(clprContext.getClprConnectors()).thenReturn(List.of(new ClprConnectorEntry(connectorKey, mapUpdate)));
+
+        // when
+        clprStateChangeHandler.process(recordItem);
+
+        // then
+        final var connectorCaptor = ArgumentCaptor.forClass(ClprConnector.class);
+        verify(entityListener).onClprConnector(connectorCaptor.capture());
+        assertThat(connectorCaptor.getValue())
+                .returns(80_000_000L, ClprConnector::getLockedStake)
+                .returns(Range.atLeast(consensusTimestamp), ClprConnector::getTimestampRange);
+    }
+
+    @Test
+    void processConnectorPartialSlashCountChangeHistorizes() {
+        // given -- a partial update touching slash_count must historize
+        mockEmptyClprState();
+        long consensusTimestamp = domainBuilder.timestamp();
+        when(recordItem.getConsensusTimestamp()).thenReturn(consensusTimestamp);
+        final var channelId = DomainUtils.fromBytes(domainBuilder.bytes(32));
+        final var connectorId = DomainUtils.fromBytes(domainBuilder.bytes(32));
+        final var partialValue = com.hederahashgraph.api.proto.java.ClprConnector.newBuilder()
+                .setLockedStake(70_000_000L)
+                .setSlashCount(2)
+                .build();
+        final var connectorKey = ClprConnectorKey.newBuilder()
+                .setChannelId(channelId)
+                .setConnectorId(connectorId)
+                .build();
+        final var mapUpdate = MapUpdateChange.newBuilder()
+                .setPartial(true)
+                .setValue(MapChangeValue.newBuilder().setClprConnectorValue(partialValue))
+                .build();
+        when(clprContext.getClprConnectors()).thenReturn(List.of(new ClprConnectorEntry(connectorKey, mapUpdate)));
+
+        // when
+        clprStateChangeHandler.process(recordItem);
+
+        // then
+        final var connectorCaptor = ArgumentCaptor.forClass(ClprConnector.class);
+        verify(entityListener).onClprConnector(connectorCaptor.capture());
+        assertThat(connectorCaptor.getValue())
+                .returns(70_000_000L, ClprConnector::getLockedStake)
+                .returns(2L, ClprConnector::getSlashCount)
                 .returns(Range.atLeast(consensusTimestamp), ClprConnector::getTimestampRange);
     }
 

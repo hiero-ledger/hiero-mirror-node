@@ -73,7 +73,9 @@ final class ClprCreateConnectorTransactionHandlerTest extends AbstractTransactio
                 .returns(EntityId.of(body.getConnectorContract()), ClprConnector::getConnectorContractId)
                 .returns(DomainUtils.toBytes(body.getConnectorId()), ClprConnector::getConnectorId)
                 .returns(consensusTimestamp, ClprConnector::getCreatedTimestamp)
+                .returns(DomainUtils.toBytes(body.getIdentityKey().toByteString()), ClprConnector::getIdentityKey)
                 .returns(body.getLockedStake(), ClprConnector::getLockedStake)
+                .returns(DomainUtils.toBytes(body.getSalt()), ClprConnector::getSalt)
                 .returns(ClprConnectorStatus.ACTIVE, ClprConnector::getStatus)
                 .returns(Range.atLeast(consensusTimestamp), ClprConnector::getTimestampRange);
         verify(entityIdService).lookup(body.getConnectorContract());

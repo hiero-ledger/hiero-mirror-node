@@ -35,6 +35,7 @@ import org.hiero.mirror.common.domain.clpr.ClprMessage;
 import org.hiero.mirror.common.domain.entity.Entity;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.entity.EntityType;
+import org.hiero.mirror.common.domain.transaction.RecordItem;
 import org.hiero.mirror.common.domain.transaction.StateChangeContext;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.importer.repository.ClprChannelRepository;
@@ -267,7 +268,9 @@ final class EntityRecordItemListenerClprTest extends AbstractEntityRecordItemLis
                 .returns(contract.toEntityId(), ClprConnector::getConnectorContractId)
                 .returns(DomainUtils.toBytes(body.getConnectorId()), ClprConnector::getConnectorId)
                 .returns(recordItem.getConsensusTimestamp(), ClprConnector::getCreatedTimestamp)
+                .returns(DomainUtils.toBytes(body.getIdentityKey().toByteString()), ClprConnector::getIdentityKey)
                 .returns(body.getLockedStake(), ClprConnector::getLockedStake)
+                .returns(DomainUtils.toBytes(body.getSalt()), ClprConnector::getSalt)
                 .returns(ClprConnectorStatus.ACTIVE, ClprConnector::getStatus)
                 .returns(Range.atLeast(recordItem.getConsensusTimestamp()), ClprConnector::getTimestampRange);
         softly.assertThat(getDbTransaction(recordItem.getTransactionRecord().getConsensusTimestamp())
@@ -293,6 +296,8 @@ final class EntityRecordItemListenerClprTest extends AbstractEntityRecordItemLis
                 .hasSize(1)
                 .first()
                 .returns(contract.toEntityId(), ClprConnector::getConnectorContractId)
+                .returns(DomainUtils.toBytes(body.getIdentityKey().toByteString()), ClprConnector::getIdentityKey)
+                .returns(DomainUtils.toBytes(body.getSalt()), ClprConnector::getSalt)
                 .returns(1L, ClprConnector::getInFlightMessageCount);
     }
 
@@ -530,6 +535,81 @@ final class EntityRecordItemListenerClprTest extends AbstractEntityRecordItemLis
                                         firstRecordItem.getConsensusTimestamp(),
                                         secondRecordItem.getConsensusTimestamp()),
                                 ClprChannel::getTimestampRange));
+    }
+
+    @Test
+    void clprSubmitBundleConnectorHistorizesOnLockedStakeAndSlashCount() {
+        // given -- in_flight_message_count changes on every message and must not historize, while locked_stake and
+        // slash_count change rarely and must historize the prior connector version
+        final var seed = domainBuilder.clprConnector().persist();
+        final var channelId = DomainUtils.fromBytes(seed.getChannelId());
+        final var connectorKey = ClprConnectorKey.newBuilder()
+                .setChannelId(channelId)
+                .setConnectorId(DomainUtils.fromBytes(seed.getConnectorId()))
+                .build();
+
+        // when -- only in_flight_message_count changes
+        final var inFlight = connectorUpdate(
+                channelId,
+                connectorKey,
+                com.hederahashgraph.api.proto.java.ClprConnector.newBuilder()
+                        .setInFlightMessageCount(5)
+                        .build());
+        parseRecordItemAndCommit(inFlight);
+
+        // then
+        softly.assertThat(clprConnectorRepository.findById(
+                        new AbstractClprConnector.Id(seed.getChannelId(), seed.getConnectorId())))
+                .get()
+                .returns(5L, ClprConnector::getInFlightMessageCount)
+                .returns(seed.getLockedStake(), ClprConnector::getLockedStake);
+        softly.assertThat(findHistory(ClprConnector.class)).isEmpty();
+
+        // when -- locked_stake changes
+        final var lockedStake = connectorUpdate(
+                channelId,
+                connectorKey,
+                com.hederahashgraph.api.proto.java.ClprConnector.newBuilder()
+                        .setLockedStake(seed.getLockedStake() + 1)
+                        .build());
+        parseRecordItemAndCommit(lockedStake);
+
+        // then
+        softly.assertThat(clprConnectorRepository.findById(
+                        new AbstractClprConnector.Id(seed.getChannelId(), seed.getConnectorId())))
+                .get()
+                .returns(seed.getLockedStake() + 1, ClprConnector::getLockedStake)
+                .returns(5L, ClprConnector::getInFlightMessageCount);
+        softly.assertThat(findHistory(ClprConnector.class))
+                .singleElement()
+                .returns(seed.getLockedStake(), ClprConnector::getLockedStake)
+                .satisfies(
+                        history -> softly.assertThat(history.getTimestampRange().upperEndpoint())
+                                .isEqualTo(lockedStake.getConsensusTimestamp()));
+
+        // when -- slash_count changes
+        final var slashCount = connectorUpdate(
+                channelId,
+                connectorKey,
+                com.hederahashgraph.api.proto.java.ClprConnector.newBuilder()
+                        .setSlashCount(1)
+                        .build());
+        parseRecordItemAndCommit(slashCount);
+
+        // then
+        softly.assertThat(clprConnectorRepository.findById(
+                        new AbstractClprConnector.Id(seed.getChannelId(), seed.getConnectorId())))
+                .get()
+                .returns(1L, ClprConnector::getSlashCount)
+                .returns(seed.getLockedStake() + 1, ClprConnector::getLockedStake);
+        softly.assertThat(findHistory(ClprConnector.class))
+                .hasSize(2)
+                .anySatisfy(history -> softly.assertThat(history)
+                        .returns(0L, ClprConnector::getSlashCount)
+                        .returns(
+                                Range.closedOpen(
+                                        lockedStake.getConsensusTimestamp(), slashCount.getConsensusTimestamp()),
+                                ClprConnector::getTimestampRange));
     }
 
     @Test
@@ -796,6 +876,26 @@ final class EntityRecordItemListenerClprTest extends AbstractEntityRecordItemLis
         softly.assertThat(clprLedgerConfigurationRepository.findLatest()).isNull();
         softly.assertThat(clprMaintenanceRepository.count()).isZero();
         softly.assertThat(clprMessageRepository.count()).isZero();
+    }
+
+    private RecordItem connectorUpdate(
+            ByteString channelId,
+            ClprConnectorKey connectorKey,
+            com.hederahashgraph.api.proto.java.ClprConnector value) {
+        final var mapUpdate = MapUpdateChange.newBuilder()
+                .setPartial(true)
+                .setKey(MapChangeKey.newBuilder().setClprConnectorKey(connectorKey))
+                .setValue(MapChangeValue.newBuilder().setClprConnectorValue(value))
+                .build();
+        return recordItemBuilder
+                .clprSubmitBundle()
+                .transactionBody(b -> b.setChannelId(channelId))
+                .recordItem(r -> r.clprContextBuilder()
+                        .clprChannels(List.of())
+                        .clprConnectors(List.of(new StateChangeContext.ClprConnectorEntry(connectorKey, mapUpdate)))
+                        .clprConnectorsRemoved(List.of())
+                        .clprMessages(List.of()))
+                .build();
     }
 
     private static MapUpdateChange partialClprChannelMapUpdate(

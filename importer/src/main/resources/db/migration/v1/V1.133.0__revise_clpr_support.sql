@@ -86,6 +86,8 @@ create table if not exists clpr_connector
     admin_key                bytea                   not null,
     channel_id               bytea                   not null,
     connector_id             bytea                   not null,
+    identity_key             bytea                   not null,
+    salt                     bytea                   not null,
 
     primary key (channel_id, connector_id)
 );

@@ -52,7 +52,10 @@ final class ClprCreateConnectorTransactionHandler extends AbstractTransactionHan
                 .connectorContractId(EntityId.isEmpty(connectorContractId) ? EntityId.ZERO : connectorContractId)
                 .connectorId(DomainUtils.toBytes(transactionBody.getConnectorId()))
                 .createdTimestamp(consensusTimestamp)
+                .identityKey(
+                        DomainUtils.toBytes(transactionBody.getIdentityKey().toByteString()))
                 .lockedStake(transactionBody.getLockedStake())
+                .salt(DomainUtils.toBytes(transactionBody.getSalt()))
                 .status(ClprConnectorStatus.ACTIVE)
                 .timestampRange(Range.atLeast(consensusTimestamp))
                 .build();
