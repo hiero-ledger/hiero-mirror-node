@@ -49,7 +49,9 @@ class ContractController {
         }
 
         throttleManager.throttle(request);
-        return new ContractCallResponse(contractExecutionService.processCall(params, throttleManager::restore));
+        return new ContractCallResponse(contractExecutionService
+                .processCall(params, throttleManager::restore)
+                .result());
     }
 
     private ContractExecutionParameters constructServiceParameters(ContractCallRequest request) {

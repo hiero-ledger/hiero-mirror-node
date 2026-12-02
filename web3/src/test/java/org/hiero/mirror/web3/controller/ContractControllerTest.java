@@ -48,6 +48,7 @@ import org.hiero.mirror.web3.exception.InvalidParametersException;
 import org.hiero.mirror.web3.exception.MirrorEvmTransactionException;
 import org.hiero.mirror.web3.exception.ThrottleException;
 import org.hiero.mirror.web3.service.ContractExecutionService;
+import org.hiero.mirror.web3.service.model.ContractExecutionResult;
 import org.hiero.mirror.web3.throttle.ThrottleManager;
 import org.hiero.mirror.web3.throttle.ThrottleProperties;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
@@ -123,6 +124,7 @@ final class ContractControllerTest {
         web3Properties.setEnableStateOverrides(true);
         throttleManager.throttle(any(ContractCallRequest.class));
         web3Properties.getApi(CALL).setEnabled(true);
+        given(service.processCall(any(), any())).willReturn(new ContractExecutionResult(HEX_PREFIX, 0L));
     }
 
     @SneakyThrows
@@ -230,8 +232,7 @@ final class ContractControllerTest {
         final var exceptionMessage = "No such contract or token";
         final var request = request();
 
-        given(service.processCall(any(), any(LongConsumer.class)))
-                .willThrow(new EntityNotFoundException(exceptionMessage));
+        given(service.processCall(any(), any())).willThrow(new EntityNotFoundException(exceptionMessage));
 
         contractCall(request)
                 .andExpect(status().isNotFound())
@@ -303,7 +304,7 @@ final class ContractControllerTest {
                 .andExpect(status().isOk());
 
         // Verify that the value field defaults to 0 when explicitly set to null
-        verify(service).processCall(argThat(params -> params.getValue() == 0L), any(LongConsumer.class));
+        verify(service).processCall(argThat(params -> params.getValue() == 0L), any());
     }
 
     @Test
@@ -343,7 +344,7 @@ final class ContractControllerTest {
         final var request = request();
         request.setData("0xa26388bb");
 
-        given(service.processCall(any(), any(LongConsumer.class)))
+        given(service.processCall(any(), any()))
                 .willThrow(new MirrorEvmTransactionException(
                         CONTRACT_REVERT_EXECUTED, detailedErrorMessage, hexDataErrorMessage));
 
@@ -359,7 +360,7 @@ final class ContractControllerTest {
         final var error = "No such contract or token";
         final var request = request();
 
-        given(service.processCall(any(), any(LongConsumer.class))).willThrow(new InvalidParametersException(error));
+        given(service.processCall(any(), any())).willThrow(new InvalidParametersException(error));
         contractCall(request)
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string(convert(new GenericErrorResponse(BAD_REQUEST.getReasonPhrase(), error))));
@@ -370,7 +371,7 @@ final class ContractControllerTest {
         final var request = request();
         final long refundableGas = 21_000L;
 
-        given(service.processCall(any(), any(LongConsumer.class))).willAnswer(invocation -> {
+        given(service.processCall(any(), any())).willAnswer(invocation -> {
             invocation.<LongConsumer>getArgument(1).accept(refundableGas);
             throw new IllegalArgumentException("Invalid hex value");
         });
@@ -384,9 +385,9 @@ final class ContractControllerTest {
         final var request = request();
         final long refundableGas = 21_000L;
 
-        given(service.processCall(any(), any(LongConsumer.class))).willAnswer(invocation -> {
+        given(service.processCall(any(), any())).willAnswer(invocation -> {
             invocation.<LongConsumer>getArgument(1).accept(refundableGas);
-            return HEX_PREFIX;
+            return new ContractExecutionResult(HEX_PREFIX, 0L);
         });
         contractCall(request).andExpect(status().isOk());
         verify(throttleManager).restore(refundableGas);
@@ -398,7 +399,7 @@ final class ContractControllerTest {
         final var request = request();
         final long refundableGas = 21_000L;
 
-        given(service.processCall(any(), any(LongConsumer.class))).willAnswer(invocation -> {
+        given(service.processCall(any(), any())).willAnswer(invocation -> {
             invocation.<LongConsumer>getArgument(1).accept(refundableGas);
             throw new MirrorEvmTransactionException(CONTRACT_REVERT_EXECUTED, "detail", HEX_PREFIX);
         });
@@ -411,8 +412,7 @@ final class ContractControllerTest {
     void callWithNotSupportedPrecompile() throws Exception {
         final var request = request();
 
-        given(service.processCall(any(), any(LongConsumer.class)))
-                .willThrow(new PrecompileNotSupportedException(StringUtils.EMPTY));
+        given(service.processCall(any(), any())).willThrow(new PrecompileNotSupportedException(StringUtils.EMPTY));
         contractCall(request)
                 .andExpect(status().isNotImplemented())
                 .andExpect(content()
@@ -481,7 +481,7 @@ final class ContractControllerTest {
     @Test
     void callWithBlockNumberNotFoundExceptionTest() throws Exception {
         final var request = request();
-        given(service.processCall(any(), any(LongConsumer.class))).willThrow(new BlockNumberNotFoundException());
+        given(service.processCall(any(), any())).willThrow(new BlockNumberNotFoundException());
 
         contractCall(request)
                 .andExpect(status().isBadRequest())
@@ -496,7 +496,7 @@ final class ContractControllerTest {
         final var request = request();
         request.setData("0xa26388bb");
 
-        given(service.processCall(any(), any(LongConsumer.class)))
+        given(service.processCall(any(), any()))
                 .willThrow(new MirrorEvmTransactionException(responseCode, "internal detail", "0xdeadbeef"));
 
         // On 5xx the detail and data must be redacted so internal server-side state is never leaked to the client.
@@ -552,7 +552,7 @@ final class ContractControllerTest {
 
         verify(throttleManager, never()).throttle(any());
         verify(throttleManager, never()).restore(anyLong());
-        verify(service, never()).processCall(any(), any(LongConsumer.class));
+        verify(service, never()).processCall(any(), any());
     }
 
     @Test
@@ -566,7 +566,7 @@ final class ContractControllerTest {
 
         verify(throttleManager, never()).throttle(any());
         verify(throttleManager, never()).restore(anyLong());
-        verify(service, never()).processCall(any(), any(LongConsumer.class));
+        verify(service, never()).processCall(any(), any());
     }
 
     @Test
@@ -580,7 +580,7 @@ final class ContractControllerTest {
 
         verify(throttleManager, never()).throttle(any());
         verify(throttleManager, never()).restore(anyLong());
-        verify(service, never()).processCall(any(), any(LongConsumer.class));
+        verify(service, never()).processCall(any(), any());
     }
 
     @Test
@@ -642,8 +642,7 @@ final class ContractControllerTest {
     @SneakyThrows
     void handlesQueryTimeoutException(CapturedOutput capturedOutput) {
         final var request = request();
-        given(service.processCall(any(), any(LongConsumer.class)))
-                .willThrow(new QueryTimeoutException("Query timeout"));
+        given(service.processCall(any(), any())).willThrow(new QueryTimeoutException("Query timeout"));
 
         contractCall(request)
                 .andExpect(status().isServiceUnavailable())
@@ -867,21 +866,21 @@ final class ContractControllerTest {
         contractCall(request)
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string(new StringContains("Block overrides are not supported.")));
-        verify(service, never()).processCall(any(), any(LongConsumer.class));
+        verify(service, never()).processCall(any(), any());
     }
 
     @Test
     void callWithoutBlockOverrideSucceedsWhenBlockOverridesDisabled() throws Exception {
         web3Properties.setEnableBlockOverrides(false);
-        given(service.processCall(any(), any(LongConsumer.class))).willReturn("0x0");
+        given(service.processCall(any(), any())).willReturn(new ContractExecutionResult("0x0", 0L));
 
         contractCall(request()).andExpect(status().isOk());
-        verify(service).processCall(argThat(params -> params.getBlockOverride().isEmpty()), any(LongConsumer.class));
+        verify(service).processCall(argThat(params -> params.getBlockOverride().isEmpty()), any());
     }
 
     @Test
     void callAcceptsBlockOverrideNumber() throws Exception {
-        given(service.processCall(any(), any(LongConsumer.class))).willReturn("0x0");
+        given(service.processCall(any(), any())).willReturn(new ContractExecutionResult("0x0", 0L));
         final var request = request();
         final var override = BlockOverride.builder().blockNumber(256L).build();
         request.setBlockOverride(override);
@@ -894,12 +893,12 @@ final class ContractControllerTest {
                             return Long.valueOf(256L).equals(blockOverride.blockNumber())
                                     && blockOverride.time() == null;
                         }),
-                        any(LongConsumer.class));
+                        any());
     }
 
     @Test
     void callAcceptsBlockOverrideTime() throws Exception {
-        given(service.processCall(any(), any(LongConsumer.class))).willReturn("0x0");
+        given(service.processCall(any(), any())).willReturn(new ContractExecutionResult("0x0", 0L));
         final var request = request();
         final var override = BlockOverride.builder().time(1710874816L).build();
         request.setBlockOverride(override);
@@ -912,12 +911,12 @@ final class ContractControllerTest {
                             return Long.valueOf(1710874816L).equals(blockOverride.time())
                                     && blockOverride.blockNumber() == null;
                         }),
-                        any(LongConsumer.class));
+                        any());
     }
 
     @Test
     void callAcceptsBlockOverrideNumberAndTime() throws Exception {
-        given(service.processCall(any(), any(LongConsumer.class))).willReturn("0x0");
+        given(service.processCall(any(), any())).willReturn(new ContractExecutionResult("0x0", 0L));
         final var request = request();
         final var override =
                 BlockOverride.builder().blockNumber(256L).time(1710874816L).build();
@@ -931,12 +930,12 @@ final class ContractControllerTest {
                             return Long.valueOf(256L).equals(blockOverride.blockNumber())
                                     && Long.valueOf(1710874816L).equals(blockOverride.time());
                         }),
-                        any(LongConsumer.class));
+                        any());
     }
 
     @Test
     void callAcceptsEveryBlockOverrideField() throws Exception {
-        given(service.processCall(any(), any(LongConsumer.class))).willReturn("0x0");
+        given(service.processCall(any(), any())).willReturn(new ContractExecutionResult("0x0", 0L));
         mockMvc.perform(post(CALL_URI)
                         .accept(MediaType.APPLICATION_JSON)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -959,7 +958,7 @@ final class ContractControllerTest {
                                     && Long.valueOf(123_456_789L).equals(blockOverride.prevRandao())
                                     && Long.valueOf(1_793_619_195L).equals(blockOverride.time());
                         }),
-                        any(LongConsumer.class));
+                        any());
     }
 
     @ParameterizedTest
@@ -994,7 +993,7 @@ final class ContractControllerTest {
                                 {"to":"0x00000000000000000000000000000000000004e4","block_override":{"%s":%s}}
                                 """.formatted(field, value)))
                 .andExpect(status().isBadRequest());
-        verify(service, never()).processCall(any(), any(LongConsumer.class));
+        verify(service, never()).processCall(any(), any());
     }
 
     @ParameterizedTest
@@ -1015,7 +1014,7 @@ final class ContractControllerTest {
                                 {"to":"0x00000000000000000000000000000000000004e4",%s}
                                 """.formatted(field)))
                 .andExpect(status().isBadRequest());
-        verify(service, never()).processCall(any(), any(LongConsumer.class));
+        verify(service, never()).processCall(any(), any());
     }
 
     @Test
@@ -1029,13 +1028,13 @@ final class ContractControllerTest {
                                 """.formatted(overrides)))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string(new StringContains("Token count")));
-        verify(service, never()).processCall(any(), any(LongConsumer.class));
+        verify(service, never()).processCall(any(), any());
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"gasPrice", "gas_price"})
     void callAcceptsGasPriceCamelCaseAndSnakeCase(final String field) throws Exception {
-        given(service.processCall(any(), any(LongConsumer.class))).willReturn("0x0");
+        given(service.processCall(any(), any())).willReturn(new ContractExecutionResult("0x0", 0L));
         mockMvc.perform(post(CALL_URI)
                         .accept(MediaType.APPLICATION_JSON)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -1043,7 +1042,7 @@ final class ContractControllerTest {
                                 {"to":"0x00000000000000000000000000000000000004e4","%s":100}
                                 """.formatted(field)))
                 .andExpect(status().isOk());
-        verify(service).processCall(argThat(params -> params.getGasPrice() == 100L), any(LongConsumer.class));
+        verify(service).processCall(argThat(params -> params.getGasPrice() == 100L), any());
     }
 
     @ParameterizedTest
@@ -1056,7 +1055,7 @@ final class ContractControllerTest {
                                 {"to":"0x00000000000000000000000000000000000004e4","%s":-1}
                                 """.formatted(field)))
                 .andExpect(status().isBadRequest());
-        verify(service, never()).processCall(any(), any(LongConsumer.class));
+        verify(service, never()).processCall(any(), any());
     }
 
     private ContractCallRequest request() {

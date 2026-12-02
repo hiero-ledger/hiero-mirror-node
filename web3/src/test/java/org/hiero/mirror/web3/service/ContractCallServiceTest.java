@@ -37,9 +37,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 
@@ -54,6 +52,7 @@ import java.time.Instant;
 import java.time.YearMonth;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongConsumer;
 import java.util.stream.Stream;
@@ -167,7 +166,8 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
         final var serviceParameters = getContractExecutionParameters(HEX_PREFIX, receiverAddress);
 
         // When
-        final var result = ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParameters, ctx));
+        final var result =
+                contractExecutionService.processCall(serviceParameters, _ -> {}).result();
 
         // Then
         assertThat(result).isEqualTo(HEX_PREFIX);
@@ -315,8 +315,9 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                 contractCallData, toAddress(payer.toEntityId()), receiverAddress, 0L, ETH_ESTIMATE_GAS);
 
         // When
-        final var result =
-                ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParametersEstimateGas, ctx));
+        final var result = contractExecutionService
+                .processCall(serviceParametersEstimateGas, _ -> {})
+                .result();
         final var estimatedGasUsed = longValueOf.applyAsLong(result);
 
         // Then
@@ -370,10 +371,10 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                 getContractExecutionParameters(HEX_PREFIX, receiverAddress, senderAddress, 7L, ETH_ESTIMATE_GAS);
 
         // When
-        final var executionResult = assertDoesNotThrow(() ->
-                ContractCallContext.run(ctx -> contractExecutionService.processCallWithGas(serviceParameters, ctx)));
-        final var estimatedGasUsed = assertDoesNotThrow(() -> ContractCallContext.run(
-                        ctx -> contractExecutionService.processCallWithGas(estimateGasParameters, ctx)))
+        final var executionResult =
+                assertDoesNotThrow(() -> contractExecutionService.processCall(serviceParameters, _ -> {}));
+        final var estimatedGasUsed = assertDoesNotThrow(
+                        () -> contractExecutionService.processCall(estimateGasParameters, _ -> {}))
                 .gasUsed();
 
         // Then
@@ -403,10 +404,10 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                 .build();
 
         // When
-        final var executionResult = assertDoesNotThrow(() ->
-                ContractCallContext.run(ctx -> contractExecutionService.processCallWithGas(serviceParameters, ctx)));
-        final var estimatedGasUsed = assertDoesNotThrow(() -> ContractCallContext.run(
-                        ctx -> contractExecutionService.processCallWithGas(estimateGasParameters, ctx)))
+        final var executionResult =
+                assertDoesNotThrow(() -> contractExecutionService.processCall(serviceParameters, _ -> {}));
+        final var estimatedGasUsed = assertDoesNotThrow(
+                        () -> contractExecutionService.processCall(estimateGasParameters, _ -> {}))
                 .gasUsed();
 
         // Then
@@ -433,8 +434,9 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
         final var originalMaxGasLimit = evmProperties.getMaxGasLimit();
         try {
             evmProperties.setMaxGasLimit(21_000L);
-            assertThatThrownBy(
-                            () -> ContractCallContext.run(ctx -> contractExecutionService.processCall(estimate, ctx)))
+            assertThatThrownBy(() -> contractExecutionService
+                            .processCall(estimate, _ -> {})
+                            .result())
                     .isInstanceOf(MirrorEvmTransactionException.class)
                     .hasMessage(ResponseCodeEnum.MAX_GAS_LIMIT_EXCEEDED.name());
         } finally {
@@ -556,7 +558,8 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                 getContractExecutionParameters("0x12345678", Address.fromHexString(contract.getContractAddress()));
 
         // When
-        final var result = ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParameters, ctx));
+        final var result =
+                contractExecutionService.processCall(serviceParameters, _ -> {}).result();
 
         // Then
         assertThat(result).isEqualTo(HEX_PREFIX);
@@ -574,7 +577,8 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                 BlockType.LATEST, HEX_PREFIX, toAddress(payer.toEntityId()), receiverAddress, ETH_CALL, 10L);
 
         // When
-        final var result = ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParameters, ctx));
+        final var result =
+                contractExecutionService.processCall(serviceParameters, _ -> {}).result();
 
         // Then
         assertThat(result).isEqualTo(HEX_PREFIX);
@@ -591,8 +595,9 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                 BlockType.LATEST, HEX_PREFIX, notExistingAccountAddress, receiverAddress, ETH_CALL, 10L);
 
         // Then
-        assertThatThrownBy(() ->
-                        ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParameters, ctx)))
+        assertThatThrownBy(() -> contractExecutionService
+                        .processCall(serviceParameters, _ -> {})
+                        .result())
                 .isInstanceOf(MirrorEvmTransactionException.class)
                 .hasMessage(PAYER_ACCOUNT_NOT_FOUND.name());
 
@@ -609,7 +614,8 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                 BlockType.LATEST, HEX_PREFIX, toAddress(senderEntity.toEntityId()), receiverAddress, ETH_CALL, 10L);
 
         // When
-        final var result = ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParameters, ctx));
+        final var result =
+                contractExecutionService.processCall(serviceParameters, _ -> {}).result();
 
         // Then
         assertThat(result).isEqualTo(HEX_PREFIX);
@@ -627,7 +633,8 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                 BlockType.LATEST, HEX_PREFIX, contractAddress, receiverAddress, ETH_CALL, 10L);
 
         // When
-        final var result = ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParameters, ctx));
+        final var result =
+                contractExecutionService.processCall(serviceParameters, _ -> {}).result();
 
         // Then
         assertThat(result).isEqualTo(HEX_PREFIX);
@@ -646,8 +653,9 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                 wrongFunctionSignature, Address.fromHexString(contract.getContractAddress()));
 
         // Then
-        assertThatThrownBy(() ->
-                        ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParameters, ctx)))
+        assertThatThrownBy(() -> contractExecutionService
+                        .processCall(serviceParameters, _ -> {})
+                        .result())
                 .isInstanceOf(MirrorEvmTransactionException.class)
                 .hasMessage(CONTRACT_REVERT_EXECUTED.name())
                 .hasFieldOrPropertyWithValue("data", HEX_PREFIX);
@@ -666,8 +674,9 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
         final var serviceParameters = getContractExecutionParametersWithValue(
                 BlockType.LATEST, HEX_PREFIX, toAddress(payer.toEntityId()), receiverAddress, ETH_CALL, -5L);
         // Then
-        assertThatThrownBy(() ->
-                        ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParameters, ctx)))
+        assertThatThrownBy(() -> contractExecutionService
+                        .processCall(serviceParameters, _ -> {})
+                        .result())
                 .isInstanceOf(MirrorEvmTransactionException.class)
                 .hasMessage(CONTRACT_NEGATIVE_VALUE.name());
         assertGasLimit(serviceParameters);
@@ -687,13 +696,15 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                 BlockType.LATEST, HEX_PREFIX, senderAddress, receiverAddress, ETH_CALL, value);
         // Then
         if (validatePayerBalance) {
-            assertThatThrownBy(() -> ContractCallContext.run(
-                            ctx -> contractExecutionService.processCall(serviceParameters, ctx)))
+            assertThatThrownBy(() -> contractExecutionService
+                            .processCall(serviceParameters, _ -> {})
+                            .result())
                     .isInstanceOf(MirrorEvmTransactionException.class)
                     .hasMessage(INSUFFICIENT_PAYER_BALANCE.name());
         } else {
-            assertDoesNotThrow(
-                    () -> ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParameters, ctx)));
+            assertDoesNotThrow(() -> contractExecutionService
+                    .processCall(serviceParameters, _ -> {})
+                    .result());
         }
         assertGasLimit(serviceParameters);
         evmProperties.setValidatePayerBalance(true);
@@ -716,13 +727,15 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                 BlockType.of("0x96"), HEX_PREFIX, senderAddress, receiverAddress, ETH_CALL, value);
         // Then
         if (validatePayerBalance) {
-            assertThatThrownBy(() -> ContractCallContext.run(
-                            ctx -> contractExecutionService.processCall(serviceParameters, ctx)))
+            assertThatThrownBy(() -> contractExecutionService
+                            .processCall(serviceParameters, _ -> {})
+                            .result())
                     .isInstanceOf(MirrorEvmTransactionException.class)
                     .hasMessage(INSUFFICIENT_PAYER_BALANCE.name());
         } else {
-            assertDoesNotThrow(
-                    () -> ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParameters, ctx)));
+            assertDoesNotThrow(() -> contractExecutionService
+                    .processCall(serviceParameters, _ -> {})
+                    .result());
         }
         assertGasLimit(serviceParameters);
         evmProperties.setValidatePayerBalance(true);
@@ -881,7 +894,7 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                 .gas(gasLimit)
                 .build();
         final var estimatedGas = longValueOf.applyAsLong(
-                ContractCallContext.run(ctx -> contractExecutionService.processCall(estimate, ctx)));
+                contractExecutionService.processCall(estimate, _ -> {}).result());
         final var estimatedGasCall = contractExecutionParametersBuilder(
                         BlockType.LATEST, data, Address.ZERO, receiver, ETH_CALL, 0L)
                 .gas(estimatedGas)
@@ -894,12 +907,12 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                         BlockType.LATEST, data, Address.ZERO, receiver, ETH_CALL, 0L)
                 .gas(gasWithoutSafetyMargin)
                 .build();
-        final var unpaddedExecution = assertDoesNotThrow(
-                () -> ContractCallContext.run(ctx -> contractExecutionService.processCallWithGas(unpaddedCall, ctx)));
+        final var unpaddedExecution =
+                assertDoesNotThrow(() -> contractExecutionService.processCall(unpaddedCall, _ -> {}));
         assertThat(unpaddedExecution.result()).isEqualTo(expectedResult);
         assertThat(estimatedGas).isGreaterThan(gasWithoutSafetyMargin).isLessThanOrEqualTo(gasLimit);
-        final var freshExecution = assertDoesNotThrow(() ->
-                ContractCallContext.run(ctx -> contractExecutionService.processCallWithGas(estimatedGasCall, ctx)));
+        final var freshExecution =
+                assertDoesNotThrow(() -> contractExecutionService.processCall(estimatedGasCall, _ -> {}));
         assertThat(freshExecution.result()).isEqualTo(expectedResult);
     }
 
@@ -926,7 +939,8 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
         final var actualGas = 1538019L;
 
         // When
-        final var result = ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParameters, ctx));
+        final var result =
+                contractExecutionService.processCall(serviceParameters, _ -> {}).result();
         final var estimatedGas = longValueOf.applyAsLong(result);
 
         // Then
@@ -944,7 +958,8 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
         final var actualGas = 1538019L;
 
         // When
-        final var result = ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParameters, ctx));
+        final var result =
+                contractExecutionService.processCall(serviceParameters, _ -> {}).result();
         final var estimatedGas = longValueOf.applyAsLong(result);
 
         // Then
@@ -962,7 +977,8 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                 contract.getContractBinary(), ETH_CALL, Address.ZERO);
 
         // When
-        final var result = ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParameters, ctx));
+        final var result =
+                contractExecutionService.processCall(serviceParameters, _ -> {}).result();
 
         // Then
         assertGasLimit(serviceParameters);
@@ -1126,8 +1142,9 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
         final var serviceParameters = getContractExecutionParameters(HEX_PREFIX, address);
 
         // Then
-        assertThatThrownBy(() ->
-                        ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParameters, ctx)))
+        assertThatThrownBy(() -> contractExecutionService
+                        .processCall(serviceParameters, _ -> {})
+                        .result())
                 .isInstanceOf(MirrorEvmTransactionException.class)
                 .hasMessage(CONTRACT_EXECUTION_EXCEPTION.name());
     }
@@ -1155,7 +1172,8 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
         final var serviceParameters = getContractExecutionParametersWithValue(
                 BlockType.LATEST, hexData, toAddress(senderAccount.getId()), tokenAddress, ETH_CALL, 0L);
         // When
-        final var result = ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParameters, ctx));
+        final var result =
+                contractExecutionService.processCall(serviceParameters, _ -> {}).result();
 
         // Then
         assertThat(result).isEqualTo("0x0000000000000000000000000000000000000000000000000000000000000001");
@@ -1273,19 +1291,24 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
     @Test
     void processCallRestoresAllGasWhenFailingBeforeExecution() {
         // Given
-        final var service = spy(new ContractExecutionService(
+        final var service = new ContractExecutionService(
                 meterRegistry,
                 binaryGasEstimator,
                 recordFileService,
                 evmProperties,
                 new ThrottleProperties(),
-                mock(TransactionExecutionService.class)));
-        doThrow(new IllegalArgumentException(INTERNAL_DETAIL)).when(service).processCallWithGas(any(), any());
-        final var params = getContractExecutionParameters(HEX_PREFIX, Address.ZERO);
+                mock(TransactionExecutionService.class));
+        // An address that is not hex fails while the state overrides are read, before the EVM runs.
+        final var stateOverride = new StateOverride();
+        stateOverride.setAddress("0xzz");
+        final var params = contractExecutionParametersBuilder(
+                        BlockType.LATEST, HEX_PREFIX, Address.ZERO, Address.ZERO, ETH_CALL, 0L)
+                .stateOverrides(List.of(stateOverride))
+                .build();
         final var restoreGas = mock(LongConsumer.class);
 
         // When / Then
-        assertThatThrownBy(() -> service.processCall(params, restoreGas)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> service.processCall(params, restoreGas)).isInstanceOf(NumberFormatException.class);
         verify(restoreGas).accept(params.getGas());
         verifyNoMoreInteractions(restoreGas);
     }
@@ -1393,21 +1416,21 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
 
     private long hollowCreationGas(final Address sender, final BlockType block) {
         final var hollowAlias = Address.wrap(Bytes.wrap(domainBuilder.evmAddress()));
-        return ContractCallContext.run(ctx -> contractExecutionService.processCallWithGas(
+        return contractExecutionService
+                .processCall(
                         getContractExecutionParametersWithValue(block, HEX_PREFIX, sender, hollowAlias, ETH_CALL, 1L),
-                        ctx))
+                        _ -> {})
                 .gasUsed();
     }
 
     private long refundableGasAfterExecution(final ContractExecutionParameters serviceParameters) {
-        return ContractCallContext.run(ctx -> {
-            try {
-                contractExecutionService.processCall(serviceParameters, ctx);
-            } catch (MirrorEvmTransactionException e) {
-                // Failed executions still record their refundable gas.
-            }
-            return ctx.getRefundableGas();
-        });
+        final var refundableGas = new AtomicLong();
+        try {
+            contractExecutionService.processCall(serviceParameters, refundableGas::set);
+        } catch (MirrorEvmTransactionException e) {
+            // Failed executions still restore their refundable gas.
+        }
+        return refundableGas.get();
     }
 
     private Address persistAliasedAccountAddress() {
@@ -1439,8 +1462,9 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
             final var serviceParameters = getContractExecutionParameters(HEX_PREFIX, NON_EXISTING_ADDRESS);
 
             // When
-            final var result =
-                    ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParameters, ctx));
+            final var result = contractExecutionService
+                    .processCall(serviceParameters, _ -> {})
+                    .result();
 
             // Then
             assertThat(result).isEqualTo(HEX_PREFIX);
@@ -1458,8 +1482,9 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                     BlockType.LATEST, HEX_PREFIX, getAliasAddressFromEntity(payer), NON_EXISTING_ADDRESS, ETH_CALL, 1L);
 
             // When
-            final var result =
-                    ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParameters, ctx));
+            final var result = contractExecutionService
+                    .processCall(serviceParameters, _ -> {})
+                    .result();
 
             // Then
             assertThat(result).isEqualTo(HEX_PREFIX);
@@ -1482,8 +1507,9 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                     10000000L);
 
             // When
-            final var result =
-                    ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParameters, ctx));
+            final var result = contractExecutionService
+                    .processCall(serviceParameters, _ -> {})
+                    .result();
 
             // Then
             final long expectedGas = 607854L;
@@ -1506,7 +1532,9 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                     getAliasAddressFromEntity(sender), getAliasAddressFromEntity(receiver), 0L, 1000L);
 
             // Then
-            assertThatThrownBy(() -> ContractCallContext.run(ctx -> contractExecutionService.processCall(params, ctx)))
+            assertThatThrownBy(() -> contractExecutionService
+                            .processCall(params, _ -> {})
+                            .result())
                     .isInstanceOf(MirrorEvmTransactionException.class)
                     .hasMessage(INSUFFICIENT_PAYER_BALANCE.name());
         }
@@ -1520,7 +1548,9 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                     getAliasAddressFromEntity(sender), getAliasAddressFromEntity(receiver), 1_000_000L, 0L);
 
             // Then
-            assertThatThrownBy(() -> ContractCallContext.run(ctx -> contractExecutionService.processCall(params, ctx)))
+            assertThatThrownBy(() -> contractExecutionService
+                            .processCall(params, _ -> {})
+                            .result())
                     .isInstanceOf(MirrorEvmTransactionException.class)
                     .hasMessage(INSUFFICIENT_PAYER_BALANCE.name());
         }
@@ -1533,7 +1563,8 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                     Address.ZERO, getAliasAddressFromEntity(receiver), 0L, 0L);
 
             // Then
-            assertDoesNotThrow(() -> ContractCallContext.run(ctx -> contractExecutionService.processCall(params, ctx)));
+            assertDoesNotThrow(
+                    () -> contractExecutionService.processCall(params, _ -> {}).result());
         }
 
         @Test
@@ -1545,7 +1576,8 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                     getAliasAddressFromEntity(sender), getAliasAddressFromEntity(receiver), 0L, 0L);
 
             // Then
-            assertDoesNotThrow(() -> ContractCallContext.run(ctx -> contractExecutionService.processCall(params, ctx)));
+            assertDoesNotThrow(
+                    () -> contractExecutionService.processCall(params, _ -> {}).result());
         }
     }
 
@@ -1556,7 +1588,7 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
     class StateOverrides {
 
         @Test
-        void processCallWithGasAppliesStateOverridesToContractStorage() {
+        void processCallAppliesStateOverridesToContractStorage() {
             // Given
             final var contract = testWeb3jService.deploy(StorageContract::deploy);
             meterRegistry.clear();
@@ -1582,7 +1614,7 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                     .build();
 
             // When
-            final var result = ContractCallContext.run(ctx -> contractExecutionService.processCallWithGas(params, ctx));
+            final var result = contractExecutionService.processCall(params, _ -> {});
 
             // Then
             assertThat(decodeFirst(result.result(), Uint256.class).getValue()).isEqualTo(new BigInteger(slotValue, 16));
@@ -1590,7 +1622,7 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
         }
 
         @Test
-        void processCallWithGasAppliesStateDiffOverridesToContractStorage() {
+        void processCallAppliesStateDiffOverridesToContractStorage() {
             // Given
             final var contract = testWeb3jService.deploy(StorageContract::deploy);
             meterRegistry.clear();
@@ -1616,7 +1648,7 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                     .build();
 
             // When
-            final var result = ContractCallContext.run(ctx -> contractExecutionService.processCallWithGas(params, ctx));
+            final var result = contractExecutionService.processCall(params, _ -> {});
 
             // Then
             assertThat(decodeFirst(result.result(), Uint256.class).getValue()).isEqualTo(new BigInteger(slotValue, 16));
@@ -1624,7 +1656,7 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
         }
 
         @Test
-        void processCallWithGasAppliesBytecodeOverride() {
+        void processCallAppliesBytecodeOverride() {
             // Given: StorageContract is deployed, but its bytecode is overridden with EthCall runtime
             final var ethCall = testWeb3jService.deploy(EthCall::deploy);
             final var overrideBytecode = BytecodeUtils.extractRuntimeBytecode(EthCall.BINARY);
@@ -1647,7 +1679,7 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                     .build();
 
             // When
-            final var result = ContractCallContext.run(ctx -> contractExecutionService.processCallWithGas(params, ctx));
+            final var result = contractExecutionService.processCall(params, _ -> {});
 
             // Then: EthCall logic runs at the StorageContract address
             assertThat(decodeFirst(result.result(), Uint256.class).getValue()).isEqualTo(BigInteger.valueOf(4L));
@@ -1656,7 +1688,7 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
 
         @ParameterizedTest(name = "aliasedAccount={0}")
         @ValueSource(booleans = {false, true})
-        void processCallWithGasAppliesBytecodeAndStorageOverrides(final boolean aliasedAccount) {
+        void processCallAppliesBytecodeAndStorageOverrides(final boolean aliasedAccount) {
             // Given: The target is either a non-persisted contract address or an existing EOA addressed by its ECDSA
             // alias; in both cases the overrides provide contract bytecode and storage
             final var contract = testWeb3jService.deployWithoutPersist(StorageContract::deploy);
@@ -1692,7 +1724,7 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                     .build();
 
             // When
-            final var result = ContractCallContext.run(ctx -> contractExecutionService.processCallWithGas(params, ctx));
+            final var result = contractExecutionService.processCall(params, _ -> {});
 
             // Then: Alias resolution must not bypass the code and storage overrides
             assertThat(decodeFirst(result.result(), Uint256.class).getValue()).isEqualTo(new BigInteger(slotValue, 16));
@@ -1701,7 +1733,7 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
 
         @ParameterizedTest(name = "aliasedAccount={0}")
         @ValueSource(booleans = {false, true})
-        void processCallWithGasAppliesBytecodeAndStorageOverridesToNonExistingAddress(final boolean aliasedAccount) {
+        void processCallAppliesBytecodeAndStorageOverridesToNonExistingAddress(final boolean aliasedAccount) {
             // Given: The target address does not correspond to any entity in the database; the overrides provide
             // both the contract bytecode and its storage
             final var targetAddress =
@@ -1733,7 +1765,7 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                     .build();
 
             // When
-            final var result = ContractCallContext.run(ctx -> contractExecutionService.processCallWithGas(params, ctx));
+            final var result = contractExecutionService.processCall(params, _ -> {});
 
             // Then: The overridden code runs at the non-existing address and reads the overridden storage
             assertThat(decodeFirst(result.result(), Uint256.class).getValue()).isEqualTo(new BigInteger(slotValue, 16));
@@ -1741,7 +1773,7 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
         }
 
         @Test
-        void processCallWithGasAppliesBytecodeOverrideNegative() {
+        void processCallAppliesBytecodeOverrideNegative() {
             // Given: StorageContract is deployed, but its bytecode is overridden with random bytecode
             final var overrideBytecode = "0x123456";
             final var contract = testWeb3jService.deploy(StorageContract::deploy);
@@ -1762,14 +1794,13 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                     .build();
 
             // Then: The random bytecode gets executed, which results in CONTRACT_EXECUTION_EXCEPTION
-            assertThatThrownBy(() ->
-                            ContractCallContext.run(ctx -> contractExecutionService.processCallWithGas(params, ctx)))
+            assertThatThrownBy(() -> contractExecutionService.processCall(params, _ -> {}))
                     .isInstanceOf(MirrorEvmTransactionException.class)
                     .hasMessageContaining(ResponseCodeEnum.CONTRACT_EXECUTION_EXCEPTION.name());
         }
 
         @Test
-        void processCallWithGasAppliesAccountBalanceOverride() {
+        void processCallAppliesAccountBalanceOverride() {
             // Given
             final var account = accountEntityPersist();
             final var accountAddress = Address.fromHexString(CommonUtils.hex(toEvmAddress(account.toEntityId())));
@@ -1793,7 +1824,7 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                     .build();
 
             // When
-            final var result = ContractCallContext.run(ctx -> contractExecutionService.processCallWithGas(params, ctx));
+            final var result = contractExecutionService.processCall(params, _ -> {});
 
             // Then
             assertThat(decodeFirst(result.result(), Uint256.class).getValue())
@@ -1840,10 +1871,8 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                     contractAddress,
                     ETH_CALL,
                     0L);
-            final var numericBalance = ContractCallContext.run(
-                    ctx -> contractExecutionService.processCallWithGas(numericParams.build(), ctx));
-            final var aliasBalance = ContractCallContext.run(
-                    ctx -> contractExecutionService.processCallWithGas(aliasParams.build(), ctx));
+            final var numericBalance = contractExecutionService.processCall(numericParams.build(), _ -> {});
+            final var aliasBalance = contractExecutionService.processCall(aliasParams.build(), _ -> {});
             assertThat(decodeFirst(numericBalance.result(), Uint256.class).getValue())
                     .isEqualTo(BigInteger.valueOf(initialBalance));
             assertThat(decodeFirst(aliasBalance.result(), Uint256.class).getValue())
@@ -1858,10 +1887,10 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
             final var overrides = List.of(numericOverride, aliasOverride);
 
             // When
-            final var numericResult = ContractCallContext.run(ctx -> contractExecutionService.processCallWithGas(
-                    numericParams.stateOverrides(overrides).build(), ctx));
-            final var aliasResult = ContractCallContext.run(ctx -> contractExecutionService.processCallWithGas(
-                    aliasParams.stateOverrides(overrides).build(), ctx));
+            final var numericResult = contractExecutionService.processCall(
+                    numericParams.stateOverrides(overrides).build(), _ -> {});
+            final var aliasResult = contractExecutionService.processCall(
+                    aliasParams.stateOverrides(overrides).build(), _ -> {});
 
             // Then: Alias resolution must not bypass the account balance override.
             assertThat(decodeFirst(numericResult.result(), Uint256.class).getValue())
@@ -1870,10 +1899,10 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                     .isEqualTo(BigInteger.valueOf(200L));
 
             // Overrides must not change the balances returned by subsequent ordinary requests.
-            final var numericBalanceAfter = ContractCallContext.run(ctx -> contractExecutionService.processCallWithGas(
-                    numericParams.stateOverrides(List.of()).build(), ctx));
-            final var aliasBalanceAfter = ContractCallContext.run(ctx -> contractExecutionService.processCallWithGas(
-                    aliasParams.stateOverrides(List.of()).build(), ctx));
+            final var numericBalanceAfter = contractExecutionService.processCall(
+                    numericParams.stateOverrides(List.of()).build(), _ -> {});
+            final var aliasBalanceAfter = contractExecutionService.processCall(
+                    aliasParams.stateOverrides(List.of()).build(), _ -> {});
             assertThat(decodeFirst(numericBalanceAfter.result(), Uint256.class).getValue())
                     .isEqualTo(BigInteger.valueOf(initialBalance));
             assertThat(decodeFirst(aliasBalanceAfter.result(), Uint256.class).getValue())
@@ -1881,7 +1910,7 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
         }
 
         @Test
-        void processCallWithGasAppliesAccountOverrideForMissingAccount() {
+        void processCallAppliesAccountOverrideForMissingAccount() {
             // Given
             final var contract = testWeb3jService.deploy(EthCall::deploy);
             meterRegistry.clear();
@@ -1904,7 +1933,7 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                     .build();
 
             // When
-            final var result = ContractCallContext.run(ctx -> contractExecutionService.processCallWithGas(params, ctx));
+            final var result = contractExecutionService.processCall(params, _ -> {});
 
             // Then
             assertThat(decodeFirst(result.result(), Uint256.class).getValue()).isEqualTo(BigInteger.valueOf(100L));
@@ -1913,7 +1942,7 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
 
         @ParameterizedTest
         @ValueSource(booleans = {true, false})
-        void processCallWithGasAppliesAccountNonceOverride(final boolean unhex) {
+        void processCallAppliesAccountNonceOverride(final boolean unhex) {
             // Given
             final var account = accountEntityPersistCustomizable(
                     e -> e.ethereumNonce(1L).evmAddress(null).alias(null));
@@ -1949,7 +1978,7 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
                     .build();
 
             // When
-            final var result = ContractCallContext.run(ctx -> contractExecutionService.processCallWithGas(params, ctx));
+            final var result = contractExecutionService.processCall(params, _ -> {});
 
             // Then
             assertThat(capturedNonce.get()).isEqualTo(42L);
