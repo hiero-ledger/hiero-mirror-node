@@ -3,6 +3,8 @@
 package org.hiero.mirror.restjava.service;
 
 import java.util.List;
+import org.hiero.mirror.common.domain.clpr.ClprEndpointManifest;
+import org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration;
 import org.hiero.mirror.restjava.dto.ClprChannelDto;
 import org.hiero.mirror.restjava.dto.ClprChannelsRequest;
 
@@ -17,4 +19,18 @@ public interface ClprService {
      * channels are merged with the open pending channel commitments.
      */
     List<ClprChannelDto> getChannels(ClprChannelsRequest request);
+
+    /**
+     * Returns the latest endpoint manifest within the timestamp bounds.
+     *
+     * @throws org.hiero.mirror.restjava.exception.EntityNotFoundException if there is none
+     */
+    ClprEndpointManifest getEndpointManifest(Bound timestamp);
+
+    /**
+     * Returns the latest ledger configuration within the timestamp bounds.
+     *
+     * @throws org.hiero.mirror.restjava.exception.EntityNotFoundException if there is none
+     */
+    ClprLedgerConfiguration getLedgerConfiguration(Bound timestamp);
 }
