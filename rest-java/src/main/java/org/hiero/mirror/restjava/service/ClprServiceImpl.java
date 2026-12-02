@@ -20,6 +20,7 @@ import org.hiero.mirror.restjava.dto.ClprMessagesRequest;
 import org.hiero.mirror.restjava.dto.ClprMessagesResult;
 import org.hiero.mirror.restjava.repository.ClprChannelRepository;
 import org.hiero.mirror.restjava.repository.ClprMessageRepository;
+import org.jspecify.annotations.Nullable;
 import org.springframework.data.domain.Sort.Direction;
 
 @Named
@@ -51,40 +52,31 @@ final class ClprServiceImpl implements ClprService {
     public ClprMessagesResult getMessages(ClprMessagesRequest request) {
         final var timestamp = request.getTimestamp();
         final var bounds = getBounds(timestamp);
+        final long maxRange = properties.getMaxClprMessagesTimestampRange().toNanos();
+        final boolean lowerOpen = timestamp.getLower() == null;
+        final var order = request.getOrder();
+
+        // An open upper bound is now. An open lower bound is the maximum range before the upper bound when ascending,
+        // so the default window is the latest one, and when descending it's left open and truncated below.
         long lower = bounds.lower();
-        long upper = bounds.upper();
-
-        // An open side is bound by the channel's history, so an unknown channel has no messages
-        if (!timestamp.hasLowerAndUpper()) {
-            final var channels = channelRepository.findByChannelIdAndTimestampBetween(
-                    request.getChannelId(), 0L, Long.MAX_VALUE, null);
-            if (channels.isEmpty()) {
-                return new ClprMessagesResult(List.of(), null);
-            }
-
-            lower = Math.max(lower, channels.getFirst().getCreatedTimestamp());
-            upper = Math.min(upper, DomainUtils.now());
-            if (lower > upper) {
-                return new ClprMessagesResult(List.of(), null);
-            }
+        long upper = timestamp.getUpper() == null ? DomainUtils.now() : bounds.upper();
+        if (lowerOpen && order == Direction.ASC) {
+            lower = Math.max(0L, upper - maxRange);
         }
 
-        return getBoundedMessages(request, lower, upper);
-    }
+        if (lower > upper) {
+            return new ClprMessagesResult(List.of(), null);
+        }
 
-    /**
-     * Messages are partitioned by timestamp, so a range wider than the maximum is truncated to limit the partitions
-     * scanned. Descending keeps the newest part and ascending keeps the oldest part, and the result says where to
-     * continue from so the client can reach the rest.
-     */
-    private ClprMessagesResult getBoundedMessages(ClprMessagesRequest request, long lower, long upper) {
-        final long maxRange = properties.getMaxClprMessagesTimestampRange().toNanos();
+        // Messages are partitioned by timestamp, so a range wider than the maximum is truncated to limit the
+        // partitions scanned. Descending keeps the newest part and ascending keeps the oldest part, and the result
+        // says where to continue from so the client can reach the rest.
         if (upper - lower <= maxRange) {
             return new ClprMessagesResult(findMessages(request, new TimestampBounds(lower, upper)), null);
         }
 
         final long resume;
-        if (request.getOrder() == Direction.ASC) {
+        if (order == Direction.ASC) {
             upper = lower + maxRange;
             resume = upper;
         } else {
@@ -92,7 +84,12 @@ final class ClprServiceImpl implements ClprService {
             resume = lower;
         }
 
-        return new ClprMessagesResult(findMessages(request, new TimestampBounds(lower, upper)), resume);
+        final var messages = findMessages(request, new TimestampBounds(lower, upper));
+        if (lowerOpen) {
+            return new ClprMessagesResult(messages, getResumeTimestamp(messages, resume));
+        }
+
+        return new ClprMessagesResult(messages, resume);
     }
 
     private List<ClprMessageDto> findMessages(ClprMessagesRequest request, TimestampBounds bounds) {
@@ -163,6 +160,20 @@ final class ClprServiceImpl implements ClprService {
             case DATA -> PayloadCase.MESSAGE.getNumber();
             case RESPONSE -> PayloadCase.MESSAGE_REPLY.getNumber();
         };
+    }
+
+    /**
+     * Without a lower bound, the messages' start timestamp says where the history ends, which is the channel's
+     * creation, or the connector's when filtering by connector since it's later. A window starting at or before it has
+     * nothing older. An empty window can't say, so it has no continuation.
+     */
+    @Nullable
+    private static Long getResumeTimestamp(List<ClprMessageDto> messages, long resume) {
+        if (messages.isEmpty() || resume <= messages.getFirst().startTimestamp()) {
+            return null;
+        }
+
+        return resume;
     }
 
     private record TimestampBounds(long lower, long upper) {}

@@ -581,28 +581,20 @@ final class ClprControllerTest extends ControllerTest {
         }
 
         @Test
-        void defaultAscendingStartsAtChannelCreationAndLinksOnToNewerMessages() {
-            // given: one message within 30 days of the channel's creation, one after
+        void defaultAscendingReturnsLatestWindowOldestFirst() {
+            // given: one message older than the 30 day window, and two inside it
             channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
-            final var first = persistMessage(channelId, 100L, PayloadCase.MESSAGE.getNumber());
-            final var later = persistMessage(channelId, 2_592_000_000_000_101L, PayloadCase.MESSAGE.getNumber());
+            final long now = DomainUtils.now();
+            persistMessage(channelId, now - 45L * 24 * 3600 * 1_000_000_000L, PayloadCase.MESSAGE.getNumber());
+            final var first = persistMessage(channelId, now - 2_000_000_000L, PayloadCase.MESSAGE.getNumber());
+            final var second = persistMessage(channelId, now - 1_000_000_000L, PayloadCase.MESSAGE.getNumber());
 
             // when
             final var actual = get("order=asc");
 
-            // then: the window is [created, created + 30d]
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(first)));
-            assertThat(actual.getBody().getLinks().getNext())
-                    .isEqualTo("/api/v1/clpr/channels/" + hex(channelId)
-                            + "/messages?order=asc&timestamp=gt:2592000.000000100");
-
-            // and the link returns the later message
-            final var next = restClient
-                    .get()
-                    .uri(actual.getBody().getLinks().getNext().replace("/api/v1/clpr/channels", ""))
-                    .retrieve()
-                    .body(ClprMessagesResponse.class);
-            assertThat(next.getMessages()).isEqualTo(messageMapper.map(asData(later)));
+            // then
+            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(first, second)));
+            assertThat(actual.getBody().getLinks().getNext()).isNull();
         }
 
         @Test
@@ -786,7 +778,7 @@ final class ClprControllerTest extends ControllerTest {
     }
 
     private ClprMessage persistMessage(byte[] channelId, long timestamp, long messageId, int type) {
-        return domainBuilder
+        final var message = domainBuilder
                 .clprMessage()
                 .customize(m -> m.channelId(channelId)
                         .consensusTimestamp(timestamp)
@@ -794,6 +786,14 @@ final class ClprControllerTest extends ControllerTest {
                         .messageId(messageId)
                         .messageType(type))
                 .persist();
+        domainBuilder
+                .clprConnector()
+                .customize(c -> c.channelId(channelId)
+                        .connectorId(message.getConnectorId())
+                        .createdTimestamp(1L)
+                        .timestampRange(Range.atLeast(1L)))
+                .persist();
+        return message;
     }
 
     private static String hex(byte[] bytes) {
