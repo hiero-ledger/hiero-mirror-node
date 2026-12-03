@@ -11,6 +11,7 @@ import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.clpr.ClprChannel;
 import org.hiero.mirror.common.domain.clpr.ClprChannelHistory;
+import org.hiero.mirror.rest.model.ClprChannelInfo;
 import org.hiero.mirror.rest.model.ClprChannelsResponse;
 import org.hiero.mirror.restjava.mapper.ClprChannelMapper;
 import org.junit.jupiter.api.DisplayName;
@@ -265,7 +266,7 @@ final class ClprControllerTest extends ControllerTest {
         return "0x" + HexFormat.of().formatHex(bytes);
     }
 
-    private List<org.hiero.mirror.rest.model.ClprChannel> expected(ClprChannel... channels) {
+    private List<ClprChannelInfo> expected(ClprChannel... channels) {
         return channelMapper.map(List.of(channels));
     }
 

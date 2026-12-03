@@ -2486,7 +2486,7 @@ components:
       items:
         type: string
       type: array
-    ClprChannel:
+    ClprChannelInfo:
       type: object
       required:
         - acked_message_id
@@ -2608,9 +2608,11 @@ components:
         created_timestamp: "1726874200.000000000"
         endpoint_manifest:
           endpoints:
-            - service_endpoint:
+            - account_id: "0x0102"
+              service_endpoint:
                 ip_address: 10.0.0.5
                 port: 50211
+              tls_certificate: "0x0304"
           version: 3
         endpoint_manifest_proof_bytes: "0x3344"
         endpoint_manifest_proof_timestamp: "1726874250.000000000"
@@ -2640,6 +2642,23 @@ components:
         trust_anchor_id: "0x9f8e"
         verifier_contract_id: "0.0.456"
         verifier_fingerprint: "0x55aabb"
+    ClprChannelEndpoint:
+      description: An endpoint of the peer ledger
+      type: object
+      required:
+        - account_id
+        - service_endpoint
+        - tls_certificate
+      properties:
+        account_id:
+          $ref: "#/components/schemas/ClprHexBytesNullable"
+          description: The account id of the endpoint's node
+        service_endpoint:
+          $ref: "#/components/schemas/ClprChannelServiceEndpoint"
+          description: The network address of the endpoint
+        tls_certificate:
+          $ref: "#/components/schemas/ClprHexBytesNullable"
+          description: The TLS certificate of the endpoint
     ClprChannelEndpointManifest:
       description: The peer ledger's endpoint manifest as recorded on the channel
       type: object
@@ -2650,8 +2669,7 @@ components:
         endpoints:
           type: array
           items:
-            type: object
-            additionalProperties: true
+            $ref: "#/components/schemas/ClprChannelEndpoint"
         version:
           format: int64
           type: integer
@@ -2664,9 +2682,21 @@ components:
         channels:
           type: array
           items:
-            $ref: "#/components/schemas/ClprChannel"
+            $ref: "#/components/schemas/ClprChannelInfo"
         links:
           $ref: "#/components/schemas/Links"
+    ClprChannelServiceEndpoint:
+      type: [object, "null"]
+      required:
+        - ip_address
+        - port
+      properties:
+        ip_address:
+          type: string
+          example: 10.0.0.5
+        port:
+          type: integer
+          example: 50211
     ClprChannelStatus:
       description: The channel status
       enum: [ACTIVE, PAUSED, CLOSING, DRAINED, CLOSED]
@@ -2675,6 +2705,12 @@ components:
     ClprHexBytes:
       description: Hex encoded bytes with a 0x prefix
       type: string
+      format: binary
+      pattern: "^0x[0-9a-fA-F]*$"
+      example: "0x1a2b3c"
+    ClprHexBytesNullable:
+      description: Hex encoded bytes with a 0x prefix
+      type: [string, "null"]
       format: binary
       pattern: "^0x[0-9a-fA-F]*$"
       example: "0x1a2b3c"
