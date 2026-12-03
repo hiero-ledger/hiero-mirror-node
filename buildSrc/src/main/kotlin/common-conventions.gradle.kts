@@ -2,10 +2,7 @@
 
 plugins { id("org.owasp.dependencycheck") }
 
-repositories {
-    mavenLocal()
-    mavenCentral()
-}
+repositories { mavenCentral() }
 
 val resources = rootDir.resolve("buildSrc").resolve("src").resolve("main").resolve("resources")
 
