@@ -4,19 +4,18 @@ package org.hiero.mirror.restjava.mapper;
 
 import static com.hederahashgraph.api.proto.java.ClprChannelStatus.ACTIVE_VALUE;
 import static com.hederahashgraph.api.proto.java.ClprChannelStatus.PAUSED_VALUE;
-import static com.hederahashgraph.api.proto.java.ClprChannelStatus.PENDING_VALUE;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.google.common.collect.Range;
 import java.util.List;
 import java.util.Map;
-import org.hiero.mirror.common.converter.ObjectToStringSerializer;
+import org.hiero.mirror.common.domain.clpr.ClprChannel;
 import org.hiero.mirror.common.domain.clpr.ClprEndpoint;
 import org.hiero.mirror.common.domain.clpr.ClprServiceEndpoint;
+import org.hiero.mirror.common.domain.clpr.ClprThrottle;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.rest.model.ClprChannelStatus;
-import org.hiero.mirror.restjava.dto.ClprChannelDto;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -33,40 +32,28 @@ final class ClprChannelMapperTest {
     void map() {
         // given
         final var verifierContractId = EntityId.of(456L);
-        final var channel = ClprChannelDto.builder()
-                .ackedMessageId(47L)
-                .chainId("eip155:1")
+        final var channel = channel()
                 .channelContext(new byte[] {0x1a, 0x2b})
                 .channelId(new byte[] {0x01, 0x02, 0x03})
                 .configProofBytes(new byte[] {0x11})
                 .createdTimestamp(1_000_000_000L)
-                .endpointManifest(json(ClprEndpoint.builder()
-                        .serviceEndpoint(new ClprServiceEndpoint("10.0.0.5", 50211))
-                        .build()))
                 .endpointManifestProofBytes(new byte[] {0x33, 0x44})
+                .endpointManifestProofTimestamp(5_000_000_000L)
                 .endpointManifestVersion(3L)
                 .lastConfigTimestamp(2_000_000_000L)
                 .nextMessageId(48L)
-                .ownershipCommitment(new byte[] {(byte) 0x7a, (byte) 0xb3})
                 .peerConfigTimestamp(3_000_000_000L)
-                .peerMaxGasPerMessage(15_000_000L)
-                .peerMaxLocalEndpoints(39L)
-                .peerMaxMessagePayloadBytes(8192L)
-                .peerMaxMessagesPerBundle(100L)
-                .peerMaxPeerEndpoints(39L)
-                .peerMaxQueueDepth(1000L)
-                .peerMaxSyncBytes(4_194_304L)
-                .publicKey(new byte[] {0x04, (byte) 0xa1})
+                .peerManifestRecovered(true)
+                .peerThrottle(new ClprThrottle(15_000_000L, 39L, 8192L, 100L, 39L, 1000L, 4_194_304L))
+                .peerVerifier(new byte[] {0x55, (byte) 0xaa, (byte) 0xbb})
                 .receivedMessageId(52L)
                 .receivedRunningHash(new byte[] {(byte) 0xbb})
+                .salt(new byte[] {0x7a, (byte) 0xb3})
                 .sentRunningHash(new byte[] {(byte) 0xaa})
-                .signature(new byte[] {(byte) 0x9f, (byte) 0x8e})
-                .signatureScheme(1)
-                .status(ACTIVE_VALUE)
-                .timestampLower(4_000_000_000L)
+                .timestampRange(Range.atLeast(4_000_000_000L))
                 .trustAnchor(new byte[] {0x33})
                 .trustAnchorId(new byte[] {(byte) 0x9f})
-                .verifierContractId(verifierContractId.getId())
+                .verifierContractId(verifierContractId)
                 .verifierFingerprint(new byte[] {0x55, (byte) 0xaa, (byte) 0xbb})
                 .build();
 
@@ -81,18 +68,18 @@ final class ClprChannelMapperTest {
         assertThat(actual.getConfigProofBytes()).isEqualTo("0x11");
         assertThat(actual.getCreatedTimestamp()).isEqualTo("1.000000000");
         assertThat(actual.getEndpointManifestProofBytes()).isEqualTo("0x3344");
+        assertThat(actual.getEndpointManifestProofTimestamp()).isEqualTo("5.000000000");
         assertThat(actual.getEndpointManifestVersion()).isEqualTo(3L);
         assertThat(actual.getLastConfigTimestamp()).isEqualTo("2.000000000");
         assertThat(actual.getNextMessageId()).isEqualTo(48L);
-        assertThat(actual.getOwnershipCommitment()).isEqualTo("0x7ab3");
         assertThat(actual.getPeerConfigTimestamp()).isEqualTo("3.000000000");
-        assertThat(actual.getPublicKey()).isEqualTo("0x04a1");
+        assertThat(actual.getPeerManifestRecovered()).isTrue();
+        assertThat(actual.getPeerVerifier()).isEqualTo("0x55aabb");
         assertThat(actual.getReceivedMessageId()).isEqualTo(52L);
         assertThat(actual.getReceivedRunningHash()).isEqualTo("0xbb");
+        assertThat(actual.getSalt()).isEqualTo("0x7ab3");
         assertThat(actual.getSentRunningHash()).isEqualTo("0xaa");
-        assertThat(actual.getSignature()).isEqualTo("0x9f8e");
-        assertThat(actual.getSignatureScheme().getValue()).isEqualTo("ED25519");
-        assertThat(actual.getStatus().getValue()).isEqualTo("ACTIVE");
+        assertThat(actual.getStatus()).isEqualTo(ClprChannelStatus.ACTIVE);
         assertThat(actual.getTimestamp().getFrom()).isEqualTo("4.000000000");
         assertThat(actual.getTimestamp().getTo()).isNull();
         assertThat(actual.getTrustAnchor()).isEqualTo("0x33");
@@ -118,66 +105,30 @@ final class ClprChannelMapperTest {
     }
 
     @Test
-    void mapPending() {
-        // given
-        final var pending = ClprChannelDto.builder()
-                .createdTimestamp(1_000_000_000L)
-                .ownershipCommitment(new byte[] {0x7a, (byte) 0xb3})
-                .status(PENDING_VALUE)
-                .build();
-
-        // when
-        final var actual = mapper.map(pending);
-
-        // then
-        assertThat(actual.getCreatedTimestamp()).isEqualTo("1.000000000");
-        assertThat(actual.getOwnershipCommitment()).isEqualTo("0x7ab3");
-        assertThat(actual.getStatus().getValue()).isEqualTo("PENDING");
-        assertThat(actual.getAckedMessageId()).isNull();
-        assertThat(actual.getChainId()).isNull();
-        assertThat(actual.getChannelId()).isNull();
-        assertThat(actual.getEndpointManifest()).isNull();
-        assertThat(actual.getPeerThrottles()).isNull();
-        assertThat(actual.getTimestamp()).isNull();
-    }
-
-    @Test
     void mapSerializesToDesignDocResponse() throws Exception {
-        // given: the channel from the design doc's response example
-        final var channel = ClprChannelDto.builder()
-                .ackedMessageId(47L)
-                .chainId("eip155:1")
+        // given
+        final var channel = channel()
                 .channelContext(new byte[] {0x1a, 0x2b, 0x3c})
                 .channelId(new byte[] {0x1a, 0x2b, 0x3c})
                 .configProofBytes(new byte[] {0x11, 0x22})
                 .createdTimestamp(1726874200_000000000L)
-                .endpointManifest(json(ClprEndpoint.builder()
-                        .serviceEndpoint(new ClprServiceEndpoint("10.0.0.5", 50211))
-                        .build()))
                 .endpointManifestProofBytes(new byte[] {0x33, 0x44})
+                .endpointManifestProofTimestamp(1726874250_000000000L)
                 .endpointManifestVersion(3L)
                 .lastConfigTimestamp(1726874345_123456789L)
                 .nextMessageId(48L)
-                .ownershipCommitment(new byte[] {0x7a, (byte) 0xb3, (byte) 0xf1})
                 .peerConfigTimestamp(1726874300_000000000L)
-                .peerMaxGasPerMessage(15_000_000L)
-                .peerMaxLocalEndpoints(39L)
-                .peerMaxMessagePayloadBytes(8192L)
-                .peerMaxMessagesPerBundle(100L)
-                .peerMaxPeerEndpoints(39L)
-                .peerMaxQueueDepth(1000L)
-                .peerMaxSyncBytes(4_194_304L)
-                .publicKey(new byte[] {0x04, (byte) 0xa1, (byte) 0xb2, (byte) 0xc3})
+                .peerManifestRecovered(false)
+                .peerThrottle(new ClprThrottle(15_000_000L, 39L, 8192L, 100L, 39L, 1000L, 4_194_304L))
+                .peerVerifier(new byte[] {0x55, (byte) 0xaa, (byte) 0xbb})
                 .receivedMessageId(52L)
                 .receivedRunningHash(new byte[] {(byte) 0xbb, 0x22})
+                .salt(new byte[] {0x7a, (byte) 0xb3, (byte) 0xf1})
                 .sentRunningHash(new byte[] {(byte) 0xaa, 0x11})
-                .signature(new byte[] {(byte) 0x9f, (byte) 0x8e, 0x7d, 0x6c})
-                .signatureScheme(1)
-                .status(ACTIVE_VALUE)
-                .timestampLower(1726874345_123456789L)
+                .timestampRange(Range.atLeast(1726874345_123456789L))
                 .trustAnchor(new byte[] {0x33, 0x44})
                 .trustAnchorId(new byte[] {(byte) 0x9f, (byte) 0x8e})
-                .verifierContractId(456L)
+                .verifierContractId(EntityId.of(456L))
                 .verifierFingerprint(new byte[] {0x55, (byte) 0xaa, (byte) 0xbb})
                 .build();
         final var expected = """
@@ -193,11 +144,12 @@ final class ClprChannelMapperTest {
                     "version": 3
                   },
                   "endpoint_manifest_proof_bytes": "0x3344",
+                  "endpoint_manifest_proof_timestamp": "1726874250.000000000",
                   "endpoint_manifest_version": 3,
                   "last_config_timestamp": "1726874345.123456789",
                   "next_message_id": 48,
-                  "ownership_commitment": "0x7ab3f1",
                   "peer_config_timestamp": "1726874300.000000000",
+                  "peer_manifest_recovered": false,
                   "peer_throttles": {
                     "max_gas_per_message": 15000000,
                     "max_local_endpoints": 39,
@@ -207,12 +159,11 @@ final class ClprChannelMapperTest {
                     "max_queue_depth": 1000,
                     "max_sync_bytes": 4194304
                   },
-                  "public_key": "0x04a1b2c3",
+                  "peer_verifier": "0x55aabb",
                   "received_message_id": 52,
                   "received_running_hash": "0xbb22",
+                  "salt": "0x7ab3f1",
                   "sent_running_hash": "0xaa11",
-                  "signature": "0x9f8e7d6c",
-                  "signature_scheme": "ED25519",
                   "status": "ACTIVE",
                   "timestamp": {"from": "1726874345.123456789", "to": null},
                   "trust_anchor": "0x3344",
@@ -233,13 +184,12 @@ final class ClprChannelMapperTest {
     @Test
     void mapEndpointManifestIncludesOptionalEndpointFields() {
         // given
-        final var channel = ClprChannelDto.builder()
-                .endpointManifest(json(ClprEndpoint.builder()
+        final var channel = channel()
+                .endpointManifest(List.of(ClprEndpoint.builder()
                         .accountId(new byte[] {0x01})
                         .serviceEndpoint(new ClprServiceEndpoint("10.0.0.5", 50211))
                         .tlsCertificate(new byte[] {0x02, 0x03})
                         .build()))
-                .endpointManifestVersion(1L)
                 .build();
 
         // when
@@ -257,62 +207,40 @@ final class ClprChannelMapperTest {
     }
 
     @Test
-    void mapSignatureSchemes() {
-        // when / then
-        assertThat(mapper.mapSignatureScheme(0))
-                .extracting(scheme -> scheme.getValue())
-                .isEqualTo("ECDSA_SECP256K1");
-        assertThat(mapper.mapSignatureScheme(1))
-                .extracting(scheme -> scheme.getValue())
-                .isEqualTo("ED25519");
-        assertThat(mapper.mapSignatureScheme(null)).isNull();
-    }
-
-    @Test
     void mapStatuses() {
         // when / then
+        assertThat(mapper.mapStatus(ACTIVE_VALUE)).isEqualTo(ClprChannelStatus.ACTIVE);
         assertThat(mapper.mapStatus(PAUSED_VALUE)).isEqualTo(ClprChannelStatus.PAUSED);
-        assertThat(mapper.mapStatus(null)).isNull();
-    }
-
-    @Test
-    void mapDoesNotPadShortBytes() {
-        // given
-        final var channel =
-                ClprChannelDto.builder().signature(new byte[] {0x01}).build();
-
-        // when / then
-        assertThat(mapper.map(channel).getSignature()).isEqualTo("0x01");
     }
 
     @Test
     void mapNullableFields() {
         // given
-        final var channel = ClprChannelDto.builder()
-                .channelId(new byte[] {0x01})
-                .status(PAUSED_VALUE)
-                .build();
+        final var channel = channel().status(PAUSED_VALUE).build();
 
         // when
         final var actual = mapper.map(channel);
 
         // then
-        assertThat(actual.getChannelId()).isEqualTo("0x01");
-        assertThat(actual.getStatus().getValue()).isEqualTo("PAUSED");
-        assertThat(actual.getEndpointManifest()).isNull();
+        assertThat(actual.getStatus()).isEqualTo(ClprChannelStatus.PAUSED);
+        assertThat(actual.getEndpointManifestProofTimestamp()).isNull();
+        assertThat(actual.getLastConfigTimestamp()).isNull();
+        assertThat(actual.getPeerConfigTimestamp()).isNull();
         assertThat(actual.getPeerThrottles()).isNull();
-        assertThat(actual.getPublicKey()).isNull();
-        assertThat(actual.getSignatureScheme()).isNull();
-        assertThat(actual.getTimestamp()).isNull();
-        assertThat(actual.getVerifierContractId()).isNull();
+        assertThat(actual.getTimestamp().getTo()).isNull();
     }
 
-    /** Serializes the endpoints the way they're stored in the jsonb column. */
-    private static String json(ClprEndpoint... endpoints) {
-        try {
-            return ObjectToStringSerializer.OBJECT_MAPPER.writeValueAsString(List.of(endpoints));
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException(e);
-        }
+    /** A channel with the fields the mapper dereferences set, and the nullable ones left null. */
+    private static ClprChannel.ClprChannelBuilder<?, ?> channel() {
+        return ClprChannel.builder()
+                .ackedMessageId(47L)
+                .chainId("eip155:1")
+                .endpointManifest(List.of(ClprEndpoint.builder()
+                        .serviceEndpoint(new ClprServiceEndpoint("10.0.0.5", 50211))
+                        .build()))
+                .endpointManifestVersion(1L)
+                .status(ACTIVE_VALUE)
+                .timestampRange(Range.atLeast(1L))
+                .verifierContractId(EntityId.of(1L));
     }
 }
