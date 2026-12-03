@@ -17,8 +17,10 @@ import java.math.BigInteger;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import lombok.SneakyThrows;
+import org.hiero.mirror.rest.model.NetworkFee;
 import org.hiero.mirror.test.e2e.acceptance.config.AcceptanceTestProperties;
 import org.hiero.mirror.test.e2e.acceptance.props.ExpandedAccountId;
 import org.hiero.mirror.test.e2e.acceptance.response.NetworkTransactionResponse;
@@ -28,6 +30,7 @@ import org.web3j.crypto.AuthorizationTuple;
 import org.web3j.crypto.Credentials;
 import org.web3j.crypto.RawTransaction;
 import org.web3j.crypto.TransactionEncoder;
+import org.web3j.crypto.transaction.type.Transaction1559;
 import org.web3j.crypto.transaction.type.TransactionType;
 import org.web3j.utils.Numeric;
 
@@ -35,6 +38,9 @@ import org.web3j.utils.Numeric;
 public class EthereumClient extends AbstractNetworkClient {
 
     public static final BigInteger WEIBARS_TO_TINYBARS = BigInteger.valueOf(10_000_000_000L);
+
+    private static final String ETHEREUM_TRANSACTION = "EthereumTransaction";
+    private static final long GAS_PRICE_BUFFER_PERCENT = 10L;
 
     private final Map<PrivateKey, BigInteger> accountNonce = new ConcurrentHashMap<>();
     private final BigInteger maxFeePerGas = WEIBARS_TO_TINYBARS.multiply(BigInteger.valueOf(60L));
@@ -67,7 +73,7 @@ public class EthereumClient extends AbstractNetworkClient {
         final var signedTransaction = TransactionEncoder.signMessage(rawTransaction, credentials);
 
         final var ethereumTransaction = new EthereumTransaction()
-                .setMaxGasAllowanceHbar(Hbar.from(100L))
+                .setMaxGasAllowanceHbar(maxGasAllowance(rawTransaction))
                 .setEthereumData(signedTransaction);
         final var memo = getMemo("Create contract");
 
@@ -121,10 +127,8 @@ public class EthereumClient extends AbstractNetworkClient {
 
         Credentials credentials =
                 Credentials.create(signerAccount.getPrivateKey().toStringRaw());
-        final var maxGasAllowance =
-                Hbar.from(acceptanceTestProperties.getFeatureProperties().getMaxGasAllowanceHbar());
         EthereumTransaction ethereumTransaction = new EthereumTransaction()
-                .setMaxGasAllowanceHbar(maxGasAllowance)
+                .setMaxGasAllowanceHbar(maxGasAllowance(rawTransaction))
                 .setEthereumData(signEthereumData(rawTransaction, type, credentials));
 
         final var response = executeTransactionAndRetrieveReceipt(ethereumTransaction, null, signerAccount);
@@ -212,7 +216,7 @@ public class EthereumClient extends AbstractNetworkClient {
         // sign and execute transaction
         Credentials credentials = Credentials.create(signerKey.toStringRaw());
         EthereumTransaction ethereumTransaction = new EthereumTransaction()
-                .setMaxGasAllowanceHbar(Hbar.from(100L))
+                .setMaxGasAllowanceHbar(maxGasAllowance(rawTransaction))
                 .setEthereumData(signEthereumData(rawTransaction, type, credentials));
 
         var response = executeTransactionAndRetrieveReceipt(ethereumTransaction, null, null);
@@ -265,6 +269,36 @@ public class EthereumClient extends AbstractNetworkClient {
                 contractFunctionResult.contractId,
                 contractFunctionResult.gasUsed,
                 contractFunctionResult.logs.size());
+    }
+
+    /**
+     * Returns the allowance the relayer needs to pay the gas the signed transaction doesn't cover at the network gas
+     * price plus a buffer, since the network prices gas in USD and converts it at the current exchange rate.
+     */
+    private Hbar maxGasAllowance(final RawTransaction rawTransaction) {
+        final var offeredGasPrice = rawTransaction.getTransaction() instanceof Transaction1559 transaction
+                ? transaction.getMaxFeePerGas()
+                : rawTransaction.getGasPrice();
+        final long gasPrice = networkGasPrice();
+        final long bufferedGasPrice = Math.ceilDiv(gasPrice * (100L + GAS_PRICE_BUFFER_PERCENT), 100L);
+        final var shortfall = BigInteger.valueOf(bufferedGasPrice)
+                .subtract(offeredGasPrice.divide(WEIBARS_TO_TINYBARS))
+                .max(BigInteger.ZERO);
+        final var allowance = Hbar.fromTinybars(
+                shortfall.multiply(rawTransaction.getGasLimit()).longValueExact());
+        log.debug("Max gas allowance {} for network gas price {} tinybars", allowance, gasPrice);
+        return allowance;
+    }
+
+    private long networkGasPrice() {
+        final var fees = sdkClient.getMirrorNodeClient().getNetworkFees().getFees();
+        for (final var fee : Objects.requireNonNullElse(fees, List.<NetworkFee>of())) {
+            if (ETHEREUM_TRANSACTION.equals(fee.getTransactionType()) && fee.getGas() != null) {
+                return fee.getGas();
+            }
+        }
+
+        throw new IllegalStateException("Mirror node returned no gas price for " + ETHEREUM_TRANSACTION);
     }
 
     private byte[] signEthereumData(RawTransaction rawTransaction, TransactionType type, Credentials credentials) {
