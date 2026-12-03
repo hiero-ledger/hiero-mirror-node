@@ -11,12 +11,24 @@ import java.util.List;
 import lombok.Data;
 import lombok.Getter;
 import org.apache.commons.lang3.StringUtils;
+import org.hibernate.validator.constraints.time.DurationMin;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.util.CollectionUtils;
+import org.springframework.validation.annotation.Validated;
 
 @Data
+@Validated
 @ConfigurationProperties(prefix = "hiero.mirror.monitor.health.importer-lag")
 final class ImporterLagHealthProperties {
+
+    /**
+     * How long to cache the Prometheus query. Health checks from each network endpoint group reuse this
+     * result instead of querying and logging on every call.
+     */
+    @DurationMin(seconds = 1)
+    @NotNull
+    private Duration cacheExpiry = Duration.ofSeconds(30);
+
     /**
      * Clusters to compare against.
      */
