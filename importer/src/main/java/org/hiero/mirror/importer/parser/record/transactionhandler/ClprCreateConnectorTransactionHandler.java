@@ -26,7 +26,8 @@ final class ClprCreateConnectorTransactionHandler extends AbstractTransactionHan
     public EntityId getEntity(RecordItem recordItem) {
         final var contractId =
                 recordItem.getTransactionBody().getClprCreateConnector().getConnectorContract();
-        return entityIdService.lookup(contractId).orElse(EntityId.EMPTY);
+        // A failed transaction can name a non-existent contract, which is expected and not worth a recoverable error
+        return entityIdService.lookup(contractId, recordItem.isSuccessful()).orElse(EntityId.EMPTY);
     }
 
     @Override

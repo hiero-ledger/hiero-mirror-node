@@ -3,6 +3,8 @@
 package org.hiero.mirror.importer.parser.record.transactionhandler;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -25,7 +27,7 @@ final class ClprCreateConnectorTransactionHandlerTest extends AbstractTransactio
 
     @Override
     protected TransactionHandler getTransactionHandler() {
-        when(entityIdService.lookup(contractId)).thenReturn(Optional.of(defaultEntityId));
+        when(entityIdService.lookup(eq(contractId), anyBoolean())).thenReturn(Optional.of(defaultEntityId));
         return new ClprCreateConnectorTransactionHandler(entityIdService, entityListener);
     }
 
@@ -78,7 +80,7 @@ final class ClprCreateConnectorTransactionHandlerTest extends AbstractTransactio
                 .returns(DomainUtils.toBytes(body.getSalt()), ClprConnector::getSalt)
                 .returns(ClprConnectorStatus.ACTIVE, ClprConnector::getStatus)
                 .returns(Range.atLeast(consensusTimestamp), ClprConnector::getTimestampRange);
-        verify(entityIdService).lookup(body.getConnectorContract());
+        verify(entityIdService).lookup(body.getConnectorContract(), true);
     }
 
     @Test
@@ -91,7 +93,7 @@ final class ClprCreateConnectorTransactionHandlerTest extends AbstractTransactio
         body.getClprCreateConnectorBuilder().setConnectorContract(evmContractId);
         final var recordItem =
                 getRecordItem(body.build(), getDefaultTransactionRecord().build());
-        when(entityIdService.lookup(evmContractId)).thenReturn(Optional.empty());
+        when(entityIdService.lookup(evmContractId, true)).thenReturn(Optional.empty());
         final var transaction = domainBuilder
                 .transaction()
                 .customize(t -> t.entityId(transactionHandler.getEntity(recordItem)))
@@ -105,7 +107,7 @@ final class ClprCreateConnectorTransactionHandlerTest extends AbstractTransactio
         assertThat(transaction.getEntityId()).isEqualTo(EntityId.EMPTY);
         verify(entityListener).onClprConnector(captor.capture());
         assertThat(captor.getValue()).returns(EntityId.EMPTY, ClprConnector::getConnectorContractId);
-        verify(entityIdService).lookup(evmContractId);
+        verify(entityIdService).lookup(evmContractId, true);
     }
 
     @Test
@@ -121,7 +123,7 @@ final class ClprCreateConnectorTransactionHandlerTest extends AbstractTransactio
                 getDefaultTransactionRecord()
                         .setReceipt(getTransactionReceipt(ResponseCodeEnum.INVALID_CONTRACT_ID))
                         .build());
-        when(entityIdService.lookup(evmContractId)).thenReturn(Optional.empty());
+        when(entityIdService.lookup(evmContractId, false)).thenReturn(Optional.empty());
 
         final var transaction = domainBuilder
                 .transaction()
@@ -133,7 +135,7 @@ final class ClprCreateConnectorTransactionHandlerTest extends AbstractTransactio
 
         // then
         assertThat(transaction.getEntityId()).isEqualTo(EntityId.EMPTY);
-        verify(entityIdService).lookup(evmContractId);
+        verify(entityIdService).lookup(evmContractId, false);
         verifyNoInteractions(entityListener);
     }
 }

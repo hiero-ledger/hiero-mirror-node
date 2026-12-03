@@ -553,13 +553,11 @@ public final class ClprStateChangeHandler {
                         .replyStatus(Utility.toSmallint("ClprMessageReply status", reply.getStatusValue()))
                         .messageData(DomainUtils.toBytes(reply.getMessageReplyData()));
             }
-            case CONTROL -> {
-                final var controlMessage = toControlMessage(payload.getControl(), consensusTimestamp);
-                if (controlMessage == null) {
-                    return null;
-                }
-                messageBuilder.messageType(CONTROL_FIELD_NUMBER).controlMessage(controlMessage);
-            }
+            // The row keeps its identity and running hash even when the control payload can't be decoded
+            case CONTROL ->
+                messageBuilder
+                        .messageType(CONTROL_FIELD_NUMBER)
+                        .controlMessage(toControlMessage(payload.getControl(), consensusTimestamp));
             default -> {
                 final var messageType = toUnknownMessageType(payload, consensusTimestamp);
                 if (messageType == null) {

@@ -142,6 +142,20 @@ final class EntityRecordItemListenerClprTest extends AbstractEntityRecordItemLis
     }
 
     @Test
+    void clprCreateChannelMissingStateChange() {
+        final var recordItem = recordItemBuilder
+                .clprCreateChannel()
+                .recordItem(r -> r.clprContextBuilder().clprChannels(List.of()))
+                .build();
+
+        parseRecordItemAndCommit(recordItem);
+
+        // then -- the transaction is still ingested and the importer does not halt
+        assertTransactionAndRecord(recordItem.getTransactionBody(), recordItem.getTransactionRecord());
+        softly.assertThat(clprChannelRepository.count()).isZero();
+    }
+
+    @Test
     void clprCreateChannelInvalidTransaction() {
         final var recordItem = recordItemBuilder
                 .clprCreateChannel()

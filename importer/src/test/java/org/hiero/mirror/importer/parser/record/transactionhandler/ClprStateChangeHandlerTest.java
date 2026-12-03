@@ -38,6 +38,7 @@ import com.hederahashgraph.api.proto.java.ContractID;
 import com.hederahashgraph.api.proto.java.Key;
 import com.hederahashgraph.api.proto.java.ResponseCodeEnum;
 import com.hederahashgraph.api.proto.java.Timestamp;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import org.hiero.mirror.common.domain.DomainBuilder;
@@ -816,8 +817,8 @@ final class ClprStateChangeHandlerTest {
 
     @Test
     void processMessageControlUnexpectedPayloadCase() {
-        // given -- CONTROL payload set, but its own nested oneof is unset (future protocol value); must be
-        // skipped rather than persisted with an empty control message
+        // given -- CONTROL payload set, but its own nested oneof is unset (future protocol value); the row must
+        // still be persisted, with a null control message
         mockEmptyClprState();
         final var key = ClprMessageKey.newBuilder()
                 .setChannelId(DomainUtils.fromBytes(domainBuilder.bytes(32)))
@@ -833,7 +834,12 @@ final class ClprStateChangeHandlerTest {
         clprStateChangeHandler.process(recordItem);
 
         // then
-        verifyNoInteractions(entityListener);
+        verify(entityListener)
+                .onClprMessage(argThat(m -> m.getMessageId() == 1
+                        && m.getMessageType() == CONTROL_FIELD_NUMBER
+                        && m.getControlMessage() == null
+                        && Arrays.equals(
+                                m.getRunningHash(), DomainUtils.toBytes(value.getRunningHashAfterProcessing()))));
     }
 
     @Test
