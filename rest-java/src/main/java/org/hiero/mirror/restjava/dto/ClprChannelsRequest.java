@@ -11,10 +11,7 @@ import org.hiero.mirror.restjava.service.Bound;
 import org.jspecify.annotations.Nullable;
 import org.springframework.data.domain.Sort.Direction;
 
-/**
- * Input for the Channels API. {@code status} is the API's status, so {@code PENDING} selects pending channel
- * commitments instead of channels.
- */
+/** Input for the Channels API. */
 @Builder
 @Value
 public class ClprChannelsRequest {

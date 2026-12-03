@@ -474,11 +474,8 @@ paths:
     get:
       summary: List CLPR channels
       description: >-
-        Returns a list of CLPR channels. Without `status` or `channel.id`, channels in every status are returned
-        together with pending ones, ordered by `created_timestamp`. When `channel.id` is supplied together with
-        `timestamp`, returns that channel's state as of the given consensus timestamp. `status=eq:PENDING` lists channels
-        whose ownership commitment has been registered but not yet completed; such rows have no `channel_id` and
-        cannot be combined with `channel.id`.
+        Returns a list of CLPR channels, ordered by `created_timestamp`. When `channel.id` is supplied together with
+        `timestamp`, returns that channel's state as of the given consensus timestamp.
       operationId: getClprChannels
       parameters:
         - $ref: "#/components/parameters/clprChannelIdQueryParam"
@@ -2500,44 +2497,18 @@ components:
         - created_timestamp
         - endpoint_manifest
         - endpoint_manifest_proof_bytes
+        - endpoint_manifest_proof_timestamp
         - endpoint_manifest_version
         - last_config_timestamp
         - next_message_id
-        - ownership_commitment
         - peer_config_timestamp
+        - peer_manifest_recovered
         - peer_throttles
-        - public_key
+        - peer_verifier
         - received_message_id
         - received_running_hash
+        - salt
         - sent_running_hash
-        - signature
-        - signature_scheme
-        - status
-        - timestamp
-        - trust_anchor
-        - trust_anchor_id
-        - verifier_contract_id
-        - verifier_fingerprint
-        - acked_message_id
-        - chain_id
-        - channel_context
-        - channel_id
-        - config_proof_bytes
-        - created_timestamp
-        - endpoint_manifest
-        - endpoint_manifest_proof_bytes
-        - endpoint_manifest_version
-        - last_config_timestamp
-        - next_message_id
-        - ownership_commitment
-        - peer_config_timestamp
-        - peer_throttles
-        - public_key
-        - received_message_id
-        - received_running_hash
-        - sent_running_hash
-        - signature
-        - signature_scheme
         - status
         - timestamp
         - trust_anchor
@@ -2548,67 +2519,68 @@ components:
         acked_message_id:
           description: The highest message id acknowledged by the peer ledger
           format: int64
-          type: [integer, "null"]
+          type: integer
         chain_id:
           description: The chain id of the peer ledger
-          type: [string, "null"]
+          type: string
           example: "eip155:1"
         channel_context:
           $ref: "#/components/schemas/ClprHexBytes"
           description: Verifier-derived context bytes for the channel
         channel_id:
           $ref: "#/components/schemas/ClprHexBytes"
-          description: The channel id. Null for a pending commitment that has not been completed
+          description: The channel id
         config_proof_bytes:
           $ref: "#/components/schemas/ClprHexBytes"
-          description: The proof of the peer ledger configuration supplied when the channel was opened
+          description: The proof of the peer ledger configuration supplied when the channel was created
         created_timestamp:
           $ref: "#/components/schemas/Timestamp"
-          description: The consensus timestamp when the channel or pending commitment was created
+          description: The consensus timestamp when the channel was created
         endpoint_manifest:
           $ref: "#/components/schemas/ClprChannelEndpointManifest"
           description: The peer ledger endpoint manifest
         endpoint_manifest_proof_bytes:
           $ref: "#/components/schemas/ClprHexBytes"
-          description: The proof of the endpoint manifest supplied when the channel was opened
+          description: The proof of the endpoint manifest supplied when the channel was created
+        endpoint_manifest_proof_timestamp:
+          $ref: "#/components/schemas/TimestampNullable"
+          description: The timestamp of the endpoint manifest proof
         endpoint_manifest_version:
+          description: The version of the endpoint manifest
           format: int64
-          type: [integer, "null"]
+          type: integer
         last_config_timestamp:
           $ref: "#/components/schemas/TimestampNullable"
           description: The consensus timestamp of the last configuration update
         next_message_id:
           description: The id the next outbound message will use
           format: int64
-          type: [integer, "null"]
-        ownership_commitment:
-          $ref: "#/components/schemas/ClprHexBytes"
-          description: The ownership commitment, keccak256(channel_id, public_key)
+          type: integer
         peer_config_timestamp:
           $ref: "#/components/schemas/TimestampNullable"
           description: The timestamp of the peer ledger configuration last applied to the channel
+        peer_manifest_recovered:
+          description: Whether the peer endpoint manifest was recovered
+          type: boolean
         peer_throttles:
           $ref: "#/components/schemas/ClprPeerThrottles"
           description: The throttle limits advertised by the peer ledger
-        public_key:
+        peer_verifier:
           $ref: "#/components/schemas/ClprHexBytes"
-          description: The public key of the channel owner
+          description: The verifier of the peer ledger
         received_message_id:
           description: The highest message id received from the peer ledger
           format: int64
-          type: [integer, "null"]
+          type: integer
         received_running_hash:
           $ref: "#/components/schemas/ClprHexBytes"
           description: The running hash of the messages received from the peer ledger
+        salt:
+          $ref: "#/components/schemas/ClprHexBytes"
+          description: The salt the channel id was derived with
         sent_running_hash:
           $ref: "#/components/schemas/ClprHexBytes"
           description: The running hash of the messages sent to the peer ledger
-        signature:
-          $ref: "#/components/schemas/ClprHexBytes"
-          description: The ownership signature
-        signature_scheme:
-          $ref: "#/components/schemas/ClprSignatureScheme"
-          description: The signature scheme of the ownership signature
         status:
           $ref: "#/components/schemas/ClprChannelStatus"
           description: The channel status
@@ -2641,11 +2613,12 @@ components:
                 port: 50211
           version: 3
         endpoint_manifest_proof_bytes: "0x3344"
+        endpoint_manifest_proof_timestamp: "1726874250.000000000"
         endpoint_manifest_version: 3
         last_config_timestamp: "1726874345.123456789"
         next_message_id: 48
-        ownership_commitment: "0x7ab3f1"
         peer_config_timestamp: "1726874300.000000000"
+        peer_manifest_recovered: false
         peer_throttles:
           max_gas_per_message: 15000000
           max_local_endpoints: 39
@@ -2654,12 +2627,11 @@ components:
           max_peer_endpoints: 39
           max_queue_depth: 1000
           max_sync_bytes: 4194304
-        public_key: "0x04a1b2c3"
+        peer_verifier: "0x55aabb"
         received_message_id: 52
         received_running_hash: "0xbb22"
+        salt: "0x7ab3f1"
         sent_running_hash: "0xaa11"
-        signature: "0x9f8e7d6c"
-        signature_scheme: ED25519
         status: ACTIVE
         timestamp:
           from: "1726874345.123456789"
@@ -2670,7 +2642,7 @@ components:
         verifier_fingerprint: "0x55aabb"
     ClprChannelEndpointManifest:
       description: The peer ledger's endpoint manifest as recorded on the channel
-      type: [object, "null"]
+      type: object
       required:
         - endpoints
         - version
@@ -2696,13 +2668,13 @@ components:
         links:
           $ref: "#/components/schemas/Links"
     ClprChannelStatus:
-      description: The channel status. `PENDING` is a registered but not yet completed ownership commitment.
-      enum: [PENDING, ACTIVE, PAUSED, CLOSING, DRAINED, CLOSED]
+      description: The channel status
+      enum: [ACTIVE, PAUSED, CLOSING, DRAINED, CLOSED]
       example: ACTIVE
       type: string
     ClprHexBytes:
       description: Hex encoded bytes with a 0x prefix
-      type: [string, "null"]
+      type: string
       format: binary
       pattern: "^0x[0-9a-fA-F]*$"
       example: "0x1a2b3c"
@@ -2739,10 +2711,6 @@ components:
         max_sync_bytes:
           format: int64
           type: [integer, "null"]
-    ClprSignatureScheme:
-      enum: [ECDSA_SECP256K1, ED25519]
-      example: ED25519
-      type: [string, "null"]
     ContractAction:
       type: object
       properties:
@@ -5490,7 +5458,7 @@ components:
       in: query
       schema:
         type: string
-        pattern: ^(PENDING|ACTIVE|PAUSED|CLOSING|DRAINED|CLOSED)$
+        pattern: ^(ACTIVE|PAUSED|CLOSING|DRAINED|CLOSED)$
       examples:
         noValue:
           summary: --

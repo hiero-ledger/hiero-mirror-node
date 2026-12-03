@@ -7,9 +7,8 @@ import static com.hederahashgraph.api.proto.java.ClprChannelStatus.valueOf;
 import jakarta.inject.Named;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
-import org.hiero.mirror.rest.model.ClprChannelStatus;
+import org.hiero.mirror.common.domain.clpr.ClprChannel;
 import org.hiero.mirror.restjava.common.RangeOperator;
-import org.hiero.mirror.restjava.dto.ClprChannelDto;
 import org.hiero.mirror.restjava.dto.ClprChannelsRequest;
 import org.hiero.mirror.restjava.repository.ClprChannelRepository;
 
@@ -20,13 +19,9 @@ final class ClprServiceImpl implements ClprService {
     private final ClprChannelRepository channelRepository;
 
     @Override
-    public List<ClprChannelDto> getChannels(ClprChannelsRequest request) {
+    public List<ClprChannel> getChannels(ClprChannelsRequest request) {
         final var channelId = request.getChannelId();
         final var status = request.getStatus();
-        if (channelId != null && status == ClprChannelStatus.PENDING) {
-            throw new IllegalArgumentException("channel.id can't be combined with status PENDING");
-        }
-
         final var bounds = getBounds(request.getTimestamp());
         final Integer statusNumber = status != null ? valueOf(status.name()).getNumber() : null;
 

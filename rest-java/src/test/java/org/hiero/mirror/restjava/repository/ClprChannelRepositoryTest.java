@@ -10,10 +10,7 @@ import java.util.Arrays;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.clpr.ClprChannel;
-import org.hiero.mirror.common.domain.clpr.ClprChannelPendingCommitment;
-import org.hiero.mirror.common.domain.clpr.ClprPendingCommitmentStatus;
 import org.hiero.mirror.restjava.RestJavaIntegrationTest;
-import org.hiero.mirror.restjava.dto.ClprChannelDto;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -113,7 +110,6 @@ final class ClprChannelRepositoryTest extends RestJavaIntegrationTest {
         // given
         final var active = persistChannel(100L, ClprChannelStatus.ACTIVE);
         persistChannel(200L, ClprChannelStatus.PAUSED);
-        persistPending(300L, ClprPendingCommitmentStatus.OPEN);
 
         // when
         final var actual = repository.findAllByCreatedTimestampBetween(
@@ -125,7 +121,7 @@ final class ClprChannelRepositoryTest extends RestJavaIntegrationTest {
 
     @ParameterizedTest
     @EnumSource(Direction.class)
-    void findByCreatedTimestampBetween(Direction order) {
+    void findAllByCreatedTimestampBetween(Direction order) {
         // given
         persistChannel(100L, ClprChannelStatus.ACTIVE); // out of range
         final var channel1 = persistChannel(200L, ClprChannelStatus.ACTIVE);
@@ -143,65 +139,8 @@ final class ClprChannelRepositoryTest extends RestJavaIntegrationTest {
         assertThat(ids(actual)).containsExactlyElementsOf(channelIds(expected));
     }
 
-    @ParameterizedTest
-    @EnumSource(Direction.class)
-    void findAllChannelsByCreatedTimestampBetween(Direction order) {
-        // given
-        persistChannel(100L, ClprChannelStatus.ACTIVE); // out of range
-        final var channel1 = persistChannel(200L, ClprChannelStatus.ACTIVE);
-        final var pending = domainBuilder
-                .clprChannelPendingCommitment()
-                .customize(p -> p.createdTimestamp(300L).status(ClprPendingCommitmentStatus.OPEN))
-                .persist();
-        domainBuilder
-                .clprChannelPendingCommitment()
-                .customize(p -> p.createdTimestamp(350L).status(ClprPendingCommitmentStatus.COMPLETED))
-                .persist(); // already a channel
-        final var channel2 = persistChannel(400L, ClprChannelStatus.CLOSED);
-        persistChannel(500L, ClprChannelStatus.ACTIVE); // out of range
-
-        final var expected = order.isAscending()
-                ? List.of(channel1.getChannelId(), pending.getOwnershipCommitment(), channel2.getChannelId())
-                : List.of(channel2.getChannelId(), pending.getOwnershipCommitment(), channel1.getChannelId());
-
-        // when
-        final var actual = repository.findAllByCreatedTimestampBetween(200L, 400L, null, order, 10);
-
-        // then
-        assertThat(actual)
-                .extracting(i -> i.channelId() != null ? i.channelId() : i.ownershipCommitment())
-                .containsExactlyElementsOf(expected);
-        assertThat(actual)
-                .filteredOn(i -> i.channelId() == null)
-                .singleElement()
-                .satisfies(i -> {
-                    assertThat(i.status()).isEqualTo(ClprChannelStatus.PENDING.getNumber());
-                    assertThat(i.chainId()).isNull();
-                    assertThat(i.endpointManifest()).isNull();
-                });
-        assertThat(actual)
-                .filteredOn(i -> i.channelId() != null)
-                .allSatisfy(i -> assertThat(i.chainId()).isNotNull());
-    }
-
     @Test
-    void findAllChannelsByCreatedTimestampBetweenLimits() {
-        // given
-        persistChannel(200L, ClprChannelStatus.ACTIVE);
-        domainBuilder
-                .clprChannelPendingCommitment()
-                .customize(p -> p.createdTimestamp(300L).status(ClprPendingCommitmentStatus.OPEN))
-                .persist();
-        persistChannel(400L, ClprChannelStatus.ACTIVE);
-        // when
-        final var actual = repository.findAllByCreatedTimestampBetween(0L, Long.MAX_VALUE, null, Direction.ASC, 2);
-
-        // then
-        assertThat(actual).extracting(i -> i.createdTimestamp()).containsExactly(200L, 300L);
-    }
-
-    @Test
-    void findByStatusAndCreatedTimestampBetween() {
+    void findAllByCreatedTimestampBetweenWithStatus() {
         // given
         persistChannel(100L, ClprChannelStatus.ACTIVE);
         final var paused = persistChannel(200L, ClprChannelStatus.PAUSED);
@@ -216,7 +155,7 @@ final class ClprChannelRepositoryTest extends RestJavaIntegrationTest {
     }
 
     @Test
-    void findByCreatedTimestampBetweenIgnoresHistory() {
+    void findAllByCreatedTimestampBetweenIgnoresHistory() {
         // given: a channel that changed status has a history row with the same created_timestamp
         final var channelId = domainBuilder.bytes(32);
         persistHistory(channelId, ClprChannelStatus.ACTIVE, Range.closedOpen(100L, 200L));
@@ -231,7 +170,7 @@ final class ClprChannelRepositoryTest extends RestJavaIntegrationTest {
 
     @ParameterizedTest
     @EnumSource(Direction.class)
-    void findByCreatedTimestampBetweenRespectsOrderAndLimit(Direction order) {
+    void findAllByCreatedTimestampBetweenRespectsOrderAndLimit(Direction order) {
         // given
         final var channel1 = persistChannel(100L, ClprChannelStatus.ACTIVE);
         final var channel2 = persistChannel(200L, ClprChannelStatus.ACTIVE);
@@ -249,91 +188,12 @@ final class ClprChannelRepositoryTest extends RestJavaIntegrationTest {
         assertThat(ids(actual)).containsExactlyElementsOf(channelIds(all.subList(0, LIMIT)));
     }
 
-    @ParameterizedTest
-    @EnumSource(Direction.class)
-    void findPendingByCreatedTimestampBetween(Direction order) {
-        // given
-        persistPending(100L, ClprPendingCommitmentStatus.OPEN); // out of range
-        final var pending1 = persistPending(200L, ClprPendingCommitmentStatus.OPEN);
-        final var pending2 = persistPending(300L, ClprPendingCommitmentStatus.OPEN);
-        final var pending3 = persistPending(400L, ClprPendingCommitmentStatus.OPEN);
-        persistPending(500L, ClprPendingCommitmentStatus.OPEN); // out of range
-
-        final var expected =
-                order.isAscending() ? List.of(pending1, pending2, pending3) : List.of(pending3, pending2, pending1);
-
-        // when
-        final var actual = repository.findAllByCreatedTimestampBetween(
-                200L, 400L, ClprChannelStatus.PENDING.getNumber(), order, 10);
-
-        // then
-        assertThat(actual)
-                .extracting(ClprChannelDto::ownershipCommitment)
-                .containsExactlyElementsOf(expected.stream()
-                        .map(ClprChannelPendingCommitment::getOwnershipCommitment)
-                        .toList());
-        assertThat(actual).allSatisfy(data -> {
-            assertThat(data.status()).isEqualTo(ClprChannelStatus.PENDING.getNumber());
-            assertThat(data.channelId()).isNull();
-            assertThat(data.chainId()).isNull();
-        });
-    }
-
-    @ParameterizedTest
-    @EnumSource(Direction.class)
-    void findPendingByCreatedTimestampBetweenExcludesCompletedAndDeleted(Direction order) {
-        // given
-        final var open1 = persistPending(100L, ClprPendingCommitmentStatus.OPEN);
-        persistPending(200L, ClprPendingCommitmentStatus.COMPLETED);
-        persistPending(300L, ClprPendingCommitmentStatus.DELETED);
-        final var open2 = persistPending(400L, ClprPendingCommitmentStatus.OPEN);
-
-        final var expected = order.isAscending() ? List.of(open1, open2) : List.of(open2, open1);
-
-        // when
-        final var actual = repository.findAllByCreatedTimestampBetween(
-                0L, Long.MAX_VALUE, ClprChannelStatus.PENDING.getNumber(), order, 10);
-
-        // then
-        assertThat(actual)
-                .extracting(ClprChannelDto::ownershipCommitment)
-                .containsExactlyElementsOf(expected.stream()
-                        .map(ClprChannelPendingCommitment::getOwnershipCommitment)
-                        .toList());
-    }
-
-    @ParameterizedTest
-    @EnumSource(Direction.class)
-    void findPendingByCreatedTimestampBetweenRespectsOrderAndLimit(Direction order) {
-        // given
-        final var pending1 = persistPending(100L, ClprPendingCommitmentStatus.OPEN);
-        final var pending2 = persistPending(200L, ClprPendingCommitmentStatus.OPEN);
-        final var pending3 = persistPending(300L, ClprPendingCommitmentStatus.OPEN);
-        final var pending4 = persistPending(400L, ClprPendingCommitmentStatus.OPEN);
-
-        final var all = order.isAscending()
-                ? List.of(pending1, pending2, pending3, pending4)
-                : List.of(pending4, pending3, pending2, pending1);
-        final var commitments = all.stream()
-                .map(ClprChannelPendingCommitment::getOwnershipCommitment)
-                .toList();
-
-        // when
-        final var actual = repository.findAllByCreatedTimestampBetween(
-                0L, Long.MAX_VALUE, ClprChannelStatus.PENDING.getNumber(), order, LIMIT);
-
-        // then
-        assertThat(actual)
-                .extracting(ClprChannelDto::ownershipCommitment)
-                .containsExactlyElementsOf(commitments.subList(0, LIMIT));
-    }
-
     private static List<byte[]> channelIds(List<ClprChannel> channels) {
         return channels.stream().map(ClprChannel::getChannelId).toList();
     }
 
-    private static List<byte[]> ids(List<ClprChannelDto> data) {
-        return data.stream().map(ClprChannelDto::channelId).toList();
+    private static List<byte[]> ids(List<ClprChannel> data) {
+        return data.stream().map(ClprChannel::getChannelId).toList();
     }
 
     private void assertStatuses(
@@ -345,20 +205,10 @@ final class ClprChannelRepositoryTest extends RestJavaIntegrationTest {
         final var status = statusFilter != null ? statusFilter.getNumber() : null;
         final var actual = repository.findByChannelIdAndTimestampBetween(channelId, lowerBound, upperBound, status);
         assertThat(actual)
-                .extracting(ClprChannelDto::status)
+                .extracting(ClprChannel::getStatus)
                 .containsExactly(Arrays.stream(expected)
                         .map(ClprChannelStatus::getNumber)
                         .toArray(Integer[]::new));
-    }
-
-    /** Persists a current channel created at {@code createdTimestamp} and valid from then on. */
-    private ClprChannelPendingCommitment persistPending(long createdTimestamp, ClprPendingCommitmentStatus status) {
-        final var builder = ClprChannelPendingCommitment.builder()
-                .createdTimestamp(createdTimestamp)
-                .ownershipCommitment(domainBuilder.bytes(32))
-                .status(status)
-                .timestampRange(Range.atLeast(createdTimestamp));
-        return domainBuilder.wrap(builder, builder::build).persist();
     }
 
     private ClprChannel persistChannel(long createdTimestamp, ClprChannelStatus status) {
