@@ -52,15 +52,9 @@ class ContractController {
         final var params = ContractExecutionParameters.from(request, request.getBlock(), callType);
 
         throttleManager.throttle(request);
-        return ContractCallContext.run(ctx -> {
-            // Until the EVM runs, none of the reserved gas has been used, so all of it is refundable.
-            ctx.setRefundableGas(request.getGas());
-            try {
-                return new ContractCallResponse(contractExecutionService.processCall(params, ctx));
-            } finally {
-                throttleManager.restore(ctx.getRefundableGas());
-            }
-        });
+        return new ContractCallResponse(contractExecutionService
+                .processCall(params, throttleManager::restore)
+                .result());
     }
 
     @PostMapping(value = "/simulate")

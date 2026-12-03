@@ -112,7 +112,7 @@ spring:
   jackson:
     deserialization:
       accept-float-as-int: false
-      fail-on-unknown-properties: true
+      fail-on-unknown-properties: false
     mapper:
       allow-coercion-of-scalars: false
     property-naming-strategy: SNAKE_CASE

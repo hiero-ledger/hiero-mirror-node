@@ -61,10 +61,10 @@
     "jest-extended": "7.0.0",
     "jest-junit": "17.0.0",
     "pg-format": "1.0.4",
-    "pgsql-parser": "18.4.6",
+    "pgsql-parser": "18.4.9",
     "sinon": "22.1.0",
     "supertest": "7.3.2",
-    "tar": "7.5.23"
+    "tar": "8.0.4"
   },
   "peerDependencies": {
     "ansi-regex": "6.6.0",
@@ -82,15 +82,15 @@
   "baseUrlPath": "/api/v1",
   "overrides": {
     "body-parser": "2.4.0",
-    "brace-expansion": "5.0.12",
-    "fast-uri": "4.2.3",
+    "brace-expansion": "5.1.2",
+    "fast-uri": "4.2.4",
     "form-data": "4.0.6",
-    "glob": "14.0.4",
+    "glob": "15.0.0",
     "@istanbuljs/load-nyc-config": {
       "js-yaml": "5.5.0"
     },
     "js-yaml": "5.5.0",
-    "minimatch": "11.0.5",
+    "minimatch": "11.0.8",
     "multer": "2.5.0",
     "path-to-regexp": "8.4.2",
     "protobufjs": "8.8.1",

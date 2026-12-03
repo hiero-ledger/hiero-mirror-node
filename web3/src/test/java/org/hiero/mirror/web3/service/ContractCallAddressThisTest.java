@@ -19,7 +19,6 @@ import java.math.BigInteger;
 import lombok.SneakyThrows;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.tuweni.bytes.Bytes;
-import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.utils.BytecodeUtils;
 import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
@@ -64,7 +63,7 @@ class ContractCallAddressThisTest extends AbstractContractCallServiceTest {
                 contract.getContractBinary(), ETH_ESTIMATE_GAS, Address.ZERO);
         final long actualGas = 120170;
         long expectedGas = longValueOf.applyAsLong(
-                ContractCallContext.run(ctx -> contractCallService.processCall(serviceParameters, ctx)));
+                contractCallService.processCall(serviceParameters, _ -> {}).result());
         assertThat(isWithinExpectedGasRange(expectedGas, actualGas))
                 .withFailMessage(ESTIMATE_GAS_ERROR_MESSAGE, expectedGas, actualGas)
                 .isTrue();
@@ -144,7 +143,7 @@ class ContractCallAddressThisTest extends AbstractContractCallServiceTest {
                 contract.getContractBinary(), ETH_ESTIMATE_GAS, Address.ZERO);
         final long actualGas = 170000L;
         long expectedGas = longValueOf.applyAsLong(
-                ContractCallContext.run(ctx -> contractCallService.processCall(serviceParameters, ctx)));
+                contractCallService.processCall(serviceParameters, _ -> {}).result());
         assertThat(isWithinExpectedGasRange(expectedGas, actualGas))
                 .withFailMessage(ESTIMATE_GAS_ERROR_MESSAGE, expectedGas, actualGas)
                 .isTrue();

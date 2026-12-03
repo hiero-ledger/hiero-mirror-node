@@ -64,7 +64,6 @@ import org.hiero.mirror.common.domain.token.TokenTypeEnum;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.common.tableusage.EndpointContext;
 import org.hiero.mirror.web3.Web3IntegrationTest;
-import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.evm.utils.EvmTokenUtils;
 import org.hiero.mirror.web3.exception.MirrorEvmTransactionException;
@@ -254,8 +253,8 @@ public abstract class AbstractContractCallServiceTest extends Web3IntegrationTes
 
     protected ContractExecutionResult verifyEthCallAndEstimateGas(
             final RemoteFunctionCall<TransactionReceipt> functionCall, final Contract contract) {
-        final var executionResult = ContractCallContext.run(ctx -> contractExecutionService.processCallWithGas(
-                getContractExecutionParameters(functionCall, contract), ctx));
+        final var executionResult =
+                contractExecutionService.processCall(getContractExecutionParameters(functionCall, contract), _ -> {});
 
         testWeb3jService.setEstimateGas(true);
         final AtomicLong estimateGasUsedResult = new AtomicLong();
@@ -286,8 +285,8 @@ public abstract class AbstractContractCallServiceTest extends Web3IntegrationTes
             final Contract contract,
             final Address payerAddress,
             final long value) {
-        final var executionResult = ContractCallContext.run(ctx -> contractExecutionService.processCallWithGas(
-                getContractExecutionParameters(functionCall, contract, payerAddress, value), ctx));
+        final var executionResult = contractExecutionService.processCall(
+                getContractExecutionParameters(functionCall, contract, payerAddress, value), _ -> {});
 
         testWeb3jService.setEstimateGas(true);
         final AtomicLong estimateGasUsedResult = new AtomicLong();
