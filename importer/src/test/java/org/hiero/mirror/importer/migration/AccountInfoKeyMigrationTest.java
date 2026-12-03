@@ -32,6 +32,9 @@ final class AccountInfoKeyMigrationTest extends ImporterIntegrationTest {
     private static final String COMPLEX_KEY_HEX =
             "32500a4e2a4c080112480a22122061caaab6ed85e0e39b61cf3c8f57379466662f0cfd1ec102b84a7372fec4fd780a221220ee7d5c542fea5dd7622cbab2290f3b514bad888a70b31335cc25cca5af78fbe3";
     private static final long HISTORY_ACCOUNT_ID = 1017L;
+    private static final String HISTORY_KEY_HEX =
+            "12202fc376dbeb7aae68788e2c37ded40ec0913226874a715d5af645598f96dbf4f9";
+    private static final String HISTORY_PUBLIC_KEY = "2fc376dbeb7aae68788e2c37ded40ec0913226874a715d5af645598f96dbf4f9";
     private static final long LAST_ACCOUNT_ID = 14678L;
     private static final String LAST_KEY_HEX = "1220e90b696a69ccbea189631c877e96e27c634eddb15bd37771890f71830fc82e05";
     private static final String LAST_PUBLIC_KEY = "e90b696a69ccbea189631c877e96e27c634eddb15bd37771890f71830fc82e05";
@@ -61,7 +64,7 @@ final class AccountInfoKeyMigrationTest extends ImporterIntegrationTest {
 
     @Test
     void checksum() {
-        assertThat(migration.getChecksum()).isEqualTo(1);
+        assertThat(migration.getChecksum()).isEqualTo(2);
     }
 
     @Test
@@ -94,16 +97,16 @@ final class AccountInfoKeyMigrationTest extends ImporterIntegrationTest {
     }
 
     @Test
-    void doesNotUpdateAccountsWithHistory() throws Exception {
+    void updatesEntityBeforeDumpWhenHistoryExists() throws Exception {
         ingestThroughDump();
         insertEntity(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale");
-        insertEntity(HISTORY_ACCOUNT_ID, new byte[] {4}, "keep");
+        insertEntity(HISTORY_ACCOUNT_ID, new byte[] {4}, "stale");
         insertHistory(HISTORY_ACCOUNT_ID);
 
         migration.doMigrate();
 
         assertAccount(SIMPLE_ACCOUNT_ID, HexFormat.of().parseHex(SIMPLE_KEY_HEX), SIMPLE_PUBLIC_KEY);
-        assertAccount(HISTORY_ACCOUNT_ID, new byte[] {4}, "keep");
+        assertAccount(HISTORY_ACCOUNT_ID, HexFormat.of().parseHex(HISTORY_KEY_HEX), HISTORY_PUBLIC_KEY);
     }
 
     @Test
@@ -208,7 +211,7 @@ final class AccountInfoKeyMigrationTest extends ImporterIntegrationTest {
         insertEntity(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale");
         insertEntity(COMPLEX_ACCOUNT_ID, new byte[] {2}, "stale");
         insertEntity(UNLISTED_ACCOUNT_ID, new byte[] {3}, "keep");
-        insertEntity(HISTORY_ACCOUNT_ID, new byte[] {4}, "keep");
+        insertEntity(HISTORY_ACCOUNT_ID, new byte[] {4}, "stale");
         insertHistory(HISTORY_ACCOUNT_ID);
 
         migration.doMigrate();
@@ -218,7 +221,7 @@ final class AccountInfoKeyMigrationTest extends ImporterIntegrationTest {
         assertAccount(SIMPLE_ACCOUNT_ID, HexFormat.of().parseHex(SIMPLE_KEY_HEX), SIMPLE_PUBLIC_KEY);
         assertAccount(COMPLEX_ACCOUNT_ID, HexFormat.of().parseHex(COMPLEX_KEY_HEX), null);
         assertAccount(UNLISTED_ACCOUNT_ID, new byte[] {3}, "keep");
-        assertAccount(HISTORY_ACCOUNT_ID, new byte[] {4}, "keep");
+        assertAccount(HISTORY_ACCOUNT_ID, HexFormat.of().parseHex(HISTORY_KEY_HEX), HISTORY_PUBLIC_KEY);
         assertThat(countEntities()).isEqualTo(4);
     }
 

@@ -35,9 +35,9 @@ import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 
 /**
  * Backfills {@code entity.key} and {@code entity.public_key} from {@code accountKey.csv}. Each row is an account id and
- * the hex-encoded protobuf key. Only accounts listed in the file that have no {@code entity_history} row for that id
- * and whose {@code lower(timestamp_range)} is before {@link #CN_DUMP_TIMESTAMP} are updated, so a key set at or after
- * the dump is left as it is.
+ * the hex-encoded protobuf key. Every current {@code entity} row listed in the file whose
+ * {@code lower(timestamp_range)} is before {@link #CN_DUMP_TIMESTAMP} is updated, including accounts that already have
+ * {@code entity_history} rows. A key set at or after the dump is left as it is.
  *
  * <p>{@link #doMigrate()} applies the keys when {@code record_file} is already at the dump. Otherwise {@link #onEnd}
  * calls {@code updateAccountKeys} on the parser thread for the first record file at or after the dump whose previous
@@ -60,7 +60,6 @@ final class AccountInfoKeyMigration extends RepeatableMigration implements Recor
                 public_key = :publicKey
             where id = :id
               and lower(timestamp_range) < :timestamp
-              and not exists (select 1 from entity_history where id = :id)
             """;
 
     private final Resource accountKey;
