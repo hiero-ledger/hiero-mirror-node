@@ -7,9 +7,11 @@ import static org.hiero.mirror.importer.ImporterProperties.HederaNetwork.MAINNET
 import static org.hiero.mirror.importer.ImporterProperties.HederaNetwork.TESTNET;
 import static org.hiero.mirror.importer.migration.AccountInfoKeyMigration.CN_DUMP_TIMESTAMP;
 
+import com.hederahashgraph.api.proto.java.ResponseCodeEnum;
 import java.util.HexFormat;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
+import org.hiero.mirror.common.domain.transaction.TransactionType;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.importer.ImporterIntegrationTest;
 import org.hiero.mirror.importer.ImporterProperties;
@@ -23,6 +25,10 @@ import org.junit.jupiter.api.Test;
 final class AccountInfoKeyMigrationTest extends ImporterIntegrationTest {
 
     private static final long AFTER_TIMESTAMP_ACCOUNT_ID = 1038L;
+    private static final String AFTER_TIMESTAMP_KEY_HEX =
+            "12204d90a5e3899a216e17c160961dad73e074fddf284e3a037a361eca1f5f75b837";
+    private static final String AFTER_TIMESTAMP_PUBLIC_KEY =
+            "4d90a5e3899a216e17c160961dad73e074fddf284e3a037a361eca1f5f75b837";
     private static final long BEFORE_TIMESTAMP_ACCOUNT_ID = 1022L;
     private static final String BEFORE_TIMESTAMP_KEY_HEX =
             "12200527923814cdd6409c4fa42346691437bff1e7fa0a0944638bf6e4c7b04eec85";
@@ -176,7 +182,7 @@ final class AccountInfoKeyMigrationTest extends ImporterIntegrationTest {
     }
 
     @Test
-    void skipsEntitiesAtOrAfterTimestamp() throws Exception {
+    void updatesEntitiesBeforeAndAfterDump() throws Exception {
         final long timestamp = DomainUtils.convertToNanosMax(CN_DUMP_TIMESTAMP);
         ingestThroughDump();
         insertEntity(BEFORE_TIMESTAMP_ACCOUNT_ID, new byte[] {1}, "stale", timestamp - 1);
@@ -190,6 +196,21 @@ final class AccountInfoKeyMigrationTest extends ImporterIntegrationTest {
                 HexFormat.of().parseHex(BEFORE_TIMESTAMP_KEY_HEX),
                 BEFORE_TIMESTAMP_PUBLIC_KEY);
         assertAccount(ON_TIMESTAMP_ACCOUNT_ID, new byte[] {2}, "stale");
+        assertAccount(
+                AFTER_TIMESTAMP_ACCOUNT_ID,
+                HexFormat.of().parseHex(AFTER_TIMESTAMP_KEY_HEX),
+                AFTER_TIMESTAMP_PUBLIC_KEY);
+    }
+
+    @Test
+    void keepsEntityAfterDumpWhenCryptoUpdateExists() throws Exception {
+        final long timestamp = DomainUtils.convertToNanosMax(CN_DUMP_TIMESTAMP);
+        ingestThroughDump();
+        insertEntity(AFTER_TIMESTAMP_ACCOUNT_ID, new byte[] {3}, "stale", timestamp + 1);
+        insertCryptoUpdate(AFTER_TIMESTAMP_ACCOUNT_ID, timestamp + 2);
+
+        migration.doMigrate();
+
         assertAccount(AFTER_TIMESTAMP_ACCOUNT_ID, new byte[] {3}, "stale");
     }
 
@@ -260,6 +281,21 @@ final class AccountInfoKeyMigrationTest extends ImporterIntegrationTest {
                 .recordFile()
                 .customize(r -> r.consensusStart(timestamp - 1).consensusEnd(timestamp))
                 .persist();
+    }
+
+    private void insertCryptoUpdate(long entityId, long consensusTimestamp) {
+        jdbcOperations.update(
+                """
+                insert into transaction (
+                    consensus_timestamp, entity_id, payer_account_id, result, type, valid_start_ns)
+                values (?, ?, ?, ?, ?, ?)
+                """,
+                consensusTimestamp,
+                entityId,
+                entityId,
+                ResponseCodeEnum.SUCCESS.getNumber(),
+                TransactionType.CRYPTOUPDATEACCOUNT.getProtoId(),
+                consensusTimestamp);
     }
 
     private void insertEntity(long id, byte[] key, String publicKey) {
