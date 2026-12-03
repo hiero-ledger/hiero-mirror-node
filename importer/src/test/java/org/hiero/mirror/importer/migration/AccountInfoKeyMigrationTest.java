@@ -45,6 +45,10 @@ final class AccountInfoKeyMigrationTest extends ImporterIntegrationTest {
     private static final String LAST_KEY_HEX = "1220e90b696a69ccbea189631c877e96e27c634eddb15bd37771890f71830fc82e05";
     private static final String LAST_PUBLIC_KEY = "e90b696a69ccbea189631c877e96e27c634eddb15bd37771890f71830fc82e05";
     private static final long ON_TIMESTAMP_ACCOUNT_ID = 1023L;
+    private static final String ON_TIMESTAMP_KEY_HEX =
+            "1220bbbbb392057f06fe616958e50386a3da38ca7af0627238d4c74e0a371a5b0c0e";
+    private static final String ON_TIMESTAMP_PUBLIC_KEY =
+            "bbbbb392057f06fe616958e50386a3da38ca7af0627238d4c74e0a371a5b0c0e";
     private static final long SIMPLE_ACCOUNT_ID = 1011L;
     private static final String SIMPLE_KEY_HEX = "1220b5238a7964882fe1ac664ae32f41bdbe726a058773559e197cbd17abaf00e647";
     private static final String SIMPLE_PUBLIC_KEY = "b5238a7964882fe1ac664ae32f41bdbe726a058773559e197cbd17abaf00e647";
@@ -116,7 +120,7 @@ final class AccountInfoKeyMigrationTest extends ImporterIntegrationTest {
     }
 
     @Test
-    void keepsKeysUpdatedAfterDump() throws Exception {
+    void updatesEntityStartingAtDump() throws Exception {
         final long timestamp = DomainUtils.convertToNanosMax(CN_DUMP_TIMESTAMP);
         ingestThroughDump();
         insertEntity(SIMPLE_ACCOUNT_ID, new byte[] {1}, "stale", timestamp - 1);
@@ -124,17 +128,16 @@ final class AccountInfoKeyMigrationTest extends ImporterIntegrationTest {
         migration.doMigrate();
         assertAccount(SIMPLE_ACCOUNT_ID, HexFormat.of().parseHex(SIMPLE_KEY_HEX), SIMPLE_PUBLIC_KEY);
 
-        final byte[] laterKey = new byte[] {9};
         jdbcOperations.update(
                 "update entity set key = ?, public_key = ?, timestamp_range = int8range(?, null) where id = ?",
-                laterKey,
+                new byte[] {9},
                 "later",
                 timestamp,
                 SIMPLE_ACCOUNT_ID);
         migration.setExecuted(false);
         migration.doMigrate();
 
-        assertAccount(SIMPLE_ACCOUNT_ID, laterKey, "later");
+        assertAccount(SIMPLE_ACCOUNT_ID, HexFormat.of().parseHex(SIMPLE_KEY_HEX), SIMPLE_PUBLIC_KEY);
     }
 
     @Test
@@ -195,7 +198,7 @@ final class AccountInfoKeyMigrationTest extends ImporterIntegrationTest {
                 BEFORE_TIMESTAMP_ACCOUNT_ID,
                 HexFormat.of().parseHex(BEFORE_TIMESTAMP_KEY_HEX),
                 BEFORE_TIMESTAMP_PUBLIC_KEY);
-        assertAccount(ON_TIMESTAMP_ACCOUNT_ID, new byte[] {2}, "stale");
+        assertAccount(ON_TIMESTAMP_ACCOUNT_ID, HexFormat.of().parseHex(ON_TIMESTAMP_KEY_HEX), ON_TIMESTAMP_PUBLIC_KEY);
         assertAccount(
                 AFTER_TIMESTAMP_ACCOUNT_ID,
                 HexFormat.of().parseHex(AFTER_TIMESTAMP_KEY_HEX),
