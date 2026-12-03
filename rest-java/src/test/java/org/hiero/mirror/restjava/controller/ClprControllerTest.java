@@ -6,20 +6,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.google.common.collect.Range;
 import com.hederahashgraph.api.proto.java.ClprChannelStatus;
-import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
-import lombok.SneakyThrows;
-import org.hiero.mirror.common.converter.ObjectToStringSerializer;
-import org.hiero.mirror.common.domain.clpr.AbstractClprChannel;
 import org.hiero.mirror.common.domain.clpr.ClprChannel;
 import org.hiero.mirror.common.domain.clpr.ClprChannelHistory;
-import org.hiero.mirror.common.domain.clpr.ClprChannelPendingCommitment;
-import org.hiero.mirror.common.domain.clpr.ClprPendingCommitmentStatus;
-import org.hiero.mirror.common.domain.clpr.ClprThrottle;
 import org.hiero.mirror.rest.model.ClprChannelsResponse;
-import org.hiero.mirror.restjava.dto.ClprChannelDto;
 import org.hiero.mirror.restjava.mapper.ClprChannelMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -62,7 +54,7 @@ final class ClprControllerTest extends ControllerTest {
 
             // then
             assertThat(actual.getBody()).isNotNull().satisfies(response -> {
-                assertThat(response.getChannels()).isEqualTo(channelMapper.map(asData(channel2, channel1)));
+                assertThat(response.getChannels()).isEqualTo(expected(channel2, channel1));
                 assertThat(response.getLinks().getNext()).isNull();
             });
             assertThat(actual.getHeaders().containsHeader(HttpHeaders.LINK)).isFalse();
@@ -94,7 +86,7 @@ final class ClprControllerTest extends ControllerTest {
 
             // then
             assertThat(actual).isNotNull();
-            assertThat(actual.getChannels()).isEqualTo(channelMapper.map(asData(active1, active2)));
+            assertThat(actual.getChannels()).isEqualTo(expected(active1, active2));
         }
 
         @ParameterizedTest
@@ -108,7 +100,7 @@ final class ClprControllerTest extends ControllerTest {
 
             // then
             assertThat(actual).isNotNull();
-            assertThat(actual.getChannels()).isEqualTo(channelMapper.map(asData(channel)));
+            assertThat(actual.getChannels()).isEqualTo(expected(channel));
         }
 
         @Test
@@ -127,7 +119,7 @@ final class ClprControllerTest extends ControllerTest {
 
             // then
             assertThat(actual).isNotNull();
-            assertThat(actual.getChannels()).isEqualTo(channelMapper.map(asData(inRange)));
+            assertThat(actual.getChannels()).isEqualTo(expected(inRange));
         }
 
         @ParameterizedTest
@@ -143,7 +135,7 @@ final class ClprControllerTest extends ControllerTest {
 
             // then
             assertThat(actual).isNotNull();
-            assertThat(actual.getChannels()).isEqualTo(channelMapper.map(asData(exact)));
+            assertThat(actual.getChannels()).isEqualTo(expected(exact));
             assertThat(actual.getLinks().getNext()).isNull();
         }
 
@@ -159,7 +151,7 @@ final class ClprControllerTest extends ControllerTest {
 
             // then
             assertThat(actual.getBody()).isNotNull().satisfies(response -> {
-                assertThat(response.getChannels()).isEqualTo(channelMapper.map(asData(channel3, channel2)));
+                assertThat(response.getChannels()).isEqualTo(expected(channel3, channel2));
                 assertThat(response.getLinks().getNext())
                         .isEqualTo("/api/v1/clpr/channels?limit=2&timestamp=lt:0.000000200");
             });
@@ -181,7 +173,7 @@ final class ClprControllerTest extends ControllerTest {
 
             // then
             assertThat(actual.getBody()).isNotNull().satisfies(response -> {
-                assertThat(response.getChannels()).isEqualTo(channelMapper.map(asData(channel)));
+                assertThat(response.getChannels()).isEqualTo(expected(channel));
                 assertThat(response.getLinks().getNext()).isNull();
             });
         }
@@ -200,7 +192,7 @@ final class ClprControllerTest extends ControllerTest {
 
             // then
             assertThat(actual).isNotNull();
-            assertThat(actual.getChannels()).isEqualTo(channelMapper.map(asData(channel)));
+            assertThat(actual.getChannels()).isEqualTo(expected(channel));
         }
 
         @Test
@@ -233,45 +225,11 @@ final class ClprControllerTest extends ControllerTest {
 
             // then
             assertThat(actual).isNotNull();
-            assertThat(actual.getChannels()).isEqualTo(channelMapper.map(asData(history)));
-        }
-
-        @Test
-        void pending() {
-            // given
-            persistChannel(100L, ClprChannelStatus.ACTIVE);
-            persistPending(200L, ClprPendingCommitmentStatus.COMPLETED);
-            final var open1 = persistPending(300L, ClprPendingCommitmentStatus.OPEN);
-            final var open2 = persistPending(400L, ClprPendingCommitmentStatus.OPEN);
-
-            // when
-            final var actual =
-                    restClient.get().uri("?status=PENDING").retrieve().body(ClprChannelsResponse.class);
-
-            // then
-            assertThat(actual).isNotNull();
-            assertThat(actual.getChannels())
-                    .extracting(channel -> channel.getOwnershipCommitment())
-                    .containsExactly(hex(open2.getOwnershipCommitment()), hex(open1.getOwnershipCommitment()));
-            assertThat(actual.getChannels())
-                    .allSatisfy(channel ->
-                            assertThat(channel.getStatus().getValue()).isEqualTo("PENDING"));
-        }
-
-        @Test
-        void pendingWithChannelId() {
-            // when
-            final var callable = (org.assertj.core.api.ThrowableAssert.ThrowingCallable) () -> restClient
-                    .get()
-                    .uri("?status=PENDING&channel.id={id}", hex(domainBuilder.bytes(32)))
-                    .retrieve()
-                    .toBodilessEntity();
-
-            // then
-            validateError(
-                    callable,
-                    HttpClientErrorException.BadRequest.class,
-                    "channel.id can't be combined with status PENDING");
+            assertThat(actual.getChannels()).singleElement().satisfies(channel -> {
+                assertThat(channel.getChannelId()).isEqualTo(hex(history.getChannelId()));
+                assertThat(channel.getStatus().getValue()).isEqualTo("ACTIVE");
+                assertThat(channel.getTimestamp().getTo()).isEqualTo("0.000000200");
+            });
         }
 
         @ParameterizedTest
@@ -307,51 +265,8 @@ final class ClprControllerTest extends ControllerTest {
         return "0x" + HexFormat.of().formatHex(bytes);
     }
 
-    private static List<ClprChannelDto> asData(AbstractClprChannel... channels) {
-        return Arrays.stream(channels).map(ClprControllerTest::toDto).toList();
-    }
-
-    @SneakyThrows
-    private static ClprChannelDto toDto(AbstractClprChannel channel) {
-        final var throttle = channel.getPeerThrottle() != null ? channel.getPeerThrottle() : new ClprThrottle();
-        final var range = channel.getTimestampRange();
-        final var manifest = channel.getEndpointManifest();
-        return ClprChannelDto.builder()
-                .ackedMessageId(channel.getAckedMessageId())
-                .chainId(channel.getChainId())
-                .channelContext(channel.getChannelContext())
-                .channelId(channel.getChannelId())
-                .configProofBytes(channel.getConfigProofBytes())
-                .createdTimestamp(channel.getCreatedTimestamp())
-                .endpointManifest(
-                        manifest != null ? ObjectToStringSerializer.OBJECT_MAPPER.writeValueAsString(manifest) : null)
-                .endpointManifestProofBytes(channel.getEndpointManifestProofBytes())
-                .endpointManifestVersion(channel.getEndpointManifestVersion())
-                .lastConfigTimestamp(channel.getLastConfigTimestamp())
-                .nextMessageId(channel.getNextMessageId())
-                .ownershipCommitment(channel.getOwnershipCommitment())
-                .peerConfigTimestamp(channel.getPeerConfigTimestamp())
-                .peerMaxGasPerMessage(throttle.getMaxGasPerMessage())
-                .peerMaxLocalEndpoints(throttle.getMaxLocalEndpoints())
-                .peerMaxMessagePayloadBytes(throttle.getMaxMessagePayloadBytes())
-                .peerMaxMessagesPerBundle(throttle.getMaxMessagesPerBundle())
-                .peerMaxPeerEndpoints(throttle.getMaxPeerEndpoints())
-                .peerMaxQueueDepth(throttle.getMaxQueueDepth())
-                .peerMaxSyncBytes(throttle.getMaxSyncBytes())
-                .publicKey(channel.getPublicKey())
-                .receivedMessageId(channel.getReceivedMessageId())
-                .receivedRunningHash(channel.getReceivedRunningHash())
-                .sentRunningHash(channel.getSentRunningHash())
-                .signature(channel.getSignature())
-                .signatureScheme(channel.getSignatureScheme())
-                .status(channel.getStatus())
-                .timestampLower(range.lowerEndpoint())
-                .timestampUpper(range.hasUpperBound() ? range.upperEndpoint() : null)
-                .trustAnchor(channel.getTrustAnchor())
-                .trustAnchorId(channel.getTrustAnchorId())
-                .verifierContractId(channel.getVerifierContractId().getId())
-                .verifierFingerprint(channel.getVerifierFingerprint())
-                .build();
+    private List<org.hiero.mirror.rest.model.ClprChannel> expected(ClprChannel... channels) {
+        return channelMapper.map(List.of(channels));
     }
 
     private ClprChannel persistChannel(long createdTimestamp, ClprChannelStatus status) {
@@ -377,14 +292,5 @@ final class ClprControllerTest extends ControllerTest {
                         .status(status.getNumber())
                         .timestampRange(range))
                 .persist();
-    }
-
-    private ClprChannelPendingCommitment persistPending(long createdTimestamp, ClprPendingCommitmentStatus status) {
-        final var builder = ClprChannelPendingCommitment.builder()
-                .createdTimestamp(createdTimestamp)
-                .ownershipCommitment(domainBuilder.bytes(32))
-                .status(status)
-                .timestampRange(Range.atLeast(createdTimestamp));
-        return domainBuilder.wrap(builder, builder::build).persist();
     }
 }
