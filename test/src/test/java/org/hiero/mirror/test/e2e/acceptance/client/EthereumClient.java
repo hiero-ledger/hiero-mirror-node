@@ -258,6 +258,17 @@ public class EthereumClient extends AbstractNetworkClient {
         return result != null && result.asBytes().length > 0;
     }
 
+    private long getNetworkGasPrice() {
+        final var fees = sdkClient.getMirrorNodeClient().getNetworkFees().getFees();
+        for (final var fee : Objects.requireNonNullElse(fees, List.<NetworkFee>of())) {
+            if (ETHEREUM_TRANSACTION.equals(fee.getTransactionType()) && fee.getGas() != null) {
+                return fee.getGas();
+            }
+        }
+
+        throw new IllegalStateException("Mirror node returned no gas price for " + ETHEREUM_TRANSACTION);
+    }
+
     private void logContractFunctionResult(String functionName, ContractFunctionResult contractFunctionResult) {
         if (contractFunctionResult == null) {
             return;
@@ -279,26 +290,15 @@ public class EthereumClient extends AbstractNetworkClient {
         final var offeredGasPrice = rawTransaction.getTransaction() instanceof Transaction1559 transaction
                 ? transaction.getMaxFeePerGas()
                 : rawTransaction.getGasPrice();
-        final long gasPrice = networkGasPrice();
-        final long bufferedGasPrice = Math.ceilDiv(gasPrice * (100L + GAS_PRICE_BUFFER_PERCENT), 100L);
+        final long networkGasPrice = getNetworkGasPrice();
+        final long bufferedGasPrice = Math.ceilDiv(networkGasPrice * (100L + GAS_PRICE_BUFFER_PERCENT), 100L);
         final var shortfall = BigInteger.valueOf(bufferedGasPrice)
                 .subtract(offeredGasPrice.divide(WEIBARS_TO_TINYBARS))
                 .max(BigInteger.ZERO);
         final var allowance = Hbar.fromTinybars(
                 shortfall.multiply(rawTransaction.getGasLimit()).longValueExact());
-        log.debug("Max gas allowance {} for network gas price {} tinybars", allowance, gasPrice);
+        log.debug("Max gas allowance {} for network gas price {} tinybars", allowance, networkGasPrice);
         return allowance;
-    }
-
-    private long networkGasPrice() {
-        final var fees = sdkClient.getMirrorNodeClient().getNetworkFees().getFees();
-        for (final var fee : Objects.requireNonNullElse(fees, List.<NetworkFee>of())) {
-            if (ETHEREUM_TRANSACTION.equals(fee.getTransactionType()) && fee.getGas() != null) {
-                return fee.getGas();
-            }
-        }
-
-        throw new IllegalStateException("Mirror node returned no gas price for " + ETHEREUM_TRANSACTION);
     }
 
     private byte[] signEthereumData(RawTransaction rawTransaction, TransactionType type, Credentials credentials) {
