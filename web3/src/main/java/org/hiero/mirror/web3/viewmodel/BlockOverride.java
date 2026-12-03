@@ -9,6 +9,7 @@ import com.fasterxml.jackson.annotation.JsonAutoDetect.Visibility;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
+import java.time.Duration;
 import java.util.Objects;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -77,11 +78,12 @@ public class BlockOverride {
 
     /**
      * Completes the override of a simulated block that follows {@code previous}, or the selected {@code anchor} block
-     * for the first one. The block is the next block number, one anchor block interval later, unless overridden.
-     * Overridden block numbers and times must increase, and a block number can be at most {@link #MAX_BLOCK_SPAN}
-     * blocks ahead of the selected block, as HIP-1485 requires.
+     * for the first one. The block is the next block number unless overridden, and its time is one {@code blockPeriod}
+     * later for every block number it advances, unless overridden. Block numbers and times must increase, and a block
+     * number can be at most {@link #MAX_BLOCK_SPAN} blocks ahead of the selected block, as HIP-1485 requires.
      */
-    public void initialize(final RecordFile anchor, final @Nullable BlockOverride previous) {
+    public void initialize(
+            final RecordFile anchor, final @Nullable BlockOverride previous, final Duration blockPeriod) {
         final long previousNumber = previous != null ? Objects.requireNonNull(previous.blockNumber) : anchor.getIndex();
         final long previousTime = previous != null
                 ? Objects.requireNonNull(previous.time)
@@ -92,13 +94,14 @@ public class BlockOverride {
             throw new InvalidParametersException(
                     "block_override.block_number must be greater than the previous block's");
         }
-        if (time == null) {
-            time = previousTime + blockInterval(anchor);
-        } else if (time <= previousTime) {
-            throw new InvalidParametersException("block_override.time must be greater than the previous block's");
-        }
         if (blockNumber - anchor.getIndex() > MAX_BLOCK_SPAN) {
             throw new InvalidParametersException("block_override.block_number is too far ahead of the selected block");
+        }
+        if (time == null) {
+            // Block times must increase, so a block is at least a second after the previous one.
+            time = previousTime + (blockNumber - previousNumber) * Math.max(1L, blockPeriod.toSeconds());
+        } else if (time <= previousTime) {
+            throw new InvalidParametersException("block_override.time must be greater than the previous block's");
         }
     }
 
@@ -115,11 +118,5 @@ public class BlockOverride {
     /** EVM {@code block.timestamp} in nanoseconds since epoch, or null to keep the record file value. */
     public @Nullable Long timeNanos() {
         return time == null ? null : DomainUtils.convertToNanosMax(time, 0L);
-    }
-
-    // The anchor block's duration in whole seconds, and at least one so that block times increase.
-    private static long blockInterval(final RecordFile anchor) {
-        final long duration = anchor.getConsensusEnd() - anchor.getConsensusStart();
-        return Math.max(1L, (duration + DomainUtils.NANOS_PER_SECOND / 2) / DomainUtils.NANOS_PER_SECOND);
     }
 }

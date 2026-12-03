@@ -8,6 +8,7 @@ import static org.hiero.mirror.web3.service.model.CallServiceParameters.CallType
 import static org.hiero.mirror.web3.validation.HexValidator.HEX_PREFIX;
 
 import com.google.common.base.Suppliers;
+import com.hedera.node.config.data.BlockStreamConfig;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.inject.Named;
 import java.util.ArrayList;
@@ -15,6 +16,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import java.util.function.LongConsumer;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.tuweni.bytes.Bytes;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
@@ -30,6 +32,7 @@ import org.hiero.mirror.web3.exception.BlockNumberNotFoundException;
 import org.hiero.mirror.web3.exception.MirrorEvmTransactionException;
 import org.hiero.mirror.web3.service.model.ContractExecutionParameters;
 import org.hiero.mirror.web3.state.BlockStateOverrides;
+import org.hiero.mirror.web3.state.Utils;
 import org.hiero.mirror.web3.throttle.ThrottleProperties;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.SimulateRequest;
@@ -59,12 +62,21 @@ public class ContractSimulateService extends ContractCallService {
     }
 
     /**
-     * Runs the simulation in {@code context}, which must be the bound {@link ContractCallContext} holding the gas of all
-     * calls as {@link ContractCallContext#getRefundableGas() refundable gas}. Afterwards it holds the refundable gas of
-     * the executed calls plus the gas of the calls that did not run.
+     * Runs the simulation in a new {@link ContractCallContext}, with the throttled {@code gas} of all calls. Once it
+     * finishes, successfully or not, {@code restoreGas} receives the
+     * {@link ContractCallContext#getRefundableGas() refundable gas} of the executed calls plus the gas of the calls that
+     * did not run, so the caller can restore the throttle gas it did not use.
      */
-    public SimulateResponse simulate(final SimulateRequest request, final ContractCallContext context) {
-        return new SimulateResponse().result(runSimulation(request, context));
+    public SimulateResponse simulate(final SimulateRequest request, final long gas, final LongConsumer restoreGas) {
+        return ContractCallContext.run(context -> {
+            // Until the EVM runs, none of the reserved gas has been used, so all of it is refundable.
+            context.setRefundableGas(gas);
+            try {
+                return new SimulateResponse().result(runSimulation(request, context));
+            } finally {
+                restoreGas.accept(context.getRefundableGas());
+            }
+        });
     }
 
     private SimulateCallResult executeCall(
@@ -112,11 +124,15 @@ public class ContractSimulateService extends ContractCallService {
         context.setSimulateContext(simulateContext);
 
         // Validated before any call runs.
+        final var blockPeriod = evmProperties
+                .getVersionedConfiguration()
+                .getConfigData(BlockStreamConfig.class)
+                .blockPeriod();
         final var blockStateCalls = request.getBlockStateCalls();
         BlockOverride previousBlock = null;
         for (final var blockStateCall : blockStateCalls) {
             final var blockOverride = blockStateCall.getBlockOverride();
-            blockOverride.initialize(anchor, previousBlock);
+            blockOverride.initialize(anchor, previousBlock, blockPeriod);
             previousBlock = blockOverride;
         }
         final var timeout = web3Properties.getApi(SIMULATE).getResponse().getTimeout();
@@ -144,7 +160,8 @@ public class ContractSimulateService extends ContractCallService {
                     // Only computed when the call has logs.
                     final var transactionHash =
                             Suppliers.memoize(() -> syntheticTransactionHash(params, block, callTransactionIndex));
-                    final Consumer<SimulateLog> logFinalizer = log -> log.blockHash(block.hash())
+                    final Consumer<SimulateLog> logFinalizer = simulateLog -> simulateLog
+                            .blockHash(block.hash())
                             .blockNumber(block.number())
                             .index(logIndex.getAndIncrement())
                             .transactionHash(transactionHash.get())
@@ -197,8 +214,7 @@ public class ContractSimulateService extends ContractCallService {
         return new SimulateCallError().code(REVERT_ERROR_CODE).data(returnData).message(message);
     }
 
-    // A simulated block gets a synthetic hash derived from the selected block's. Hashes are truncated to 32 bytes, as
-    // BLOCKHASH does.
+    // A simulated block gets a synthetic hash derived from the selected block's.
     private record SimulatedBlock(String hash, long number) {
 
         SimulatedBlock(final RecordFile anchor, final long number) {
@@ -206,8 +222,7 @@ public class ContractSimulateService extends ContractCallService {
         }
 
         private static String blockHash(final RecordFile anchor, final long number) {
-            final var anchorHash = HEX_PREFIX + StringUtils.substring(anchor.getHash(), 0, 64);
-            final var seed = Bytes.concatenate(Bytes.fromHexString(anchorHash), Bytes.ofUnsignedLong(number));
+            final var seed = Bytes.concatenate(Utils.toBlockHash(anchor).getBytes(), Bytes.ofUnsignedLong(number));
             return Hash.keccak256(seed).toHexString();
         }
     }

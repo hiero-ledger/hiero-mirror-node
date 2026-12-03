@@ -5,6 +5,7 @@ package org.hiero.mirror.web3.viewmodel;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Duration;
 import org.apache.tuweni.bytes.Bytes32;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.common.util.DomainUtils;
@@ -19,11 +20,11 @@ class BlockOverrideTest {
 
     private static final long ANCHOR_NUMBER = 100L;
     private static final long ANCHOR_TIME = 1_700_000_000L;
-    // A 2 second block, ending a little before the next second.
+    private static final Duration BLOCK_PERIOD = Duration.ofSeconds(2L);
     private static final RecordFile ANCHOR = RecordFile.builder()
             .index(ANCHOR_NUMBER)
             .consensusStart(ANCHOR_TIME * DomainUtils.NANOS_PER_SECOND + 5)
-            .consensusEnd((ANCHOR_TIME + 2) * DomainUtils.NANOS_PER_SECOND - 10)
+            .consensusEnd((ANCHOR_TIME + 5) * DomainUtils.NANOS_PER_SECOND)
             .build();
 
     @Test
@@ -98,8 +99,8 @@ class BlockOverrideTest {
         final var first = new BlockOverride();
         final var second = new BlockOverride();
 
-        first.initialize(ANCHOR, null);
-        second.initialize(ANCHOR, first);
+        first.initialize(ANCHOR, null, BLOCK_PERIOD);
+        second.initialize(ANCHOR, first, BLOCK_PERIOD);
 
         assertThat(first.blockNumber()).isEqualTo(ANCHOR_NUMBER + 1);
         assertThat(first.time()).isEqualTo(ANCHOR_TIME + 2);
@@ -108,21 +109,30 @@ class BlockOverrideTest {
     }
 
     @Test
-    void initializeUsesTheAnchorBlockInterval() {
-        final var anchor = ANCHOR.toBuilder()
-                .consensusEnd((ANCHOR_TIME + 5) * DomainUtils.NANOS_PER_SECOND)
-                .build();
-        final var shortAnchor =
-                ANCHOR.toBuilder().consensusEnd(ANCHOR.getConsensusStart()).build();
+    void initializeUsesTheBlockPeriodNotTheAnchorDuration() {
         final var block = new BlockOverride();
-        final var afterShortAnchor = new BlockOverride();
+        final var afterSubSecondPeriod = new BlockOverride();
 
-        block.initialize(anchor, null);
-        afterShortAnchor.initialize(shortAnchor, null);
+        block.initialize(ANCHOR, null, Duration.ofSeconds(12L));
+        afterSubSecondPeriod.initialize(ANCHOR, null, Duration.ofMillis(500L));
 
-        assertThat(block.time()).isEqualTo(ANCHOR_TIME + 5);
-        // Block times must increase, so the interval is at least one second.
-        assertThat(afterShortAnchor.time()).isEqualTo(ANCHOR_TIME + 1);
+        assertThat(block.time()).isEqualTo(ANCHOR_TIME + 12);
+        // Block times must increase, so a block is at least a second after the previous one.
+        assertThat(afterSubSecondPeriod.time()).isEqualTo(ANCHOR_TIME + 1);
+    }
+
+    @Test
+    void initializeAdvancesTheTimeForEveryBlockNumberItSkips() {
+        final var previous = BlockOverride.builder()
+                .blockNumber(ANCHOR_NUMBER + 1)
+                .time(ANCHOR_TIME + 100)
+                .build();
+        final var override =
+                BlockOverride.builder().blockNumber(ANCHOR_NUMBER + 31).build();
+
+        override.initialize(ANCHOR, previous, BLOCK_PERIOD);
+
+        assertThat(override.time()).isEqualTo(ANCHOR_TIME + 100 + 30 * BLOCK_PERIOD.toSeconds());
     }
 
     @Test
@@ -138,7 +148,7 @@ class BlockOverrideTest {
                 .build();
         final var expected = override.toBuilder().build();
 
-        override.initialize(ANCHOR, null);
+        override.initialize(ANCHOR, null, BLOCK_PERIOD);
 
         assertThat(override).isEqualTo(expected);
     }
@@ -149,7 +159,7 @@ class BlockOverrideTest {
                 .blockNumber(ANCHOR_NUMBER + BlockOverride.MAX_BLOCK_SPAN)
                 .build();
 
-        override.initialize(ANCHOR, null);
+        override.initialize(ANCHOR, null, BLOCK_PERIOD);
 
         assertThat(override.blockNumber()).isEqualTo(ANCHOR_NUMBER + BlockOverride.MAX_BLOCK_SPAN);
     }
@@ -160,7 +170,8 @@ class BlockOverrideTest {
         final var override =
                 BlockOverride.builder().blockNumber(blockNumber).time(time).build();
 
-        assertThatThrownBy(() -> override.initialize(ANCHOR, null)).isInstanceOf(InvalidParametersException.class);
+        assertThatThrownBy(() -> override.initialize(ANCHOR, null, BLOCK_PERIOD))
+                .isInstanceOf(InvalidParametersException.class);
     }
 
     @ParameterizedTest
@@ -173,6 +184,7 @@ class BlockOverrideTest {
         final var override =
                 BlockOverride.builder().blockNumber(blockNumber).time(time).build();
 
-        assertThatThrownBy(() -> override.initialize(ANCHOR, previous)).isInstanceOf(InvalidParametersException.class);
+        assertThatThrownBy(() -> override.initialize(ANCHOR, previous, BLOCK_PERIOD))
+                .isInstanceOf(InvalidParametersException.class);
     }
 }

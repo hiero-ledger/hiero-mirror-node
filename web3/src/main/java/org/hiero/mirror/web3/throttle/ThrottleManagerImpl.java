@@ -71,7 +71,7 @@ final class ThrottleManagerImpl implements ThrottleManager {
     }
 
     private void applyRequestFilters(ContractCallRequest request) {
-        for (var requestFilter : throttleProperties.getRequest()) {
+        for (final var requestFilter : throttleProperties.getRequest()) {
             if (requestFilter.test(request)) {
                 action(requestFilter, request);
             }

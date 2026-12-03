@@ -12,7 +12,6 @@ import lombok.CustomLog;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.rest.model.SimulateResponse;
 import org.hiero.mirror.web3.Web3Properties;
-import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.exception.InvalidParametersException;
 import org.hiero.mirror.web3.service.ContractExecutionService;
@@ -65,15 +64,7 @@ class ContractController {
         validateSimulateRequest(request);
 
         final long gas = throttleManager.throttle(request);
-        return ContractCallContext.run(context -> {
-            // Until the EVM runs, none of the reserved gas has been used, so all of it is refundable.
-            context.setRefundableGas(gas);
-            try {
-                return contractSimulateService.simulate(request, context);
-            } finally {
-                throttleManager.restore(context.getRefundableGas());
-            }
-        });
+        return contractSimulateService.simulate(request, gas, throttleManager::restore);
     }
 
     private void validateBlockOverrides(final BlockOverride blockOverride) {
@@ -94,10 +85,10 @@ class ContractController {
             throw new ResponseStatusException(
                     HttpStatus.NOT_IMPLEMENTED, "Multiple block_state_calls entries are not supported.");
         }
-        for (final var blockCall : request.getBlockStateCalls()) {
-            validateBlockOverrides(blockCall.getBlockOverride());
-            validateStateOverrides(blockCall.getStateOverrides());
-            for (final var call : blockCall.getCalls()) {
+        for (final var blockStateCall : request.getBlockStateCalls()) {
+            validateBlockOverrides(blockStateCall.getBlockOverride());
+            validateStateOverrides(blockStateCall.getStateOverrides());
+            for (final var call : blockStateCall.getCalls()) {
                 validateContractMaxGasLimit(call);
                 // HIP-1485 allows them on the entry only.
                 if (!call.getBlockOverride().isEmpty()) {

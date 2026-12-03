@@ -51,7 +51,6 @@ import org.hiero.mirror.rest.model.SimulateLog;
 import org.hiero.mirror.rest.model.SimulateResponse;
 import org.hiero.mirror.web3.ApiProperties;
 import org.hiero.mirror.web3.Web3Properties;
-import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.config.JacksonConfiguration;
 import org.hiero.mirror.web3.evm.exception.PrecompileNotSupportedException;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
@@ -1276,7 +1275,7 @@ final class ContractControllerTest {
         enableSimulate(true);
         final var request = simulateRequest(1);
         final var response = new SimulateResponse().result(List.of());
-        given(contractSimulateService.simulate(eq(request), any())).willReturn(response);
+        given(contractSimulateService.simulate(eq(request), anyLong(), any())).willReturn(response);
 
         simulate(request).andExpect(status().isOk()).andExpect(content().string(convert(response)));
     }
@@ -1286,9 +1285,9 @@ final class ContractControllerTest {
         enableSimulate(true);
         final var request = simulateRequest(2);
         final long refundableGas = 21_000L;
-        given(contractSimulateService.simulate(any(SimulateRequest.class), any()))
+        given(contractSimulateService.simulate(any(SimulateRequest.class), anyLong(), any()))
                 .willAnswer(invocation -> {
-                    invocation.<ContractCallContext>getArgument(1).setRefundableGas(refundableGas);
+                    invocation.<LongConsumer>getArgument(2).accept(refundableGas);
                     return new SimulateResponse().result(List.of());
                 });
 
@@ -1301,18 +1300,17 @@ final class ContractControllerTest {
     }
 
     @Test
-    void simulateFailureRestoresAllGasOfCallsThatDidNotRun() throws Exception {
+    void simulatePassesTheThrottledGasToTheService() throws Exception {
         enableSimulate(true);
         final var request = simulateRequest(2);
         final long throttledGas = 30_000_000L;
         given(throttleManager.throttle(any(SimulateRequest.class))).willReturn(throttledGas);
-        given(contractSimulateService.simulate(any(SimulateRequest.class), any()))
-                .willThrow(new BlockNumberNotFoundException());
+        given(contractSimulateService.simulate(any(SimulateRequest.class), anyLong(), any()))
+                .willReturn(new SimulateResponse().result(List.of()));
 
-        simulate(request).andExpect(status().isBadRequest());
+        simulate(request).andExpect(status().isOk());
 
-        verify(throttleManager).restore(throttledGas);
-        verify(throttleManager).restore(anyLong());
+        verify(contractSimulateService).simulate(eq(request), eq(throttledGas), any());
     }
 
     @Test
@@ -1326,7 +1324,7 @@ final class ContractControllerTest {
         simulate(request).andExpect(status().isNotImplemented());
 
         verify(throttleManager, never()).throttle(any(SimulateRequest.class));
-        verify(contractSimulateService, never()).simulate(any(SimulateRequest.class), any());
+        verify(contractSimulateService, never()).simulate(any(SimulateRequest.class), anyLong(), any());
     }
 
     @Test
@@ -1337,7 +1335,7 @@ final class ContractControllerTest {
         request.setBlockStateCalls(List.of(
                 request.getBlockStateCalls().getFirst(),
                 simulateRequest(1).getBlockStateCalls().getFirst()));
-        given(contractSimulateService.simulate(any(SimulateRequest.class), any()))
+        given(contractSimulateService.simulate(any(SimulateRequest.class), anyLong(), any()))
                 .willReturn(new SimulateResponse().result(List.of()));
 
         try {
@@ -1396,13 +1394,13 @@ final class ContractControllerTest {
         simulate(request).andExpect(status().isBadRequest());
 
         verify(throttleManager, never()).throttle(any(SimulateRequest.class));
-        verify(contractSimulateService, never()).simulate(any(SimulateRequest.class), any());
+        verify(contractSimulateService, never()).simulate(any(SimulateRequest.class), anyLong(), any());
     }
 
     @Test
     void simulateAcceptsEntryBlockOverride() throws Exception {
         enableSimulate(true);
-        given(contractSimulateService.simulate(any(SimulateRequest.class), any()))
+        given(contractSimulateService.simulate(any(SimulateRequest.class), anyLong(), any()))
                 .willReturn(new SimulateResponse().result(List.of()));
 
         simulate("""
@@ -1423,6 +1421,7 @@ final class ContractControllerTest {
                                     request.getBlockStateCalls().getFirst().getBlockOverride();
                             return blockOverride.blockNumber() == 1L && blockOverride.time() == 2L;
                         }),
+                        anyLong(),
                         any());
     }
 
@@ -1456,7 +1455,7 @@ final class ContractControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string(containsString("block_override is only supported on the entry")));
 
-        verify(contractSimulateService, never()).simulate(any(SimulateRequest.class), any());
+        verify(contractSimulateService, never()).simulate(any(SimulateRequest.class), anyLong(), any());
     }
 
     @Test
@@ -1474,7 +1473,7 @@ final class ContractControllerTest {
     @Test
     void simulateBindsSnakeCaseGasPriceAndIntegerBalance() throws Exception {
         enableSimulate(true);
-        given(contractSimulateService.simulate(any(SimulateRequest.class), any()))
+        given(contractSimulateService.simulate(any(SimulateRequest.class), anyLong(), any()))
                 .willReturn(new SimulateResponse().result(List.of()));
 
         simulate("""
@@ -1510,6 +1509,7 @@ final class ContractControllerTest {
                                     && call.getValue() == 1L
                                     && entry.getStateOverrides().getFirst().getBalance() == 1_208_925_819L;
                         }),
+                        anyLong(),
                         any());
     }
 
@@ -1541,7 +1541,7 @@ final class ContractControllerTest {
                                 .logs(List.of(log))
                                 .returnData("0x")
                                 .success(true)));
-        given(contractSimulateService.simulate(any(SimulateRequest.class), any()))
+        given(contractSimulateService.simulate(any(SimulateRequest.class), anyLong(), any()))
                 .willReturn(response);
 
         simulate(simulateRequest(1))
@@ -1596,7 +1596,7 @@ final class ContractControllerTest {
     void simulateAtMaxCallsIsAccepted() throws Exception {
         enableSimulate(true);
         final var request = simulateRequest(SimulateBlockStateCall.MAX_CALLS);
-        given(contractSimulateService.simulate(eq(request), any()))
+        given(contractSimulateService.simulate(eq(request), anyLong(), any()))
                 .willReturn(new SimulateResponse().result(List.of()));
 
         simulate(request).andExpect(status().isOk());

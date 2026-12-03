@@ -16,8 +16,6 @@ import org.jspecify.annotations.NullMarked;
 @RequiredArgsConstructor
 public final class SimulateContext {
 
-    private final boolean traceTransfers;
-
     /** For each currently open frame, innermost on top, the number of its logs that are already in {@link #logs}. */
     private final Deque<Integer> frameLogCounts = new ArrayDeque<>();
 
@@ -26,6 +24,8 @@ public final class SimulateContext {
 
     /** Logs of the current call, in the order they were emitted. The call's result takes the list. */
     private List<SimulateLog> logs = new ArrayList<>();
+
+    private final boolean traceTransfers;
 
     public void startCall() {
         frameLogCounts.clear();

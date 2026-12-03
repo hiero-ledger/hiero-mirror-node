@@ -11,11 +11,13 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doThrow;
 
+import com.hedera.node.config.data.BlockStreamConfig;
 import jakarta.annotation.Resource;
 import java.math.BigInteger;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 import org.hiero.mirror.common.domain.entity.Entity;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.rest.model.SimulateCallError;
@@ -23,7 +25,6 @@ import org.hiero.mirror.rest.model.SimulateCallResult;
 import org.hiero.mirror.rest.model.SimulateLog;
 import org.hiero.mirror.rest.model.SimulateResponse;
 import org.hiero.mirror.web3.Web3Properties;
-import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.exception.BlockNumberNotFoundException;
 import org.hiero.mirror.web3.exception.InvalidParametersException;
 import org.hiero.mirror.web3.service.model.CallServiceParameters;
@@ -641,6 +642,27 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
                 .containsExactly(200L, time, 201L, time + anchorInterval(), 202L, time + 1000);
     }
 
+    @Test
+    void blockTimeFollowsTheBlockNumberGap() {
+        final long time = anchorTime() + 100;
+        final var first = new SimulateBlockStateCall();
+        first.setBlockOverride(
+                BlockOverride.builder().blockNumber(10L).time(time).build());
+        first.setStateOverrides(List.of(codeOverride(TIMESTAMP_CONTRACT, TIMESTAMP_RUNTIME_CODE)));
+        first.setCalls(List.of(timestampCall()));
+        final var second = new SimulateBlockStateCall();
+        second.setBlockOverride(BlockOverride.builder().blockNumber(40L).build());
+        second.setCalls(List.of(timestampCall()));
+        final var request = new SimulateRequest();
+        request.setBlockStateCalls(List.of(first, second));
+
+        final var results = simulate(request).getResult();
+
+        // Block 40 is 30 blocks after block 10, so it is 30 block periods later.
+        assertThat(decodeUint256(results.getLast().getReturnData()).longValue())
+                .isEqualTo(time + 30 * anchorInterval());
+    }
+
     @ParameterizedTest
     @CsvSource({"20,10,19,", "20,10,20,", "20,10,,10", "20,10,,9"})
     void laterBlockOverrideMustIncrease(
@@ -753,15 +775,14 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
         secondCall.setGas(2_000_000L);
         final var request = requestWithSingleEntry(firstCall, secondCall);
 
-        ContractCallContext.run(context -> {
-            context.setRefundableGas(totalGas(request));
-            final var results =
-                    contractSimulateService.simulate(request, context).getResult();
-            final var gasUsed =
-                    results.getFirst().getGasUsed() + results.getLast().getGasUsed();
-            assertThat(context.getRefundableGas()).isEqualTo(3_000_000L - gasUsed);
-            return null;
-        });
+        final var restoredGas = new AtomicLong(-1L);
+
+        final var results = contractSimulateService
+                .simulate(request, totalGas(request), restoredGas::set)
+                .getResult();
+
+        final var gasUsed = results.getFirst().getGasUsed() + results.getLast().getGasUsed();
+        assertThat(restoredGas).hasValue(3_000_000L - gasUsed);
     }
 
     @Test
@@ -966,20 +987,16 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
         return hex.startsWith("0x") ? hex : "0x" + hex;
     }
 
+    // The gas the simulation hands back to the throttle when it fails.
     private long refundableGasAfterFailure(final SimulateRequest request, final Class<? extends Throwable> failure) {
-        return ContractCallContext.run(context -> {
-            context.setRefundableGas(totalGas(request));
-            assertThatThrownBy(() -> contractSimulateService.simulate(request, context))
-                    .isInstanceOf(failure);
-            return context.getRefundableGas();
-        });
+        final var restoredGas = new AtomicLong(-1L);
+        assertThatThrownBy(() -> contractSimulateService.simulate(request, totalGas(request), restoredGas::set))
+                .isInstanceOf(failure);
+        return restoredGas.get();
     }
 
     private SimulateResponse simulate(final SimulateRequest request) {
-        return ContractCallContext.run(context -> {
-            context.setRefundableGas(totalGas(request));
-            return contractSimulateService.simulate(request, context);
-        });
+        return contractSimulateService.simulate(request, totalGas(request), restoredGas -> {});
     }
 
     private SimulateRequest requestWithSingleEntry(final ContractCallRequest... calls) {
@@ -999,10 +1016,13 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
         return request;
     }
 
-    // The anchor block's duration in whole seconds, at least one, which simulated blocks follow each other by.
+    // The configured block period, which simulated blocks follow each other by.
     private long anchorInterval() {
-        final long duration = genesisRecordFile.getConsensusEnd() - genesisRecordFile.getConsensusStart();
-        return Math.max(1L, (duration + DomainUtils.NANOS_PER_SECOND / 2) / DomainUtils.NANOS_PER_SECOND);
+        return evmProperties
+                .getVersionedConfiguration()
+                .getConfigData(BlockStreamConfig.class)
+                .blockPeriod()
+                .toSeconds();
     }
 
     private long anchorTime() {
