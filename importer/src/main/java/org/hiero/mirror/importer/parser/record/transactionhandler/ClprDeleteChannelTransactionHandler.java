@@ -30,12 +30,12 @@ final class ClprDeleteChannelTransactionHandler extends AbstractTransactionHandl
         final long consensusTimestamp = recordItem.getConsensusTimestamp();
         final var clprContext = recordItem.getClprContext();
         final var entry = clprContext == null ? null : clprContext.getClprChannel();
-        if (ClprStateChangeHandler.isMissingStateChange(
+        if (ClprStateChanges.isMissingStateChange(
                 entry, "clpr_channel_value", "ClprDeleteChannel", consensusTimestamp)) {
             return;
         }
 
-        final var builder = ClprStateChangeHandler.populateFromStateChange(entry);
+        final var builder = ClprStateChanges.populateFromStateChange(entry);
         entityListener.onClprChannel(
                 builder.timestampRange(Range.atLeast(consensusTimestamp)).build());
     }

@@ -41,16 +41,14 @@ final class ClprCreateConnectorTransactionHandler extends AbstractTransactionHan
             return;
         }
 
-        // Every field the Connector row needs is on the transaction body itself -- the consensus node derives and
-        // verifies connector_id from the identity key and salt, and validates channel_id and connector_contract, so
-        // no state-change lookup is needed here.
+        // The body carries every field the row needs, so no state-change lookup is required.
         final var transactionBody = recordItem.getTransactionBody().getClprCreateConnector();
         final long consensusTimestamp = recordItem.getConsensusTimestamp();
         final var connectorContractId = transaction.getEntityId();
         final var connector = ClprConnector.builder()
                 .adminKey(DomainUtils.toBytes(transactionBody.getAdminKey().toByteString()))
                 .channelId(DomainUtils.toBytes(transactionBody.getChannelId()))
-                .connectorContractId(EntityId.isEmpty(connectorContractId) ? EntityId.ZERO : connectorContractId)
+                .connectorContractId(ClprStateChanges.orZero(connectorContractId))
                 .connectorId(DomainUtils.toBytes(transactionBody.getConnectorId()))
                 .createdTimestamp(consensusTimestamp)
                 .identityKey(

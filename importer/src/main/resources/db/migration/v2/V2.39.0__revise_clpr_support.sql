@@ -73,7 +73,7 @@ create table if not exists clpr_channel_history
 create index if not exists clpr_channel_history__timestamp_range
     on clpr_channel_history using gist (timestamp_range);
 
-select create_distributed_table('clpr_channel', 'channel_id', shard_count := ${shardCount});
+select create_distributed_table('clpr_channel', 'channel_id', colocate_with => 'clpr_message');
 select create_distributed_table('clpr_channel_history', 'channel_id', colocate_with => 'clpr_channel');
 
 create table if not exists clpr_connector

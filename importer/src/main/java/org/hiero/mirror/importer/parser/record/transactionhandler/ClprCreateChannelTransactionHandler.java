@@ -34,7 +34,7 @@ final class ClprCreateChannelTransactionHandler extends AbstractTransactionHandl
         final var transactionBody = recordItem.getTransactionBody().getClprCreateChannel();
         final var clprContext = recordItem.getClprContext();
         final var entry = clprContext == null ? null : clprContext.getClprChannel();
-        if (ClprStateChangeHandler.isMissingStateChange(
+        if (ClprStateChanges.isMissingStateChange(
                 entry, "clpr_channel_value", "ClprCreateChannel", recordItem.getConsensusTimestamp())) {
             return;
         }
@@ -44,10 +44,10 @@ final class ClprCreateChannelTransactionHandler extends AbstractTransactionHandl
         final var verifierContractId =
                 entityIdService.lookup(clprChannelValue.getVerifierContract()).orElse(EntityId.EMPTY);
 
-        final var builder = ClprStateChangeHandler.populateFromStateChange(entry);
+        final var builder = ClprStateChanges.populateFromStateChange(entry);
         final var clprChannel = builder.createdTimestamp(consensusTimestamp)
                 .chainId(clprChannelValue.getChainId())
-                .verifierContractId(EntityId.isEmpty(verifierContractId) ? EntityId.ZERO : verifierContractId)
+                .verifierContractId(ClprStateChanges.orZero(verifierContractId))
                 .verifierFingerprint(DomainUtils.toBytes(clprChannelValue.getVerifierFingerprint()))
                 .peerVerifier(DomainUtils.toBytes(transactionBody.getPeerVerifier()))
                 .salt(DomainUtils.toBytes(transactionBody.getSalt()))
