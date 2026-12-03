@@ -16,7 +16,7 @@ import jakarta.validation.constraints.Size;
 import java.util.Map;
 import java.util.function.Function;
 import lombok.RequiredArgsConstructor;
-import org.hiero.mirror.rest.model.ClprChannel;
+import org.hiero.mirror.rest.model.ClprChannelInfo;
 import org.hiero.mirror.rest.model.ClprChannelStatus;
 import org.hiero.mirror.rest.model.ClprChannelsResponse;
 import org.hiero.mirror.rest.model.Links;
@@ -44,7 +44,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 final class ClprController {
 
-    private static final Function<ClprChannel, Map<String, String>> EXTRACTOR =
+    private static final Function<ClprChannelInfo, Map<String, String>> EXTRACTOR =
             channel -> ImmutableSortedMap.of(TIMESTAMP, channel.getCreatedTimestamp());
 
     private final ClprChannelMapper clprChannelMapper;
