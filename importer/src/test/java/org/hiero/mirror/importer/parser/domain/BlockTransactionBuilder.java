@@ -99,6 +99,7 @@ import org.hiero.mirror.common.domain.transaction.TransactionType;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.importer.util.Utility;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.context.annotation.Scope;
 import org.springframework.util.CollectionUtils;
@@ -475,8 +476,11 @@ public class BlockTransactionBuilder {
                                         .setAccountValue(Account.newBuilder()
                                                 .setAccountId(accountId)
                                                 .setSmartContract(true)))));
-        var evmTraceDataBuilder =
-                new EvmTraceDataBuilder(contractCallResult.getLogInfoList(), recordItem.getSidecarRecords()).partial();
+        var evmTraceDataBuilder = new EvmTraceDataBuilder(
+                        contractCallResult.getLogInfoList(),
+                        recordItem.getSidecarRecords(),
+                        recordItem.getErrorDetails())
+                .partial();
         if (!skipStorageChange) {
             convertContractStateChanges(evmTraceDataBuilder, recordItem.getSidecarRecords(), stateChangesBuilder);
         }
@@ -524,7 +528,9 @@ public class BlockTransactionBuilder {
                                                 .setAlias(evmAddress)
                                                 .setSmartContract(true)))));
         var evmTraceDataBuilder = new EvmTraceDataBuilder(
-                        contractCreateResult.getLogInfoList(), recordItem.getSidecarRecords())
+                        contractCreateResult.getLogInfoList(),
+                        recordItem.getSidecarRecords(),
+                        recordItem.getErrorDetails())
                 .partial();
         convertContractBytecode(
                 evmTraceDataBuilder, recordItem.getSidecarRecords(), stateChangesBuilder, recordItem.isTopLevel());
@@ -700,8 +706,11 @@ public class BlockTransactionBuilder {
             setter.apply(evmTransactionResult);
 
             // TraceData
-            var evmTraceDataBuilder =
-                    new EvmTraceDataBuilder(contractResult.getLogInfoList(), recordItem.getSidecarRecords()).partial();
+            var evmTraceDataBuilder = new EvmTraceDataBuilder(
+                            contractResult.getLogInfoList(),
+                            recordItem.getSidecarRecords(),
+                            recordItem.getErrorDetails())
+                    .partial();
             var stateChangesBuilder = StateChanges.newBuilder();
             convertContractStateChanges(evmTraceDataBuilder, recordItem.getSidecarRecords(), stateChangesBuilder);
             traceDataList.add(
@@ -1308,10 +1317,16 @@ public class BlockTransactionBuilder {
     }
 
     private record EvmTraceDataBuilder(
-            List<ContractLoginfo> contractLoginfos, List<TransactionSidecarRecord> transactionSidecarRecords) {
+            List<ContractLoginfo> contractLoginfos,
+            List<TransactionSidecarRecord> transactionSidecarRecords,
+            @Nullable String errorDetails) {
 
         EvmTraceData.Builder partial() {
             var builder = EvmTraceData.newBuilder();
+            if (errorDetails != null) {
+                builder.setErrorDetails(errorDetails);
+            }
+
             addContractActions(builder);
             addLogs(builder);
             return builder;

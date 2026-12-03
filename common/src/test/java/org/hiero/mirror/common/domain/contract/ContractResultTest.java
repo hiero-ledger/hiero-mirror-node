@@ -25,6 +25,23 @@ final class ContractResultTest {
     }
 
     @Test
+    void setErrorDetails() {
+        final var errorDetailsPrefix = "error details";
+        final var contractResult = new ContractResult();
+        contractResult.setErrorDetails(errorDetailsPrefix + DomainUtils.NULL_CHARACTER);
+        assertThat(contractResult.getErrorDetails())
+                .startsWith(errorDetailsPrefix)
+                .doesNotContain(String.valueOf(DomainUtils.NULL_CHARACTER));
+
+        final var contractResult2 = ContractResult.builder()
+                .errorDetails(errorDetailsPrefix + DomainUtils.NULL_CHARACTER)
+                .build();
+        assertThat(contractResult2.getErrorDetails())
+                .startsWith(errorDetailsPrefix)
+                .doesNotContain(String.valueOf(DomainUtils.NULL_CHARACTER));
+    }
+
+    @Test
     void setErrorMessage() {
         final var errorMessagePrefix = "error message";
         final var contractResult = new ContractResult();

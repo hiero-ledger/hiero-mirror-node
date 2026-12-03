@@ -22,7 +22,9 @@ type Config struct {
 	Feature             Feature
 	Http                Http
 	Log                 Log
+	MaxTransactionSize  int `yaml:"maxTransactionSize" validate:"min=1024"`
 	Network             string
+	NodeHealth          NodeHealth    `yaml:"nodeHealth"`
 	NodeRefreshInterval time.Duration `yaml:"nodeRefreshInterval"`
 	NodeVersion         string        `yaml:"nodeVersion"`
 	Nodes               NodeMap
@@ -30,6 +32,14 @@ type Config struct {
 	Port                uint16
 	Response            Response
 	ShutdownTimeout     time.Duration `yaml:"shutdownTimeout"`
+}
+
+type NodeHealth struct {
+	Enabled         bool          `yaml:"enabled"`
+	Frequency       time.Duration `yaml:"frequency" validate:"min=30s"`
+	MaxConcurrency  int           `yaml:"maxConcurrency" validate:"min=10"`
+	RecheckCooldown time.Duration `yaml:"recheckCooldown" validate:"min=5s,ltfield=Frequency"`
+	Timeout         time.Duration `yaml:"timeout" validate:"min=2s,max=10s"`
 }
 
 type Cache struct {
@@ -64,10 +74,11 @@ type Feature struct {
 }
 
 type Http struct {
-	IdleTimeout       time.Duration `yaml:"idleTimeout"`
-	ReadTimeout       time.Duration `yaml:"readTimeout"`
-	ReadHeaderTimeout time.Duration `yaml:"readHeaderTimeout"`
-	WriteTimeout      time.Duration `yaml:"writeTimeout"`
+	IdleTimeout        time.Duration `yaml:"idleTimeout"`
+	MaxRequestBodySize int64         `yaml:"maxRequestBodySize" validate:"min=2048"`
+	ReadTimeout        time.Duration `yaml:"readTimeout"`
+	ReadHeaderTimeout  time.Duration `yaml:"readHeaderTimeout"`
+	WriteTimeout       time.Duration `yaml:"writeTimeout"`
 }
 
 type Log struct {
