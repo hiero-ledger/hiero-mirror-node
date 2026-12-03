@@ -52,7 +52,7 @@ import org.springframework.jdbc.core.namedparam.SqlParameterSource;
 final class AccountInfoKeyMigration extends RepeatableMigration implements RecordStreamFileListener {
 
     // The timestamp from the consensus node dump that was used to compare the keys.
-    static final Instant CN_DUMP_TIMESTAMP = Instant.parse("2026-12-01T11:41:38.792373097Z");
+    static final Instant CN_DUMP_TIMESTAMP = Instant.parse("2026-10-19T20:00:00.767739Z");
     private static final long CN_DUMP_TIMESTAMP_NANOS = DomainUtils.convertToNanosMax(CN_DUMP_TIMESTAMP);
 
     private static final String LATEST_RECORD_FILE_SQL = """
