@@ -9,7 +9,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.collect.Range;
 import java.util.List;
-import java.util.Map;
 import org.hiero.mirror.common.domain.clpr.ClprChannel;
 import org.hiero.mirror.common.domain.clpr.ClprEndpoint;
 import org.hiero.mirror.common.domain.clpr.ClprServiceEndpoint;
@@ -99,8 +98,12 @@ final class ClprChannelMapperTest {
 
         assertThat(actual.getEndpointManifest()).satisfies(manifest -> {
             assertThat(manifest.getVersion()).isEqualTo(3L);
-            assertThat(manifest.getEndpoints())
-                    .containsExactly(Map.of("service_endpoint", Map.of("ip_address", "10.0.0.5", "port", 50211)));
+            assertThat(manifest.getEndpoints()).singleElement().satisfies(endpoint -> {
+                assertThat(endpoint.getAccountId()).isNull();
+                assertThat(endpoint.getServiceEndpoint().getIpAddress()).isEqualTo("10.0.0.5");
+                assertThat(endpoint.getServiceEndpoint().getPort()).isEqualTo(50211);
+                assertThat(endpoint.getTlsCertificate()).isNull();
+            });
         });
     }
 
@@ -140,7 +143,7 @@ final class ClprChannelMapperTest {
                   "config_proof_bytes": "0x1122",
                   "created_timestamp": "1726874200.000000000",
                   "endpoint_manifest": {
-                    "endpoints": [{"service_endpoint": {"ip_address": "10.0.0.5", "port": 50211}}],
+                    "endpoints": [{"account_id": null, "service_endpoint": {"ip_address": "10.0.0.5", "port": 50211}, "tls_certificate": null}],
                     "version": 3
                   },
                   "endpoint_manifest_proof_bytes": "0x3344",
@@ -196,14 +199,12 @@ final class ClprChannelMapperTest {
         final var actual = mapper.map(channel);
 
         // then
-        assertThat(actual.getEndpointManifest().getEndpoints())
-                .containsExactly(Map.of(
-                        "account_id",
-                        "0x01",
-                        "service_endpoint",
-                        Map.of("ip_address", "10.0.0.5", "port", 50211),
-                        "tls_certificate",
-                        "0x0203"));
+        assertThat(actual.getEndpointManifest().getEndpoints()).singleElement().satisfies(endpoint -> {
+            assertThat(endpoint.getAccountId()).isEqualTo("0x01");
+            assertThat(endpoint.getServiceEndpoint().getIpAddress()).isEqualTo("10.0.0.5");
+            assertThat(endpoint.getServiceEndpoint().getPort()).isEqualTo(50211);
+            assertThat(endpoint.getTlsCertificate()).isEqualTo("0x0203");
+        });
     }
 
     @Test
