@@ -6,10 +6,12 @@ import static com.hederahashgraph.api.proto.java.ClprChannelStatus.CLOSING_VALUE
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hiero.mirror.common.domain.transaction.StateChangeTestUtils.clprChannelMapUpdate;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import com.google.common.collect.Range;
 import com.hederahashgraph.api.proto.java.ClprDeleteChannelTransactionBody;
+import com.hederahashgraph.api.proto.java.ResponseCodeEnum;
 import com.hederahashgraph.api.proto.java.SignedTransaction;
 import com.hederahashgraph.api.proto.java.Transaction;
 import com.hederahashgraph.api.proto.java.TransactionBody;
@@ -97,6 +99,29 @@ final class ClprDeleteChannelTransactionHandlerTest extends AbstractTransactionH
         verifyNoMoreInteractions(entityListener);
         assertThat(output.getAll())
                 .contains("No clpr_channel_value state change found for successful ClprDeleteChannel");
+    }
+
+    @Test
+    void updateTransactionUnsuccessful() {
+        // given -- a failed deletion carries no state change, but one present must still be ignored
+        final var transactionBody = getDefaultTransactionBody().build();
+        final var clprChannelValue = com.hederahashgraph.api.proto.java.ClprChannel.newBuilder()
+                .setChannelId(transactionBody.getClprDeleteChannel().getChannelId())
+                .setStatus(com.hederahashgraph.api.proto.java.ClprChannelStatus.CLOSING)
+                .build();
+        final var recordItem = buildRecordItem(
+                transactionBody,
+                getDefaultTransactionRecord()
+                        .setReceipt(getTransactionReceipt(ResponseCodeEnum.INVALID_SIGNATURE))
+                        .build(),
+                clprChannelValue);
+        final var transaction = domainBuilder.transaction().get();
+
+        // when
+        transactionHandler.updateTransaction(transaction, recordItem);
+
+        // then
+        verifyNoInteractions(entityListener);
     }
 
     private RecordItem buildRecordItem(

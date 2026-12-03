@@ -82,6 +82,10 @@ import org.hiero.mirror.importer.parser.record.entity.ParserContext;
 import org.hiero.mirror.importer.repository.AssessedCustomFeeRepository;
 import org.hiero.mirror.importer.repository.ClprChannelRepository;
 import org.hiero.mirror.importer.repository.ClprConnectorRepository;
+import org.hiero.mirror.importer.repository.ClprEndpointManifestRepository;
+import org.hiero.mirror.importer.repository.ClprLedgerConfigurationRepository;
+import org.hiero.mirror.importer.repository.ClprMaintenanceRepository;
+import org.hiero.mirror.importer.repository.ClprMessageRepository;
 import org.hiero.mirror.importer.repository.ContractActionRepository;
 import org.hiero.mirror.importer.repository.ContractLogRepository;
 import org.hiero.mirror.importer.repository.ContractRepository;
@@ -141,6 +145,10 @@ final class SqlEntityListenerTest extends ImporterIntegrationTest {
     private final AssessedCustomFeeRepository assessedCustomFeeRepository;
     private final ClprChannelRepository clprChannelRepository;
     private final ClprConnectorRepository clprConnectorRepository;
+    private final ClprEndpointManifestRepository clprEndpointManifestRepository;
+    private final ClprLedgerConfigurationRepository clprLedgerConfigurationRepository;
+    private final ClprMaintenanceRepository clprMaintenanceRepository;
+    private final ClprMessageRepository clprMessageRepository;
     private final ContractActionRepository contractActionRepository;
     private final ContractLogRepository contractLogRepository;
     private final ContractRepository contractRepository;
@@ -543,6 +551,100 @@ final class SqlEntityListenerTest extends ImporterIntegrationTest {
         patchedBySubmitBundle.setTimestampUpper(delete.getTimestampLower());
         assertThat(clprConnectorRepository.findAll()).containsExactly(mergedDelete);
         assertThat(findHistory(ClprConnector.class)).containsExactly(patchedBySubmitBundle);
+    }
+
+    @Test
+    void onClprEndpointManifest() {
+        // given
+        final var manifest1 = domainBuilder.clprEndpointManifest().get();
+        final var manifest2 = domainBuilder.clprEndpointManifest().get();
+
+        // when
+        sqlEntityListener.onClprEndpointManifest(manifest1);
+        sqlEntityListener.onClprEndpointManifest(manifest2);
+        completeFileAndCommit();
+
+        // then
+        assertThat(clprEndpointManifestRepository.findAll()).containsExactlyInAnyOrder(manifest1, manifest2);
+    }
+
+    @Test
+    void onClprLedgerConfiguration() {
+        // given
+        final var configuration1 = domainBuilder.clprLedgerConfiguration().get();
+        final var configuration2 = domainBuilder.clprLedgerConfiguration().get();
+
+        // when
+        sqlEntityListener.onClprLedgerConfiguration(configuration1);
+        sqlEntityListener.onClprLedgerConfiguration(configuration2);
+        completeFileAndCommit();
+
+        // then
+        assertThat(clprLedgerConfigurationRepository.findAll())
+                .containsExactlyInAnyOrder(configuration1, configuration2);
+    }
+
+    @Test
+    void onClprMaintenance() {
+        // given
+        final var maintenance1 = domainBuilder.clprMaintenance().get();
+        final var maintenance2 = domainBuilder.clprMaintenance().get();
+
+        // when
+        sqlEntityListener.onClprMaintenance(maintenance1);
+        sqlEntityListener.onClprMaintenance(maintenance2);
+        completeFileAndCommit();
+
+        // then
+        assertThat(clprMaintenanceRepository.findAll()).containsExactlyInAnyOrder(maintenance1, maintenance2);
+    }
+
+    @Test
+    void onClprMessage() {
+        // given -- one of each message shape
+        final var message = domainBuilder.clprMessage().get();
+        final var reply = domainBuilder.clprResponseMessage().get();
+        final var control = domainBuilder.clprControlMessage().get();
+
+        // when
+        sqlEntityListener.onClprMessage(message);
+        sqlEntityListener.onClprMessage(reply);
+        sqlEntityListener.onClprMessage(control);
+        completeFileAndCommit();
+
+        // then
+        assertThat(clprMessageRepository.findAll()).containsExactlyInAnyOrder(message, reply, control);
+    }
+
+    @Test
+    void onClprPersistDisabled() {
+        // given
+        final var persist = entityProperties.getPersist();
+        final var currentEnabledValue = persist.isClpr();
+        persist.setClpr(false);
+
+        try {
+            // when
+            sqlEntityListener.onClprChannel(domainBuilder.clprChannel().get());
+            sqlEntityListener.onClprConnector(domainBuilder.clprConnector().get());
+            sqlEntityListener.onClprEndpointManifest(
+                    domainBuilder.clprEndpointManifest().get());
+            sqlEntityListener.onClprLedgerConfiguration(
+                    domainBuilder.clprLedgerConfiguration().get());
+            sqlEntityListener.onClprMaintenance(domainBuilder.clprMaintenance().get());
+            sqlEntityListener.onClprMessage(domainBuilder.clprMessage().get());
+            completeFileAndCommit();
+
+            // then
+            assertThat(clprChannelRepository.findAll()).isEmpty();
+            assertThat(clprConnectorRepository.findAll()).isEmpty();
+            assertThat(clprEndpointManifestRepository.findAll()).isEmpty();
+            assertThat(clprLedgerConfigurationRepository.findAll()).isEmpty();
+            assertThat(clprMaintenanceRepository.findAll()).isEmpty();
+            assertThat(clprMessageRepository.findAll()).isEmpty();
+        } finally {
+            persist.setClpr(currentEnabledValue);
+        }
     }
 
     @Test

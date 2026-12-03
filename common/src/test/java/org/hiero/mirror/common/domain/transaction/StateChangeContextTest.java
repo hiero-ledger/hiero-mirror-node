@@ -6,6 +6,8 @@ import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_I
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_BYTECODE_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_CLPR_CHANNELS_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_CLPR_CONNECTORS_VALUE;
+import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_CLPR_CONNECTOR_REGISTRATION_HISTORY_VALUE;
+import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_CLPR_ENDPOINT_MANIFEST_CONSTRUCTION_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_CLPR_ENDPOINT_MANIFEST_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_CLPR_LEDGER_CONFIGURATION_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_CLPR_MESSAGE_QUEUE_VALUE;
@@ -56,6 +58,7 @@ import com.hederahashgraph.api.proto.java.ClprConnector;
 import com.hederahashgraph.api.proto.java.ClprConnectorKey;
 import com.hederahashgraph.api.proto.java.ClprControlMessage;
 import com.hederahashgraph.api.proto.java.ClprEndpointManifest;
+import com.hederahashgraph.api.proto.java.ClprEndpointManifestConstruction;
 import com.hederahashgraph.api.proto.java.ClprLedgerConfiguration;
 import com.hederahashgraph.api.proto.java.ClprMessage;
 import com.hederahashgraph.api.proto.java.ClprMessageKey;
@@ -75,11 +78,14 @@ import com.hederahashgraph.api.proto.java.Topic;
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.LongStream;
+import java.util.stream.Stream;
 import org.hiero.mirror.common.domain.topic.TopicMessage;
 import org.hiero.mirror.common.util.CommonUtils;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 final class StateChangeContextTest {
@@ -272,6 +278,44 @@ final class StateChangeContextTest {
     }
 
     @Test
+    void clprIgnoredStateChanges() {
+        // given -- state changes consensus emits for CLPR that the mirror does not model: the acked message leaving the
+        // queue, the connector registration history, and the endpoint manifest construction
+        final var channelId = bytes(32);
+        final var stateChanges = StateChanges.newBuilder()
+                .addStateChanges(StateChange.newBuilder()
+                        .setStateId(STATE_ID_CLPR_MESSAGE_QUEUE_VALUE)
+                        .setMapDelete(MapDeleteChange.newBuilder()
+                                .setKey(MapChangeKey.newBuilder()
+                                        .setClprMessageKey(ClprMessageKey.newBuilder()
+                                                .setChannelId(channelId)
+                                                .setMessageId(1)))))
+                .addStateChanges(StateChange.newBuilder()
+                        .setStateId(STATE_ID_CLPR_CONNECTOR_REGISTRATION_HISTORY_VALUE)
+                        .setMapUpdate(MapUpdateChange.newBuilder()
+                                .setKey(MapChangeKey.newBuilder().setProtoBytesKey(BytesValue.of(channelId)))
+                                .setValue(MapChangeValue.newBuilder()
+                                        .setProtoBytesValue(BytesValue.getDefaultInstance()))))
+                .addStateChanges(StateChange.newBuilder()
+                        .setStateId(STATE_ID_CLPR_ENDPOINT_MANIFEST_CONSTRUCTION_VALUE)
+                        .setSingletonUpdate(SingletonUpdateChange.newBuilder()
+                                .setClprEndpointManifestConstructionValue(
+                                        ClprEndpointManifestConstruction.getDefaultInstance())))
+                .build();
+
+        // when
+        final var context = new StateChangeContext(List.of(stateChanges));
+
+        // then
+        assertThat(context.getClprChannels()).isEmpty();
+        assertThat(context.getClprConnectors()).isEmpty();
+        assertThat(context.getClprConnectorsRemoved()).isEmpty();
+        assertThat(context.getClprMessages()).isEmpty();
+        assertThat(context.getClprEndpointManifestUpdate()).isNull();
+        assertThat(context.getClprLedgerConfigurationUpdate()).isNull();
+    }
+
+    @Test
     void clprLedgerConfiguration() {
         // given
         final var configuration =
@@ -326,6 +370,24 @@ final class StateChangeContextTest {
                 .containsExactly(
                         new StateChangeContext.ClprMessageEntry(messageKey1, messageValue1),
                         new StateChangeContext.ClprMessageEntry(messageKey2, messageValue2));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("clprStateChangesWithoutValue")
+    void clprStateChangesWithoutValueAreIgnored(String name, StateChange stateChange) {
+        // given
+        final var stateChanges =
+                StateChanges.newBuilder().addStateChanges(stateChange).build();
+
+        // when
+        final var context = new StateChangeContext(List.of(stateChanges));
+
+        // then
+        assertThat(context.getClprChannels()).isEmpty();
+        assertThat(context.getClprConnectors()).isEmpty();
+        assertThat(context.getClprMessages()).isEmpty();
+        assertThat(context.getClprEndpointManifestUpdate()).isNull();
+        assertThat(context.getClprLedgerConfigurationUpdate()).isNull();
     }
 
     @Test
@@ -973,6 +1035,71 @@ final class StateChangeContextTest {
                 .setMapUpdate(MapUpdateChange.newBuilder()
                         .setKey(MapChangeKey.newBuilder().setClprMessageKey(key))
                         .setValue(MapChangeValue.newBuilder().setClprMessageValue(value)))
+                .build();
+    }
+
+    private static Stream<Arguments> clprStateChangesWithoutValue() {
+        final var channelId = bytes(32);
+        final var connectorKey = ClprConnectorKey.newBuilder()
+                .setChannelId(channelId)
+                .setConnectorId(bytes(32))
+                .build();
+        final var messageKey = ClprMessageKey.newBuilder()
+                .setChannelId(channelId)
+                .setMessageId(1)
+                .build();
+        return Stream.of(
+                Arguments.of(
+                        "channel without value",
+                        mapUpdate(
+                                STATE_ID_CLPR_CHANNELS_VALUE,
+                                MapUpdateChange.newBuilder()
+                                        .setKey(MapChangeKey.newBuilder().setProtoBytesKey(BytesValue.of(channelId))))),
+                Arguments.of(
+                        "connector without value",
+                        mapUpdate(
+                                STATE_ID_CLPR_CONNECTORS_VALUE,
+                                MapUpdateChange.newBuilder()
+                                        .setKey(MapChangeKey.newBuilder().setClprConnectorKey(connectorKey)))),
+                Arguments.of(
+                        "connector without key",
+                        mapUpdate(
+                                STATE_ID_CLPR_CONNECTORS_VALUE,
+                                MapUpdateChange.newBuilder()
+                                        .setValue(MapChangeValue.newBuilder()
+                                                .setClprConnectorValue(ClprConnector.newBuilder()
+                                                        .setChannelId(channelId))))),
+                Arguments.of(
+                        "message without value",
+                        mapUpdate(
+                                STATE_ID_CLPR_MESSAGE_QUEUE_VALUE,
+                                MapUpdateChange.newBuilder()
+                                        .setKey(MapChangeKey.newBuilder().setClprMessageKey(messageKey)))),
+                Arguments.of(
+                        "message without key",
+                        mapUpdate(
+                                STATE_ID_CLPR_MESSAGE_QUEUE_VALUE,
+                                MapUpdateChange.newBuilder()
+                                        .setValue(MapChangeValue.newBuilder()
+                                                .setClprMessageValue(ClprMessageValue.getDefaultInstance())))),
+                Arguments.of(
+                        "endpoint manifest without value",
+                        StateChange.newBuilder()
+                                .setStateId(STATE_ID_CLPR_ENDPOINT_MANIFEST_VALUE)
+                                .setSingletonUpdate(SingletonUpdateChange.getDefaultInstance())
+                                .build()),
+                Arguments.of(
+                        "ledger configuration without value",
+                        StateChange.newBuilder()
+                                .setStateId(STATE_ID_CLPR_LEDGER_CONFIGURATION_VALUE)
+                                .setSingletonUpdate(SingletonUpdateChange.getDefaultInstance())
+                                .build()));
+    }
+
+    private static StateChange mapUpdate(int stateId, MapUpdateChange.Builder mapUpdate) {
+        return StateChange.newBuilder()
+                .setStateId(stateId)
+                .setMapUpdate(mapUpdate)
                 .build();
     }
 

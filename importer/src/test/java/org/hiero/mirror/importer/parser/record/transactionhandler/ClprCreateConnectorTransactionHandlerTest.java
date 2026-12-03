@@ -103,10 +103,10 @@ final class ClprCreateConnectorTransactionHandlerTest extends AbstractTransactio
         // when
         transactionHandler.updateTransaction(transaction, recordItem);
 
-        // then -- persist EntityId.EMPTY rather than leaving the not-null column unset
+        // then -- ZERO, not EMPTY: EntityIdConverter persists ZERO as 0 and EMPTY as NULL, and the column is not null
         assertThat(transaction.getEntityId()).isEqualTo(EntityId.EMPTY);
         verify(entityListener).onClprConnector(captor.capture());
-        assertThat(captor.getValue()).returns(EntityId.EMPTY, ClprConnector::getConnectorContractId);
+        assertThat(captor.getValue().getConnectorContractId()).isSameAs(EntityId.ZERO);
         verify(entityIdService).lookup(evmContractId, true);
     }
 
