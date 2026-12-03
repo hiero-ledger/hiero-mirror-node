@@ -595,8 +595,10 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
         fillIfAbsent(previous, current, ClprConnector::getCreatedTimestamp, ClprConnector::setCreatedTimestamp);
         fillIfAbsent(previous, current, ClprConnector::getAdminKey, ClprConnector::setAdminKey);
         fillIfAbsent(previous, current, ClprConnector::getConnectorContractId, ClprConnector::setConnectorContractId);
+        fillIfAbsent(previous, current, ClprConnector::getIdentityKey, ClprConnector::setIdentityKey);
         fillIfAbsent(previous, current, ClprConnector::getLockedStake, ClprConnector::setLockedStake);
         fillIfAbsent(previous, current, ClprConnector::getInFlightMessageCount, ClprConnector::setInFlightMessageCount);
+        fillIfAbsent(previous, current, ClprConnector::getSalt, ClprConnector::setSalt);
         fillIfAbsent(previous, current, ClprConnector::getSlashCount, ClprConnector::setSlashCount);
         fillIfAbsent(previous, current, ClprConnector::getStakeRecipientId, ClprConnector::setStakeRecipientId);
         fillIfAbsent(previous, current, ClprConnector::getStatus, ClprConnector::setStatus);
