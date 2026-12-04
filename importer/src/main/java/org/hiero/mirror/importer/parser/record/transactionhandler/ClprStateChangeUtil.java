@@ -22,8 +22,10 @@ import static org.hiero.mirror.common.domain.transaction.StateFields.CLPR_CHANNE
 import static org.hiero.mirror.common.domain.transaction.StateFields.CLPR_CHANNEL_TRUST_ANCHOR_ID;
 import static org.hiero.mirror.importer.util.Utility.clampUint64;
 
+import com.hederahashgraph.api.proto.java.ClprEndpointManifest;
 import java.util.ArrayList;
 import java.util.List;
+import lombok.experimental.UtilityClass;
 import org.hiero.mirror.common.domain.clpr.ClprChannel;
 import org.hiero.mirror.common.domain.clpr.ClprEndpoint;
 import org.hiero.mirror.common.domain.clpr.ClprServiceEndpoint;
@@ -35,9 +37,8 @@ import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
 @NullMarked
-final class ClprStateChanges {
-
-    private ClprStateChanges() {}
+@UtilityClass
+final class ClprStateChangeUtil {
 
     /**
      * Reports a recoverable error when a successful transaction is missing a required state change.
@@ -146,15 +147,14 @@ final class ClprStateChanges {
         }
         if (CLPR_CHANNEL_ENDPOINT_MANIFEST.isPresent(mapUpdate, value)) {
             builder.endpointManifest(
-                    value.hasEndpointManifest()
-                            ? toEndpoints(value.getEndpointManifest().getEndpointsList())
-                            : List.of());
+                    value.hasEndpointManifest() ? toEndpoints(value.getEndpointManifest()) : List.of());
         }
 
         return builder;
     }
 
-    static List<ClprEndpoint> toEndpoints(List<com.hederahashgraph.api.proto.java.ClprEndpoint> endpoints) {
+    static List<ClprEndpoint> toEndpoints(ClprEndpointManifest manifest) {
+        final var endpoints = manifest.getEndpointsList();
         final var result = new ArrayList<ClprEndpoint>(endpoints.size());
         for (final var endpoint : endpoints) {
             final var serviceEndpoint = endpoint.getServiceEndpoint();

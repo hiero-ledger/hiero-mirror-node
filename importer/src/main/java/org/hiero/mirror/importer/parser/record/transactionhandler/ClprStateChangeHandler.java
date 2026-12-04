@@ -107,7 +107,7 @@ public final class ClprStateChangeHandler {
 
         final long consensusTimestamp = recordItem.getConsensusTimestamp();
         for (final var entry : clprContext.getClprChannels()) {
-            final var builder = ClprStateChanges.populateFromStateChange(entry);
+            final var builder = ClprStateChangeUtil.populateFromStateChange(entry);
             if (channelHistorizes(entry)) {
                 builder.timestampRange(Range.atLeast(consensusTimestamp));
             }
@@ -153,7 +153,7 @@ public final class ClprStateChangeHandler {
         final var value = entry.value();
 
         if (CLPR_CONNECTOR_CONNECTOR_CONTRACT.isPresent(mapUpdate, value) && value.hasConnectorContract()) {
-            builder.connectorContractId(ClprStateChanges.orZero(
+            builder.connectorContractId(ClprStateChangeUtil.orZero(
                     entityIdService.lookup(value.getConnectorContract()).orElse(EntityId.EMPTY)));
         }
         if (CLPR_CONNECTOR_ADMIN_KEY.isPresent(mapUpdate, value)) {
@@ -275,7 +275,7 @@ public final class ClprStateChangeHandler {
         if (!update.getPartial()) {
             return ClprEndpointManifest.builder()
                     .consensusTimestamp(consensusTimestamp)
-                    .endpoints(ClprStateChanges.toEndpoints(value.getEndpointsList()))
+                    .endpoints(ClprStateChangeUtil.toEndpoints(value))
                     .serviceAddress(DomainUtils.toBytes(value.getServiceAddress()))
                     .version(value.getVersion())
                     .build();
@@ -292,7 +292,7 @@ public final class ClprStateChangeHandler {
                 .consensusTimestamp(consensusTimestamp)
                 .endpoints(
                         CLPR_ENDPOINT_MANIFEST_ENDPOINTS.isPresent(update, value)
-                                ? ClprStateChanges.toEndpoints(value.getEndpointsList())
+                                ? ClprStateChangeUtil.toEndpoints(value)
                                 : baseline.getEndpoints())
                 .serviceAddress(
                         CLPR_ENDPOINT_MANIFEST_SERVICE_ADDRESS.isPresent(update, value)

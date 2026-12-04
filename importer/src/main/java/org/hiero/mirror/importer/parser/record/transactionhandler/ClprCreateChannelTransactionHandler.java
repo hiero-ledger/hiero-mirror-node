@@ -42,7 +42,7 @@ final class ClprCreateChannelTransactionHandler extends AbstractTransactionHandl
         final var transactionBody = recordItem.getTransactionBody().getClprCreateChannel();
         final var clprContext = recordItem.getClprContext();
         final var entry = clprContext == null ? null : clprContext.getClprChannel();
-        if (ClprStateChanges.isMissingStateChange(
+        if (ClprStateChangeUtil.isMissingStateChange(
                 entry, "clpr_channel_value", "ClprCreateChannel", recordItem.getConsensusTimestamp())) {
             return;
         }
@@ -50,7 +50,7 @@ final class ClprCreateChannelTransactionHandler extends AbstractTransactionHandl
         final long consensusTimestamp = recordItem.getConsensusTimestamp();
         final var clprChannelValue = entry.value();
 
-        final var builder = ClprStateChanges.populateFromStateChange(entry);
+        final var builder = ClprStateChangeUtil.populateFromStateChange(entry);
         final var clprChannel = builder.chainId(clprChannelValue.getChainId())
                 .configProofBytes(DomainUtils.toBytes(transactionBody.getConfigProofBytes()))
                 .createdTimestamp(consensusTimestamp)
@@ -58,7 +58,7 @@ final class ClprCreateChannelTransactionHandler extends AbstractTransactionHandl
                 .peerVerifier(DomainUtils.toBytes(transactionBody.getPeerVerifier()))
                 .salt(DomainUtils.toBytes(transactionBody.getSalt()))
                 .timestampRange(Range.atLeast(consensusTimestamp))
-                .verifierContractId(ClprStateChanges.orZero(transaction.getEntityId()))
+                .verifierContractId(ClprStateChangeUtil.orZero(transaction.getEntityId()))
                 .verifierFingerprint(DomainUtils.toBytes(clprChannelValue.getVerifierFingerprint()))
                 .build();
         entityListener.onClprChannel(clprChannel);

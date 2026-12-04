@@ -47,7 +47,7 @@ final class ClprCreateConnectorTransactionHandler extends AbstractTransactionHan
         final var connector = ClprConnector.builder()
                 .adminKey(DomainUtils.toBytes(transactionBody.getAdminKey().toByteString()))
                 .channelId(DomainUtils.toBytes(transactionBody.getChannelId()))
-                .connectorContractId(ClprStateChanges.orZero(connectorContractId))
+                .connectorContractId(ClprStateChangeUtil.orZero(connectorContractId))
                 .connectorId(DomainUtils.toBytes(transactionBody.getConnectorId()))
                 .createdTimestamp(consensusTimestamp)
                 .deleted(false)
