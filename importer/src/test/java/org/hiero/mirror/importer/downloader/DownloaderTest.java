@@ -12,6 +12,7 @@ import static org.hiero.mirror.importer.downloader.Downloader.STREAM_VERIFICATIO
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import io.micrometer.core.instrument.Counter;
@@ -411,6 +412,54 @@ class DownloaderTest {
         assertThat(streamVerificationCounts()).containsExactlyInAnyOrderEntriesOf(Map.of(false, 1L));
     }
 
+    @Test
+    @DisplayName("Error listing one node's signatures is confined to that node")
+    void downloadWhenNodeSignatureListingFails() {
+        // given
+        final var node1 = node(1L);
+        final var node2 = node(2L);
+        final var node3 = node(3L);
+        when(consensusNodeService.getNodes()).thenReturn(List.of(node1, node2, node3));
+        when(dateRangeCalculator.getLastStreamFile(StreamType.RECORD)).thenReturn(Optional.empty());
+
+        final var sigFilename = StreamFilename.from("2022-01-01T00_00_00Z.rcd_sig");
+        final var hash = new byte[] {1, 2, 3};
+        final var sigData1 = StreamFileData.from(sigFilename.getFilename(), new byte[] {1});
+        final var sigData2 = StreamFileData.from(sigFilename.getFilename(), new byte[] {2});
+
+        when(streamFileProvider.list(node1, StreamFilename.EPOCH)).thenReturn(Flux.just(sigData1));
+        // Emits a signature, then fails downloading the next one
+        when(streamFileProvider.list(node2, StreamFilename.EPOCH))
+                .thenReturn(
+                        Flux.concat(Flux.just(sigData2), Flux.error(new RuntimeException("Range not satisfiable"))));
+        // Fails listing with an error signal
+        when(streamFileProvider.list(node3, StreamFilename.EPOCH))
+                .thenReturn(Flux.error(new RuntimeException("Access denied")));
+        when(signatureFileReader.read(any())).thenAnswer(invocation -> {
+            final StreamFileData data = invocation.getArgument(0);
+            return streamFileSignature(null, data.getStreamFilename(), hash);
+        });
+        stubConsensusWithMinSignatures(2);
+
+        final var dataFilename = streamFileSignature(node1, sigFilename, hash).getDataFilename();
+        final var dataFileData = StreamFileData.from(dataFilename.getFilename(), new byte[] {10, 20});
+        final var recordFile = recordFile(dataFilename, hash);
+        when(streamFileProvider.get(any())).thenReturn(Mono.just(dataFileData));
+        when(streamFileReader.read(dataFileData)).thenReturn(recordFile);
+
+        // when
+        downloader.download();
+
+        // then
+        verify(streamFileNotifier).verified(recordFile);
+        assertThat(signatureStatusCounts())
+                .containsExactlyInAnyOrderEntriesOf(Map.of(
+                        key(1L, CONSENSUS_REACHED), 1.0,
+                        key(2L, CONSENSUS_REACHED), 1.0,
+                        key(3L, NOT_FOUND), 1.0));
+        assertThat(streamVerificationCounts()).containsExactlyInAnyOrderEntriesOf(Map.of(true, 1L));
+    }
+
     private ConsensusNode node(long nodeId) {
         return ConsensusNodeStub.builder().nodeId(nodeId).build();
     }
@@ -428,6 +477,19 @@ class DownloaderTest {
                 .status(DOWNLOADED)
                 .streamType(StreamType.RECORD)
                 .build();
+    }
+
+    private void stubConsensusWithMinSignatures(final int minSignatures) {
+        doAnswer(invocation -> {
+                    final Collection<StreamFileSignature> signatures = invocation.getArgument(0);
+                    if (signatures.size() < minSignatures) {
+                        throw new SignatureVerificationException("Consensus not reached");
+                    }
+                    signatures.forEach(s -> s.setStatus(CONSENSUS_REACHED));
+                    return null;
+                })
+                .when(nodeSignatureVerifier)
+                .verify(any());
     }
 
     private RecordFile recordFile(StreamFilename filename, byte[] fileHash) {
