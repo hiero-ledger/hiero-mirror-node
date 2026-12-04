@@ -64,6 +64,10 @@ spec:
           resources:
             limits:
               memory: 6Gi
+    psc:
+      enabled: true
+      natSubnets:
+        - testnet-eu-psc-nat
     traefik:
       service:
         annotations:
