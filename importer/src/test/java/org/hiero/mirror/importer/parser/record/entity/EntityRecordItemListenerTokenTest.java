@@ -89,6 +89,9 @@ import org.hiero.mirror.common.domain.transaction.RecordItem;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.common.util.LogsBloomFilter;
 import org.hiero.mirror.importer.TestUtils;
+import org.hiero.mirror.importer.downloader.block.BlockFileTransformer;
+import org.hiero.mirror.importer.parser.domain.BlockFileBuilder;
+import org.hiero.mirror.importer.parser.domain.BlockTransactionBuilder;
 import org.hiero.mirror.importer.repository.ContractLogRepository;
 import org.hiero.mirror.importer.repository.NftRepository;
 import org.hiero.mirror.importer.repository.TokenAccountRepository;
@@ -145,6 +148,9 @@ class EntityRecordItemListenerTokenTest extends AbstractEntityRecordItemListener
                     "ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef")
             .toArray();
 
+    private final BlockFileBuilder blockFileBuilder;
+    private final BlockFileTransformer blockFileTransformer;
+    private final BlockTransactionBuilder blockTransactionBuilder;
     private final ContractLogRepository contractLogRepository;
     private final JdbcTemplate jdbcTemplate;
     private final NftRepository nftRepository;
@@ -4374,6 +4380,58 @@ class EntityRecordItemListenerTokenTest extends AbstractEntityRecordItemListener
                         tokenAirdrop(existing, pending, 15L, Range.closedOpen(25L, 26L)));
         assertThat(tokenAirdropRepository.findAll())
                 .containsExactly(tokenAirdrop(existing, pending, 100L, Range.atLeast(26L)));
+    }
+
+    @Test
+    void tokenAirdropReceiverPaidCustomFeeConsumesCreditFromBlockStream() {
+        // given an existing pending airdrop, e.g., created before the receiver associated with the token
+        final var tokenId = recordItemBuilder.tokenId();
+        final var sender = recordItemBuilder.accountId();
+        final var receiver = recordItemBuilder.accountId();
+        final var feeCollector = recordItemBuilder.accountId();
+        final var existing = domainBuilder
+                .tokenAirdrop(TokenTypeEnum.FUNGIBLE_COMMON)
+                .customize(t -> t.amount(Long.MAX_VALUE)
+                        .receiverAccountId(EntityId.of(receiver).getId())
+                        .senderAccountId(EntityId.of(sender).getId())
+                        .timestampRange(Range.atLeast(10L))
+                        .tokenId(EntityId.of(tokenId).getId()))
+                .persist();
+
+        // and a block stream airdrop to the now associated receiver whose receiver-paid fractional fee consumes the
+        // whole credit, so the receiver has no credit in the transaction result and no pending airdrop state change
+        final var recordItem = recordItemBuilder
+                .tokenAirdrop()
+                .transactionBody(b -> b.clearTokenTransfers()
+                        .addTokenTransfers(TokenTransferList.newBuilder()
+                                .setToken(tokenId)
+                                .addTransfers(accountAmount(sender, -1))
+                                .addTransfers(accountAmount(receiver, 1))))
+                .record(r -> r.clearAssessedCustomFees()
+                        .clearNewPendingAirdrops()
+                        .clearTokenTransferLists()
+                        .addAssessedCustomFees(com.hederahashgraph.api.proto.java.AssessedCustomFee.newBuilder()
+                                .setAmount(1)
+                                .addEffectivePayerAccountId(receiver)
+                                .setFeeCollectorAccountId(feeCollector)
+                                .setTokenId(tokenId))
+                        .addTokenTransferLists(TokenTransferList.newBuilder()
+                                .setToken(tokenId)
+                                .addTransfers(accountAmount(sender, -1))
+                                .addTransfers(accountAmount(feeCollector, 1))))
+                .recordItem(r -> r.congestionPricingMultiplier(1L))
+                .build();
+        final var blockTransaction =
+                blockTransactionBuilder.tokenAirdrop(recordItem).build();
+        final var blockFile = blockFileBuilder.items(List.of(blockTransaction)).build();
+        final var recordItems = blockFileTransformer.transform(blockFile).getItems();
+
+        // when
+        parseRecordItemsAndCommit(recordItems);
+
+        // then the existing pending airdrop is untouched
+        assertThat(tokenAirdropRepository.findAll()).containsExactly(existing);
+        assertThat(findHistory(TokenAirdrop.class)).isEmpty();
     }
 
     @ParameterizedTest(name = "{0}")

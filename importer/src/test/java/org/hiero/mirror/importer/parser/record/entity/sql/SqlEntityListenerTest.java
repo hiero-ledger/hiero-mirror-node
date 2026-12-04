@@ -3877,6 +3877,51 @@ final class SqlEntityListenerTest extends ImporterIntegrationTest {
     }
 
     @Test
+    void onTokenAirdropAmountChangeOverflowSaturates() {
+        // given
+        final var existing = domainBuilder
+                .tokenAirdrop(TokenTypeEnum.FUNGIBLE_COMMON)
+                .customize(a -> a.amount(Long.MAX_VALUE))
+                .persist();
+
+        // when an untracked change would overflow the existing amount
+        final var change = getTokenAirdrop(existing, TokenAirdropStateEnum.PENDING, -1L);
+        sqlEntityListener.onTokenAirdrop(change);
+        completeFileAndCommit();
+
+        // then the upsert caps the amount instead of failing the batch
+        final var expected = change.toBuilder().amount(Long.MAX_VALUE).build();
+        existing.setTimestampUpper(change.getTimestampLower());
+        assertThat(tokenAirdropRepository.findAll()).containsExactly(expected);
+        assertThat(findHistory(TokenAirdrop.class)).containsExactly(existing);
+    }
+
+    @Test
+    void onTokenAirdropAmountChangeMergeOverflowSaturates() {
+        // given
+        final var existing = domainBuilder
+                .tokenAirdrop(TokenTypeEnum.FUNGIBLE_COMMON)
+                .customize(a -> a.amount(100L))
+                .persist();
+
+        // when an absolute amount in the same batch is followed by an untracked change that would overflow it
+        final var airdrop = getTokenAirdrop(existing, TokenAirdropStateEnum.PENDING, Long.MAX_VALUE);
+        final var change = getTokenAirdrop(existing, TokenAirdropStateEnum.PENDING, -1L);
+        final var expectedAirdrop = airdrop.toBuilder()
+                .timestampRange(Range.closedOpen(airdrop.getTimestampLower(), change.getTimestampLower()))
+                .build();
+        final var expectedChange = change.toBuilder().amount(Long.MAX_VALUE).build();
+        sqlEntityListener.onTokenAirdrop(airdrop);
+        sqlEntityListener.onTokenAirdrop(change);
+        completeFileAndCommit();
+
+        // then the merged amount saturates rather than wrapping to a negative change
+        existing.setTimestampUpper(airdrop.getTimestampLower());
+        assertThat(tokenAirdropRepository.findAll()).containsExactly(expectedChange);
+        assertThat(findHistory(TokenAirdrop.class)).containsExactlyInAnyOrder(existing, expectedAirdrop);
+    }
+
+    @Test
     void onTokenAirdropAmountChangeAccumulated() {
         // given
         final var existing = domainBuilder

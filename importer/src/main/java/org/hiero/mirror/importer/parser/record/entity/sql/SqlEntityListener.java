@@ -3,6 +3,7 @@
 package org.hiero.mirror.importer.parser.record.entity.sql;
 
 import com.google.common.base.Stopwatch;
+import com.google.common.math.LongMath;
 import jakarta.inject.Named;
 import java.nio.ByteBuffer;
 import java.util.Collection;
@@ -1108,13 +1109,14 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
             current.setAmount(previousAmount);
         } else if (amount < 0) {
             // A negative amount is a change to the pending amount. The previous amount is either absolute or a change
-            // still to be resolved against the existing row in the upsert
+            // still to be resolved against the existing row in the upsert. Saturate instead of overflowing, since an
+            // overflowed absolute amount would turn negative and be misread as a change
             if (previous.getState() != TokenAirdropStateEnum.PENDING || previousAmount == null) {
                 current.setAmount(-amount);
             } else if (previousAmount >= 0) {
-                current.setAmount(previousAmount - amount);
+                current.setAmount(LongMath.saturatedSubtract(previousAmount, amount));
             } else {
-                current.setAmount(previousAmount + amount);
+                current.setAmount(LongMath.saturatedAdd(previousAmount, amount));
             }
         }
 

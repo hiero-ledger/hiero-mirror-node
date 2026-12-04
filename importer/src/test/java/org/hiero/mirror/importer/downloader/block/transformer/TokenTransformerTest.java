@@ -11,11 +11,17 @@ import com.hedera.hapi.block.stream.output.protoc.MapUpdateChange;
 import com.hedera.hapi.block.stream.output.protoc.StateChange;
 import com.hedera.hapi.block.stream.output.protoc.StateChanges;
 import com.hedera.hapi.block.stream.output.protoc.StateIdentifier;
+import com.hederahashgraph.api.proto.java.AccountAmount;
+import com.hederahashgraph.api.proto.java.AccountID;
+import com.hederahashgraph.api.proto.java.AssessedCustomFee;
 import com.hederahashgraph.api.proto.java.PendingAirdropId;
+import com.hederahashgraph.api.proto.java.PendingAirdropRecord;
+import com.hederahashgraph.api.proto.java.PendingAirdropValue;
 import com.hederahashgraph.api.proto.java.ResponseCodeEnum;
 import com.hederahashgraph.api.proto.java.Timestamp;
 import com.hederahashgraph.api.proto.java.Token;
 import com.hederahashgraph.api.proto.java.TokenID;
+import com.hederahashgraph.api.proto.java.TokenTransferList;
 import com.hederahashgraph.api.proto.java.TokenType;
 import com.hederahashgraph.api.proto.java.TransactionReceipt;
 import com.hederahashgraph.api.proto.java.TransactionRecord.Builder;
@@ -104,6 +110,69 @@ class TokenTransformerTest extends AbstractTransformerTest {
     }
 
     @Test
+    void tokenAirdropReceiverPaidCustomFeeConsumesCredit() {
+        // given an airdrop to an associated receiver whose receiver-paid fractional fee consumes the whole credit, so
+        // the receiver has no credit in the transaction result and the network creates no pending airdrop for it, and
+        // to another receiver whose airdrop does go pending
+        final var tokenId = recordItemBuilder.tokenId();
+        final var sender = recordItemBuilder.accountId();
+        final var receiver = recordItemBuilder.accountId();
+        final var pendingReceiver = recordItemBuilder.accountId();
+        final var feeCollector = recordItemBuilder.accountId();
+        final var pendingAirdropId = PendingAirdropId.newBuilder()
+                .setReceiverId(pendingReceiver)
+                .setSenderId(sender)
+                .setFungibleTokenType(tokenId)
+                .build();
+        final var expectedRecordItem = recordItemBuilder
+                .tokenAirdrop()
+                .transactionBody(b -> b.clearTokenTransfers()
+                        .addTokenTransfers(TokenTransferList.newBuilder()
+                                .setToken(tokenId)
+                                .addTransfers(accountAmount(sender, -150))
+                                .addTransfers(accountAmount(receiver, 100))
+                                .addTransfers(accountAmount(pendingReceiver, 50))))
+                .record(r -> r.clearAssessedCustomFees()
+                        .clearNewPendingAirdrops()
+                        .clearTokenTransferLists()
+                        .addAssessedCustomFees(AssessedCustomFee.newBuilder()
+                                .setAmount(100)
+                                .addEffectivePayerAccountId(receiver)
+                                .setFeeCollectorAccountId(feeCollector)
+                                .setTokenId(tokenId))
+                        .addNewPendingAirdrops(PendingAirdropRecord.newBuilder()
+                                .setPendingAirdropId(pendingAirdropId)
+                                .setPendingAirdropValue(
+                                        PendingAirdropValue.newBuilder().setAmount(50)))
+                        .addTokenTransferLists(TokenTransferList.newBuilder()
+                                .setToken(tokenId)
+                                .addTransfers(accountAmount(sender, -100))
+                                .addTransfers(accountAmount(feeCollector, 100))))
+                .customize(this::finalize)
+                .build();
+        final var blockTransaction =
+                blockTransactionBuilder.tokenAirdrop(expectedRecordItem).build();
+        final var blockFile = blockFileBuilder.items(List.of(blockTransaction)).build();
+
+        // when
+        final var recordFile = blockFileTransformer.transform(blockFile);
+
+        // then no pending airdrop is fabricated for the receiver who paid the fee
+        assertRecordFile(
+                recordFile,
+                blockFile,
+                items -> assertThat(items)
+                        .singleElement()
+                        .satisfies(
+                                item -> assertThat(item.getTransactionRecord().getNewPendingAirdropsList())
+                                        .extracting(PendingAirdropRecord::getPendingAirdropId)
+                                        .containsExactly(pendingAirdropId),
+                                item -> assertThat(item.getPendingAirdropAmountAbsent())
+                                        .isEmpty())
+                        .isEqualTo(expectedRecordItem));
+    }
+
+    @Test
     void tokenAirdropUnsuccessful() {
         // given
         var expectedRecordItem = recordItemBuilder
@@ -185,6 +254,13 @@ class TokenTransformerTest extends AbstractTransformerTest {
         // then
         var expected = List.of(atomicBatchRecordItem, recordItem1, recordItem2);
         assertRecordFile(recordFile, blockFile, items -> assertRecordItems(items, expected));
+    }
+
+    private static AccountAmount accountAmount(AccountID accountId, long amount) {
+        return AccountAmount.newBuilder()
+                .setAccountID(accountId)
+                .setAmount(amount)
+                .build();
     }
 
     private RecordItem innerBurnOrWipe(

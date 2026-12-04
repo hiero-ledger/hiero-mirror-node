@@ -27,10 +27,14 @@ import org.hiero.mirror.common.domain.Upsertable;
 @Upsertable(history = true)
 public class AbstractTokenAirdrop implements History {
 
-    // A negative amount is a change to add to the existing pending amount
+    // A negative amount is a change to add to the existing pending amount. The sum is computed as numeric and capped
+    // at the bigint maximum, since a pending amount can't exceed a token's max supply and an overflow must not fail
+    // the whole batch
     @UpsertColumn(coalesce = """
             case when {0} >= 0 then {0}
-                 when {0} < 0 then case when e_state = ''PENDING'' then coalesce(e_{0}, 0) else 0 end - {0}
+                 when {0} < 0 then least(
+                   case when e_state = ''PENDING'' then coalesce(e_{0}, 0) else 0 end::numeric - {0},
+                   9223372036854775807)::bigint
                  else e_{0}
             end
             """)
