@@ -50,6 +50,18 @@ class AddressBookEntryEndpointCallbackTest {
                 .satisfies(e -> assertThat(e.getServiceEndpoints()).isEmpty());
     }
 
+    @Test
+    void entryCallbackDropsCrossNodeEndpoints() {
+        // simulate an entry loaded as its own aggregate root with every endpoint in the book
+        final var entry = entry(1L, List.of(endpoint(0L, 0), endpoint(1L, 0), endpoint(1L, 1)));
+
+        final var result = new AddressBookEntryEndpointCallback.EntryCallback().onAfterConvert(entry);
+
+        assertThat(result.getServiceEndpoints())
+                .hasSize(2)
+                .allSatisfy(endpoint -> assertThat(endpoint.getNodeId()).isEqualTo(1L));
+    }
+
     private AddressBookEntry entry(long nodeId, List<AddressBookServiceEndpoint> endpoints) {
         return AddressBookEntry.builder()
                 .consensusTimestamp(TIMESTAMP)

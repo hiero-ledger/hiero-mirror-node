@@ -170,6 +170,12 @@ public final class CommonConfiguration extends AbstractJdbcConfiguration {
         return new AddressBookEntryEndpointCallback();
     }
 
+    // Applies the same scoping when an AddressBookEntry is loaded on its own rather than within its AddressBook.
+    @Bean
+    AddressBookEntryEndpointCallback.EntryCallback addressBookEntryEndpointEntryCallback() {
+        return new AddressBookEntryEndpointCallback.EntryCallback();
+    }
+
     // Wrapped so inserts always provide the assigned id, even a primitive zero that Spring Data JDBC would otherwise
     // treat as database-generated and omit from the insert statement.
     @Bean

@@ -9,7 +9,10 @@ import org.hiero.mirror.restjava.dto.NetworkNodeDto;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.RowMapper;
 
-/** Maps {@link NetworkNodeDto} from {@link NetworkNodeRepository#findNetworkNodes} result columns (quoted camelCase aliases). */
+/**
+ * Maps {@link NetworkNodeDto} from {@link NetworkNodeRepository#findNetworkNodes} result columns. The query uses unquoted
+ * camelCase aliases, which PostgreSQL returns in lower case; the JDBC driver matches column labels case-insensitively.
+ */
 public final class NetworkNodeRowMapper implements RowMapper<NetworkNodeDto> {
 
     @Override

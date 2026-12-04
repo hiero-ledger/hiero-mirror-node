@@ -27,6 +27,7 @@ public interface HookRepository extends PagingAndSortingRepository<Hook, Id> {
             """)
     List<Hook> findByOwnerIdAndHookIdBetween(long ownerId, long lowerBound, long upperBound, String order, int limit);
 
+    // hookIds must not be empty: an empty collection expands to "in ()", which is invalid SQL
     @Query("""
             select * from hook
             where owner_id = :ownerId
