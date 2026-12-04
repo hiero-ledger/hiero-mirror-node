@@ -2486,7 +2486,7 @@ components:
       items:
         type: string
       type: array
-    ClprChannelInfo:
+    ClprChannel:
       type: object
       required:
         - acked_message_id
@@ -2525,13 +2525,13 @@ components:
           type: string
           example: "eip155:1"
         channel_context:
-          $ref: "#/components/schemas/ClprHexBytes"
+          $ref: "#/components/schemas/HexBytes"
           description: Verifier-derived context bytes for the channel
         channel_id:
-          $ref: "#/components/schemas/ClprHexBytes"
+          $ref: "#/components/schemas/HexBytes"
           description: The channel id
         config_proof_bytes:
-          $ref: "#/components/schemas/ClprHexBytes"
+          $ref: "#/components/schemas/HexBytes"
           description: The proof of the peer ledger configuration supplied when the channel was created
         created_timestamp:
           $ref: "#/components/schemas/Timestamp"
@@ -2540,7 +2540,7 @@ components:
           $ref: "#/components/schemas/ClprChannelEndpointManifest"
           description: The peer ledger endpoint manifest
         endpoint_manifest_proof_bytes:
-          $ref: "#/components/schemas/ClprHexBytes"
+          $ref: "#/components/schemas/HexBytes"
           description: The proof of the endpoint manifest supplied when the channel was created
         endpoint_manifest_proof_timestamp:
           $ref: "#/components/schemas/TimestampNullable"
@@ -2566,20 +2566,20 @@ components:
           $ref: "#/components/schemas/ClprPeerThrottles"
           description: The throttle limits advertised by the peer ledger
         peer_verifier:
-          $ref: "#/components/schemas/ClprHexBytes"
+          $ref: "#/components/schemas/HexBytes"
           description: The verifier of the peer ledger
         received_message_id:
           description: The highest message id received from the peer ledger
           format: int64
           type: integer
         received_running_hash:
-          $ref: "#/components/schemas/ClprHexBytes"
+          $ref: "#/components/schemas/HexBytes"
           description: The running hash of the messages received from the peer ledger
         salt:
-          $ref: "#/components/schemas/ClprHexBytes"
+          $ref: "#/components/schemas/HexBytes"
           description: The salt the channel id was derived with
         sent_running_hash:
-          $ref: "#/components/schemas/ClprHexBytes"
+          $ref: "#/components/schemas/HexBytes"
           description: The running hash of the messages sent to the peer ledger
         status:
           $ref: "#/components/schemas/ClprChannelStatus"
@@ -2588,16 +2588,16 @@ components:
           $ref: "#/components/schemas/TimestampRangeNullable"
           description: The consensus timestamp range during which this channel state was valid
         trust_anchor:
-          $ref: "#/components/schemas/ClprHexBytes"
+          $ref: "#/components/schemas/HexBytes"
           description: The trust anchor of the peer ledger
         trust_anchor_id:
-          $ref: "#/components/schemas/ClprHexBytes"
+          $ref: "#/components/schemas/HexBytes"
           description: The identifier of the trust anchor
         verifier_contract_id:
           $ref: "#/components/schemas/EntityId"
           description: The id of the verifier contract
         verifier_fingerprint:
-          $ref: "#/components/schemas/ClprHexBytes"
+          $ref: "#/components/schemas/HexBytes"
           description: The fingerprint of the verifier
       example:
         acked_message_id: 47
@@ -2651,13 +2651,13 @@ components:
         - tls_certificate
       properties:
         account_id:
-          $ref: "#/components/schemas/ClprHexBytesNullable"
+          $ref: "#/components/schemas/HexBytesNullable"
           description: The account id of the endpoint's node
         service_endpoint:
           $ref: "#/components/schemas/ClprChannelServiceEndpoint"
           description: The network address of the endpoint
         tls_certificate:
-          $ref: "#/components/schemas/ClprHexBytesNullable"
+          $ref: "#/components/schemas/HexBytesNullable"
           description: The TLS certificate of the endpoint
     ClprChannelEndpointManifest:
       description: The peer ledger's endpoint manifest as recorded on the channel
@@ -2682,7 +2682,7 @@ components:
         channels:
           type: array
           items:
-            $ref: "#/components/schemas/ClprChannelInfo"
+            $ref: "#/components/schemas/ClprChannel"
         links:
           $ref: "#/components/schemas/Links"
     ClprChannelServiceEndpoint:
@@ -2702,17 +2702,17 @@ components:
       enum: [ACTIVE, PAUSED, CLOSING, DRAINED, CLOSED]
       example: ACTIVE
       type: string
-    ClprHexBytes:
-      description: Hex encoded bytes with a 0x prefix
+    HexBytes:
+      description: Hex encoded bytes with an optional 0x prefix
       type: string
       format: binary
-      pattern: "^0x[0-9a-fA-F]*$"
+      pattern: "^(0x)?[0-9a-fA-F]*$"
       example: "0x1a2b3c"
-    ClprHexBytesNullable:
-      description: Hex encoded bytes with a 0x prefix
+    HexBytesNullable:
+      description: Hex encoded bytes with an optional 0x prefix
       type: [string, "null"]
       format: binary
-      pattern: "^0x[0-9a-fA-F]*$"
+      pattern: "^(0x)?[0-9a-fA-F]*$"
       example: "0x1a2b3c"
     ClprPeerThrottles:
       description: The throttle limits advertised by the peer ledger
@@ -5476,11 +5476,11 @@ components:
           value: lte:2
     clprChannelIdQueryParam:
       name: channel.id
-      description: The 32 byte channel id as 0x prefixed hex.
+      description: The 32 byte channel id as hex with an optional 0x prefix.
       in: query
       schema:
         type: string
-        pattern: ^0x[0-9a-fA-F]{64}$
+        pattern: ^(0x)?[0-9a-fA-F]{64}$
       examples:
         noValue:
           summary: --
