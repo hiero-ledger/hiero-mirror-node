@@ -90,8 +90,9 @@ public class ContractExecutionService extends ContractCallService {
      * that would prevent the estimation from succeeding.
      * <p>
      * 2. Finally, if the first step is successful, a binary search is initiated. The lower bound of the search is the
-     * gas used in the first step, while the upper bound is the inputted gas parameter. A 5% safety margin is added
-     * to the successful limit, independently of storage refunds.
+     * gas used in the first step, while the upper bound is the inputted gas parameter. The search first probes the gas
+     * used plus the EIP-150 call reserve and stops once the range is within the configured error ratio. A 5% safety
+     * margin is added to the successful limit, independently of storage refunds.
      */
     private Bytes estimateGas(final ContractExecutionParameters params, final ContractCallContext context) {
         final var processingResult = callContract(params, context);
