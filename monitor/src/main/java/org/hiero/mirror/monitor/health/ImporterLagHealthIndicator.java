@@ -2,6 +2,7 @@
 
 package org.hiero.mirror.monitor.health;
 
+import com.google.common.base.Suppliers;
 import jakarta.inject.Named;
 import java.util.HashMap;
 import java.util.List;
@@ -9,8 +10,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import lombok.AccessLevel;
 import lombok.CustomLog;
+import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.boot.health.contributor.Health;
@@ -44,19 +48,20 @@ final class ImporterLagHealthIndicator implements HealthIndicator {
     private final ImporterLagHealthProperties properties;
     private final PrometheusApiClient prometheusClient;
 
+    @Getter(lazy = true, value = AccessLevel.PRIVATE)
+    private final Supplier<Health> cachedHealth =
+            Suppliers.memoizeWithExpiration(this::queryHealth, properties.getCacheExpiry());
+
     @Override
     public Health health() {
-        if (!properties.isEnabled()) {
-            return up();
-        }
+        return properties.isEnabled() ? getCachedHealth().get() : up();
+    }
 
-        final var query = buildLagQuery();
-
+    private Health queryHealth() {
         try {
-            final var resp = prometheusClient.query(query);
-            return evaluate(resp);
+            return evaluate(prometheusClient.query(buildLagQuery()));
         } catch (final Exception e) {
-            log.warn("Importer lag health check failed; returning UNKNOWN: {}", e.getMessage());
+            log.warn("Lag status is unknown because the health check failed: {}", e.getMessage());
             return unknown();
         }
     }
@@ -67,10 +72,9 @@ final class ImporterLagHealthIndicator implements HealthIndicator {
 
     private Health evaluate(final PrometheusApiClient.PrometheusQueryResponse resp) {
         final var localCluster = properties.getLocalCluster();
-        final var threshold = properties.getThresholdSeconds();
 
         if (resp == null || resp.getSeries().isEmpty()) {
-            log.info("Importer lag for {}: no data available, threshold={}s, result=UNKNOWN", localCluster, threshold);
+            log.info("Lag status is unknown due to no data available");
             return unknown();
         }
 
@@ -78,7 +82,7 @@ final class ImporterLagHealthIndicator implements HealthIndicator {
         final var localLag = lagByCluster.get(localCluster);
 
         if (!isLagAboveThreshold(localLag)) {
-            log.info("Importer lag for {}: lag={}s, threshold={}s, result=UP", localCluster, localLag, threshold);
+            logUp(localLag);
             return up();
         }
 
@@ -86,23 +90,25 @@ final class ImporterLagHealthIndicator implements HealthIndicator {
         final var bestOther = bestOtherLag(lagByCluster);
 
         if (bestOther.isEmpty()) {
-            log.info(
-                    "Importer lag for {}: lag={}s exceeds threshold={}s but no peer data to compare against, result=UNKNOWN",
-                    localCluster,
-                    localLag,
-                    threshold);
+            log.info("Lag status is unknown with a lag of {} seconds due to no peer data to compare against", localLag);
             return unknown();
         }
 
-        final var health = isOtherClearlyBetter(bestOther.getAsDouble(), localLag) ? down() : up();
+        final var behindPeers = isOtherClearlyBetter(bestOther.getAsDouble(), localLag);
         log.info(
-                "Importer lag for {}: lag={}s, threshold={}s, bestPeerLag={}s, result={}",
-                localCluster,
+                "Lag status is {} with a lag of {} seconds and a best peer lag of {} seconds",
+                behindPeers ? "down" : "up",
                 localLag,
-                threshold,
-                bestOther.getAsDouble(),
-                health.getStatus());
-        return health;
+                bestOther.getAsDouble());
+        return behindPeers ? down() : up();
+    }
+
+    private void logUp(final Double localLag) {
+        if (localLag == null) {
+            log.info("Lag status is up");
+            return;
+        }
+        log.info("Lag status is up with a lag of {} seconds", localLag);
     }
 
     private boolean isLagAboveThreshold(final Double lagSeconds) {

@@ -31,11 +31,13 @@ public class SubscriberHealthIndicator implements ReactiveHealthIndicator {
     private static final String METRIC_NAME = "hiero.mirror.monitor.health";
     private static final AtomicInteger CLUSTER_UP = new AtomicInteger(0);
 
-    private static final Mono<Health> UNKNOWN = health(Status.UNKNOWN, "Publishing is inactive");
+    private static final String INACTIVE_REASON = "Publishing or subscribing is inactive";
+    private static final Mono<Health> UNKNOWN = health(Status.UNKNOWN, INACTIVE_REASON);
     private static final Mono<Health> UP = health(Status.UP, "");
-    private static final Mono<Health> DOWN = health(Status.DOWN, "");
+    private static final Mono<Health> DOWN = health(Status.DOWN, INACTIVE_REASON);
 
     private final Object hysteresisLock = new Object();
+    private volatile Health lastLoggedHealth;
     private Status lastReportedStatus = Status.UP;
     private int consecutiveUp = 0;
 
@@ -67,11 +69,16 @@ public class SubscriberHealthIndicator implements ReactiveHealthIndicator {
 
     @Override
     public Mono<Health> health() {
+        final var health = subscriberHealthProperties.isEnabled() ? getHealth() : UP;
+        return health.doOnNext(this::recordHealthMetric);
+    }
+
+    private Mono<Health> getHealth() {
         return restTransactionsHealth()
                 .flatMap(health ->
                         health.getStatus() == Status.UP ? publishing().switchIfEmpty(subscribing()) : Mono.just(health))
                 .map(this::applyRecoveryHysteresis)
-                .doOnNext(this::recordHealthMetric);
+                .doOnNext(this::logStatus);
     }
 
     // Report DOWN immediately, but require recoveryThreshold consecutive genuinely UP results before
@@ -107,6 +114,25 @@ public class SubscriberHealthIndicator implements ReactiveHealthIndicator {
             consecutiveUp = 0;
             lastReportedStatus = Status.UP;
             return computed;
+        }
+    }
+
+    private void logStatus(Health health) {
+        if (health.equals(lastLoggedHealth)) {
+            return;
+        }
+
+        synchronized (hysteresisLock) {
+            if (health.equals(lastLoggedHealth)) {
+                return;
+            }
+            lastLoggedHealth = health;
+            final var reason = health.getDetails().get("reason");
+            if (reason instanceof String text && StringUtils.isNotBlank(text)) {
+                log.info("Subscriber status is {} due to {}", health.getStatus(), text);
+            } else {
+                log.info("Subscriber status is {}", health.getStatus());
+            }
         }
     }
 
