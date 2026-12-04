@@ -6,8 +6,6 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.google.common.collect.Range;
 import jakarta.persistence.Column;
 import jakarta.persistence.Convert;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
 import jakarta.persistence.IdClass;
 import jakarta.persistence.MappedSuperclass;
 import java.io.Serial;
@@ -17,16 +15,14 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
 import org.hiero.mirror.common.converter.EntityIdConverter;
 import org.hiero.mirror.common.domain.History;
 import org.hiero.mirror.common.domain.Upsertable;
 import org.hiero.mirror.common.domain.entity.EntityId;
 
 /**
- * On-ledger state for a single CLPR Connector, keyed by {@code (channelId, connectorId)} and created in ACTIVE
- * status by a single {@code ClprCreateConnector} transaction.
+ * On-ledger state for a single CLPR Connector, keyed by {@code (channelId, connectorId)} and created by a single
+ * {@code ClprCreateConnector} transaction. {@code deleted} is set once the connector is deregistered or banned.
  */
 @Data
 @MappedSuperclass
@@ -53,6 +49,8 @@ public abstract class AbstractClprConnector implements History {
     @Column(updatable = false)
     private Long createdTimestamp;
 
+    private Boolean deleted;
+
     // The registering public key as a serialized Key; connector_id is keccak256(public key || salt).
     @Column(updatable = false)
     @ToString.Exclude
@@ -71,10 +69,6 @@ public abstract class AbstractClprConnector implements History {
 
     @Convert(converter = EntityIdConverter.class)
     private EntityId stakeRecipientId;
-
-    @Enumerated(EnumType.STRING)
-    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
-    private ClprConnectorStatus status;
 
     private Range<Long> timestampRange;
 

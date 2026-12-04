@@ -21,6 +21,14 @@ final class ClprCreateChannelTransactionHandler extends AbstractTransactionHandl
     private final EntityListener entityListener;
 
     @Override
+    public EntityId getEntity(RecordItem recordItem) {
+        final var contractId =
+                recordItem.getTransactionBody().getClprCreateChannel().getVerifierContract();
+        // A failed transaction can name a non-existent contract, which is expected and not worth a recoverable error
+        return entityIdService.lookup(contractId, recordItem.isSuccessful()).orElse(EntityId.EMPTY);
+    }
+
+    @Override
     public TransactionType getType() {
         return TransactionType.CLPRCREATECHANNEL;
     }
@@ -41,21 +49,18 @@ final class ClprCreateChannelTransactionHandler extends AbstractTransactionHandl
 
         final long consensusTimestamp = recordItem.getConsensusTimestamp();
         final var clprChannelValue = entry.value();
-        final var verifierContractId =
-                entityIdService.lookup(clprChannelValue.getVerifierContract()).orElse(EntityId.EMPTY);
 
         final var builder = ClprStateChanges.populateFromStateChange(entry);
-        final var clprChannel = builder.createdTimestamp(consensusTimestamp)
-                .chainId(clprChannelValue.getChainId())
-                .verifierContractId(ClprStateChanges.orZero(verifierContractId))
-                .verifierFingerprint(DomainUtils.toBytes(clprChannelValue.getVerifierFingerprint()))
+        final var clprChannel = builder.chainId(clprChannelValue.getChainId())
+                .configProofBytes(DomainUtils.toBytes(transactionBody.getConfigProofBytes()))
+                .createdTimestamp(consensusTimestamp)
+                .endpointManifestProofBytes(DomainUtils.toBytes(transactionBody.getEndpointManifestProofBytes()))
                 .peerVerifier(DomainUtils.toBytes(transactionBody.getPeerVerifier()))
                 .salt(DomainUtils.toBytes(transactionBody.getSalt()))
-                .configProofBytes(DomainUtils.toBytes(transactionBody.getConfigProofBytes()))
-                .endpointManifestProofBytes(DomainUtils.toBytes(transactionBody.getEndpointManifestProofBytes()))
                 .timestampRange(Range.atLeast(consensusTimestamp))
+                .verifierContractId(ClprStateChanges.orZero(transaction.getEntityId()))
+                .verifierFingerprint(DomainUtils.toBytes(clprChannelValue.getVerifierFingerprint()))
                 .build();
         entityListener.onClprChannel(clprChannel);
-        recordItem.addEntityId(verifierContractId);
     }
 }

@@ -69,7 +69,6 @@ import org.hiero.mirror.common.domain.clpr.ClprChannelHistory;
 import org.hiero.mirror.common.domain.clpr.ClprConfigUpdate;
 import org.hiero.mirror.common.domain.clpr.ClprConnector;
 import org.hiero.mirror.common.domain.clpr.ClprConnectorHistory;
-import org.hiero.mirror.common.domain.clpr.ClprConnectorStatus;
 import org.hiero.mirror.common.domain.clpr.ClprControlConfiguration;
 import org.hiero.mirror.common.domain.clpr.ClprControlMessage;
 import org.hiero.mirror.common.domain.clpr.ClprEndpoint;
@@ -374,7 +373,7 @@ public class DomainBuilder {
                 .lockedStake(100_000_000L)
                 .salt(bytes(32))
                 .slashCount(0L)
-                .status(ClprConnectorStatus.ACTIVE)
+                .deleted(false)
                 .timestampRange(Range.atLeast(createdTimestamp));
         return new DomainWrapperImpl<>(builder, builder::build);
     }
@@ -393,7 +392,7 @@ public class DomainBuilder {
                 .lockedStake(100_000_000L)
                 .salt(bytes(32))
                 .slashCount(0L)
-                .status(ClprConnectorStatus.ACTIVE)
+                .deleted(false)
                 .timestampRange(Range.closedOpen(createdTimestamp, createdTimestamp + 10));
         return new DomainWrapperImpl<>(builder, builder::build);
     }

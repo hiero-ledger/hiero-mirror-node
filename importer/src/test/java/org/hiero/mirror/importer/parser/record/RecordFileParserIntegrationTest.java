@@ -30,7 +30,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.RecordItemBuilder;
 import org.hiero.mirror.common.domain.clpr.AbstractClprConnector;
-import org.hiero.mirror.common.domain.clpr.ClprConnectorStatus;
 import org.hiero.mirror.common.domain.contract.ContractLog;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.topic.StreamMessage;
@@ -499,7 +498,7 @@ class RecordFileParserIntegrationTest extends ImporterIntegrationTest {
                 .findById(
                         new AbstractClprConnector.Id(DomainUtils.toBytes(channelId), DomainUtils.toBytes(connectorId)))
                 .orElseThrow();
-        assertThat(connector.getStatus()).isEqualTo(ClprConnectorStatus.DELETED);
+        assertThat(connector.getDeleted()).isTrue();
         assertThat(connector.getConnectorId()).isEqualTo(DomainUtils.toBytes(connectorId));
         // connectorContractId was only set at creation time; merging the later deletion update must carry it
         // forward rather than null it out
@@ -616,7 +615,7 @@ class RecordFileParserIntegrationTest extends ImporterIntegrationTest {
                 .findById(
                         new AbstractClprConnector.Id(DomainUtils.toBytes(channelId), DomainUtils.toBytes(connectorId)))
                 .orElseThrow();
-        assertThat(connector.getStatus()).isEqualTo(ClprConnectorStatus.DELETED);
+        assertThat(connector.getDeleted()).isTrue();
         // connectorContractId/lockedStake were only set at creation time; the ban's map-delete carries no patch
         // of its own, so mergeClprConnector's fillIfAbsent must backfill them rather than leave them null
         assertThat(connector.getConnectorContractId()).isNotNull();

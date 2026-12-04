@@ -6,7 +6,6 @@ import com.google.common.collect.Range;
 import jakarta.inject.Named;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.clpr.ClprConnector;
-import org.hiero.mirror.common.domain.clpr.ClprConnectorStatus;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.transaction.RecordItem;
 import org.hiero.mirror.common.domain.transaction.Transaction;
@@ -51,11 +50,11 @@ final class ClprCreateConnectorTransactionHandler extends AbstractTransactionHan
                 .connectorContractId(ClprStateChanges.orZero(connectorContractId))
                 .connectorId(DomainUtils.toBytes(transactionBody.getConnectorId()))
                 .createdTimestamp(consensusTimestamp)
+                .deleted(false)
                 .identityKey(
                         DomainUtils.toBytes(transactionBody.getIdentityKey().toByteString()))
                 .lockedStake(transactionBody.getLockedStake())
                 .salt(DomainUtils.toBytes(transactionBody.getSalt()))
-                .status(ClprConnectorStatus.ACTIVE)
                 .timestampRange(Range.atLeast(consensusTimestamp))
                 .build();
         entityListener.onClprConnector(connector);

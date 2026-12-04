@@ -45,7 +45,6 @@ import org.hiero.mirror.common.domain.DomainBuilder;
 import org.hiero.mirror.common.domain.RecordItemBuilder;
 import org.hiero.mirror.common.domain.clpr.ClprChannel;
 import org.hiero.mirror.common.domain.clpr.ClprConnector;
-import org.hiero.mirror.common.domain.clpr.ClprConnectorStatus;
 import org.hiero.mirror.common.domain.clpr.ClprControlConfiguration;
 import org.hiero.mirror.common.domain.clpr.ClprEndpoint;
 import org.hiero.mirror.common.domain.clpr.ClprEndpointManifest;
@@ -1055,13 +1054,13 @@ final class ClprStateChangeHandlerTest {
                         .returns(1L, ClprConnector::getSlashCount)
                         .returns(1L, ClprConnector::getInFlightMessageCount)
                         .returns(Range.atLeast(consensusTimestamp), ClprConnector::getTimestampRange)
-                        .returns(null, ClprConnector::getStatus))
+                        .returns(null, ClprConnector::getDeleted))
                 .anySatisfy(connector -> assertThat(connector)
                         .returns(DomainUtils.toBytes(channelId), ClprConnector::getChannelId)
                         .returns(DomainUtils.toBytes(removedConnectorId), ClprConnector::getConnectorId)
                         .returns(null, ClprConnector::getLockedStake)
                         .returns(null, ClprConnector::getSlashCount)
-                        .returns(ClprConnectorStatus.DELETED, ClprConnector::getStatus)
+                        .returns(true, ClprConnector::getDeleted)
                         .returns(Range.atLeast(consensusTimestamp), ClprConnector::getTimestampRange));
     }
 
@@ -1313,7 +1312,7 @@ final class ClprStateChangeHandlerTest {
         final var connectorCaptor = ArgumentCaptor.forClass(ClprConnector.class);
         verify(entityListener).onClprConnector(connectorCaptor.capture());
         assertThat(connectorCaptor.getValue())
-                .returns(ClprConnectorStatus.DELETED, ClprConnector::getStatus)
+                .returns(true, ClprConnector::getDeleted)
                 .returns(null, ClprConnector::getLockedStake)
                 .returns(null, ClprConnector::getSlashCount)
                 .returns(null, ClprConnector::getConnectorContractId);
@@ -1350,12 +1349,12 @@ final class ClprStateChangeHandlerTest {
                         .returns(
                                 DomainUtils.toBytes(connectorEntry.key().getConnectorId()),
                                 ClprConnector::getConnectorId)
-                        .returns(null, ClprConnector::getStatus))
+                        .returns(null, ClprConnector::getDeleted))
                 .anySatisfy(connector -> assertThat(connector)
                         .returns(
                                 DomainUtils.toBytes(removedConnectorKey.getConnectorId()),
                                 ClprConnector::getConnectorId)
-                        .returns(ClprConnectorStatus.DELETED, ClprConnector::getStatus));
+                        .returns(true, ClprConnector::getDeleted));
     }
 
     @Test

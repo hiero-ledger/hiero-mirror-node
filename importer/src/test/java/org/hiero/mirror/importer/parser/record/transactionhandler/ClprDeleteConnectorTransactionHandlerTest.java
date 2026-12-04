@@ -14,7 +14,6 @@ import com.hederahashgraph.api.proto.java.ResponseCodeEnum;
 import com.hederahashgraph.api.proto.java.TransactionBody;
 import java.util.Optional;
 import org.hiero.mirror.common.domain.clpr.ClprConnector;
-import org.hiero.mirror.common.domain.clpr.ClprConnectorStatus;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.entity.EntityType;
 import org.hiero.mirror.common.util.DomainUtils;
@@ -63,7 +62,7 @@ final class ClprDeleteConnectorTransactionHandlerTest extends AbstractTransactio
         assertThat(captor.getValue())
                 .returns(DomainUtils.toBytes(body.getChannelId()), ClprConnector::getChannelId)
                 .returns(DomainUtils.toBytes(body.getConnectorId()), ClprConnector::getConnectorId)
-                .returns(ClprConnectorStatus.DELETED, ClprConnector::getStatus)
+                .returns(true, ClprConnector::getDeleted)
                 .returns(stakeRecipientId, ClprConnector::getStakeRecipientId)
                 .returns(Range.atLeast(recordItem.getConsensusTimestamp()), ClprConnector::getTimestampRange);
 

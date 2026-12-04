@@ -5,6 +5,8 @@ package org.hiero.mirror.importer.parser.record.transactionhandler;
 import static com.hederahashgraph.api.proto.java.ClprChannelStatus.ACTIVE_VALUE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hiero.mirror.common.domain.transaction.StateChangeTestUtils.clprChannelMapUpdate;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -38,7 +40,7 @@ final class ClprCreateChannelTransactionHandlerTest extends AbstractTransactionH
 
     @Override
     protected TransactionHandler getTransactionHandler() {
-        when(entityIdService.lookup(contractId)).thenReturn(Optional.of(defaultEntityId));
+        when(entityIdService.lookup(eq(contractId), anyBoolean())).thenReturn(Optional.of(defaultEntityId));
         return new ClprCreateChannelTransactionHandler(entityIdService, entityListener);
     }
 
@@ -56,7 +58,7 @@ final class ClprCreateChannelTransactionHandlerTest extends AbstractTransactionH
 
     @Override
     protected EntityType getExpectedEntityIdType() {
-        return null;
+        return EntityType.CONTRACT;
     }
 
     @Test
@@ -66,7 +68,10 @@ final class ClprCreateChannelTransactionHandlerTest extends AbstractTransactionH
         final var body = transactionBody.getClprCreateChannel();
         final var channelValue = channelValue(body, contractId);
         final var recordItem = buildRecordItem(transactionBody, getDefaultTransactionRecord(), channelValue);
-        final var transaction = domainBuilder.transaction().get();
+        final var transaction = domainBuilder
+                .transaction()
+                .customize(t -> t.entityId(transactionHandler.getEntity(recordItem)))
+                .get();
         final var captor = ArgumentCaptor.forClass(ClprChannel.class);
 
         // when
@@ -107,14 +112,18 @@ final class ClprCreateChannelTransactionHandlerTest extends AbstractTransactionH
                 transactionBody.toBuilder().setClprCreateChannel(body).build(),
                 getDefaultTransactionRecord(),
                 channelValue(body, evmContractId));
-        when(entityIdService.lookup(evmContractId)).thenReturn(Optional.empty());
-        final var transaction = domainBuilder.transaction().get();
+        when(entityIdService.lookup(evmContractId, true)).thenReturn(Optional.empty());
+        final var transaction = domainBuilder
+                .transaction()
+                .customize(t -> t.entityId(transactionHandler.getEntity(recordItem)))
+                .get();
         final var captor = ArgumentCaptor.forClass(ClprChannel.class);
 
         // when
         transactionHandler.updateTransaction(transaction, recordItem);
 
         // then -- ZERO, not EMPTY: EntityIdConverter persists ZERO as 0 and EMPTY as NULL, and the column is not null
+        assertThat(transaction.getEntityId()).isEqualTo(EntityId.EMPTY);
         verify(entityListener).onClprChannel(captor.capture());
         assertThat(captor.getValue().getVerifierContractId()).isSameAs(EntityId.ZERO);
     }

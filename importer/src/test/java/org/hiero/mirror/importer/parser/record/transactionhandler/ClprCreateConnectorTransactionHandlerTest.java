@@ -16,7 +16,6 @@ import com.hederahashgraph.api.proto.java.ResponseCodeEnum;
 import com.hederahashgraph.api.proto.java.TransactionBody;
 import java.util.Optional;
 import org.hiero.mirror.common.domain.clpr.ClprConnector;
-import org.hiero.mirror.common.domain.clpr.ClprConnectorStatus;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.entity.EntityType;
 import org.hiero.mirror.common.util.DomainUtils;
@@ -78,7 +77,7 @@ final class ClprCreateConnectorTransactionHandlerTest extends AbstractTransactio
                 .returns(DomainUtils.toBytes(body.getIdentityKey().toByteString()), ClprConnector::getIdentityKey)
                 .returns(body.getLockedStake(), ClprConnector::getLockedStake)
                 .returns(DomainUtils.toBytes(body.getSalt()), ClprConnector::getSalt)
-                .returns(ClprConnectorStatus.ACTIVE, ClprConnector::getStatus)
+                .returns(false, ClprConnector::getDeleted)
                 .returns(Range.atLeast(consensusTimestamp), ClprConnector::getTimestampRange);
         verify(entityIdService).lookup(body.getConnectorContract(), true);
     }

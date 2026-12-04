@@ -43,7 +43,6 @@ import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.clpr.ClprConfigUpdate;
 import org.hiero.mirror.common.domain.clpr.ClprConnector;
-import org.hiero.mirror.common.domain.clpr.ClprConnectorStatus;
 import org.hiero.mirror.common.domain.clpr.ClprControlConfiguration;
 import org.hiero.mirror.common.domain.clpr.ClprControlMessage;
 import org.hiero.mirror.common.domain.clpr.ClprEndpointManifest;
@@ -431,7 +430,7 @@ public final class ClprStateChangeHandler {
         return ClprConnector.builder()
                 .channelId(DomainUtils.toBytes(key.getChannelId()))
                 .connectorId(DomainUtils.toBytes(key.getConnectorId()))
-                .status(ClprConnectorStatus.DELETED)
+                .deleted(true)
                 .timestampRange(Range.atLeast(consensusTimestamp))
                 .build();
     }

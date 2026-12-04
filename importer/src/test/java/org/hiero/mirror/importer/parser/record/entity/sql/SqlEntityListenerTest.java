@@ -29,7 +29,6 @@ import org.apache.commons.lang3.ArrayUtils;
 import org.hiero.mirror.common.domain.DomainBuilder;
 import org.hiero.mirror.common.domain.clpr.ClprChannel;
 import org.hiero.mirror.common.domain.clpr.ClprConnector;
-import org.hiero.mirror.common.domain.clpr.ClprConnectorStatus;
 import org.hiero.mirror.common.domain.contract.Contract;
 import org.hiero.mirror.common.domain.contract.ContractAction;
 import org.hiero.mirror.common.domain.contract.ContractLog;
@@ -523,7 +522,7 @@ final class SqlEntityListenerTest extends ImporterIntegrationTest {
         final var delete = ClprConnector.builder()
                 .channelId(create.getChannelId())
                 .connectorId(create.getConnectorId())
-                .status(ClprConnectorStatus.DELETED)
+                .deleted(true)
                 .stakeRecipientId(domainBuilder.entityId())
                 .timestampRange(Range.atLeast(create.getCreatedTimestamp() + 2))
                 .build();

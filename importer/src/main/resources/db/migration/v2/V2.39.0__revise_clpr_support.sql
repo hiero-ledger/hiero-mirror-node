@@ -15,8 +15,6 @@ drop type if exists clpr_connector_status;
 
 drop table if exists clpr_ledger_configuration;
 
-create type clpr_connector_status as enum ('ACTIVE', 'DELETED');
-
 create table if not exists clpr_channel
 (
     acked_message_id                  bigint                not null default 0,
@@ -85,21 +83,18 @@ create table if not exists clpr_connector
     slash_count              bigint                  not null default 0,
     stake_recipient_id       bigint,
     timestamp_range          int8range               not null,
-    status                   clpr_connector_status   not null default 'ACTIVE',
     admin_key                bytea                   not null,
     channel_id               bytea                   not null,
     connector_id             bytea                   not null,
     identity_key             bytea                   not null,
     salt                     bytea                   not null,
+    deleted                  boolean                 not null default false,
 
     primary key (channel_id, connector_id)
 );
 
 create index if not exists clpr_connector__channel_id_created_timestamp
     on clpr_connector (channel_id, created_timestamp);
-
-create index if not exists clpr_connector__channel_id_status
-    on clpr_connector (channel_id, status, created_timestamp);
 
 create table if not exists clpr_connector_history
 (

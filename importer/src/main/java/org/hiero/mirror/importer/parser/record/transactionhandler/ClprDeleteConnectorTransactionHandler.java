@@ -6,7 +6,6 @@ import com.google.common.collect.Range;
 import jakarta.inject.Named;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.clpr.ClprConnector;
-import org.hiero.mirror.common.domain.clpr.ClprConnectorStatus;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.transaction.RecordItem;
 import org.hiero.mirror.common.domain.transaction.Transaction;
@@ -37,15 +36,13 @@ final class ClprDeleteConnectorTransactionHandler extends AbstractTransactionHan
         final var stakeRecipientId =
                 entityIdService.lookup(transactionBody.getStakeRecipient()).orElse(EntityId.EMPTY);
 
-        if (!EntityId.isEmpty(stakeRecipientId)) {
-            recordItem.addEntityId(stakeRecipientId);
-        }
+        recordItem.addEntityId(stakeRecipientId);
 
         final long consensusTimestamp = recordItem.getConsensusTimestamp();
         final var connector = ClprConnector.builder()
                 .channelId(DomainUtils.toBytes(transactionBody.getChannelId()))
                 .connectorId(DomainUtils.toBytes(transactionBody.getConnectorId()))
-                .status(ClprConnectorStatus.DELETED)
+                .deleted(true)
                 .stakeRecipientId(stakeRecipientId)
                 .timestampRange(Range.atLeast(consensusTimestamp))
                 .build();

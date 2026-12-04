@@ -53,7 +53,6 @@ import org.hiero.mirror.common.domain.RecordItemBuilder;
 import org.hiero.mirror.common.domain.clpr.AbstractClprConnector;
 import org.hiero.mirror.common.domain.clpr.ClprChannel;
 import org.hiero.mirror.common.domain.clpr.ClprConnector;
-import org.hiero.mirror.common.domain.clpr.ClprConnectorStatus;
 import org.hiero.mirror.common.domain.clpr.ClprEndpoint;
 import org.hiero.mirror.common.domain.clpr.ClprEndpointManifest;
 import org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration;
@@ -232,7 +231,7 @@ final class ClprBlockFileE2ETest extends ImporterIntegrationTest {
         assertThat(clprConnectorRepository.findById(
                         new AbstractClprConnector.Id(DomainUtils.toBytes(channelId), DomainUtils.toBytes(connectorId))))
                 .get()
-                .returns(ClprConnectorStatus.ACTIVE, ClprConnector::getStatus)
+                .returns(false, ClprConnector::getDeleted)
                 .returns(createConnector.getConsensusTimestamp(), ClprConnector::getCreatedTimestamp)
                 .returns(100_000_000L, ClprConnector::getLockedStake)
                 .returns(activeConnector.getAdminKey().toByteArray(), ClprConnector::getAdminKey)
@@ -833,7 +832,7 @@ final class ClprBlockFileE2ETest extends ImporterIntegrationTest {
         assertThat(clprConnectorRepository
                         .findById(connectorId(channel.connector()))
                         .orElseThrow())
-                .returns(ClprConnectorStatus.ACTIVE, ClprConnector::getStatus)
+                .returns(false, ClprConnector::getDeleted)
                 .returns(0L, ClprConnector::getInFlightMessageCount)
                 .returns(channel.connector().getLockedStake(), ClprConnector::getLockedStake)
                 .returns(Range.atLeast(channel.consensusTimestamp()), ClprConnector::getTimestampRange);
@@ -1033,7 +1032,7 @@ final class ClprBlockFileE2ETest extends ImporterIntegrationTest {
             assertThat(clprConnectorRepository
                             .findById(connectorId(channel.connector()))
                             .orElseThrow())
-                    .returns(ClprConnectorStatus.ACTIVE, ClprConnector::getStatus)
+                    .returns(false, ClprConnector::getDeleted)
                     .returns(channel.connector().getLockedStake(), ClprConnector::getLockedStake)
                     .returns(0L, ClprConnector::getInFlightMessageCount)
                     .returns(
@@ -1150,13 +1149,13 @@ final class ClprBlockFileE2ETest extends ImporterIntegrationTest {
 
         assertThat(clprConnectorRepository.count()).isEqualTo(2);
         assertThat(clprConnectorRepository.findById(connectorId(firstConnector)).orElseThrow())
-                .returns(ClprConnectorStatus.DELETED, ClprConnector::getStatus)
+                .returns(true, ClprConnector::getDeleted)
                 .returns(firstCreate.getConsensusTimestamp(), ClprConnector::getCreatedTimestamp)
                 .returns(Range.atLeast(removalTimestamp), ClprConnector::getTimestampRange);
         assertThat(clprConnectorRepository
                         .findById(connectorId(secondConnector))
                         .orElseThrow())
-                .returns(ClprConnectorStatus.ACTIVE, ClprConnector::getStatus)
+                .returns(false, ClprConnector::getDeleted)
                 .returns(secondCreate.getConsensusTimestamp(), ClprConnector::getCreatedTimestamp)
                 .returns(secondConnector.getLockedStake(), ClprConnector::getLockedStake)
                 .returns(secondConnector.getAdminKey().toByteArray(), ClprConnector::getAdminKey)
@@ -1168,7 +1167,7 @@ final class ClprBlockFileE2ETest extends ImporterIntegrationTest {
                 .singleElement()
                 .returns(DomainUtils.toBytes(firstChannel.channelId()), ClprConnector::getChannelId)
                 .returns(DomainUtils.toBytes(sharedId), ClprConnector::getConnectorId)
-                .returns(ClprConnectorStatus.ACTIVE, ClprConnector::getStatus)
+                .returns(false, ClprConnector::getDeleted)
                 .returns(firstConnector.getLockedStake(), ClprConnector::getLockedStake)
                 .returns(
                         Range.closedOpen(firstCreate.getConsensusTimestamp(), removalTimestamp),
@@ -1430,7 +1429,7 @@ final class ClprBlockFileE2ETest extends ImporterIntegrationTest {
                 .findById(connectorId(channel.connector()))
                 .orElseThrow();
         assertThat(connector)
-                .returns(ClprConnectorStatus.ACTIVE, ClprConnector::getStatus)
+                .returns(false, ClprConnector::getDeleted)
                 .returns((long) expectedMessages.size(), ClprConnector::getInFlightMessageCount)
                 .returns(channel.connector().getLockedStake(), ClprConnector::getLockedStake)
                 .returns(channel.connector().getAdminKey().toByteArray(), ClprConnector::getAdminKey)

@@ -32,7 +32,6 @@ import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.clpr.AbstractClprConnector;
 import org.hiero.mirror.common.domain.clpr.ClprChannel;
 import org.hiero.mirror.common.domain.clpr.ClprConnector;
-import org.hiero.mirror.common.domain.clpr.ClprConnectorStatus;
 import org.hiero.mirror.common.domain.clpr.ClprEndpoint;
 import org.hiero.mirror.common.domain.clpr.ClprEndpointManifest;
 import org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration;
@@ -369,7 +368,7 @@ final class EntityRecordItemListenerClprTest extends AbstractEntityRecordItemLis
                 .returns(DomainUtils.toBytes(body.getIdentityKey().toByteString()), ClprConnector::getIdentityKey)
                 .returns(body.getLockedStake(), ClprConnector::getLockedStake)
                 .returns(DomainUtils.toBytes(body.getSalt()), ClprConnector::getSalt)
-                .returns(ClprConnectorStatus.ACTIVE, ClprConnector::getStatus)
+                .returns(false, ClprConnector::getDeleted)
                 .returns(Range.atLeast(recordItem.getConsensusTimestamp()), ClprConnector::getTimestampRange);
         softly.assertThat(getDbTransaction(recordItem.getTransactionRecord().getConsensusTimestamp())
                         .getEntityId())
@@ -431,7 +430,7 @@ final class EntityRecordItemListenerClprTest extends AbstractEntityRecordItemLis
         softly.assertThat(clprConnectorRepository.findById(
                         new AbstractClprConnector.Id(seedConnector.getChannelId(), seedConnector.getConnectorId())))
                 .get()
-                .returns(ClprConnectorStatus.DELETED, ClprConnector::getStatus)
+                .returns(true, ClprConnector::getDeleted)
                 .returns(EntityId.of(body.getStakeRecipient()), ClprConnector::getStakeRecipientId)
                 .returns(Range.atLeast(recordItem.getConsensusTimestamp()), ClprConnector::getTimestampRange);
     }
@@ -452,7 +451,7 @@ final class EntityRecordItemListenerClprTest extends AbstractEntityRecordItemLis
         softly.assertThat(clprConnectorRepository.findById(
                         new AbstractClprConnector.Id(seedConnector.getChannelId(), seedConnector.getConnectorId())))
                 .get()
-                .returns(ClprConnectorStatus.ACTIVE, ClprConnector::getStatus);
+                .returns(false, ClprConnector::getDeleted);
     }
 
     @Test
@@ -544,11 +543,11 @@ final class EntityRecordItemListenerClprTest extends AbstractEntityRecordItemLis
                 .returns(90_000_000L, ClprConnector::getLockedStake)
                 .returns(1L, ClprConnector::getSlashCount)
                 .returns(1L, ClprConnector::getInFlightMessageCount)
-                .returns(ClprConnectorStatus.ACTIVE, ClprConnector::getStatus);
+                .returns(false, ClprConnector::getDeleted);
         softly.assertThat(clprConnectorRepository.findById(
                         new AbstractClprConnector.Id(DomainUtils.toBytes(channelId), removedConnectorId)))
                 .get()
-                .returns(ClprConnectorStatus.DELETED, ClprConnector::getStatus);
+                .returns(true, ClprConnector::getDeleted);
     }
 
     @Test
@@ -585,7 +584,7 @@ final class EntityRecordItemListenerClprTest extends AbstractEntityRecordItemLis
                 .get()
                 .returns(0L, ClprConnector::getInFlightMessageCount)
                 .returns(100L, ClprConnector::getLockedStake)
-                .returns(ClprConnectorStatus.ACTIVE, ClprConnector::getStatus);
+                .returns(false, ClprConnector::getDeleted);
         softly.assertThat(clprMessageRepository.count()).isZero();
     }
 
