@@ -157,6 +157,11 @@ final class ClprStateChangeUtil {
         final var endpoints = manifest.getEndpointsList();
         final var result = new ArrayList<ClprEndpoint>(endpoints.size());
         for (final var endpoint : endpoints) {
+            if (!endpoint.hasServiceEndpoint()) {
+                DomainUtils.logRecoverableError("Skipping ClprEndpoint without a service endpoint");
+                continue;
+            }
+
             final var serviceEndpoint = endpoint.getServiceEndpoint();
             result.add(ClprEndpoint.builder()
                     .serviceEndpoint(new ClprServiceEndpoint(serviceEndpoint.getIpAddress(), serviceEndpoint.getPort()))

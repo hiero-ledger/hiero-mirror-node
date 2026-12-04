@@ -67,21 +67,25 @@ final class ClprStateChangeUtilTest {
                                 .setIpAddress("10.0.0.1")
                                 .setPort(50211))
                         .setTlsCertificate(DomainUtils.fromBytes(new byte[] {2})))
+                .build();
+
+        assertThat(ClprStateChangeUtil.toEndpoints(manifest)).satisfiesExactly(endpoint -> {
+            assertThat(endpoint.getAccountId()).containsExactly(1);
+            assertThat(endpoint.getServiceEndpoint())
+                    .isEqualTo(new org.hiero.mirror.common.domain.clpr.ClprServiceEndpoint("10.0.0.1", 50211));
+            assertThat(endpoint.getTlsCertificate()).containsExactly(2);
+        });
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void toEndpointsSkipsMissingServiceEndpoint(CapturedOutput output) {
+        final var manifest = ClprEndpointManifest.newBuilder()
                 .addEndpoints(ClprEndpoint.getDefaultInstance())
                 .build();
 
-        assertThat(ClprStateChangeUtil.toEndpoints(manifest))
-                .satisfiesExactly(
-                        first -> {
-                            assertThat(first.getAccountId()).containsExactly(1);
-                            assertThat(first.getServiceEndpoint())
-                                    .isEqualTo(new org.hiero.mirror.common.domain.clpr.ClprServiceEndpoint(
-                                            "10.0.0.1", 50211));
-                            assertThat(first.getTlsCertificate()).containsExactly(2);
-                        },
-                        // An endpoint without a service endpoint maps to an empty address and port 0
-                        second -> assertThat(second.getServiceEndpoint())
-                                .isEqualTo(new org.hiero.mirror.common.domain.clpr.ClprServiceEndpoint("", 0)));
+        assertThat(ClprStateChangeUtil.toEndpoints(manifest)).isEmpty();
+        assertThat(output.getAll()).containsOnlyOnce("Skipping ClprEndpoint without a service endpoint");
     }
 
     @Test
