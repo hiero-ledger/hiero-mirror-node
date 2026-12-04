@@ -28,9 +28,4 @@ public record MaxCustomFeesHolder(byte[][] items) implements Serializable {
     public int hashCode() {
         return Arrays.deepHashCode(items);
     }
-
-    @Override
-    public String toString() {
-        return Arrays.deepToString(items);
-    }
 }

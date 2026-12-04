@@ -67,14 +67,13 @@ services:
     configs:
       - source: app-config
         target: /usr/etc/hiero/application.yml
-        uid: "1000"
-        gid: "1000"
     environment:
       HIERO_MIRROR_IMPORTER_DB_HOST: db
       SPRING_CONFIG_ADDITIONAL_LOCATION: file:/usr/etc/hiero/
       SPRING_DATA_REDIS_HOST: redis
-    image: gcr.io/mirrornode/hedera-mirror-importer:0.169.0-SNAPSHOT
-    pull_policy: always
+    image: ghcr.io/hiero-ledger/hiero-mirror-node/importer:0.169.0-SNAPSHOT
+    #    image: gcr.io/mirrornode/hedera-mirror-importer:0.163.0-SNAPSHOT
+    pull_policy: never
     restart: unless-stopped
     tty: true
 

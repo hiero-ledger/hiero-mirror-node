@@ -27,7 +27,7 @@ public interface CryptoAllowanceRepository extends CrudRepository<CryptoAllowanc
      * @return a list containing the crypto allowances' states for the specified owner at the specified timestamp.
      *         If there is no record found for the given criteria, an empty list is returned.
      */
-    @Query(value = """
+    @Query("""
                     with crypto_allowances as (
                         select *
                         from

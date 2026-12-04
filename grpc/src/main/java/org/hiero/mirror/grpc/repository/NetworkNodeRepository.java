@@ -28,7 +28,7 @@ public interface NetworkNodeRepository extends Repository<AddressBookEntry, Addr
             cacheManager = ADDRESS_BOOK_ENTRY_CACHE,
             cacheNames = CACHE_NAME,
             unless = "@spelHelper.isNullOrEmpty(#result)")
-    @Query(value = """
+    @Query("""
                     select
                       abe.consensus_timestamp as consensus_timestamp,
                       abe.description as description,

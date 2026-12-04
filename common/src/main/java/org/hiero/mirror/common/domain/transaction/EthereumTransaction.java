@@ -51,21 +51,18 @@ public class EthereumTransaction implements Persistable<Long> {
     private Long gasLimit;
 
     // persisted in tinybar
-    @ToString.Exclude
     private byte[] gasPrice;
 
     @ToString.Exclude
     private byte[] hash;
 
     // persisted in tinybar
-    @ToString.Exclude
     private byte[] maxFeePerGas;
 
     // persisted in tinybar
     private Long maxGasAllowance;
 
     // persisted in tinybar
-    @ToString.Exclude
     private byte[] maxPriorityFeePerGas;
 
     private Long nonce;

@@ -38,31 +38,6 @@ public class TokenTransfer implements Persistable<TokenTransfer.Id> {
         this.amount = amount;
     }
 
-    public static class TokenTransferBuilder {
-
-        private Id ensureId() {
-            this.id = this.id == null
-                    ? new Id()
-                    : new Id(this.id.getConsensusTimestamp(), this.id.getTokenId(), this.id.getAccountId());
-            return this.id;
-        }
-
-        public TokenTransferBuilder consensusTimestamp(long consensusTimestamp) {
-            ensureId().setConsensusTimestamp(consensusTimestamp);
-            return this;
-        }
-
-        public TokenTransferBuilder tokenId(EntityId tokenId) {
-            ensureId().setTokenId(tokenId);
-            return this;
-        }
-
-        public TokenTransferBuilder accountId(EntityId accountId) {
-            ensureId().setAccountId(accountId);
-            return this;
-        }
-    }
-
     public long getConsensusTimestamp() {
         return id != null ? id.getConsensusTimestamp() : 0L;
     }

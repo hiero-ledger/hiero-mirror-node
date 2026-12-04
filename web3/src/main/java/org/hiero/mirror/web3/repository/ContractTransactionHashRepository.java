@@ -12,11 +12,9 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface ContractTransactionHashRepository extends CrudRepository<ContractTransactionHash, byte[]> {
 
-    @Query(value = """
-            select consensus_timestamp, entity_id, payer_account_id, transaction_result
-            from contract_transaction_hash
-            where hash = :hash
-            order by (transaction_result = 22) desc, consensus_timestamp desc
-            """, rowMapperClass = ContractTransactionHashLookupRowMapper.class)
+    @Query(
+            value = "select * from contract_transaction_hash where hash = :hash "
+                    + "order by (transaction_result = 22) desc, consensus_timestamp desc",
+            rowMapperClass = ContractTransactionHashLookupRowMapper.class)
     List<ContractTransactionHashLookup> findAllByHash(byte[] hash);
 }

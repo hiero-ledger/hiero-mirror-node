@@ -64,7 +64,7 @@ public interface HookStorageChangeRepository extends PagingAndSortingRepository<
                         ownerId, hookId, keyLowerBound, keyUpperBound, timestampLowerBound, timestampUpperBound, limit);
     }
 
-    @Query(value = SELECT_LATEST_CHANGE + KEY_RANGE_CONDITION + ORDER_ASC)
+    @Query(SELECT_LATEST_CHANGE + KEY_RANGE_CONDITION + ORDER_ASC)
     List<HookStorage> findByKeyBetweenAsc(
             long ownerId,
             long hookId,
@@ -74,7 +74,7 @@ public interface HookStorageChangeRepository extends PagingAndSortingRepository<
             long timestampUpperBound,
             int limit);
 
-    @Query(value = SELECT_LATEST_CHANGE + KEY_RANGE_CONDITION + ORDER_DESC)
+    @Query(SELECT_LATEST_CHANGE + KEY_RANGE_CONDITION + ORDER_DESC)
     List<HookStorage> findByKeyBetweenDesc(
             long ownerId,
             long hookId,
@@ -97,7 +97,7 @@ public interface HookStorageChangeRepository extends PagingAndSortingRepository<
                 : findByKeyInDesc(ownerId, hookId, keys, timestampLowerBound, timestampUpperBound, limit);
     }
 
-    @Query(value = SELECT_LATEST_CHANGE + KEYS_CONDITION + ORDER_ASC)
+    @Query(SELECT_LATEST_CHANGE + KEYS_CONDITION + ORDER_ASC)
     List<HookStorage> findByKeyInAsc(
             long ownerId,
             long hookId,
@@ -106,7 +106,7 @@ public interface HookStorageChangeRepository extends PagingAndSortingRepository<
             long timestampUpperBound,
             int limit);
 
-    @Query(value = SELECT_LATEST_CHANGE + KEYS_CONDITION + ORDER_DESC)
+    @Query(SELECT_LATEST_CHANGE + KEYS_CONDITION + ORDER_DESC)
     List<HookStorage> findByKeyInDesc(
             long ownerId,
             long hookId,

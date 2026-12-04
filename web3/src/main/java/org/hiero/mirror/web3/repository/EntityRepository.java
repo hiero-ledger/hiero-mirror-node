@@ -41,7 +41,7 @@ public interface EntityRepository extends CrudRepository<Entity, Long> {
             cacheManager = CACHE_MANAGER_ENTITY,
             key = "@spelHelper.getCacheKey(#alias)",
             unless = "@spelHelper.isNullOrEmpty(#result)")
-    @Query(value = "select * from entity where evm_address = :alias and deleted is not true")
+    @Query("select * from entity where evm_address = :alias and deleted is not true")
     Optional<Entity> findByEvmAddressAndDeletedIsFalse(byte[] alias);
 
     @Cacheable(
@@ -50,10 +50,10 @@ public interface EntityRepository extends CrudRepository<Entity, Long> {
             key = "@spelHelper.getCacheKey(#alias)",
             unless = "@spelHelper.isNullOrEmpty(#result)")
     @Query("""
-            select *
-            from entity
-            where (evm_address = :alias or alias = :alias) and deleted is not true
-            """)
+        select *
+        from entity
+        where (evm_address = :alias or alias = :alias) and deleted is not true
+        """)
     Optional<Entity> findByEvmAddressOrAliasAndDeletedIsFalse(byte[] alias);
 
     /**

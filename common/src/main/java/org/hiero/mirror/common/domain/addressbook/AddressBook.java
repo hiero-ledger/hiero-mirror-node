@@ -2,7 +2,6 @@
 
 package org.hiero.mirror.common.domain.addressbook;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.util.HashSet;
 import java.util.Set;
 import lombok.AccessLevel;
@@ -43,9 +42,4 @@ public class AddressBook {
     private EntityId fileId;
 
     private Integer nodeCount;
-
-    @JsonIgnore
-    public Long getId() {
-        return startConsensusTimestamp;
-    }
 }

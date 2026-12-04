@@ -21,8 +21,8 @@ public abstract class AbstractTopic implements History {
 
     private byte[] adminKey;
 
-    @ToString.Include
     @InsertOnlyProperty
+    @ToString.Include
     private Long createdTimestamp;
 
     @Id
@@ -35,7 +35,6 @@ public abstract class AbstractTopic implements History {
 
     private byte[] submitKey;
 
-    // Persisted via RangeToPGobjectWritingConverter / PGobjectToRangeReadingConverter
     @ToString.Include
     private Range<Long> timestampRange;
 }

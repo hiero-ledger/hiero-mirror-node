@@ -13,7 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 public interface NftRepository extends CrudRepository<Nft, AbstractNft.Id> {
 
     @Modifying
-    @Query(value = """
+    @Query("""
             with nft_history as (
               insert into nft_history (account_id, created_timestamp, delegating_spender, deleted, metadata,
                 serial_number, spender, token_id, timestamp_range)

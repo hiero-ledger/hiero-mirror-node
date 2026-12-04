@@ -24,7 +24,7 @@ public interface TokenAccountRepository extends CrudRepository<TokenAccount, Abs
             cacheNames = CACHE_NAME_TOKEN_ACCOUNT,
             cacheManager = CACHE_MANAGER_TOKEN,
             unless = "@spelHelper.isNullOrEmpty(#result)")
-    @Query(value = """
+    @Query("""
                     select
                       ta.account_id,
                       ta.associated,
@@ -47,11 +47,8 @@ public interface TokenAccountRepository extends CrudRepository<TokenAccount, Abs
     Optional<TokenAccount> findById(@Param("id") AbstractTokenAccount.Id id);
 
     @Cacheable(cacheNames = CACHE_NAME_TOKEN_ACCOUNT_COUNT, cacheManager = CACHE_MANAGER_TOKEN)
-    @Query("""
-            select count(*) as token_count, balance > 0 as is_positive_balance from token_account
-            where account_id = :accountId and associated is true
-            group by balance > 0
-            """)
+    @Query("select count(*) as token_count, balance>0 as is_positive_balance from token_account "
+            + "where account_id = :accountId and associated is true group by balance>0")
     List<TokenAccountAssociationsCount> countByAccountIdAndAssociatedGroupedByBalanceIsPositive(long accountId);
 
     /**
@@ -64,7 +61,7 @@ public interface TokenAccountRepository extends CrudRepository<TokenAccount, Abs
      * @param blockTimestamp  the block timestamp used to filter the results.
      * @return List of {@link TokenAccountAssociationsCount}
      */
-    @Query(value = """
+    @Query("""
                     select count(*) as token_count, balance>0 as is_positive_balance
                     from (
                         (
@@ -100,7 +97,7 @@ public interface TokenAccountRepository extends CrudRepository<TokenAccount, Abs
      *         If there is no record found for the given criteria, an empty Optional is returned.
      */
     @Cacheable(cacheNames = CACHE_NAME_TOKEN_ACCOUNT, cacheManager = CACHE_MANAGER_HISTORICAL, sync = true)
-    @Query(value = """
+    @Query("""
                     select
                       ta.account_id,
                       ta.associated,

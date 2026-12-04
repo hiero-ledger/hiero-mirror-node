@@ -19,8 +19,11 @@ public class NetworkFreeze {
 
     private Long endTime;
     private byte[] fileHash;
+
     private EntityId fileId;
+
     private EntityId payerAccountId;
+
     private long startTime;
     private int type;
 }

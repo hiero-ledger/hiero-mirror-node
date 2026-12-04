@@ -9,6 +9,6 @@ import org.springframework.data.repository.CrudRepository;
 
 public interface RegisteredNodeRepository extends CrudRepository<RegisteredNode, Long> {
 
-    @Query(value = "select * from registered_node where deleted is false and type @> array[:typeId]::smallint[]")
+    @Query("select * from registered_node where deleted is false and type @> array[:typeId]::smallint[]")
     List<RegisteredNode> findAllByDeletedFalseAndTypeContains(short typeId);
 }

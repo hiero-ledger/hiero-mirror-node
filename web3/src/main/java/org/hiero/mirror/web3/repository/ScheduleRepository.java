@@ -9,6 +9,6 @@ import org.springframework.data.repository.CrudRepository;
 
 public interface ScheduleRepository extends CrudRepository<Schedule, Long> {
 
-    @Query(value = "select * from schedule where schedule_id = :id and consensus_timestamp <= :timestamp")
+    @Query("select * from schedule where schedule_id = :id and consensus_timestamp <= :timestamp")
     Optional<Schedule> findByIdAndTimestamp(final long id, final long timestamp);
 }

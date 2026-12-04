@@ -24,7 +24,7 @@ public interface TokenBalanceRepository extends CrudRepository<TokenBalance, Tok
      * @return an Optional containing the balance if found, or an empty Optional if no matching balance
      *         entry is found before the given block timestamp.
      */
-    @Query(value = """
+    @Query("""
                 select * from token_balance
                 where
                     token_id = :tokenId and
@@ -51,7 +51,7 @@ public interface TokenBalanceRepository extends CrudRepository<TokenBalance, Tok
      *         the method will return the balance present at consensus_timestamp.
      */
     @Cacheable(cacheNames = CACHE_NAME_TOKEN_BALANCE, cacheManager = CACHE_MANAGER_HISTORICAL, sync = true)
-    @Query(value = """
+    @Query("""
                     with balance_timestamp as (
                     select consensus_timestamp
                     from account_balance

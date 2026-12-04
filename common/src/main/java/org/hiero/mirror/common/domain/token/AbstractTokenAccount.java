@@ -85,8 +85,6 @@ public abstract class AbstractTokenAccount implements History {
     }
 
     @Data
-    @NoArgsConstructor
-    @lombok.AllArgsConstructor
     public static class Id implements Serializable {
         @Serial
         private static final long serialVersionUID = 4078820027811154183L;

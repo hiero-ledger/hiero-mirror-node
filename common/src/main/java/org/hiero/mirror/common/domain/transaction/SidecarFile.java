@@ -97,9 +97,7 @@ public class SidecarFile implements Persistable<SidecarFile.Id> {
         this.index = id.getIndex();
     }
 
-    @AllArgsConstructor
     @Data
-    @NoArgsConstructor
     public static class Id implements Serializable {
 
         @Serial

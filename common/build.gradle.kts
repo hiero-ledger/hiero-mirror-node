@@ -28,7 +28,6 @@ dependencies {
     api("org.springframework.boot:spring-boot-starter-data-jdbc")
     api("org.springframework.boot:spring-boot-starter-micrometer-metrics")
     api("org.springframework.boot:spring-boot-starter-validation")
-    api("org.springframework.data:spring-data-relational")
     testImplementation("jakarta.inject:jakarta.inject-api")
     testImplementation("io.micrometer:micrometer-core")
     testImplementation("org.junit.platform:junit-platform-launcher")

@@ -19,7 +19,7 @@ public interface EntityStakeRepository extends CrudRepository<EntityStake, Long>
     @Transactional
     void lockFromConcurrentUpdates();
 
-    @Query(value = """
+    @Query("""
             with last_epoch_day as (
               select coalesce((select epoch_day from node_stake order by consensus_timestamp desc limit 1), -1) as epoch_day
             ), entity_stake_info as (
@@ -62,7 +62,7 @@ public interface EntityStakeRepository extends CrudRepository<EntityStake, Long>
      * period, add the reward earned in the ending period to the current as the new pending reward
      */
     @Modifying
-    @Query(value = """
+    @Query("""
             drop index if exists entity_stake_temp__id;
             truncate table entity_stake_temp;
 

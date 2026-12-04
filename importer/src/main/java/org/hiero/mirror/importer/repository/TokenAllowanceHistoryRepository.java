@@ -13,6 +13,6 @@ public interface TokenAllowanceHistoryRepository
 
     @Modifying
     @Override
-    @Query(value = "delete from token_allowance_history where timestamp_range << int8range(:consensusTimestamp, null)")
+    @Query("delete from token_allowance_history where timestamp_range << int8range(:consensusTimestamp, null)")
     int prune(long consensusTimestamp);
 }

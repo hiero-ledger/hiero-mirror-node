@@ -15,7 +15,7 @@ import org.springframework.data.repository.PagingAndSortingRepository;
  */
 public interface HookRepository extends PagingAndSortingRepository<Hook, Id> {
 
-    @Query(value = """
+    @Query("""
             select * from hook
             where owner_id = :ownerId
               and hook_id >= :lowerBound
@@ -27,7 +27,7 @@ public interface HookRepository extends PagingAndSortingRepository<Hook, Id> {
             """)
     List<Hook> findByOwnerIdAndHookIdBetween(long ownerId, long lowerBound, long upperBound, String order, int limit);
 
-    @Query(value = """
+    @Query("""
             select * from hook
             where owner_id = :ownerId
               and hook_id in (:hookIds)

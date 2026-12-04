@@ -32,8 +32,8 @@ public abstract class AbstractEntity implements History {
 
     private static final String CLEAR_PUBLIC_KEY = StringUtils.EMPTY;
 
-    @ToString.Exclude
     @InsertOnlyProperty
+    @ToString.Exclude
     private byte[] alias;
 
     private Long autoRenewAccountId;
@@ -64,8 +64,8 @@ public abstract class AbstractEntity implements History {
                             end""")
     private Long ethereumNonce;
 
-    @ToString.Exclude
     @InsertOnlyProperty
+    @ToString.Exclude
     private byte[] evmAddress;
 
     private Long expirationTimestamp;

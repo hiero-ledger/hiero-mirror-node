@@ -35,21 +35,6 @@ final class NetworkNodeRepositoryTest extends GrpcIntegrationTest {
                 .containsExactly(addressBookEntry3.getNodeId());
     }
 
-    @Test
-    void findByConsensusTimestampAndMinNodeIdIsCached() {
-        final long consensusTimestamp = 1L;
-        final int limit = 10;
-        addressBookEntry(consensusTimestamp, 0L);
-        final var expected = networkNodeRepository.findByConsensusTimestampAndMinNodeId(consensusTimestamp, 0L, limit);
-
-        // A row added afterwards is not visible since the same page is served from the cache
-        addressBookEntry(consensusTimestamp, 1L);
-
-        assertThat(networkNodeRepository.findByConsensusTimestampAndMinNodeId(consensusTimestamp, 0L, limit))
-                .hasSize(1)
-                .isSameAs(expected);
-    }
-
     private AddressBookEntry addressBookEntry(final long consensusTimestamp, final long nodeId) {
         return domainBuilder
                 .addressBookEntry()

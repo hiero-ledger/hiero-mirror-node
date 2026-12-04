@@ -280,14 +280,12 @@ final class NetworkControllerTest extends GrpcIntegrationTest {
                 .returns(addressBookEntry.getPublicKey(), NodeAddress::getRSAPubKey)
                 .returns(addressBookEntry.getStake(), NodeAddress::getStake);
 
-        final var serviceEndpoint =
-                addressBookEntry.getServiceEndpoints().iterator().next();
-        final var serviceEndpointId = serviceEndpoint.getId();
+        var serviceEndpoint = addressBookEntry.getServiceEndpoints().iterator().next();
         ByteString ipAddress = ByteString.EMPTY;
         try {
-            if (StringUtils.isNotBlank(serviceEndpointId.getIpAddressV4())) {
-                ipAddress = ProtoUtil.toByteString(InetAddress.getByName(serviceEndpointId.getIpAddressV4())
-                        .getAddress());
+            if (StringUtils.isNotBlank(serviceEndpoint.getIpAddressV4())) {
+                ipAddress = ProtoUtil.toByteString(
+                        InetAddress.getByName(serviceEndpoint.getIpAddressV4()).getAddress());
             }
         } catch (Exception e) {
             // Ignore
@@ -296,8 +294,8 @@ final class NetworkControllerTest extends GrpcIntegrationTest {
                 .hasSize(1)
                 .first()
                 .returns(ipAddress, ServiceEndpoint::getIpAddressV4)
-                .returns(serviceEndpointId.getPort(), ServiceEndpoint::getPort)
-                .returns(serviceEndpointId.getDomainName(), ServiceEndpoint::getDomainName)
+                .returns(serviceEndpoint.getPort(), ServiceEndpoint::getPort)
+                .returns(serviceEndpoint.getDomainName(), ServiceEndpoint::getDomainName)
                 .extracting(ServiceEndpoint::getIpAddressV4)
                 .isNotEqualTo(
                         ByteString.copyFrom(InetAddress.getLoopbackAddress().getAddress()));

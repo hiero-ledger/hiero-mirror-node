@@ -39,8 +39,8 @@ public class Schedule {
     @Id
     private Long scheduleId;
 
-    @ToString.Exclude
     @InsertOnlyProperty
+    @ToString.Exclude
     private byte[] transactionBody;
 
     @InsertOnlyProperty

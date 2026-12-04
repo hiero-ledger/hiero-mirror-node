@@ -5,7 +5,6 @@ package org.hiero.mirror.common.domain.entity;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.google.common.collect.Range;
 import java.io.Serializable;
-import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.experimental.SuperBuilder;
@@ -58,9 +57,7 @@ public abstract class AbstractNftAllowance implements History {
         this.tokenId = id.getTokenId();
     }
 
-    @AllArgsConstructor
     @Data
-    @NoArgsConstructor
     public static class Id implements Serializable {
 
         private static final long serialVersionUID = 4078820027811154183L;

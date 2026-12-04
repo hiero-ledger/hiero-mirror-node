@@ -19,7 +19,7 @@ public interface CustomFeeRepository extends CrudRepository<CustomFee, Long> {
      * @return an Optional containing the custom fee state at the specified timestamp.
      * If there is no record found for the given criteria, an empty Optional is returned.
      */
-    @Query(value = """
+    @Query("""
             (
                 select *
                 from custom_fee

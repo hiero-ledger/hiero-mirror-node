@@ -27,7 +27,7 @@ public interface AccountBalanceRepository extends CrudRepository<AccountBalance,
      * @return an Optional containing the balance if found, or an empty Optional if no matching balance
      *         entry is found before the given block timestamp.
      */
-    @Query(value = """
+    @Query("""
                  select * from account_balance
                  where
                      account_id = :accountId and
@@ -65,7 +65,7 @@ public interface AccountBalanceRepository extends CrudRepository<AccountBalance,
      *         the method will return the balance present at consensus_timestamp.
      */
     @Cacheable(cacheNames = CACHE_NAME_ACCOUNT_BALANCE, cacheManager = CACHE_MANAGER_HISTORICAL, sync = true)
-    @Query(value = """
+    @Query("""
                     with balance_timestamp as (
                         select consensus_timestamp
                         from account_balance
@@ -100,7 +100,7 @@ public interface AccountBalanceRepository extends CrudRepository<AccountBalance,
      * {@link AccountBalanceAmount} per account that has a snapshot and/or transfers at or before
      * {@code blockTimestamp}. Callers must treat missing IDs as balance {@code 0}.
      */
-    @Query(value = """
+    @Query("""
                     with balance_timestamp as (
                         select consensus_timestamp
                         from account_balance

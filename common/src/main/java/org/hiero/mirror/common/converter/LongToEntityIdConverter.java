@@ -2,12 +2,10 @@
 
 package org.hiero.mirror.common.converter;
 
-import lombok.NoArgsConstructor;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.data.convert.ReadingConverter;
 
-@NoArgsConstructor
 @ReadingConverter
 public class LongToEntityIdConverter implements Converter<Long, EntityId> {
 

@@ -6,7 +6,6 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.google.common.collect.Range;
 import java.io.Serial;
 import java.io.Serializable;
-import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.experimental.SuperBuilder;
@@ -72,9 +71,7 @@ public abstract class AbstractTokenAirdrop implements History {
         this.tokenId = id.getTokenId();
     }
 
-    @AllArgsConstructor
     @Data
-    @NoArgsConstructor
     public static class Id implements Serializable {
         @Serial
         private static final long serialVersionUID = -8165098238647325621L;

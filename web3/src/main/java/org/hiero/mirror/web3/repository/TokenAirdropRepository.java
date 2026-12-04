@@ -18,7 +18,7 @@ public interface TokenAirdropRepository extends CrudRepository<TokenAirdrop, Abs
             cacheNames = CACHE_NAME_TOKEN_AIRDROP,
             cacheManager = CACHE_MANAGER_TOKEN,
             unless = "@spelHelper.isNullOrEmpty(#result)")
-    @Query(value = """
+    @Query("""
                     select *
                     from token_airdrop
                     where sender_account_id = :senderId
@@ -43,7 +43,7 @@ public interface TokenAirdropRepository extends CrudRepository<TokenAirdrop, Abs
      * @return an Optional containing the token airdrop's state at the specified timestamp.
      *         If there is no record found for the given criteria, an empty Optional is returned.
      */
-    @Query(value = """
+    @Query("""
                     select *
                     from (
                             (

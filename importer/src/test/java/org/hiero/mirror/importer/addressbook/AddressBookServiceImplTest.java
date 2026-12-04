@@ -601,7 +601,7 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
                 .returns(0L, AddressBookEntry::getStake)
                 .extracting(
                         AddressBookEntry::getServiceEndpoints,
-                        InstanceOfAssertFactories.collection(AddressBookServiceEndpoint.class))
+                        InstanceOfAssertFactories.set(AddressBookServiceEndpoint.class))
                 .hasSize(1)
                 .first()
                 .returns(0L, AddressBookServiceEndpoint::getNodeId)
@@ -865,7 +865,7 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
                 .first()
                 .extracting(
                         AddressBookEntry::getServiceEndpoints,
-                        InstanceOfAssertFactories.collection(AddressBookServiceEndpoint.class))
+                        InstanceOfAssertFactories.set(AddressBookServiceEndpoint.class))
                 .hasSize(1)
                 .first()
                 .returns("", AddressBookServiceEndpoint::getIpAddressV4)

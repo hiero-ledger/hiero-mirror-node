@@ -8,7 +8,7 @@ import java.security.KeyFactory;
 import java.security.PublicKey;
 import java.security.spec.EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
-import java.util.LinkedHashSet;
+import java.util.HashSet;
 import java.util.Set;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
@@ -45,16 +45,6 @@ import org.springframework.data.relational.core.mapping.Table;
  * columns, and isNew() always returns true to force inserts and skip the id-based existence check.
  * nodeId is therefore persisted as a plain column while still participating in the entry's logical identity
  * through equals/hashCode.
- *
- * serviceEndpoints is a Set rather than a List on purpose. A List @MappedCollection requires a keyColumn, which
- * Spring Data JDBC treats as the list index and writes on save. Pointing that keyColumn at node_id was a latent
- * trap: it did not actually corrupt node_id only because AddressBookServiceEndpoint independently maps node_id
- * through its own embedded id, whose value took precedence over the index write. A Set needs no keyColumn, so it
- * is correct by construction and matches the endpoint table's primary key
- * (consensus_timestamp, node_id, ip_address_v4, port), under which endpoints are already unique. Since
- * @MappedCollection supports only a single back-reference column, endpoints still load scoped to
- * consensus_timestamp alone; AddressBookEntryEndpointCallback drops the cross-node endpoints after conversion
- * to restore per-node_id scoping.
  */
 @Builder(toBuilder = true)
 @Data
@@ -91,7 +81,7 @@ public class AddressBookEntry implements Persistable<AddressBookEntry.Id> {
     @EqualsAndHashCode.Exclude
     @JsonIgnore
     @MappedCollection(idColumn = "consensus_timestamp")
-    private Set<AddressBookServiceEndpoint> serviceEndpoints = new LinkedHashSet<>();
+    private Set<AddressBookServiceEndpoint> serviceEndpoints = new HashSet<>();
 
     private Long stake;
 
@@ -122,7 +112,9 @@ public class AddressBookEntry implements Persistable<AddressBookEntry.Id> {
     @AllArgsConstructor
     @NoArgsConstructor
     public static class Id implements Serializable {
+
         private static final long serialVersionUID = -3761184325551298389L;
+
         private long consensusTimestamp;
         private long nodeId;
     }

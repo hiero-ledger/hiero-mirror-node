@@ -2,7 +2,6 @@
 
 package org.hiero.mirror.common.domain.balance;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.util.List;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
@@ -50,11 +49,6 @@ public class AccountBalanceFile implements StreamFile<AccountBalance> {
     private boolean synthetic;
 
     private int timeOffset;
-
-    @JsonIgnore
-    public Long getId() {
-        return consensusTimestamp;
-    }
 
     @Override
     public StreamFile<AccountBalance> copy() {

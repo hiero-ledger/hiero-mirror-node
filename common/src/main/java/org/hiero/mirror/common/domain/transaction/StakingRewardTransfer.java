@@ -60,9 +60,7 @@ public class StakingRewardTransfer implements Persistable<StakingRewardTransfer.
         this.consensusTimestamp = id.getConsensusTimestamp();
     }
 
-    @AllArgsConstructor
     @Data
-    @NoArgsConstructor
     public static class Id implements Serializable {
         private static final long serialVersionUID = 1129458229846263861L;
 

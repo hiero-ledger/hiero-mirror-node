@@ -26,7 +26,7 @@ public class TokenBalance implements Persistable<TokenBalance.Id> {
     @org.springframework.data.annotation.Id
     @Embedded(onEmpty = Embedded.OnEmpty.USE_NULL)
     @JsonUnwrapped
-    private Id id;
+    private TokenBalance.Id id;
 
     @JsonIgnore
     @Override
@@ -39,6 +39,7 @@ public class TokenBalance implements Persistable<TokenBalance.Id> {
     @AllArgsConstructor
     @NoArgsConstructor
     public static class Id implements Serializable {
+
         private static final long serialVersionUID = -8547332015249955424L;
 
         private long consensusTimestamp;

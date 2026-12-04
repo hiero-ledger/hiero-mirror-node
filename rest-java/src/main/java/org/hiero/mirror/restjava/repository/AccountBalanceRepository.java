@@ -9,7 +9,7 @@ import org.springframework.data.repository.CrudRepository;
 
 public interface AccountBalanceRepository extends CrudRepository<AccountBalance, AccountBalance.Id> {
 
-    @Query(value = """
+    @Query("""
     with account_balances as (
       select distinct on (ab.account_id) ab.balance, ab.consensus_timestamp
       from account_balance ab

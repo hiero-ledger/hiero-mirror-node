@@ -71,9 +71,7 @@ public class AddressBookServiceEndpoint implements Persistable<AddressBookServic
         this.domainName = id.getDomainName();
     }
 
-    @AllArgsConstructor
     @Data
-    @NoArgsConstructor
     public static class Id implements Serializable {
 
         @Serial

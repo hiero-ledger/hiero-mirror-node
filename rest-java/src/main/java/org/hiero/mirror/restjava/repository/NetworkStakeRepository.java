@@ -9,7 +9,7 @@ import org.springframework.data.repository.CrudRepository;
 
 public interface NetworkStakeRepository extends CrudRepository<NetworkStake, Long> {
 
-    @Query(value = """
+    @Query("""
         select *
         from network_stake
         where consensus_timestamp = (

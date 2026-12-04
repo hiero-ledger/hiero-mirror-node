@@ -16,10 +16,10 @@ import org.springframework.data.repository.query.Param;
 
 public interface ContractStateRepository extends CrudRepository<ContractState, Long> {
 
-    @Query(value = "select slot, value from contract_state where contract_id = :contractId and slot = :key")
+    @Query("select slot, value from contract_state where contract_id = :contractId and slot = :key")
     Optional<ContractSlotValue> findStorage(final Long contractId, final byte[] key);
 
-    @Query(value = """
+    @Query("""
                     select slot, value from contract_state
                     where contract_id = :contractId
                     and slot in (:slots)
@@ -41,7 +41,7 @@ public interface ContractStateRepository extends CrudRepository<ContractState, L
      * @return An {@code Optional} containing the byte array of the storage value if found, or an empty {@code Optional} if not.
      */
     @Cacheable(cacheNames = CACHE_NAME, cacheManager = CACHE_MANAGER_HISTORICAL_CONTRACT_STATE, sync = true)
-    @Query(value = """
+    @Query("""
             select
                 slot,
                 coalesce(value_written, value_read) as value

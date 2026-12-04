@@ -10,7 +10,7 @@ import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
 
 public interface FileDataRepository extends CrudRepository<FileData, Long> {
-    @Query(value = """
+    @Query("""
             select *
             from file_data
             where consensus_timestamp between :start and :end and entity_id = :encodedEntityId and transaction_type = :transactionType
@@ -18,7 +18,7 @@ public interface FileDataRepository extends CrudRepository<FileData, Long> {
             """)
     List<FileData> findFilesInRange(long start, long end, long encodedEntityId, int transactionType);
 
-    @Query(value = """
+    @Query("""
             select *
             from file_data
             where consensus_timestamp < :consensusTimestamp and entity_id = :encodedEntityId and transaction_type in (:transactionTypes)
@@ -28,7 +28,7 @@ public interface FileDataRepository extends CrudRepository<FileData, Long> {
     Optional<FileData> findLatestMatchingFile(
             long consensusTimestamp, long encodedEntityId, List<Integer> transactionTypes);
 
-    @Query(value = """
+    @Query("""
             select *
             from file_data
             where consensus_timestamp > :startConsensusTimestamp and consensus_timestamp < :endConsensusTimestamp and entity_id in (:entityIds)

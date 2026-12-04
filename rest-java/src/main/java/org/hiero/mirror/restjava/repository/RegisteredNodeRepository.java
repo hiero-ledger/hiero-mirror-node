@@ -20,7 +20,7 @@ public interface RegisteredNodeRepository extends PagingAndSortingRepository<Reg
      * @param limit      the maximum number of registered nodes to return
      * @return the matching registered nodes
      */
-    @Query(value = """
+    @Query("""
             select * from registered_node
             where registered_node_id >= :lowerBound
               and registered_node_id <= :upperBound

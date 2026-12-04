@@ -10,15 +10,13 @@ import org.springframework.data.repository.CrudRepository;
 
 public interface NodeStakeRepository extends CrudRepository<NodeStake, NodeStake.Id>, RetentionRepository {
 
-    @Query(
-            value = "select * from node_stake where consensus_timestamp = (select max(consensus_timestamp) from "
-                    + "node_stake)")
+    @Query("select * from node_stake where consensus_timestamp = (select max(consensus_timestamp) from "
+            + "node_stake)")
     List<NodeStake> findLatest();
 
     @Modifying
     @Override
-    @Query(
-            value = "delete from node_stake where consensus_timestamp <= :consensusTimestamp "
-                    + "and epoch_day < (select max(epoch_day) from node_stake) - 366")
+    @Query("delete from node_stake where consensus_timestamp <= :consensusTimestamp "
+            + "and epoch_day < (select max(epoch_day) from node_stake) - 366")
     int prune(long consensusTimestamp);
 }

@@ -9,17 +9,15 @@ import org.springframework.data.jdbc.repository.query.Query;
 public interface AccountBalanceFileRepository extends StreamFileRepository<AccountBalanceFile, Long> {
 
     @Override
-    @Query(value = "select * from account_balance_file order by consensus_timestamp desc limit 1")
+    @Query("select * from account_balance_file order by consensus_timestamp desc limit 1")
     Optional<AccountBalanceFile> findLatest();
 
     @Query(
-            value =
-                    "select * from account_balance_file where consensus_timestamp < :timestamp order by consensus_timestamp desc limit 1")
+            "select * from account_balance_file where consensus_timestamp < :timestamp order by consensus_timestamp desc limit 1")
     Optional<AccountBalanceFile> findLatestBefore(long timestamp);
 
-    @Query(
-            value = "select * from account_balance_file where consensus_timestamp >= :startTimestamp "
-                    + "and consensus_timestamp <= :endTimestamp and consensus_timestamp <= (select max(consensus_end) from record_file) "
-                    + "order by consensus_timestamp asc limit 1")
+    @Query("select * from account_balance_file where consensus_timestamp >= :startTimestamp "
+            + "and consensus_timestamp <= :endTimestamp and consensus_timestamp <= (select max(consensus_end) from record_file) "
+            + "order by consensus_timestamp asc limit 1")
     Optional<AccountBalanceFile> findNextInRange(long startTimestamp, long endTimestamp);
 }

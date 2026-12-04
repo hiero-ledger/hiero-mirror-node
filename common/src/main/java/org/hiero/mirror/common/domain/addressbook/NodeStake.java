@@ -102,9 +102,7 @@ public class NodeStake implements Persistable<NodeStake.Id> {
         this.nodeId = id.getNodeId();
     }
 
-    @AllArgsConstructor
     @Data
-    @NoArgsConstructor
     public static class Id implements Serializable {
         @Serial
         private static final long serialVersionUID = -2513526593205520365L;

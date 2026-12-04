@@ -28,7 +28,6 @@ class ContractRepositoryTest extends Web3IntegrationTest {
 
         contractRepository.deleteAll();
 
-        // contract1 is still served from the cache after deletion, while contract2 was never cached
         assertThat(contractRepository.findRuntimeBytecode(contract1.getId()))
                 .map(ContractRuntimeBytecode::getRuntimeBytecode)
                 .get()

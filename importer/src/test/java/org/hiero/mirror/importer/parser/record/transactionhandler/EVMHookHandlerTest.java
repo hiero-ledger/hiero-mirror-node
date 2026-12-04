@@ -314,6 +314,10 @@ final class EVMHookHandlerTest {
 
         final var updates = new ArrayList<EvmHookStorageUpdate>(numSlots);
         final var expectedStorageChanges = new ArrayList<HookStorageChange>(numSlots);
+        final var hookStorageChangeBuilder = HookStorageChange.builder()
+                .consensusTimestamp(consensusTimestamp)
+                .hookId(hookId)
+                .ownerId(ownerId.getId());
 
         updates.add(EvmHookStorageUpdate.getDefaultInstance());
 
@@ -332,10 +336,7 @@ final class EVMHookHandlerTest {
                             .setKey(ByteString.copyFrom(key))
                             .setValue(ByteString.copyFrom(value)))
                     .build());
-            expectedStorageChanges.add(HookStorageChange.builder()
-                    .consensusTimestamp(consensusTimestamp)
-                    .hookId(hookId)
-                    .ownerId(ownerId.getId())
+            expectedStorageChanges.add(hookStorageChangeBuilder
                     .key(key)
                     .valueRead(trimmedValue)
                     .valueWritten(trimmedValue)
@@ -363,6 +364,10 @@ final class EVMHookHandlerTest {
         final var ownerId = domainBuilder.entityId();
         final var mappingSlot = domainBuilder.bytes(2);
         final var expectedStorageChanges = new ArrayList<HookStorageChange>();
+        final var hookStorageChangeBuilder = HookStorageChange.builder()
+                .consensusTimestamp(consensusTimestamp)
+                .hookId(hookId)
+                .ownerId(ownerId.getId());
 
         final var entriesBuilder = EvmHookMappingEntries.newBuilder().setMappingSlot(ByteString.copyFrom(mappingSlot));
 
@@ -378,10 +383,7 @@ final class EVMHookHandlerTest {
             entriesBuilder.addEntries(EvmHookMappingEntry.newBuilder()
                     .setKey(ByteString.copyFrom(key))
                     .setValue(ByteString.copyFrom(value)));
-            expectedStorageChanges.add(HookStorageChange.builder()
-                    .consensusTimestamp(consensusTimestamp)
-                    .hookId(hookId)
-                    .ownerId(ownerId.getId())
+            expectedStorageChanges.add(hookStorageChangeBuilder
                     .key(keccak256(leftPadBytes(key, 32), leftPadBytes(mappingSlot, 32)))
                     .valueRead(trimmedValue)
                     .valueWritten(trimmedValue)
@@ -414,6 +416,10 @@ final class EVMHookHandlerTest {
         final var ownerId = domainBuilder.entityId();
         final var mappingSlot = domainBuilder.bytes(4);
         final var entriesBuilder = EvmHookMappingEntries.newBuilder().setMappingSlot(ByteString.copyFrom(mappingSlot));
+        final var hookStorageChangeBuilder = HookStorageChange.builder()
+                .consensusTimestamp(consensusTimestamp)
+                .hookId(hookId)
+                .ownerId(ownerId.getId());
         final var expectedStorageChanges = new ArrayList<HookStorageChange>();
 
         for (int i = 0; i < numEntries; i++) {
@@ -424,10 +430,7 @@ final class EVMHookHandlerTest {
             entriesBuilder.addEntries(EvmHookMappingEntry.newBuilder()
                     .setPreimage(ByteString.copyFrom(preimage))
                     .setValue(ByteString.copyFrom(value)));
-            expectedStorageChanges.add(HookStorageChange.builder()
-                    .consensusTimestamp(consensusTimestamp)
-                    .hookId(hookId)
-                    .ownerId(ownerId.getId())
+            expectedStorageChanges.add(hookStorageChangeBuilder
                     .key(keccak256(keccak256(preimage), leftPadBytes(mappingSlot, 32)))
                     .valueRead(trimmedValue)
                     .valueWritten(trimmedValue)
@@ -458,6 +461,10 @@ final class EVMHookHandlerTest {
         final long hookId = domainBuilder.id();
         final var ownerId = domainBuilder.entityId();
         final var expectedStorageChanges = new ArrayList<HookStorageChange>();
+        final var hookStorageChangeBuilder = HookStorageChange.builder()
+                .consensusTimestamp(consensusTimestamp)
+                .hookId(hookId)
+                .ownerId(ownerId.getId());
         final var storageUpdates = new ArrayList<EvmHookStorageUpdate>();
 
         final byte[] key = domainBuilder.nonZeroBytes(16);
@@ -472,10 +479,7 @@ final class EVMHookHandlerTest {
                         .setKey(DomainUtils.fromBytes(key))
                         .setValue(DomainUtils.fromBytes(value)))
                 .build()));
-        expectedStorageChanges.add(HookStorageChange.builder()
-                .consensusTimestamp(consensusTimestamp)
-                .hookId(hookId)
-                .ownerId(ownerId.getId())
+        expectedStorageChanges.add(hookStorageChangeBuilder
                 .key(key)
                 .valueRead(value)
                 .valueWritten(value)
@@ -495,10 +499,7 @@ final class EVMHookHandlerTest {
                 .addEntries(EvmHookMappingEntry.newBuilder()
                         .setPreimage(DomainUtils.fromBytes(preimage))
                         .setValue(DomainUtils.fromBytes(value)));
-        expectedStorageChanges.add(HookStorageChange.builder()
-                .consensusTimestamp(consensusTimestamp)
-                .hookId(hookId)
-                .ownerId(ownerId.getId())
+        expectedStorageChanges.add(hookStorageChangeBuilder
                 .key(keccak256(keccak256(preimage), leftPadBytes(mappingSlot, 32)))
                 .valueRead(value)
                 .valueWritten(value)
@@ -518,10 +519,7 @@ final class EVMHookHandlerTest {
                         .setKey(DomainUtils.fromBytes(mappedKey))
                         .setValue(DomainUtils.fromBytes(value)))
                 .build());
-        expectedStorageChanges.add(HookStorageChange.builder()
-                .consensusTimestamp(consensusTimestamp)
-                .hookId(hookId)
-                .ownerId(ownerId.getId())
+        expectedStorageChanges.add(hookStorageChangeBuilder
                 .key(mappedKey)
                 .valueRead(value)
                 .valueWritten(value)

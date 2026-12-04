@@ -36,11 +36,16 @@ public class RepositoryUsageInterceptor implements MethodInterceptor {
 
     /**
      * Intercepts repository method invocation to track accessed database tables per API endpoint. Only tracks during
-     * test execution as determined by {@link TestExecutionTracker}. Extracts SQL from {@code @Query} on the method, then
-     * parses table names from the SQL. Falls back to the Spring Data Relational table name for the domain type.
+     * test execution as determined by {@link TestExecutionTracker}. Extracts SQL from {@code @Query} on the method,
+     * then parses table names from the SQL. Falls back to the Spring Data Relational table name for the domain type.
+     *
+     * @param invocation the method invocation context
+     * @return the method invocation's original return value
+     * @throws Throwable if the underlying method invocation throws
      */
     @Override
     public Object invoke(final MethodInvocation invocation) throws Throwable {
+        // Only track during test execution
         if (!TestExecutionTracker.isTestRunning()) {
             return invocation.proceed();
         }
@@ -51,9 +56,11 @@ public class RepositoryUsageInterceptor implements MethodInterceptor {
             return invocation.proceed();
         }
 
+        // Attempt to extract SQL (via @Query)
         final var sql = extractSql(invocation);
         var tableNames = (sql != null) ? SqlParsingUtil.extractTableNamesFromSql(sql) : Set.<String>of();
 
+        // Fallback to entity class if no table names found
         if (tableNames.isEmpty()) {
             final var entityClass = repositoryInformation.getDomainType();
             final var tableName = resolveRelationalTableName(entityClass);
@@ -62,6 +69,7 @@ public class RepositoryUsageInterceptor implements MethodInterceptor {
 
         final var methodSignature = createMethodSignature(invocation);
 
+        // Track method under each resolved table for the current endpoint
         final var endpointMap = API_TABLE_QUERIES.computeIfAbsent(endpoint, k -> new ConcurrentHashMap<>());
         for (final var tableName : tableNames) {
             endpointMap
@@ -72,6 +80,13 @@ public class RepositoryUsageInterceptor implements MethodInterceptor {
         return invocation.proceed();
     }
 
+    /**
+     * Resolves the table name for the given entity class from the Spring Data Relational mapping context. Falls back to
+     * the snake_case simple class name if the class is not a mapped entity.
+     *
+     * @param entityClass the entity class
+     * @return the resolved table name
+     */
     private String resolveRelationalTableName(final Class<?> entityClass) {
         var entity = mappingContext.getPersistentEntity(entityClass);
         if (entity == null) {
@@ -82,9 +97,12 @@ public class RepositoryUsageInterceptor implements MethodInterceptor {
 
     /**
      * Extracts the SQL query string from the Spring Data JDBC {@link Query} annotation on the given method, if present.
+     *
+     * @param method the repository method
+     * @return the SQL query string if present, otherwise {@code null}
      */
     private String extractSqlFromQueryAnnotation(final Method method) {
-        var queryAnnotation = method.getAnnotation(Query.class);
+        final var queryAnnotation = method.getAnnotation(Query.class);
         if (queryAnnotation != null && StringUtils.hasText(queryAnnotation.value())) {
             return queryAnnotation.value();
         }
@@ -93,11 +111,21 @@ public class RepositoryUsageInterceptor implements MethodInterceptor {
 
     /**
      * Attempts to extract SQL from the repository method (annotation only; derived query SQL is not available here).
+     *
+     * @param invocation the method invocation context
+     * @return the SQL query string if available, or {@code null} if not extractable
      */
     private String extractSql(final MethodInvocation invocation) {
         return extractSqlFromQueryAnnotation(invocation.getMethod());
     }
 
+    /**
+     * Constructs a method signature string for the invoked repository method in the form:
+     * {@code RepositoryInterface.methodName(ParameterType1, ParameterType2, ...)}.
+     *
+     * @param invocation the method invocation context
+     * @return the formatted method signature string
+     */
     private String createMethodSignature(final MethodInvocation invocation) {
         final var method = invocation.getMethod();
         final var repositoryName =

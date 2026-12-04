@@ -33,16 +33,16 @@ public interface HookStorageRepository extends PagingAndSortingRepository<HookSt
               and deleted is false
             """;
 
-    @Query(value = SELECT_BY_KEY_RANGE + "order by key asc limit :limit")
+    @Query(SELECT_BY_KEY_RANGE + "order by key asc limit :limit")
     List<HookStorage> findByKeyBetweenAsc(long ownerId, long hookId, byte[] fromKey, byte[] toKey, int limit);
 
-    @Query(value = SELECT_BY_KEY_RANGE + "order by key desc limit :limit")
+    @Query(SELECT_BY_KEY_RANGE + "order by key desc limit :limit")
     List<HookStorage> findByKeyBetweenDesc(long ownerId, long hookId, byte[] fromKey, byte[] toKey, int limit);
 
-    @Query(value = SELECT_BY_KEYS + "order by key asc limit :limit")
+    @Query(SELECT_BY_KEYS + "order by key asc limit :limit")
     List<HookStorage> findByKeyInAsc(long ownerId, long hookId, List<byte[]> keys, int limit);
 
-    @Query(value = SELECT_BY_KEYS + "order by key desc limit :limit")
+    @Query(SELECT_BY_KEYS + "order by key desc limit :limit")
     List<HookStorage> findByKeyInDesc(long ownerId, long hookId, List<byte[]> keys, int limit);
 
     default List<HookStorage> findByOwnerIdAndHookIdAndKeyBetweenAndDeletedIsFalse(

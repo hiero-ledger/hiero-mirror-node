@@ -17,13 +17,11 @@ import java.net.UnknownHostException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -414,10 +412,9 @@ public class AddressBookServiceImpl implements AddressBookService {
             AddressBookEntry addressBookEntry = addressBookEntries.computeIfAbsent(
                     nodeIds.getLeft(), k -> getAddressBookEntry(nodeAddressProto, consensusTimestamp, nodeIds));
 
-            // Accumulate through a set to collapse duplicate endpoints across node address entries
-            var updatedEndpoints = new LinkedHashSet<>(addressBookEntry.getServiceEndpoints());
-            updatedEndpoints.addAll(getAddressBookServiceEndpoints(nodeAddressProto, consensusTimestamp));
-            addressBookEntry.setServiceEndpoints(updatedEndpoints);
+            Set<AddressBookServiceEndpoint> updatedList = new HashSet<>(addressBookEntry.getServiceEndpoints());
+            updatedList.addAll(getAddressBookServiceEndpoints(nodeAddressProto, consensusTimestamp));
+            addressBookEntry.setServiceEndpoints(updatedList);
         }
 
         return addressBookEntries.values();
@@ -482,10 +479,10 @@ public class AddressBookServiceImpl implements AddressBookService {
         return builder.build();
     }
 
-    private List<AddressBookServiceEndpoint> getAddressBookServiceEndpoints(
+    private Set<AddressBookServiceEndpoint> getAddressBookServiceEndpoints(
             NodeAddress nodeAddressProto, long consensusTimestamp) throws UnknownHostException {
         var nodeId = nodeAddressProto.getNodeId();
-        List<AddressBookServiceEndpoint> serviceEndpoints = new ArrayList<>();
+        Set<AddressBookServiceEndpoint> serviceEndpoints = new HashSet<>();
 
         // create an AddressBookServiceEndpoint for deprecated port and IP if populated
         AddressBookServiceEndpoint deprecatedServiceEndpoint =

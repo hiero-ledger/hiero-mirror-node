@@ -8,9 +8,7 @@ import org.hiero.mirror.common.util.RangeUtils;
 import org.postgresql.util.PGobject;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.data.convert.WritingConverter;
-import org.springframework.stereotype.Component;
 
-@Component
 @WritingConverter
 public class RangeToPGobjectWritingConverter implements Converter<Range<Long>, PGobject> {
 

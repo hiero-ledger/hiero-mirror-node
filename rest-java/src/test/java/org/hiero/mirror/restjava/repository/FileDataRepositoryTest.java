@@ -9,7 +9,6 @@ import static org.hiero.mirror.common.domain.transaction.TransactionType.FILEUPD
 
 import com.google.common.primitives.Bytes;
 import java.util.Arrays;
-import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.ArrayUtils;
 import org.hiero.mirror.common.domain.entity.EntityId;
@@ -21,9 +20,6 @@ import org.junit.jupiter.api.Test;
 
 @RequiredArgsConstructor
 final class FileDataRepositoryTest extends RestJavaIntegrationTest {
-
-    /** Guaranteed not to match persisted {@link #entityId} rows in file_data. */
-    private static final long NONEXISTENT_ENTITY_ID = 9_876_543_210L;
 
     private final FileDataRepository fileDataRepository;
     private EntityId entityId;
@@ -65,13 +61,13 @@ final class FileDataRepositoryTest extends RestJavaIntegrationTest {
     void getFileAtTimestampWrongEntity() {
         // given
         fileData(FILECREATE, 100);
+        final var wrongId = domainBuilder.entityId().getId();
 
         // when
-        final var actual = fileDataRepository.getFileAtTimestamp(NONEXISTENT_ENTITY_ID, 0L, Long.MAX_VALUE);
+        final var actual = fileDataRepository.getFileAtTimestamp(wrongId, 0L, Long.MAX_VALUE);
 
-        // then — aggregate queries can yield one NULL-filled row instead of zero rows
-        assertThat(actual.flatMap(fd -> Optional.ofNullable(fd.getConsensusTimestamp())))
-                .isEmpty();
+        // then
+        assertThat(actual).isEmpty();
     }
 
     @Test
@@ -83,8 +79,8 @@ final class FileDataRepositoryTest extends RestJavaIntegrationTest {
         final var actual =
                 fileDataRepository.getFileAtTimestamp(entityId.getId(), 0L, fileData.getConsensusTimestamp() - 1);
 
-        // then — max(consensus_timestamp) is NULL, so the single NULL-id aggregate row must collapse to an
-        // empty Optional proving the NullIdQueryMappingConfiguration's JPA-parity null-id handling.
+        // then — max(consensus_timestamp) is NULL, so the single NULL-filled aggregate row must map to an empty
+        // Optional
         assertThat(actual).isEmpty();
     }
 
@@ -97,9 +93,10 @@ final class FileDataRepositoryTest extends RestJavaIntegrationTest {
     void getLatestTimestampWrongEntity() {
         // given
         fileData(FILECREATE, 100);
+        final var wrongId = domainBuilder.entityId().getId();
 
         // when
-        final var actual = fileDataRepository.getLatestTimestamp(NONEXISTENT_ENTITY_ID);
+        final var actual = fileDataRepository.getLatestTimestamp(wrongId);
 
         // then
         assertThat(actual).isEmpty();
@@ -147,8 +144,7 @@ final class FileDataRepositoryTest extends RestJavaIntegrationTest {
                     .get()
                     .isEqualTo(expected);
         } else {
-            final var opt = fileDataRepository.getFileAtTimestamp(entityId.getId(), lower, upper);
-            assertThat(opt.flatMap(fd -> Optional.ofNullable(fd.getConsensusTimestamp())))
+            assertThat(fileDataRepository.getFileAtTimestamp(entityId.getId(), lower, upper))
                     .isEmpty();
         }
     }

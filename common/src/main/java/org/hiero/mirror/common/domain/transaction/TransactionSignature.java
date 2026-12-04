@@ -65,9 +65,7 @@ public class TransactionSignature implements Persistable<TransactionSignature.Id
         this.publicKeyPrefix = id.getPublicKeyPrefix();
     }
 
-    @AllArgsConstructor
     @Data
-    @NoArgsConstructor
     public static class Id implements Serializable {
         private static final long serialVersionUID = -8758644338990079234L;
         private long consensusTimestamp;

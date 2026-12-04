@@ -302,22 +302,22 @@ final class PrestateServiceTest extends Web3IntegrationTest {
         domainBuilder
                 .contractAction()
                 .customize(a -> a.consensusTimestamp(consensusTimestamp)
-                        .index(0)
                         .payerAccountId(payerId)
                         .caller(contractId)
                         .callerType(EntityType.CONTRACT)
                         .recipientAccount(changedAccount)
-                        .value(50L))
+                        .value(50L)
+                        .index(0))
                 .persist();
         domainBuilder
                 .contractAction()
                 .customize(a -> a.consensusTimestamp(consensusTimestamp)
-                        .index(1)
                         .payerAccountId(payerId)
                         .caller(contractId)
                         .callerType(EntityType.CONTRACT)
                         .recipientAccount(unchangedAccount)
-                        .value(0L))
+                        .value(0L)
+                        .index(1))
                 .persist();
 
         final var response = prestateService.processPrestateCall(createRequest(hash, true, false, false));
@@ -346,23 +346,23 @@ final class PrestateServiceTest extends Web3IntegrationTest {
         domainBuilder
                 .contractAction()
                 .customize(a -> a.consensusTimestamp(consensusTimestamp)
-                        .index(0)
                         .payerAccountId(payerId)
                         .caller(contractId)
                         .callerType(EntityType.CONTRACT)
                         .recipientAccount(null)
                         .recipientContract(tokenId)
-                        .value(25L))
+                        .value(25L)
+                        .index(0))
                 .persist();
         domainBuilder
                 .contractAction()
                 .customize(a -> a.consensusTimestamp(consensusTimestamp)
-                        .index(1)
                         .payerAccountId(payerId)
                         .caller(contractId)
                         .callerType(EntityType.CONTRACT)
                         .recipientAccount(changedAccount)
-                        .value(50L))
+                        .value(50L)
+                        .index(1))
                 .persist();
 
         final var response = prestateService.processPrestateCall(createRequest(hash, true, false, false));
@@ -957,12 +957,12 @@ final class PrestateServiceTest extends Web3IntegrationTest {
         domainBuilder
                 .contractAction()
                 .customize(a -> a.consensusTimestamp(consensusTimestamp)
-                        .index(0)
                         .payerAccountId(payerId)
                         .caller(accountId)
                         .callerType(EntityType.ACCOUNT)
                         .recipientContract(contractId)
-                        .value(0L))
+                        .value(0L)
+                        .index(0))
                 .persist();
 
         final var response = prestateService.processPrestateCall(createRequest(hash, false, false, false));
@@ -1030,12 +1030,12 @@ final class PrestateServiceTest extends Web3IntegrationTest {
         domainBuilder
                 .contractAction()
                 .customize(a -> a.consensusTimestamp(consensusTimestamp)
-                        .index(0)
                         .payerAccountId(payerId)
                         .caller(contractId)
                         .callerType(EntityType.CONTRACT)
                         .recipientAccount(hollowAccount)
-                        .value(25L))
+                        .value(25L)
+                        .index(0))
                 .persist();
 
         final var response = prestateService.processPrestateCall(createRequest(hash, true, false, false));
@@ -1076,12 +1076,12 @@ final class PrestateServiceTest extends Web3IntegrationTest {
         domainBuilder
                 .contractAction()
                 .customize(a -> a.consensusTimestamp(consensusTimestamp)
-                        .index(0)
                         .payerAccountId(payerId)
                         .caller(contractId)
                         .callerType(EntityType.CONTRACT)
                         .recipientAccount(failedAccount)
-                        .value(25L))
+                        .value(25L)
+                        .index(0))
                 .persist();
 
         final var response = prestateService.processPrestateCall(createRequest(hash, true, false, false));
@@ -1123,12 +1123,12 @@ final class PrestateServiceTest extends Web3IntegrationTest {
         domainBuilder
                 .contractAction()
                 .customize(a -> a.consensusTimestamp(consensusTimestamp)
-                        .index(0)
                         .payerAccountId(payerId)
                         .caller(payerId)
                         .callerType(EntityType.ACCOUNT)
                         .recipientContract(contractId)
-                        .value(0L))
+                        .value(0L)
+                        .index(0))
                 .persist();
 
         final var response = prestateService.processPrestateCall(createRequest(hash, true, false, false));
@@ -1229,24 +1229,24 @@ final class PrestateServiceTest extends Web3IntegrationTest {
         domainBuilder
                 .contractAction()
                 .customize(a -> a.consensusTimestamp(consensusTimestamp)
-                        .index(0)
                         .payerAccountId(payerId)
                         .caller(caller1)
                         .callerType(EntityType.CONTRACT)
                         .recipientAccount(recipientAccount1)
                         .recipientContract(recipientContract1)
-                        .value(0L))
+                        .value(0L)
+                        .index(0))
                 .persist();
         domainBuilder
                 .contractAction()
                 .customize(a -> a.consensusTimestamp(consensusTimestamp)
-                        .index(1)
                         .payerAccountId(payerId)
                         .caller(caller2)
                         .callerType(EntityType.CONTRACT)
                         .recipientAccount(recipientAccount2)
                         .recipientContract(recipientContract2)
-                        .value(0L))
+                        .value(0L)
+                        .index(1))
                 .persist();
 
         final var response = prestateService.processPrestateCall(createRequest(hash, false, false, false));
@@ -1319,12 +1319,12 @@ final class PrestateServiceTest extends Web3IntegrationTest {
         domainBuilder
                 .contractAction()
                 .customize(a -> a.consensusTimestamp(consensusTimestamp)
-                        .index(0)
                         .payerAccountId(payerId)
                         .caller(contractId)
                         .callerType(EntityType.CONTRACT)
                         .recipientAccount(accountId)
-                        .value(transferValue))
+                        .value(transferValue)
+                        .index(0))
                 .persist();
 
         return new Fixture(hash, createdTimestamp, consensusTimestamp, payerId, contractId, accountId);
@@ -1377,13 +1377,13 @@ final class PrestateServiceTest extends Web3IntegrationTest {
         domainBuilder
                 .contractAction()
                 .customize(a -> a.consensusTimestamp(consensusTimestamp)
-                        .index(0)
                         .payerAccountId(payerId)
                         .caller(payerId)
                         .callerType(EntityType.ACCOUNT)
                         .recipientAccount(null)
                         .recipientContract(contractId)
-                        .value(transferValue))
+                        .value(transferValue)
+                        .index(0))
                 .persist();
 
         return new Fixture(hash, createdTimestamp, consensusTimestamp, payerId, contractId, null);
@@ -1473,7 +1473,6 @@ final class PrestateServiceTest extends Web3IntegrationTest {
         domainBuilder
                 .contractAction()
                 .customize(a -> a.consensusTimestamp(consensusTimestamp)
-                        .index(0)
                         .payerAccountId(payerAccountId)
                         .caller(caller)
                         .callerType(callerType)
@@ -1481,7 +1480,8 @@ final class PrestateServiceTest extends Web3IntegrationTest {
                         .callDepth(callDepth)
                         .recipientAccount(null)
                         .recipientContract(recipientContract)
-                        .value(value))
+                        .value(value)
+                        .index(0))
                 .persist();
     }
 
@@ -1601,13 +1601,13 @@ final class PrestateServiceTest extends Web3IntegrationTest {
             domainBuilder
                     .contractAction()
                     .customize(a -> a.consensusTimestamp(consensusTimestamp)
-                            .index(index)
                             .payerAccountId(payerId)
                             .caller(accountId)
                             .callerType(EntityType.CONTRACT)
                             .recipientAccount(null)
                             .recipientContract(null)
-                            .value(0L))
+                            .value(0L)
+                            .index(index))
                     .persist();
         }
 

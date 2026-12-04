@@ -22,7 +22,7 @@ public interface NetworkNodeRepository extends CrudRepository<AddressBookEntry, 
      * @param limit          Maximum number of results to return
      * @return List of network node query results
      */
-    @Query(value = """
+    @Query("""
             with latest_address_book as (
                 select start_consensus_timestamp, end_consensus_timestamp, file_id
                 from address_book

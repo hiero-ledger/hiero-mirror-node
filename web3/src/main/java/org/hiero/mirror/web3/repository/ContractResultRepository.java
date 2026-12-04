@@ -22,14 +22,9 @@ public interface ContractResultRepository extends CrudRepository<ContractResult,
     // shared by many results costs a single lookup. contract_id is the citus distribution column of contract_result
     // and equals contract_transaction_hash.entity_id (see ContractResult.toContractTransactionHash), so constraining on
     // it lets citus prune shards instead of scanning every one.
-    @Query("""
-            select consensus_timestamp
-            from contract_result
-            where consensus_timestamp in (:timestamps)
-              and contract_id in (:contractIds)
-              and gas_consumed > 0
-            order by consensus_timestamp desc
-            limit 1
-            """)
+    @Query("select consensus_timestamp from contract_result where consensus_timestamp in (:timestamps) "
+            + "and contract_id in (:contractIds) "
+            + "and gas_consumed > 0 "
+            + "order by consensus_timestamp desc limit 1")
     Optional<Long> findLatestExecutedTimestamp(Collection<Long> timestamps, Collection<Long> contractIds);
 }

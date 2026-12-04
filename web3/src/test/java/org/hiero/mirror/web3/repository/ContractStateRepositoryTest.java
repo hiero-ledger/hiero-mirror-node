@@ -125,8 +125,7 @@ class ContractStateRepositoryTest extends Web3IntegrationTest {
     @Test
     void findStorageBatchNotPersistedKeyDoesNotReturnValue() {
         final var contractId = domainBuilder.id();
-        assertThat(contractStateRepository.findStorageBatch(
-                        contractId, List.of(domainBuilder.contractState().get().getSlot())))
+        assertThat(contractStateRepository.findStorageBatch(contractId, List.of(domainBuilder.bytes(32))))
                 .isEmpty();
     }
 

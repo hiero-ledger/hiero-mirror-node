@@ -57,7 +57,6 @@ public class RecordFile implements StreamFile<RecordItem> {
 
     private Long count;
 
-    // JDBC: Handled by global DigestAlgorithm Reading/Writing converters
     private DigestAlgorithm digestAlgorithm;
 
     @ToString.Exclude

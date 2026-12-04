@@ -71,9 +71,7 @@ public class TopicMessageLookup {
         this.topicId = id.getTopicId();
     }
 
-    @AllArgsConstructor
     @Data
-    @NoArgsConstructor
     public static class Id implements Serializable {
         @Serial
         private static final long serialVersionUID = 5704900912468270592L;

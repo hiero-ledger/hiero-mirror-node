@@ -8,7 +8,6 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jdbc.repository.query.Modifying;
 import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
-import org.springframework.data.repository.query.Param;
 
 public interface TransactionRepository extends CrudRepository<Transaction, Long>, RetentionRepository {
 
@@ -17,5 +16,5 @@ public interface TransactionRepository extends CrudRepository<Transaction, Long>
     @Modifying
     @Override
     @Query("delete from transaction where consensus_timestamp <= :consensusTimestamp")
-    int prune(@Param("consensusTimestamp") long consensusTimestamp);
+    int prune(long consensusTimestamp);
 }

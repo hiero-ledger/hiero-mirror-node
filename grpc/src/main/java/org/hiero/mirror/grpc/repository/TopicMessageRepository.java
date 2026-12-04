@@ -32,7 +32,7 @@ public interface TopicMessageRepository extends CrudRepository<TopicMessage, Lon
         return findByTopicIdAndTimestampRange(topicId, startTime, endTime, limit).stream();
     }
 
-    @Query(value = """
+    @Query("""
             select *
             from topic_message
             where topic_id = :topicId
@@ -43,7 +43,7 @@ public interface TopicMessageRepository extends CrudRepository<TopicMessage, Lon
             """)
     List<TopicMessage> findByTopicIdAndTimestampRange(long topicId, long startTime, long endTime, int limit);
 
-    @Query(value = """
+    @Query("""
        with related_transaction as (
          select entity_id as topic_id, consensus_timestamp
          from transaction

@@ -32,7 +32,7 @@ public interface NftAllowanceRepository extends CrudRepository<NftAllowance, Id>
      * @param blockTimestamp  the block timestamp used to filter the results.
      * @return List containing the nft allowances at the specified timestamp.
      */
-    @Query(value = """
+    @Query("""
                     (
                         select *
                         from nft_allowance

@@ -10,7 +10,6 @@ import jakarta.inject.Named;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -123,7 +122,7 @@ public class NetworkServiceImpl implements NetworkService {
     }
 
     private Flux<AddressBookEntry> page(AddressBookContext context) {
-        return Objects.requireNonNull(transactionOperations.execute(t -> {
+        return transactionOperations.execute(t -> {
             var addressBookTimestamp = context.getAddressBookTimestamp();
             var nodeStakeMap = context.getNodeStakeMap();
             var nextNodeId = context.getNextNodeId();
@@ -173,7 +172,7 @@ public class NetworkServiceImpl implements NetworkService {
                     addressBookTimestamp,
                     nextNodeId);
             return Flux.fromIterable(nodes);
-        }));
+        });
     }
 
     // The query always returns a JSON array, so a parse failure is a bug that must not silently drop the endpoints

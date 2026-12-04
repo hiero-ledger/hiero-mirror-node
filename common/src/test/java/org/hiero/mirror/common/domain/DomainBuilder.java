@@ -42,7 +42,7 @@ import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.LinkedHashSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -248,7 +248,7 @@ public class DomainBuilder {
                 .publicKey(text(64))
                 .stake(0L);
 
-        var serviceEndpoints = new LinkedHashSet<AddressBookServiceEndpoint>();
+        var serviceEndpoints = new HashSet<AddressBookServiceEndpoint>();
         builder.serviceEndpoints(serviceEndpoints);
 
         for (int i = 0; i < endpoints; ++i) {

@@ -9,8 +9,8 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 import org.hiero.mirror.common.domain.entity.EntityId;
 
-@AllArgsConstructor(access = AccessLevel.PRIVATE)
-@Builder(toBuilder = true)
+@AllArgsConstructor(access = AccessLevel.PRIVATE) // for Builder
+@Builder
 @Data
 @NoArgsConstructor
 public class NftTransfer {

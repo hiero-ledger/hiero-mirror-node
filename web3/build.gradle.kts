@@ -43,7 +43,6 @@ dependencies {
     implementation("jakarta.inject:jakarta.inject-api")
     implementation("net.java.dev.jna:jna")
     implementation("org.springframework:spring-context-support")
-    implementation("org.springframework.boot:spring-boot-starter-data-jdbc")
     implementation("org.springframework.boot:spring-boot-actuator-autoconfigure")
     implementation("org.springframework.boot:spring-boot-configuration-processor")
     implementation("org.springframework.boot:spring-boot-health")

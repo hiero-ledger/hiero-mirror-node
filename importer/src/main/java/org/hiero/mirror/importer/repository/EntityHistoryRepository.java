@@ -17,6 +17,6 @@ public interface EntityHistoryRepository extends CrudRepository<EntityHistory, L
     int prune(long consensusTimestamp);
 
     @Modifying
-    @Query(value = "update entity_history set type = 'CONTRACT' where id in (:ids) and type <> 'CONTRACT'")
+    @Query("update entity_history set type = 'CONTRACT' where id in (:ids) and type <> 'CONTRACT'")
     int updateContractType(Iterable<Long> ids);
 }

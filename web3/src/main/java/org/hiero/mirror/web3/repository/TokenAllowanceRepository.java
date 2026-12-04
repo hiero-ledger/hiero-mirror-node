@@ -34,7 +34,7 @@ public interface TokenAllowanceRepository extends CrudRepository<TokenAllowance,
      * @return an Optional containing the token allowance state at the specified timestamp.
      * If there is no record found for the given criteria, an empty Optional is returned.
      */
-    @Query(value = """
+    @Query("""
                     with token_allowances as (
                         select *
                         from (
@@ -142,7 +142,7 @@ public interface TokenAllowanceRepository extends CrudRepository<TokenAllowance,
      * @return a list containing the token allowances' states for the specified owner at the specified timestamp.
      *         If there is no record found for the given criteria, an empty list is returned.
      */
-    @Query(value = """
+    @Query("""
                     with token_allowances as (
                       select *
                       from token_allowance_history
