@@ -1348,7 +1348,6 @@ final class PrestateServiceTest extends Web3IntegrationTest {
         domainBuilder
                 .contractAction()
                 .customize(a -> a.consensusTimestamp(consensusTimestamp)
-                        .index((int) domainBuilder.number())
                         .payerAccountId(payerId)
                         .caller(payerId)
                         .callerType(EntityType.ACCOUNT)

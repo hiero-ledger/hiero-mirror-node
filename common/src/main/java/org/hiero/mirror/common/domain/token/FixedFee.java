@@ -24,6 +24,6 @@ public class FixedFee extends AbstractFee {
 
     @Override
     public boolean isChargedInToken(EntityId tokenId) {
-        return tokenId != null && tokenId.equals(denominatingTokenId);
+        return tokenId.equals(denominatingTokenId);
     }
 }

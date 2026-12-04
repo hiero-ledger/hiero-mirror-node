@@ -137,9 +137,8 @@ public class CommonTestConfiguration {
 
             @Override
             public String getPassword() {
-                var username = dataSourceProperties.getUsername();
                 var password = dataSourceProperties.getPassword();
-                return username.contains("importer") ? password : postgresql.getPassword();
+                return password.contains("importer") ? password : postgresql.getPassword();
             }
 
             @Override
