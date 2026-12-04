@@ -470,6 +470,7 @@ monitor.
 
 | Name                                                              | Default     | Description                                                                                                                                      |
 | ----------------------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `hiero.mirror.monitor.health.importer-lag.cacheExpiry`            | 30s         | How long to cache the Prometheus query used by the importer lag health check                                                                     |
 | `hiero.mirror.monitor.health.importer-lag.clusters`               | []          | List of other routable cluster names                                                                                                             |
 | `hiero.mirror.monitor.health.importer-lag.enabled`                | true        | Whether to enable importer lag health check (must also configure a list of clusters to check)                                                    |
 | `hiero.mirror.monitor.health.importer-lag.localCluster`           |             | Name of THIS cluster                                                                                                                             |
@@ -482,6 +483,7 @@ monitor.
 | `hiero.mirror.monitor.health.release.enabled`                     | false       | Whether to enable cluster release health check                                                                                                   |
 | `hiero.mirror.monitor.health.release.failWhenInactive`            | false       | Whether to enable Status.DOWN when publisher or subscriber metric rates go to zero.                                                              |
 | `hiero.mirror.monitor.health.release.timeout`                     | 3s          | Timeout for the underlying Kubernetes API calls used to check cluster release health                                                             |
+| `hiero.mirror.monitor.health.subscriber.enabled`                  | true        | Whether to enable the subscriber health check                                                                                                    |
 | `hiero.mirror.monitor.health.subscriber.recoveryThreshold`        | 3           | Number of consecutive non-DOWN results required to clear a DOWN cluster health status                                                            |
 | `hiero.mirror.monitor.mirrorNode.grpc.host`                       | localhost   | The hostname of the mirror node's gRPC API                                                                                                       |
 | `hiero.mirror.monitor.mirrorNode.grpc.port`                       | 5600        | The port of the mirror node's gRPC API                                                                                                           |
