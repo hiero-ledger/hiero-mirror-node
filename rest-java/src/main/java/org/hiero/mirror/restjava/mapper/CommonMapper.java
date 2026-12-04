@@ -10,12 +10,10 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.regex.Pattern;
 import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.lang3.ArrayUtils;
-import org.apache.commons.lang3.StringUtils;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.rest.model.Key;
@@ -34,7 +32,6 @@ public interface CommonMapper {
             .setKeyList(KeyList.getDefaultInstance())
             .build()
             .toByteArray();
-    String QUALIFIER_BYTES = "bytes";
     String QUALIFIER_TIMESTAMP = "timestamp";
     String QUALIFIER_TIMESTAMP_RANGE = "timestampRange";
     int NANO_DIGITS = 9;
@@ -42,22 +39,6 @@ public interface CommonMapper {
     Pattern PATTERN_ECDSA = Pattern.compile("^(3a21|32250a233a21|2a29080112250a233a21)([A-Fa-f0-9]{66})$");
     Pattern PATTERN_ED25519 = Pattern.compile("^(1220|32240a221220|2a28080112240a221220)([A-Fa-f0-9]{64})$");
     long SECONDS_PER_DAY = 86400L;
-
-    default String mapByteArrayToHexString(byte[] source) {
-        if (source == null) {
-            return null;
-        }
-        return "0x" + StringUtils.leftPad(Hex.encodeHexString(source), 64, '0');
-    }
-
-    /**
-     * Unlike {@link #mapByteArrayToHexString(byte[])}, doesn't left-pad to 32 bytes, for values that aren't fixed length
-     * (signatures, proofs, keys).
-     */
-    @Named(QUALIFIER_BYTES)
-    default String mapBytes(byte[] source) {
-        return source != null ? "0x" + HexFormat.of().formatHex(source) : null;
-    }
 
     default String mapEntityId(Long source) {
         if (source == null || source == 0) {

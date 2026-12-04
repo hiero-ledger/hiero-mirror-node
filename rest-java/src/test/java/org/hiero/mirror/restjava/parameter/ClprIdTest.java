@@ -21,6 +21,12 @@ final class ClprIdTest {
     }
 
     @Test
+    void valueOfWithoutPrefix() {
+        assertThat(ClprId.valueOf(HEX).bytes())
+                .isEqualTo(ClprId.valueOf("0x" + HEX).bytes());
+    }
+
+    @Test
     void valueOfIsCaseInsensitive() {
         assertThat(ClprId.valueOf("0x" + HEX.toUpperCase()).bytes())
                 .isEqualTo(ClprId.valueOf("0x" + HEX).bytes());
@@ -32,7 +38,6 @@ final class ClprIdTest {
             strings = {
                 "0x",
                 "0x1234",
-                HEX,
                 "eq:0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
                 "0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f80",
                 "0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a",

@@ -24,7 +24,7 @@ final class ClprChannelMapperTest {
 
     @BeforeEach
     void setup() {
-        mapper = new ClprChannelMapperImpl(new CommonMapperImpl());
+        mapper = new ClprChannelMapperImpl(new BytesMapperImpl(), new CommonMapperImpl());
     }
 
     @Test
