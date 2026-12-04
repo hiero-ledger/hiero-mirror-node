@@ -8,15 +8,19 @@ import jakarta.inject.Named;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.clpr.ClprChannel;
+import org.hiero.mirror.common.domain.clpr.ClprConnector;
 import org.hiero.mirror.restjava.common.RangeOperator;
 import org.hiero.mirror.restjava.dto.ClprChannelsRequest;
+import org.hiero.mirror.restjava.dto.ClprConnectorsRequest;
 import org.hiero.mirror.restjava.repository.ClprChannelRepository;
+import org.hiero.mirror.restjava.repository.ClprConnectorRepository;
 
 @Named
 @RequiredArgsConstructor
 final class ClprServiceImpl implements ClprService {
 
     private final ClprChannelRepository channelRepository;
+    private final ClprConnectorRepository connectorRepository;
 
     @Override
     public List<ClprChannel> getChannels(ClprChannelsRequest request) {
@@ -33,6 +37,24 @@ final class ClprServiceImpl implements ClprService {
 
         return channelRepository.findAllByCreatedTimestampBetween(
                 bounds.lower(), bounds.upper(), statusNumber, request.getOrder(), request.getLimit());
+    }
+
+    @Override
+    public List<ClprConnector> getConnectors(ClprConnectorsRequest request) {
+        final var channelId = request.getChannelId();
+        final var connectorId = request.getConnectorId();
+        final var status = request.getStatus();
+        final var bounds = getBounds(request.getTimestamp());
+        final var statusName = status != null ? status.name() : null;
+
+        // Without a timestamp the bounds are open, so this is the connector's current state
+        if (connectorId != null) {
+            return connectorRepository.findByChannelIdAndConnectorIdAndTimestampBetween(
+                    channelId, connectorId, bounds.lower(), bounds.upper(), statusName);
+        }
+
+        return connectorRepository.findAllByChannelIdAndCreatedTimestampBetween(
+                channelId, bounds.lower(), bounds.upper(), statusName, request.getOrder(), request.getLimit());
     }
 
     /** Validates the timestamp and returns its inclusive bounds. */

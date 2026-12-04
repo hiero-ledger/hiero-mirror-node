@@ -10,9 +10,13 @@ import java.util.HexFormat;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.clpr.ClprChannelHistory;
+import org.hiero.mirror.common.domain.clpr.ClprConnector;
+import org.hiero.mirror.common.domain.clpr.ClprConnectorStatus;
 import org.hiero.mirror.rest.model.ClprChannel;
 import org.hiero.mirror.rest.model.ClprChannelsResponse;
+import org.hiero.mirror.rest.model.ClprConnectorsResponse;
 import org.hiero.mirror.restjava.mapper.ClprChannelMapper;
+import org.hiero.mirror.restjava.mapper.ClprConnectorMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -27,6 +31,7 @@ import org.springframework.web.client.RestClient.RequestHeadersUriSpec;
 final class ClprControllerTest extends ControllerTest {
 
     private final ClprChannelMapper channelMapper;
+    private final ClprConnectorMapper connectorMapper;
 
     @DisplayName("/api/v1/clpr/channels")
     @Nested
@@ -261,6 +266,236 @@ final class ClprControllerTest extends ControllerTest {
         }
     }
 
+    @DisplayName("/api/v1/clpr/channels/{channelId}/connectors")
+    @Nested
+    final class ConnectorsEndpointTest extends EndpointTest {
+
+        private final byte[] channelId = domainBuilder.bytes(32);
+
+        @Override
+        protected String getUrl() {
+            return "clpr/channels/{channelId}/connectors";
+        }
+
+        @Override
+        protected RequestHeadersSpec<?> defaultRequest(RequestHeadersUriSpec<?> uriSpec) {
+            persistConnector(channelId, 100L, ClprConnectorStatus.ACTIVE);
+            return uriSpec.uri("", hex(channelId));
+        }
+
+        @Test
+        void list() {
+            // given
+            final var connector1 = persistConnector(channelId, 100L, ClprConnectorStatus.ACTIVE);
+            final var connector2 = persistConnector(channelId, 200L, ClprConnectorStatus.DELETED);
+            persistConnector(domainBuilder.bytes(32), 300L, ClprConnectorStatus.ACTIVE); // another channel
+
+            // when
+            final var actual =
+                    restClient.get().uri("", hex(channelId)).retrieve().toEntity(ClprConnectorsResponse.class);
+
+            // then
+            assertThat(actual.getBody()).isNotNull().satisfies(response -> {
+                assertThat(response.getConnectors()).isEqualTo(connectorMapper.map(List.of(connector2, connector1)));
+                assertThat(response.getLinks().getNext()).isNull();
+            });
+            // Based on application.yml response headers configuration
+            assertThat(actual.getHeaders().getCacheControl()).isEqualTo("public, max-age=5");
+        }
+
+        @Test
+        void empty() {
+            // when
+            final var actual =
+                    restClient.get().uri("", hex(channelId)).retrieve().body(ClprConnectorsResponse.class);
+
+            // then
+            assertThat(actual).isNotNull();
+            assertThat(actual.getConnectors()).isEmpty();
+        }
+
+        @Test
+        void orderAndStatus() {
+            // given
+            final var active1 = persistConnector(channelId, 100L, ClprConnectorStatus.ACTIVE);
+            persistConnector(channelId, 200L, ClprConnectorStatus.DELETED);
+            final var active2 = persistConnector(channelId, 300L, ClprConnectorStatus.ACTIVE);
+
+            // when
+            final var actual = restClient
+                    .get()
+                    .uri("?status=ACTIVE&order=asc", hex(channelId))
+                    .retrieve()
+                    .body(ClprConnectorsResponse.class);
+
+            // then
+            assertThat(actual).isNotNull();
+            assertThat(actual.getConnectors()).isEqualTo(connectorMapper.map(List.of(active1, active2)));
+        }
+
+        @Test
+        void timestampBounds() {
+            // given
+            persistConnector(channelId, 100L, ClprConnectorStatus.ACTIVE);
+            final var inRange = persistConnector(channelId, 200L, ClprConnectorStatus.ACTIVE);
+            persistConnector(channelId, 300L, ClprConnectorStatus.ACTIVE);
+
+            // when
+            final var actual = restClient
+                    .get()
+                    .uri("?timestamp=gte:0.000000200&timestamp=lt:0.000000300", hex(channelId))
+                    .retrieve()
+                    .body(ClprConnectorsResponse.class);
+
+            // then
+            assertThat(actual).isNotNull();
+            assertThat(actual.getConnectors()).isEqualTo(connectorMapper.map(List.of(inRange)));
+        }
+
+        @Test
+        void limitAndNextLink() {
+            // given
+            persistConnector(channelId, 100L, ClprConnectorStatus.ACTIVE);
+            final var connector2 = persistConnector(channelId, 200L, ClprConnectorStatus.ACTIVE);
+            final var connector3 = persistConnector(channelId, 300L, ClprConnectorStatus.ACTIVE);
+
+            // when
+            final var actual =
+                    restClient.get().uri("?limit=2", hex(channelId)).retrieve().toEntity(ClprConnectorsResponse.class);
+
+            // then
+            assertThat(actual.getBody()).isNotNull().satisfies(response -> {
+                assertThat(response.getConnectors()).isEqualTo(connectorMapper.map(List.of(connector3, connector2)));
+                assertThat(response.getLinks().getNext())
+                        .isEqualTo("/api/v1/clpr/channels/" + hex(channelId)
+                                + "/connectors?limit=2&timestamp=lt:0.000000200");
+            });
+        }
+
+        @Test
+        void byConnectorId() {
+            // given
+            final var connector = persistConnector(channelId, 100L, ClprConnectorStatus.ACTIVE);
+            persistConnector(channelId, 200L, ClprConnectorStatus.ACTIVE);
+
+            // when
+            final var actual = restClient
+                    .get()
+                    .uri("?connector.id={id}", hex(channelId), hex(connector.getConnectorId()))
+                    .retrieve()
+                    .toEntity(ClprConnectorsResponse.class);
+
+            // then
+            assertThat(actual.getBody()).isNotNull().satisfies(response -> {
+                assertThat(response.getConnectors()).isEqualTo(connectorMapper.map(List.of(connector)));
+                assertThat(response.getLinks().getNext()).isNull();
+            });
+        }
+
+        @Test
+        void byConnectorIdNotFound() {
+            // when
+            final var actual = restClient
+                    .get()
+                    .uri("?connector.id={id}", hex(channelId), hex(domainBuilder.bytes(32)))
+                    .retrieve()
+                    .body(ClprConnectorsResponse.class);
+
+            // then
+            assertThat(actual).isNotNull();
+            assertThat(actual.getConnectors()).isEmpty();
+        }
+
+        @Test
+        void byConnectorIdAsOfTimestamp() {
+            // given
+            final var connectorId = domainBuilder.bytes(32);
+            domainBuilder
+                    .clprConnectorHistory()
+                    .customize(b -> b.channelId(channelId)
+                            .connectorId(connectorId)
+                            .createdTimestamp(100L)
+                            .status(ClprConnectorStatus.ACTIVE)
+                            .timestampRange(Range.closedOpen(100L, 200L)))
+                    .persist();
+            domainBuilder
+                    .clprConnector()
+                    .customize(b -> b.channelId(channelId)
+                            .connectorId(connectorId)
+                            .createdTimestamp(100L)
+                            .status(ClprConnectorStatus.DELETED)
+                            .timestampRange(Range.atLeast(200L)))
+                    .persist();
+
+            // when
+            final var actual = restClient
+                    .get()
+                    .uri("?connector.id={id}&timestamp=eq:0.000000150", hex(channelId), hex(connectorId))
+                    .retrieve()
+                    .body(ClprConnectorsResponse.class);
+
+            // then
+            assertThat(actual).isNotNull();
+            assertThat(actual.getConnectors())
+                    .singleElement()
+                    .satisfies(connector ->
+                            assertThat(connector.getStatus().getValue()).isEqualTo("ACTIVE"));
+        }
+
+        @ParameterizedTest
+        @ValueSource(
+                strings = {
+                    "connector.id=0x1234",
+                    "connector.id=eq:0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
+                    "connector.id=gt:0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
+                    "status=UNKNOWN",
+                    "status=eq:ACTIVE",
+                    "status=ne:ACTIVE",
+                    "limit=0",
+                    "limit=101",
+                    "order=up",
+                    "timestamp=ne:1",
+                    "timestamp=abc",
+                    "timestamp=gt:1&timestamp=gt:2",
+                    "timestamp=gte:2&timestamp=lte:1",
+                })
+        void invalidParameters(String query) {
+            // when
+            final var callable = (org.assertj.core.api.ThrowableAssert.ThrowingCallable) () ->
+                    restClient.get().uri("?" + query, hex(channelId)).retrieve().toBodilessEntity();
+
+            // then
+            org.assertj.core.api.Assertions.assertThatThrownBy(callable)
+                    .isInstanceOf(HttpClientErrorException.BadRequest.class);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"0x1234", "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809"})
+        void invalidChannelId(String invalidChannelId) {
+            // when
+            final var callable = (org.assertj.core.api.ThrowableAssert.ThrowingCallable)
+                    () -> restClient.get().uri("", invalidChannelId).retrieve().toBodilessEntity();
+
+            // then
+            org.assertj.core.api.Assertions.assertThatThrownBy(callable)
+                    .isInstanceOf(HttpClientErrorException.BadRequest.class);
+        }
+
+        @Test
+        void invalidChannelIdWithEqPrefix() {
+            // given an eq: prefix, which is not accepted for the channel id
+            persistConnector(channelId, 100L, ClprConnectorStatus.ACTIVE);
+
+            // when
+            final var callable = (org.assertj.core.api.ThrowableAssert.ThrowingCallable) () ->
+                    restClient.get().uri("", "eq:" + hex(channelId)).retrieve().toBodilessEntity();
+
+            // then
+            org.assertj.core.api.Assertions.assertThatThrownBy(callable)
+                    .isInstanceOf(HttpClientErrorException.BadRequest.class);
+        }
+    }
+
     private static String hex(byte[] bytes) {
         return "0x" + HexFormat.of().formatHex(bytes);
     }
@@ -282,6 +517,16 @@ final class ClprControllerTest extends ControllerTest {
                         .createdTimestamp(createdTimestamp)
                         .status(status.getNumber())
                         .timestampRange(timestampRange))
+                .persist();
+    }
+
+    private ClprConnector persistConnector(byte[] channelId, long createdTimestamp, ClprConnectorStatus status) {
+        return domainBuilder
+                .clprConnector()
+                .customize(b -> b.channelId(channelId)
+                        .createdTimestamp(createdTimestamp)
+                        .status(status)
+                        .timestampRange(Range.atLeast(createdTimestamp)))
                 .persist();
     }
 
