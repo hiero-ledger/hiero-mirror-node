@@ -35,6 +35,9 @@ spec:
         structuredConfig:
           ruler:
             external_url: https://mirrornode.grafana.net
+      singleBinary:
+        persistence:
+          storageClass: hyperdisk-balanced
     minio:
       enabled: false
     prometheus:
@@ -69,6 +72,7 @@ spec:
                 resources:
                   requests:
                     storage: 250Gi
+                storageClassName: hyperdisk-balanced
     traefik:
       service:
         annotations:
@@ -77,4 +81,6 @@ spec:
       coordinator:
         initialDiskSize: 75GB
       init:
+        disk:
+          type: hyperdisk-balanced
         diskPrefix: staging-sm
