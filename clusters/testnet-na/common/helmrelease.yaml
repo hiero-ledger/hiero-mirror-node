@@ -67,7 +67,7 @@ spec:
     psc:
       enabled: true
       natSubnets:
-        - testnet-eu-psc-nat
+        - testnet-na-psc-nat
     traefik:
       service:
         annotations:
