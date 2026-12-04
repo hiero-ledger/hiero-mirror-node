@@ -33,10 +33,10 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcOperations;
  */
 public class AssignedIdDataAccessStrategy extends DelegatingDataAccessStrategy {
 
-    private final RelationalMappingContext mappingContext;
     private final JdbcConverter converter;
-    private final NamedParameterJdbcOperations operations;
     private final IdentifierProcessing identifierProcessing;
+    private final RelationalMappingContext mappingContext;
+    private final NamedParameterJdbcOperations operations;
 
     public AssignedIdDataAccessStrategy(
             DataAccessStrategy delegate,
@@ -53,7 +53,7 @@ public class AssignedIdDataAccessStrategy extends DelegatingDataAccessStrategy {
 
     @Override
     public <T> Object insert(T objectToSave, Class<T> domainType, Identifier identifier, IdValueSource idValueSource) {
-        var id = assignedId(objectToSave, domainType, idValueSource);
+        final var id = assignedId(objectToSave, domainType, idValueSource);
         if (id == null) {
             return super.insert(objectToSave, domainType, identifier, idValueSource);
         }
@@ -65,7 +65,7 @@ public class AssignedIdDataAccessStrategy extends DelegatingDataAccessStrategy {
     @Override
     public <T> Object[] insert(
             List<InsertSubject<T>> insertSubjects, Class<T> domainType, IdValueSource idValueSource) {
-        var ids = insertSubjects.stream()
+        final var ids = insertSubjects.stream()
                 .map(subject -> assignedId(subject.getInstance(), domainType, idValueSource))
                 .toList();
         if (ids.isEmpty() || ids.stream().anyMatch(Objects::isNull)) {
@@ -76,46 +76,56 @@ public class AssignedIdDataAccessStrategy extends DelegatingDataAccessStrategy {
         return ids.toArray();
     }
 
-    // TODO: retest whether this override is still needed once spring-data-relational 4.1.1 ships the composite-id
-    // write-SQL fix (https://github.com/spring-projects/spring-data-relational/issues/2313). As of 4.1.0,
-    // super.update()
-    // still emits the embedded id columns in the UPDATE SET clause, which is illegal on Citus (the id is the
-    // distribution column). To verify: delegate to super.update() and run the embedded-id repository tests on the
-    // v2/Citus profile.
+    // TODO: retest whether this override is still needed after upgrading spring-data-relational
+    // (https://github.com/spring-projects/spring-data-relational/issues/2313). As of 4.2.0, super.update() still emits
+    // the embedded id columns in the UPDATE SET clause, which Citus rejects for the distribution column ("modifying the
+    // partition value of rows is not allowed"). To verify: delegate to super.update() and run
+    // TokenAccountRepositoryTest.saveUpdatesExisting on the v2 profile with --rerun, since the build cache doesn't key
+    // on SPRING_PROFILES_ACTIVE.
     @Override
     public <S> boolean update(S instance, Class<S> domainType) {
-        var entity = mappingContext.getRequiredPersistentEntity(domainType);
-        var idProperty = entity.getIdProperty();
+        final var entity = mappingContext.getRequiredPersistentEntity(domainType);
+        final var idProperty = entity.getIdProperty();
         if (idProperty == null || !idProperty.isEmbedded()) {
             return super.update(instance, domainType);
         }
 
-        var accessor = entity.getPropertyAccessor(instance);
-        var parameters = new MapSqlParameterSource();
+        final var accessor = entity.getPropertyAccessor(instance);
+        final var parameters = new MapSqlParameterSource();
 
-        var setClauses = new ArrayList<String>();
-        for (var property : entity) {
-            if (entity.isIdProperty(property)
-                    || property.isEntity()
-                    || !property.isWritable()
-                    || property.isInsertOnly()) {
+        final var setClauses = new ArrayList<String>();
+        for (final var property : entity) {
+            if (entity.isIdProperty(property) || !property.isWritable() || property.isInsertOnly()) {
                 continue;
             }
-            var column = property.getColumnName();
+            // Fail instead of silently not writing the columns of a non-id embedded value
+            if (property.isEmbedded()) {
+                throw new UnsupportedOperationException(
+                        "Unable to update embedded property %s of %s".formatted(property.getName(), domainType));
+            }
+            if (property.isEntity()) {
+                continue;
+            }
+            final var column = property.getColumnName();
             addParameter(parameters, column, property, accessor.getProperty(property));
             setClauses.add(assignment(column));
         }
 
-        var idEntity = mappingContext.getRequiredPersistentEntity(idProperty.getTypeInformation());
-        var idAccessor = idEntity.getPropertyAccessor(accessor.getProperty(idProperty));
-        var whereClauses = new ArrayList<String>();
-        for (var idColumn : idEntity) {
-            var column = idColumn.getColumnName();
+        // Every non-id column is insert-only, so the existing row has nothing to update
+        if (setClauses.isEmpty()) {
+            return true;
+        }
+
+        final var idEntity = mappingContext.getRequiredPersistentEntity(idProperty.getTypeInformation());
+        final var idAccessor = idEntity.getPropertyAccessor(accessor.getProperty(idProperty));
+        final var whereClauses = new ArrayList<String>();
+        for (final var idColumn : idEntity) {
+            final var column = idColumn.getColumnName();
             addParameter(parameters, column, idColumn, idAccessor.getProperty(idColumn));
             whereClauses.add(assignment(column));
         }
 
-        var sql = "update " + entity.getQualifiedTableName().toSql(identifierProcessing) + " set "
+        final var sql = "update " + entity.getQualifiedTableName().toSql(identifierProcessing) + " set "
                 + String.join(", ", setClauses) + " where " + String.join(" and ", whereClauses);
         return operations.update(sql, parameters) != 0;
     }
@@ -125,9 +135,9 @@ public class AssignedIdDataAccessStrategy extends DelegatingDataAccessStrategy {
             SqlIdentifier column,
             RelationalPersistentProperty property,
             Object value) {
-        var jdbcValue = converter.writeJdbcValue(
+        final var jdbcValue = converter.writeJdbcValue(
                 value, converter.getColumnType(property), converter.getTargetSqlType(property));
-        var sqlType = jdbcValue.getJdbcType();
+        final var sqlType = jdbcValue.getJdbcType();
         if (sqlType == null) {
             parameters.addValue(column.getReference(), jdbcValue.getValue());
         } else {
@@ -135,20 +145,20 @@ public class AssignedIdDataAccessStrategy extends DelegatingDataAccessStrategy {
         }
     }
 
-    private String assignment(SqlIdentifier column) {
-        return column.toSql(identifierProcessing) + " = :" + column.getReference();
-    }
-
     private Object assignedId(Object instance, Class<?> domainType, IdValueSource idValueSource) {
         if (idValueSource != IdValueSource.GENERATED) {
             return null;
         }
 
-        var entity = mappingContext.getRequiredPersistentEntity(domainType);
+        final var entity = mappingContext.getRequiredPersistentEntity(domainType);
         if (!entity.hasIdProperty()) {
             return null;
         }
 
         return entity.getIdentifierAccessor(instance).getIdentifier();
+    }
+
+    private String assignment(SqlIdentifier column) {
+        return column.toSql(identifierProcessing) + " = :" + column.getReference();
     }
 }

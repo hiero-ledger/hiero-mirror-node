@@ -21,7 +21,8 @@ public interface ContractRepository extends CrudRepository<Contract, Long> {
             cacheNames = CACHE_NAME_CONTRACT,
             cacheManager = CACHE_MANAGER_CONTRACT,
             unless = "@spelHelper.isNullOrEmpty(#result)")
-    @Query("select runtime_bytecode from contract where id = :contractId")
+    // A NULL bytecode returns no row, so it isn't cached as a present value, matching the former Optional<byte[]>
+    @Query("select runtime_bytecode from contract where id = :contractId and runtime_bytecode is not null")
     Optional<ContractRuntimeBytecode> findRuntimeBytecode(final Long contractId);
 
     @Query("""

@@ -10,9 +10,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.data.jdbc.repository.config.EnableJdbcRepositories;
 
 @Import(CommonConfiguration.class)
-@EnableJdbcRepositories(
-        basePackages = "org.hiero.mirror.importer.repository",
-        repositoryBaseClass = MergingJdbcRepository.class)
+@EnableJdbcRepositories(repositoryBaseClass = MergingJdbcRepository.class)
 @SpringBootApplication
 public class ImporterApplication {
 

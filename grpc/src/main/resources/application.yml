@@ -50,8 +50,6 @@ server:
 spring:
   aot:
     enabled: true
-    repositories:
-      enabled: false
   application:
     name: grpc
   datasource:

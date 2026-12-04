@@ -34,21 +34,21 @@ import org.springframework.jdbc.core.RowMapper;
 @RequiredArgsConstructor
 public final class NullIdQueryMappingConfiguration implements QueryMappingConfiguration {
 
-    private final RelationalMappingContext mappingContext;
     private final JdbcConverter converter;
     private final QueryMappingConfiguration delegate;
     private final EntityCallbacks entityCallbacks;
+    private final RelationalMappingContext mappingContext;
     private final Map<Class<?>, RowMapper<?>> rowMappers = new ConcurrentHashMap<>();
 
     @Override
     @SuppressWarnings("unchecked")
     public <T> RowMapper<? extends T> getRowMapper(Class<T> type) {
-        var custom = delegate.getRowMapper(type);
+        final var custom = delegate.getRowMapper(type);
         if (custom != null) {
             return custom;
         }
 
-        var entity = (RelationalPersistentEntity<T>) mappingContext.getPersistentEntity(type);
+        final var entity = (RelationalPersistentEntity<T>) mappingContext.getPersistentEntity(type);
         if (entity == null || entity.getIdProperty() == null) {
             return null; // Not an aggregate with an id, use the default row mapper
         }
@@ -57,27 +57,27 @@ public final class NullIdQueryMappingConfiguration implements QueryMappingConfig
     }
 
     private <T> RowMapper<T> createRowMapper(RelationalPersistentEntity<T> entity) {
-        var delegate = new EntityRowMapper<>(entity, converter);
-        var idColumns = idColumnNames(entity);
+        final var delegate = new EntityRowMapper<>(entity, converter);
+        final var idColumns = idColumnNames(entity);
         return (rs, rowNum) -> {
             if (isIdNull(rs, idColumns)) {
                 return null;
             }
 
-            var mapped = delegate.mapRow(rs, rowNum);
+            final var mapped = delegate.mapRow(rs, rowNum);
             return mapped != null ? entityCallbacks.callback(AfterConvertCallback.class, mapped) : null;
         };
     }
 
     private List<String> idColumnNames(RelationalPersistentEntity<?> entity) {
-        var idProperty = entity.getRequiredIdProperty();
+        final var idProperty = entity.getRequiredIdProperty();
         if (!idProperty.isEmbedded()) {
             return List.of(idProperty.getColumnName().getReference());
         }
 
-        var prefix = Objects.requireNonNullElse(idProperty.getEmbeddedPrefix(), "");
-        var idEntity = mappingContext.getRequiredPersistentEntity(idProperty.getType());
-        var columns = new ArrayList<String>();
+        final var prefix = Objects.requireNonNullElse(idProperty.getEmbeddedPrefix(), "");
+        final var idEntity = mappingContext.getRequiredPersistentEntity(idProperty.getType());
+        final var columns = new ArrayList<String>();
         idEntity.doWithProperties((PropertyHandler<RelationalPersistentProperty>)
                 property -> columns.add(prefix + property.getColumnName().getReference()));
         return columns;
@@ -88,7 +88,7 @@ public final class NullIdQueryMappingConfiguration implements QueryMappingConfig
      * that don't select the id column(s) fall through to the default mapping.
      */
     private static boolean isIdNull(ResultSet resultSet, List<String> idColumns) throws SQLException {
-        for (var column : idColumns) {
+        for (final var column : idColumns) {
             int index;
             try {
                 index = resultSet.findColumn(column);

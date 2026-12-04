@@ -101,44 +101,26 @@ public class Transaction implements Persistable<Long> {
 
     private Long validStartNs;
 
-    @JsonSerialize(using = ObjectToStringSerializer.class)
-    public List<ItemizedTransfer> getItemizedTransfer() {
-        return itemizedTransferColumn == null ? null : itemizedTransferColumn.items();
-    }
-
-    public void setItemizedTransfer(List<ItemizedTransfer> value) {
-        this.itemizedTransferColumn = ItemizedTransferListHolder.of(value);
-    }
-
-    public byte[][] getMaxCustomFees() {
-        return maxCustomFeesColumn == null ? null : maxCustomFeesColumn.items();
-    }
-
-    public void setMaxCustomFees(byte[][] value) {
-        this.maxCustomFeesColumn = MaxCustomFeesHolder.of(value);
-    }
-
-    @JsonSerialize(using = ObjectToStringSerializer.class)
-    public List<NftTransfer> getNftTransfer() {
-        return nftTransferColumn == null ? null : nftTransferColumn.items();
-    }
-
-    public void setNftTransfer(List<NftTransfer> value) {
-        this.nftTransferColumn = NftTransferListHolder.of(value);
-    }
-
     public void addItemizedTransfer(@NonNull ItemizedTransfer itemizedTransfer) {
-        final var current = getItemizedTransfer();
-        final var transfers = current == null ? new ArrayList<ItemizedTransfer>() : new ArrayList<>(current);
-        transfers.add(itemizedTransfer);
-        setItemizedTransfer(transfers);
+        // The setter stores an immutable copy, so switch to a mutable copy once and then append in place
+        if (itemizedTransferColumn == null || !(itemizedTransferColumn.items() instanceof ArrayList)) {
+            final var current = getItemizedTransfer();
+            itemizedTransferColumn =
+                    new ItemizedTransferListHolder(current == null ? new ArrayList<>() : new ArrayList<>(current));
+        }
+
+        itemizedTransferColumn.items().add(itemizedTransfer);
     }
 
     public void addNftTransfer(@NonNull NftTransfer nftTransfer) {
-        final var current = getNftTransfer();
-        final var transfers = current == null ? new ArrayList<NftTransfer>() : new ArrayList<>(current);
-        transfers.add(nftTransfer);
-        setNftTransfer(transfers);
+        // The setter stores an immutable copy, so switch to a mutable copy once and then append in place
+        if (nftTransferColumn == null || !(nftTransferColumn.items() instanceof ArrayList)) {
+            final var current = getNftTransfer();
+            nftTransferColumn =
+                    new NftTransferListHolder(current == null ? new ArrayList<>() : new ArrayList<>(current));
+        }
+
+        nftTransferColumn.items().add(nftTransfer);
     }
 
     @JsonIgnore
@@ -147,10 +129,36 @@ public class Transaction implements Persistable<Long> {
         return consensusTimestamp;
     }
 
+    @JsonSerialize(using = ObjectToStringSerializer.class)
+    public List<ItemizedTransfer> getItemizedTransfer() {
+        return itemizedTransferColumn == null ? null : itemizedTransferColumn.items();
+    }
+
+    public byte[][] getMaxCustomFees() {
+        return maxCustomFeesColumn == null ? null : maxCustomFeesColumn.items();
+    }
+
+    @JsonSerialize(using = ObjectToStringSerializer.class)
+    public List<NftTransfer> getNftTransfer() {
+        return nftTransferColumn == null ? null : nftTransferColumn.items();
+    }
+
     @JsonIgnore
     @Override
     public boolean isNew() {
         return true; // Since we never update and use a natural ID, avoid querying before insert
+    }
+
+    public void setItemizedTransfer(List<ItemizedTransfer> value) {
+        this.itemizedTransferColumn = ItemizedTransferListHolder.of(value);
+    }
+
+    public void setMaxCustomFees(byte[][] value) {
+        this.maxCustomFeesColumn = MaxCustomFeesHolder.of(value);
+    }
+
+    public void setNftTransfer(List<NftTransfer> value) {
+        this.nftTransferColumn = NftTransferListHolder.of(value);
     }
 
     public void setResult(Integer result) {

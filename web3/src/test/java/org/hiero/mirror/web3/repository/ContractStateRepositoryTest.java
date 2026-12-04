@@ -100,7 +100,7 @@ class ContractStateRepositoryTest extends Web3IntegrationTest {
     void findStorageBatchSingleValueSuccessfulCall() {
         ContractState contractState = domainBuilder.contractState().persist();
         assertThat(contractStateRepository.findStorageBatch(
-                        contractState.getContractId(), List.of(contractState.getSlot())))
+                        contractState.getContractId(), new byte[][] {contractState.getSlot()}))
                 .isEqualTo(List.of(new ContractSlotValue(contractState.getSlot(), contractState.getValue())));
     }
 
@@ -118,14 +118,14 @@ class ContractStateRepositoryTest extends Web3IntegrationTest {
             contractSlotsList.add(contractState.getSlot());
             contractSlotValuesList.add(new ContractSlotValue(contractState.getSlot(), contractState.getValue()));
         }
-        assertThat(contractStateRepository.findStorageBatch(contractId, contractSlotsList))
+        assertThat(contractStateRepository.findStorageBatch(contractId, contractSlotsList.toArray(byte[][]::new)))
                 .containsExactlyInAnyOrderElementsOf(contractSlotValuesList);
     }
 
     @Test
     void findStorageBatchNotPersistedKeyDoesNotReturnValue() {
         final var contractId = domainBuilder.id();
-        assertThat(contractStateRepository.findStorageBatch(contractId, List.of(domainBuilder.bytes(32))))
+        assertThat(contractStateRepository.findStorageBatch(contractId, new byte[][] {domainBuilder.bytes(32)}))
                 .isEmpty();
     }
 
@@ -146,7 +146,7 @@ class ContractStateRepositoryTest extends Web3IntegrationTest {
         // Duplicate one for the keys
         contractSlotsList.add(contractSlotsList.getFirst());
 
-        assertThat(contractStateRepository.findStorageBatch(contractId, contractSlotsList))
+        assertThat(contractStateRepository.findStorageBatch(contractId, contractSlotsList.toArray(byte[][]::new)))
                 .containsAll(contractSlotValuesList);
     }
 }

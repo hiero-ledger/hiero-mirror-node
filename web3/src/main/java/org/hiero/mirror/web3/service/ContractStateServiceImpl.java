@@ -130,8 +130,7 @@ final class ContractStateServiceImpl implements ContractStateService {
         }
 
         final var minimalSlots = slots.length == size ? slots : Arrays.copyOf(slots, size);
-        final var contractSlotValues =
-                contractStateRepository.findStorageBatch(contractId.getId(), Arrays.asList(minimalSlots));
+        final var contractSlotValues = contractStateRepository.findStorageBatch(contractId.getId(), minimalSlots);
         final var foundSlots = HashSet.<Bytes>newHashSet(contractSlotValues.size());
         byte[] value = null;
 

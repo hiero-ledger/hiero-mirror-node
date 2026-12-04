@@ -36,6 +36,22 @@ class ContractRepositoryTest extends Web3IntegrationTest {
     }
 
     @Test
+    void findRuntimeBytecodeNullIsNotCached() {
+        final var contract =
+                domainBuilder.contract().customize(c -> c.runtimeBytecode(null)).persist();
+        assertThat(contractRepository.findRuntimeBytecode(contract.getId())).isEmpty();
+
+        contractRepository.deleteAll();
+        final var updated =
+                domainBuilder.contract().customize(c -> c.id(contract.getId())).persist();
+
+        assertThat(contractRepository.findRuntimeBytecode(contract.getId()))
+                .map(ContractRuntimeBytecode::getRuntimeBytecode)
+                .get()
+                .isEqualTo(updated.getRuntimeBytecode());
+    }
+
+    @Test
     void findRuntimeBytecodeFailCall() {
         Contract contract = domainBuilder.contract().persist();
         long id = contract.getId();

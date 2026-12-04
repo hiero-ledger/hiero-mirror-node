@@ -9,7 +9,6 @@ import javax.sql.DataSource;
 import org.hiero.mirror.common.config.AddressBookEntryEndpointCallback;
 import org.hiero.mirror.common.config.CommonRuntimeHints;
 import org.hiero.mirror.common.config.NullIdQueryMappingConfiguration;
-import org.hiero.mirror.common.converter.BooleanJdbcConverters;
 import org.hiero.mirror.common.converter.ByteArrayArrayJdbcConverters;
 import org.hiero.mirror.common.converter.EntityIdToLongConverter;
 import org.hiero.mirror.common.converter.JsonbJdbcConverters;
@@ -203,16 +202,16 @@ public final class CommonConfiguration extends AbstractJdbcConfiguration {
             ObjectProvider<DefaultQueryMappingConfiguration> customMappings) {
         var delegate = customMappings.getIfAvailable(() -> null);
         return new NullIdQueryMappingConfiguration(
-                jdbcMappingContext,
                 jdbcConverter,
                 delegate != null ? delegate : QueryMappingConfiguration.EMPTY,
-                EntityCallbacks.create(applicationContext));
+                EntityCallbacks.create(applicationContext),
+                jdbcMappingContext);
     }
 
     @Override
     protected List<?> userConverters() {
         return List.of(
-                new BooleanJdbcConverters.IntegerToBoolean(),
+                new ByteArrayArrayJdbcConverters.ByteArrayArrayToJdbcValue(),
                 new ByteArrayArrayJdbcConverters.ByteArrayArrayToMaxCustomFeesHolder(),
                 new ByteArrayArrayJdbcConverters.MaxCustomFeesHolderToJdbcValue(),
                 new EntityIdToLongConverter(),

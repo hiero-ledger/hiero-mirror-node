@@ -88,8 +88,6 @@ server:
 spring:
   aot:
     enabled: true
-    repositories:
-      enabled: false
   application:
     name: web3
   datasource:

@@ -52,7 +52,7 @@ public final class EntityMetadataRegistry {
             throw new UnsupportedOperationException("Class is not annotated with @Upsertable: " + domainClass);
         }
 
-        var entity = mappingContext.getRequiredPersistentEntity(domainClass);
+        final var entity = mappingContext.getRequiredPersistentEntity(domainClass);
         String tableName = entity.getTableName().getReference();
         Set<ColumnMetadata> columnMetadata = new TreeSet<>();
         Map<String, InformationSchemaColumns> schema = getColumnSchema(tableName);
@@ -74,8 +74,8 @@ public final class EntityMetadataRegistry {
             String prefix,
             List<RelationalPersistentProperty> parentPath,
             Set<ColumnMetadata> out) {
-        for (var property : entity) {
-            var path = new ArrayList<>(parentPath);
+        for (final var property : entity) {
+            final var path = new ArrayList<>(parentPath);
             path.add(property);
             boolean id = idFromParent || property.isIdProperty();
 
@@ -106,11 +106,11 @@ public final class EntityMetadataRegistry {
             throw new IllegalStateException("Missing information schema for " + columnName);
         }
 
-        var property = path.getLast();
-        var getters = path.stream()
+        final var property = path.getLast();
+        final var getters = path.stream()
                 .map(RelationalPersistentProperty::getRequiredGetter)
                 .toList();
-        var setters = path.stream()
+        final var setters = path.stream()
                 .map(RelationalPersistentProperty::getRequiredSetter)
                 .toList();
         getters.forEach(method -> method.setAccessible(true));
@@ -131,7 +131,7 @@ public final class EntityMetadataRegistry {
     private Object getValue(Object target, List<Method> getters) {
         try {
             Object value = target;
-            for (var getter : getters) {
+            for (final var getter : getters) {
                 if (value == null) {
                     return null;
                 }
@@ -145,13 +145,13 @@ public final class EntityMetadataRegistry {
 
     private void setValue(Object target, Object value, List<Method> getters, List<Method> setters, int index) {
         try {
-            var setter = setters.get(index);
+            final var setter = setters.get(index);
             if (index == setters.size() - 1) {
                 setter.invoke(target, value);
                 return;
             }
 
-            var getter = getters.get(index);
+            final var getter = getters.get(index);
             var embedded = getter.invoke(target);
             if (embedded == null) {
                 embedded = BeanUtils.instantiateClass(getter.getReturnType());

@@ -57,12 +57,12 @@ public class NetworkServiceImpl implements NetworkService {
     private final AddressBookRepository addressBookRepository;
     private final AddressBookEntryRepository addressBookEntryRepository;
     private final NodeStakeRepository nodeStakeRepository;
+    private final ObjectMapper objectMapper;
 
     @Qualifier("addressBook")
     private final Scheduler scheduler;
 
     private final SystemEntity systemEntity;
-    private final ObjectMapper objectMapper;
 
     @Qualifier("readOnly")
     private final TransactionOperations transactionOperations;

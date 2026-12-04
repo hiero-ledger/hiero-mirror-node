@@ -12,6 +12,7 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
 import java.util.ArrayList;
@@ -117,6 +118,14 @@ class DomainRecordMapper<R extends Record, E> implements RecordMapper<R, E> {
         return source;
     }
 
+    private static @Nullable Method findGetter(Class<?> type, String property) {
+        try {
+            return type.getMethod(String.format("get%s", StringUtils.capitalize(property)));
+        } catch (NoSuchMethodException e) {
+            return null;
+        }
+    }
+
     private static List<Field> getInstanceMembers(Class<?> type) {
         var result = new ArrayList<Field>();
 
@@ -144,16 +153,14 @@ class DomainRecordMapper<R extends Record, E> implements RecordMapper<R, E> {
                 continue;
             }
 
-            // A field mapped to a differently named column (e.g. a JSONB holder) is exposed through the property
-            // accessors named after the column, so resolve the setter and its type from the getter of that property
-            var name = column != null ? COLUMN_CONVERTER.convert(key) : member.getName();
-            var memberType = member.getType();
-            var genericType = member.getGenericType();
-            if (!name.equals(member.getName())) {
-                var getter = type.getMethod(String.format("get%s", StringUtils.capitalize(name)));
-                memberType = getter.getReturnType();
-                genericType = getter.getGenericReturnType();
-            }
+            // A field mapped to a differently named column is exposed either through property accessors named after
+            // the column (e.g. a JSONB holder), in which case the setter and its type are resolved from the getter of
+            // that property, or through the accessors of the field itself (e.g. previousHash mapped to prev_hash)
+            final var columnProperty = column != null ? COLUMN_CONVERTER.convert(key) : member.getName();
+            final var getter = columnProperty.equals(member.getName()) ? null : findGetter(type, columnProperty);
+            final var name = getter != null ? columnProperty : member.getName();
+            final var memberType = getter != null ? getter.getReturnType() : member.getType();
+            final var genericType = getter != null ? getter.getGenericReturnType() : member.getGenericType();
 
             CollectionType collectionType = null;
             if (Collection.class.isAssignableFrom(memberType)) {

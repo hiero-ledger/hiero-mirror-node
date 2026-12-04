@@ -73,30 +73,34 @@ public abstract class AbstractCustomFee implements History {
     }
 
     public void addFixedFee(@NonNull FixedFee fixedFee) {
-        var list = new ArrayList<FixedFee>();
-        if (getFixedFees() != null) {
-            list.addAll(getFixedFees());
+        // The setter stores an immutable copy, so switch to a mutable copy once and then append in place
+        if (fixedFeesColumn == null || !(fixedFeesColumn.items() instanceof ArrayList)) {
+            final var current = getFixedFees();
+            fixedFeesColumn = new FixedFeesHolder(current == null ? new ArrayList<>() : new ArrayList<>(current));
         }
-        list.add(fixedFee);
-        setFixedFees(list);
+
+        fixedFeesColumn.items().add(fixedFee);
     }
 
     public void addFractionalFee(@NonNull FractionalFee fractionalFee) {
-        var list = new ArrayList<FractionalFee>();
-        if (getFractionalFees() != null) {
-            list.addAll(getFractionalFees());
+        // The setter stores an immutable copy, so switch to a mutable copy once and then append in place
+        if (fractionalFeesColumn == null || !(fractionalFeesColumn.items() instanceof ArrayList)) {
+            final var current = getFractionalFees();
+            fractionalFeesColumn =
+                    new FractionalFeesHolder(current == null ? new ArrayList<>() : new ArrayList<>(current));
         }
-        list.add(fractionalFee);
-        setFractionalFees(list);
+
+        fractionalFeesColumn.items().add(fractionalFee);
     }
 
     public void addRoyaltyFee(@NonNull RoyaltyFee royaltyFee) {
-        var list = new ArrayList<RoyaltyFee>();
-        if (getRoyaltyFees() != null) {
-            list.addAll(getRoyaltyFees());
+        // The setter stores an immutable copy, so switch to a mutable copy once and then append in place
+        if (royaltyFeesColumn == null || !(royaltyFeesColumn.items() instanceof ArrayList)) {
+            final var current = getRoyaltyFees();
+            royaltyFeesColumn = new RoyaltyFeesHolder(current == null ? new ArrayList<>() : new ArrayList<>(current));
         }
-        list.add(royaltyFee);
-        setRoyaltyFees(list);
+
+        royaltyFeesColumn.items().add(royaltyFee);
     }
 
     @JsonIgnore

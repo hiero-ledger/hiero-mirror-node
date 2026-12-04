@@ -41,28 +41,6 @@ public final class NetworkNodeRowMapper implements RowMapper<NetworkNodeDto> {
                 getNullableLong(rs, "startConsensusTimestamp"));
     }
 
-    private static @Nullable Long getNullableLong(ResultSet rs, String column) throws SQLException {
-        long v = rs.getLong(column);
-        return rs.wasNull() ? null : v;
-    }
-
-    private static @Nullable Boolean getNullableBoolean(ResultSet rs, String column) throws SQLException {
-        boolean v = rs.getBoolean(column);
-        return rs.wasNull() ? null : v;
-    }
-
-    private static Long @Nullable [] readLongArray(ResultSet rs, String column) throws SQLException {
-        Object v = rs.getObject(column);
-        if (v == null || rs.wasNull()) {
-            return null;
-        }
-        if (!(v instanceof Array sqlArray)) {
-            throw new IllegalStateException(
-                    "Unsupported JDBC type for " + column + ": " + v.getClass().getName());
-        }
-        return arrayObjectToLongArray(sqlArray.getArray());
-    }
-
     private static Long @Nullable [] arrayObjectToLongArray(Object arr) throws SQLException {
         if (arr == null) {
             return null;
@@ -85,5 +63,27 @@ public final class NetworkNodeRowMapper implements RowMapper<NetworkNodeDto> {
             return boxed;
         }
         throw new IllegalStateException("Unsupported PostgreSQL array component type: " + arr.getClass());
+    }
+
+    private static @Nullable Boolean getNullableBoolean(ResultSet rs, String column) throws SQLException {
+        boolean v = rs.getBoolean(column);
+        return rs.wasNull() ? null : v;
+    }
+
+    private static @Nullable Long getNullableLong(ResultSet rs, String column) throws SQLException {
+        long v = rs.getLong(column);
+        return rs.wasNull() ? null : v;
+    }
+
+    private static Long @Nullable [] readLongArray(ResultSet rs, String column) throws SQLException {
+        Object v = rs.getObject(column);
+        if (v == null || rs.wasNull()) {
+            return null;
+        }
+        if (!(v instanceof Array sqlArray)) {
+            throw new IllegalStateException(
+                    "Unsupported JDBC type for " + column + ": " + v.getClass().getName());
+        }
+        return arrayObjectToLongArray(sqlArray.getArray());
     }
 }

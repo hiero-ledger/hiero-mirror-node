@@ -37,7 +37,7 @@ public class MergingJdbcRepository<T, ID> extends SimpleJdbcRepository<T, ID> {
             return entityOperations.insert(instance);
         }
 
-        var id = entity.getIdentifierAccessor(instance).getRequiredIdentifier();
+        final var id = entity.getIdentifierAccessor(instance).getRequiredIdentifier();
         return entityOperations.existsById(id, entity.getType())
                 ? entityOperations.update(instance)
                 : entityOperations.insert(instance);
