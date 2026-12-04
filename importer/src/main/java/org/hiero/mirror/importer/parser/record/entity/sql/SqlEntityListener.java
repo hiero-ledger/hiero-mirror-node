@@ -1118,6 +1118,14 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
             }
         }
 
+        if (Objects.equals(previous.getTimestampLower(), current.getTimestampLower())) {
+            previous.setAmount(current.getAmount());
+            if (current.getState() != null) {
+                previous.setState(current.getState());
+            }
+            return previous;
+        }
+
         previous.setTimestampUpper(current.getTimestampLower());
         return current;
     }
