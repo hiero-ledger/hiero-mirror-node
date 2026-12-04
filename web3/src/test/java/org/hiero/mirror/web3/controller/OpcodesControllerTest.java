@@ -4,6 +4,7 @@ package org.hiero.mirror.web3.controller;
 
 import static com.hedera.hapi.node.base.ResponseCodeEnum.CONTRACT_EXECUTION_EXCEPTION;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hiero.mirror.common.converter.WeiBarTinyBarConverter.WEIBARS_TO_TINYBARS_BIGINT;
 import static org.hiero.mirror.common.util.CommonUtils.instant;
 import static org.hiero.mirror.web3.controller.GzipEncoding.MISSING_GZIP_HEADER_MESSAGE;
 import static org.hiero.mirror.web3.utils.Constants.OPCODES_URI;
@@ -299,7 +300,9 @@ class OpcodesControllerTest extends Web3IntegrationTest {
                 .gas(provider.hasEthTransaction() ? ethTransaction.getGasLimit() : contractResult.getGasLimit())
                 .value(
                         provider.hasEthTransaction()
-                                ? new BigInteger(ethTransaction.getValue()).longValue()
+                                ? new BigInteger(1, ethTransaction.getValue())
+                                        .divide(WEIBARS_TO_TINYBARS_BIGINT)
+                                        .longValueExact()
                                 : contractResult.getAmount())
                 .callData(
                         provider.hasEthTransaction()
