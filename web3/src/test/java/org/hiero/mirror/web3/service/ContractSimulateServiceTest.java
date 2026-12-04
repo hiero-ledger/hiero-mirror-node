@@ -27,6 +27,7 @@ import org.hiero.mirror.rest.model.SimulateResponse;
 import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.exception.BlockNumberNotFoundException;
 import org.hiero.mirror.web3.exception.InvalidParametersException;
+import org.hiero.mirror.web3.exception.MirrorEvmTransactionException;
 import org.hiero.mirror.web3.service.model.CallServiceParameters;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.BlockType;
@@ -75,6 +76,9 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
     private static final String SELF_BALANCE_CONTRACT = "0x00000000000000000000000000000000000b0005";
     // SELFBALANCE PUSH1 0 MSTORE PUSH1 32 PUSH1 0 RETURN: returns the contract's own balance.
     private static final String SELF_BALANCE_RUNTIME_CODE = "0x4760005260206000f3";
+    private static final String BLOCK_HASH_CONTRACT = "0x00000000000000000000000000000000000b000a";
+    // Returns BLOCKHASH of the block number in the call data: CALLDATALOAD(0) BLOCKHASH MSTORE(0) RETURN(0, 32).
+    private static final String BLOCK_HASH_RUNTIME_CODE = "0x6000354060005260206000f3";
     private static final String TIMESTAMP_CONTRACT = "0x00000000000000000000000000000000000b0009";
     // TIMESTAMP PUSH1 0 MSTORE PUSH1 32 PUSH1 0 RETURN: returns block.timestamp.
     private static final String TIMESTAMP_RUNTIME_CODE = "0x4260005260206000f3";
@@ -714,6 +718,38 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
     }
 
     @Test
+    void blockHashOfSimulatedBlocksMatchesTheirLogs() {
+        final long anchorNumber = genesisRecordFile.getIndex();
+        final var first = new SimulateBlockStateCall();
+        first.setStateOverrides(List.of(
+                codeOverride(BLOCK_HASH_CONTRACT, BLOCK_HASH_RUNTIME_CODE), codeOverride(LOGGER, LOGGER_RUNTIME_CODE)));
+        first.setCalls(List.of(loggerCall()));
+        final var second = new SimulateBlockStateCall();
+        // Block anchor + 10 skips the numbers between it and the first block.
+        second.setBlockOverride(
+                BlockOverride.builder().blockNumber(anchorNumber + 10).build());
+        second.setCalls(List.of(
+                blockHashCall(anchorNumber + 1),
+                blockHashCall(anchorNumber + 5),
+                blockHashCall(anchorNumber + 10),
+                loggerCall()));
+        final var request = new SimulateRequest();
+        request.setBlockStateCalls(List.of(first, second));
+
+        final var results = simulate(request).getResult();
+
+        final var firstBlockHash = results.get(0).getLogs().getFirst().getBlockHash();
+        final var secondBlockHash = results.get(4).getLogs().getFirst().getBlockHash();
+        assertThat(results.get(1).getReturnData()).isEqualTo(firstBlockHash);
+        // A skipped block number has a hash too.
+        assertThat(results.get(2).getReturnData())
+                .hasSize(66)
+                .isNotEqualTo(HEX_PREFIX + "0".repeat(64))
+                .isNotIn(firstBlockHash, secondBlockHash);
+        assertThat(results.get(3).getReturnData()).isEqualTo(secondBlockHash);
+    }
+
+    @Test
     void contractLogTopicsAreFullWords() {
         final var call = new ContractCallRequest();
         call.setTo(LOGGER);
@@ -835,6 +871,24 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
     }
 
     @Test
+    void internalErrorFailsTheWholeRequest() {
+        final var contract = testWeb3jService.deploy(StorageContract::deploy);
+        final var firstCall = getSlot0Call(contract);
+        firstCall.setGas(2_000_000L);
+        final var secondCall = getSlot0Call(contract);
+        secondCall.setGas(3_000_000L);
+        final var request = requestWithSingleEntry(firstCall, secondCall);
+
+        // The executor fails with FAIL_INVALID, which is not a result of the simulated call.
+        doThrow(new IllegalStateException("internal"))
+                .when(transactionExecutionService)
+                .execute(any(CallServiceParameters.class), anyLong());
+
+        assertThat(refundableGasAfterFailure(request, MirrorEvmTransactionException.class))
+                .isGreaterThanOrEqualTo(3_000_000L);
+    }
+
+    @Test
     void invalidInputOnSecondCallFailsRequestAndKeepsUnusedGasRefundable() {
         final var contract = testWeb3jService.deploy(StorageContract::deploy);
         final var firstCall = setSlot0Call(contract, 42);
@@ -892,6 +946,19 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
     private static ContractCallRequest timestampCall() {
         final var call = new ContractCallRequest();
         call.setTo(TIMESTAMP_CONTRACT);
+        return call;
+    }
+
+    private static ContractCallRequest blockHashCall(final long blockNumber) {
+        final var call = new ContractCallRequest();
+        call.setTo(BLOCK_HASH_CONTRACT);
+        call.setData(HEX_PREFIX + "%064x".formatted(blockNumber));
+        return call;
+    }
+
+    private static ContractCallRequest loggerCall() {
+        final var call = new ContractCallRequest();
+        call.setTo(LOGGER);
         return call;
     }
 

@@ -3,6 +3,7 @@
 package org.hiero.mirror.web3.evm.contracts.operations;
 
 import jakarta.inject.Named;
+import java.util.Objects;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.units.bigints.UInt256;
@@ -64,6 +65,10 @@ class MirrorBlockHashOperation extends BlockHashOperation {
                 || soughtBlock > currentBlockNumber
                 || soughtBlock < currentBlockNumber - evmProperties.getBlockHashWindow()) {
             frame.pushStackItem(Bytes32.ZERO);
+        } else if (isSimulatedBlock(soughtBlock)) {
+            // Simulated blocks are not in the database.
+            frame.pushStackItem(Objects.requireNonNull(ContractCallContext.get().getSimulateContext())
+                    .blockHash(soughtBlock));
         } else if (currentBlockNumber == soughtBlock) {
             final var latestBlock = ContractCallContext.get().getRecordFile();
             final var blockHash = Utils.toBlockHash(latestBlock);
@@ -74,6 +79,11 @@ class MirrorBlockHashOperation extends BlockHashOperation {
         }
 
         return new OperationResult(cost, null);
+    }
+
+    private static boolean isSimulatedBlock(final long blockNumber) {
+        final var simulateContext = ContractCallContext.get().getSimulateContext();
+        return simulateContext != null && simulateContext.isSimulatedBlock(blockNumber);
     }
 
     private Hash getBlockHash(long blockNumber) {

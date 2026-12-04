@@ -3,6 +3,7 @@
 package org.hiero.mirror.web3.service;
 
 import static com.hedera.hapi.node.base.ResponseCodeEnum.CONTRACT_REVERT_EXECUTED;
+import static com.hedera.hapi.node.base.ResponseCodeEnum.FAIL_INVALID;
 import static org.hiero.mirror.web3.ApiEndpointName.SIMULATE;
 import static org.hiero.mirror.web3.service.model.CallServiceParameters.CallType.ETH_SIMULATE;
 import static org.hiero.mirror.web3.validation.HexValidator.HEX_PREFIX;
@@ -19,7 +20,6 @@ import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.tuweni.bytes.Bytes;
-import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.rest.model.SimulateCallError;
 import org.hiero.mirror.rest.model.SimulateCallResult;
 import org.hiero.mirror.rest.model.SimulateLog;
@@ -32,11 +32,11 @@ import org.hiero.mirror.web3.exception.BlockNumberNotFoundException;
 import org.hiero.mirror.web3.exception.MirrorEvmTransactionException;
 import org.hiero.mirror.web3.service.model.ContractExecutionParameters;
 import org.hiero.mirror.web3.state.BlockStateOverrides;
-import org.hiero.mirror.web3.state.Utils;
 import org.hiero.mirror.web3.throttle.ThrottleProperties;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.SimulateRequest;
 import org.hyperledger.besu.crypto.Hash;
+import org.hyperledger.besu.datatypes.Log;
 import org.jspecify.annotations.NullMarked;
 
 @Named
@@ -87,8 +87,13 @@ public class ContractSimulateService extends ContractCallService {
         context.setCallServiceParameters(params);
         final var result = doProcessCall(params, params.getGas(), false);
         // The tracer collected the logs of the call in the order they were emitted.
-        final var logs = simulateContext.getLogs();
-        logs.forEach(logFinalizer);
+        final var callLogs = simulateContext.getLogs();
+        final var logs = new ArrayList<SimulateLog>(callLogs.size());
+        for (final var callLog : callLogs) {
+            final var simulateLog = toSimulateLog(callLog);
+            logFinalizer.accept(simulateLog);
+            logs.add(simulateLog);
+        }
         return new SimulateCallResult()
                 .error(new SimulateCallError())
                 .gasUsed(result.gasUsed())
@@ -120,7 +125,7 @@ public class ContractSimulateService extends ContractCallService {
 
         context.setApi(SIMULATE);
         context.setBlockSupplier(() -> anchor);
-        final var simulateContext = new SimulateContext(request.isTraceTransfers());
+        final var simulateContext = new SimulateContext(anchor, request.isTraceTransfers());
         context.setSimulateContext(simulateContext);
 
         // Validated before any call runs.
@@ -147,7 +152,7 @@ public class ContractSimulateService extends ContractCallService {
                 context.setBlockOverride(blockOverride);
                 BlockStateOverrides.apply(context, blockStateCall.getStateOverrides());
 
-                final var block = new SimulatedBlock(anchor, blockNumber);
+                final var blockHash = simulateContext.blockHash(blockNumber).toHexString();
                 final var logIndex = new AtomicLong();
                 long transactionIndex = 0L;
                 for (final var call : blockStateCall.getCalls()) {
@@ -158,11 +163,11 @@ public class ContractSimulateService extends ContractCallService {
                     simulateContext.startCall();
                     final long callTransactionIndex = transactionIndex;
                     // Only computed when the call has logs.
-                    final var transactionHash =
-                            Suppliers.memoize(() -> syntheticTransactionHash(params, block, callTransactionIndex));
+                    final var transactionHash = Suppliers.memoize(
+                            () -> syntheticTransactionHash(params, blockNumber, callTransactionIndex));
                     final Consumer<SimulateLog> logFinalizer = simulateLog -> simulateLog
-                            .blockHash(block.hash())
-                            .blockNumber(block.number())
+                            .blockHash(blockHash)
+                            .blockNumber(blockNumber)
                             .index(logIndex.getAndIncrement())
                             .transactionHash(transactionHash.get())
                             .transactionIndex(callTransactionIndex);
@@ -173,6 +178,10 @@ public class ContractSimulateService extends ContractCallService {
                     try {
                         results.add(executeCall(params, context, simulateContext, logFinalizer));
                     } catch (final MirrorEvmTransactionException e) {
+                        if (FAIL_INVALID.protoName().equals(e.getMessage())) {
+                            // An internal error, not a result of the simulated call.
+                            throw e;
+                        }
                         results.add(failedResult(e));
                     } finally {
                         refundedGas += context.getRefundableGas();
@@ -190,14 +199,14 @@ public class ContractSimulateService extends ContractCallService {
 
     // Derived from the call's inputs and its position, so it differs between calls.
     private String syntheticTransactionHash(
-            final ContractExecutionParameters params, final SimulatedBlock block, final long transactionIndex) {
+            final ContractExecutionParameters params, final long blockNumber, final long transactionIndex) {
         final var seed = Bytes.concatenate(
                 params.getSender().getBytes(),
                 params.getReceiver().getBytes(),
                 Bytes.ofUnsignedLong(params.getValue()),
                 Bytes.ofUnsignedLong(params.getGas()),
                 Bytes.wrap(params.getCallData()),
-                Bytes.ofUnsignedLong(block.number()),
+                Bytes.ofUnsignedLong(blockNumber),
                 Bytes.ofUnsignedLong(transactionIndex));
         return Hash.keccak256(seed).toHexString();
     }
@@ -214,16 +223,14 @@ public class ContractSimulateService extends ContractCallService {
         return new SimulateCallError().code(REVERT_ERROR_CODE).data(returnData).message(message);
     }
 
-    // A simulated block gets a synthetic hash derived from the selected block's.
-    private record SimulatedBlock(String hash, long number) {
-
-        SimulatedBlock(final RecordFile anchor, final long number) {
-            this(blockHash(anchor, number), number);
+    private SimulateLog toSimulateLog(final Log log) {
+        final var topics = new ArrayList<String>(log.getTopics().size());
+        for (final var topic : log.getTopics()) {
+            topics.add(topic.toHexString());
         }
-
-        private static String blockHash(final RecordFile anchor, final long number) {
-            final var seed = Bytes.concatenate(Utils.toBlockHash(anchor).getBytes(), Bytes.ofUnsignedLong(number));
-            return Hash.keccak256(seed).toHexString();
-        }
+        return new SimulateLog()
+                .address(log.getLogger().toHexString())
+                .data(log.getData().toHexString())
+                .topics(topics);
     }
 }
