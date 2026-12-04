@@ -452,6 +452,18 @@ final class EntityRecordItemListenerScheduleTest extends AbstractEntityRecordIte
         scheduleExecute(ResponseCodeEnum.INVALID_CHUNK_TRANSACTION_ID, useBlockTransformer);
     }
 
+    @ValueSource(booleans = {true, false})
+    @ParameterizedTest
+    void scheduleExecuteOnRevertedSuccess(final boolean useBlockTransformer) {
+        insertScheduleCreateTransaction(CREATE_TIMESTAMP, null, scheduleId, useBlockTransformer);
+        insertScheduleSign(SIGN_TIMESTAMP, getSigMap(3, true), scheduleId, useBlockTransformer);
+
+        // Scheduled record rolled back by an outer EVM revert: REVERTED_SUCCESS with scheduleRef still set
+        insertScheduledTransaction(EXECUTE_TIMESTAMP, scheduleId, ResponseCodeEnum.REVERTED_SUCCESS);
+
+        assertScheduleInRepository(scheduleId, CREATE_TIMESTAMP, PAYER, null);
+    }
+
     private ByteString byteString(int length) {
         return ByteString.copyFrom(domainBuilder.bytes(length));
     }

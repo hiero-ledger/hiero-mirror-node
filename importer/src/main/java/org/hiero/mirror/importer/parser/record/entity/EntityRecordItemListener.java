@@ -133,7 +133,7 @@ public class EntityRecordItemListener implements RecordItemListener {
         insertTransferList(recordItem, approvedDebits);
         insertStakingRewardTransfers(recordItem);
 
-        // handle scheduled transaction, even on failure
+        // handle scheduled transaction, even on failure, but not when rolled back
         if (transaction.isScheduled()) {
             onScheduledTransaction(recordItem);
         }
@@ -722,6 +722,11 @@ public class EntityRecordItemListener implements RecordItemListener {
     }
 
     private void onScheduledTransaction(RecordItem recordItem) {
+        // A rolled-back scheduled execution leaves the schedule pending in consensus state
+        if (recordItem.getTransactionStatus() == ResponseCodeEnum.REVERTED_SUCCESS_VALUE) {
+            return;
+        }
+
         if (entityProperties.getPersist().isSchedules()) {
             long consensusTimestamp = recordItem.getConsensusTimestamp();
             var transactionRecord = recordItem.getTransactionRecord();
