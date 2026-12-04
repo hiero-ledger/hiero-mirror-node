@@ -2,17 +2,19 @@
 
 package org.hiero.mirror.monitor.health;
 
-import com.google.common.annotations.VisibleForTesting;
+import com.google.common.base.Suppliers;
 import jakarta.inject.Named;
-import java.time.Clock;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalDouble;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import lombok.AccessLevel;
 import lombok.CustomLog;
+import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.boot.health.contributor.Health;
@@ -46,55 +48,20 @@ final class ImporterLagHealthIndicator implements HealthIndicator {
     private final ImporterLagHealthProperties properties;
     private final PrometheusApiClient prometheusClient;
 
-    private final Object cacheLock = new Object();
-    private volatile CachedHealth cachedHealth;
-    private Clock clock = Clock.systemUTC();
+    @Getter(lazy = true, value = AccessLevel.PRIVATE)
+    private final Supplier<Health> cachedHealth =
+            Suppliers.memoizeWithExpiration(this::queryHealth, properties.getCacheExpiry());
 
     @Override
     public Health health() {
-        if (!properties.isEnabled()) {
-            return up();
-        }
-
-        // Each network endpoint group calls this indicator. Reuse one Prometheus result so the status
-        // log is written once per cache window. The returned status is still evaluate()'s up/down/unknown.
-        final var hit = freshCachedHealth(clock.millis());
-        if (hit != null) {
-            return hit;
-        }
-
-        synchronized (cacheLock) {
-            final long now = clock.millis();
-            final var cachedHit = freshCachedHealth(now);
-            if (cachedHit != null) {
-                return cachedHit;
-            }
-
-            final var health = queryHealth();
-            cachedHealth = new CachedHealth(
-                    health, clock.millis() + properties.getCacheExpiry().toMillis());
-            return health;
-        }
-    }
-
-    @VisibleForTesting
-    void setClock(final Clock clock) {
-        this.clock = clock;
-    }
-
-    private Health freshCachedHealth(final long now) {
-        final var current = cachedHealth;
-        if (current == null || now >= current.expiresAtMillis()) {
-            return null;
-        }
-        return current.health();
+        return properties.isEnabled() ? getCachedHealth().get() : up();
     }
 
     private Health queryHealth() {
         try {
             return evaluate(prometheusClient.query(buildLagQuery()));
         } catch (final Exception e) {
-            log.warn("Importer lag health check failed; returning UNKNOWN: {}", e.getMessage());
+            log.warn("Lag status is unknown because the health check failed: {}", e.getMessage());
             return unknown();
         }
     }
@@ -105,10 +72,9 @@ final class ImporterLagHealthIndicator implements HealthIndicator {
 
     private Health evaluate(final PrometheusApiClient.PrometheusQueryResponse resp) {
         final var localCluster = properties.getLocalCluster();
-        final var threshold = properties.getThresholdSeconds();
 
         if (resp == null || resp.getSeries().isEmpty()) {
-            log.info("Importer lag status: UNKNOWN for {}: no data available, threshold={}s", localCluster, threshold);
+            log.info("Lag status is unknown due to no data available");
             return unknown();
         }
 
@@ -116,7 +82,7 @@ final class ImporterLagHealthIndicator implements HealthIndicator {
         final var localLag = lagByCluster.get(localCluster);
 
         if (!isLagAboveThreshold(localLag)) {
-            log.info("Importer lag status: UP for {}: lag={}s, threshold={}s", localCluster, localLag, threshold);
+            logUp(localLag);
             return up();
         }
 
@@ -124,24 +90,25 @@ final class ImporterLagHealthIndicator implements HealthIndicator {
         final var bestOther = bestOtherLag(lagByCluster);
 
         if (bestOther.isEmpty()) {
-            log.info(
-                    "Importer lag status: UNKNOWN for {}: lag={}s exceeds threshold={}s"
-                            + " but no peer data to compare against",
-                    localCluster,
-                    localLag,
-                    threshold);
+            log.info("Lag status is unknown with a lag of {} seconds due to no peer data to compare against", localLag);
             return unknown();
         }
 
-        final var health = isOtherClearlyBetter(bestOther.getAsDouble(), localLag) ? down() : up();
+        final var behindPeers = isOtherClearlyBetter(bestOther.getAsDouble(), localLag);
         log.info(
-                "Importer lag status: {} for {}: lag={}s, threshold={}s, bestPeerLag={}s",
-                health.getStatus(),
-                localCluster,
+                "Lag status is {} with a lag of {} seconds and a best peer lag of {} seconds",
+                behindPeers ? "down" : "up",
                 localLag,
-                threshold,
                 bestOther.getAsDouble());
-        return health;
+        return behindPeers ? down() : up();
+    }
+
+    private void logUp(final Double localLag) {
+        if (localLag == null) {
+            log.info("Lag status is up");
+            return;
+        }
+        log.info("Lag status is up with a lag of {} seconds", localLag);
     }
 
     private boolean isLagAboveThreshold(final Double lagSeconds) {
@@ -206,6 +173,4 @@ final class ImporterLagHealthIndicator implements HealthIndicator {
     private static Health unknown() {
         return Health.unknown().build();
     }
-
-    private record CachedHealth(Health health, long expiresAtMillis) {}
 }

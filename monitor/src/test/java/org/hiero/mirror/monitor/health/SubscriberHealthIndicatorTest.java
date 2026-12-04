@@ -97,10 +97,12 @@ class SubscriberHealthIndicatorTest {
         assertThat(subscriberHealthIndicator.health().block())
                 .extracting(Health::getStatus)
                 .isEqualTo(Status.DOWN);
+        assertThat(subscriberHealthIndicator.health().block())
+                .extracting(Health::getStatus)
+                .isEqualTo(Status.DOWN);
         assertThat(output)
                 .asString()
-                .contains("Subscriber status: DOWN")
-                .contains("Publishing or subscribing is inactive");
+                .containsOnlyOnce("Subscriber status is DOWN due to Publishing or subscribing is inactive");
     }
 
     @ParameterizedTest

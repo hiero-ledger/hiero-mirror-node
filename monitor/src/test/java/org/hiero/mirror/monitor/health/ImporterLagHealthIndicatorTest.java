@@ -11,11 +11,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -70,7 +66,6 @@ class ImporterLagHealthIndicatorTest {
 
     @Test
     void cacheHit() {
-        final var clock = new MutableClock(Instant.EPOCH);
         final var props = props(p -> p.setCacheExpiry(Duration.ofSeconds(30)));
         final var client = mock(PrometheusApiClient.class);
         when(client.query(anyString()))
@@ -80,18 +75,15 @@ class ImporterLagHealthIndicatorTest {
                         series(OTHER_CLUSTER, props.getThresholdSeconds() - 1))));
 
         final var indicator = new ImporterLagHealthIndicator(props, client);
-        indicator.setClock(clock);
 
         assertThat(indicator.health().getStatus()).isEqualTo(Status.UP);
-        clock.advance(Duration.ofSeconds(29));
         assertThat(indicator.health().getStatus()).isEqualTo(Status.UP);
         verify(client, times(1)).query(anyString());
     }
 
     @Test
-    void cacheExpired() {
-        final var clock = new MutableClock(Instant.EPOCH);
-        final var props = props(p -> p.setCacheExpiry(Duration.ofSeconds(30)));
+    void cacheExpired() throws InterruptedException {
+        final var props = props(p -> p.setCacheExpiry(Duration.ofMillis(1)));
         final var client = mock(PrometheusApiClient.class);
         when(client.query(anyString()))
                 .thenReturn(success(List.of(series(THIS_CLUSTER, props.getThresholdSeconds() - 1))))
@@ -100,29 +92,26 @@ class ImporterLagHealthIndicatorTest {
                         series(OTHER_CLUSTER, props.getThresholdSeconds() - 1))));
 
         final var indicator = new ImporterLagHealthIndicator(props, client);
-        indicator.setClock(clock);
 
         assertThat(indicator.health().getStatus()).isEqualTo(Status.UP);
-        clock.advance(props.getCacheExpiry());
+        Thread.sleep(Duration.ofMillis(20));
         assertThat(indicator.health().getStatus()).isEqualTo(Status.DOWN);
         verify(client, times(2)).query(anyString());
     }
 
     @Test
-    void cachesFailedQueryUntilExpiry() {
-        final var clock = new MutableClock(Instant.EPOCH);
-        final var props = props(p -> p.setCacheExpiry(Duration.ofSeconds(10)));
+    void cachesFailedQueryUntilExpiry() throws InterruptedException {
+        final var props = props(p -> p.setCacheExpiry(Duration.ofMillis(1)));
         final var client = mock(PrometheusApiClient.class);
         when(client.query(anyString())).thenThrow(new RuntimeException("boom"));
 
         final var indicator = new ImporterLagHealthIndicator(props, client);
-        indicator.setClock(clock);
 
         assertThat(indicator.health().getStatus()).isEqualTo(Status.UNKNOWN);
         assertThat(indicator.health().getStatus()).isEqualTo(Status.UNKNOWN);
         verify(client, times(1)).query(anyString());
 
-        clock.advance(props.getCacheExpiry());
+        Thread.sleep(Duration.ofMillis(20));
         assertThat(indicator.health().getStatus()).isEqualTo(Status.UNKNOWN);
         verify(client, times(2)).query(anyString());
     }
@@ -365,32 +354,5 @@ class ImporterLagHealthIndicatorTest {
         final var metric = new PrometheusApiClient.PrometheusMetric(cluster);
         final var sample = List.<Object>of(1.0d, value);
         return new PrometheusApiClient.PrometheusSeries(metric, sample);
-    }
-
-    private static final class MutableClock extends Clock {
-        private Instant instant;
-
-        private MutableClock(final Instant instant) {
-            this.instant = instant;
-        }
-
-        private void advance(final Duration duration) {
-            instant = instant.plus(duration);
-        }
-
-        @Override
-        public ZoneId getZone() {
-            return ZoneOffset.UTC;
-        }
-
-        @Override
-        public Clock withZone(final ZoneId zone) {
-            return this;
-        }
-
-        @Override
-        public Instant instant() {
-            return instant;
-        }
     }
 }

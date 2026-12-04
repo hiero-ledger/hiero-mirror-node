@@ -37,6 +37,7 @@ public class SubscriberHealthIndicator implements ReactiveHealthIndicator {
     private static final Mono<Health> DOWN = health(Status.DOWN, INACTIVE_REASON);
 
     private final Object hysteresisLock = new Object();
+    private volatile Health lastLoggedHealth;
     private Status lastReportedStatus = Status.UP;
     private int consecutiveUp = 0;
 
@@ -117,7 +118,22 @@ public class SubscriberHealthIndicator implements ReactiveHealthIndicator {
     }
 
     private void logStatus(Health health) {
-        log.info("Subscriber status: {}", health);
+        if (health.equals(lastLoggedHealth)) {
+            return;
+        }
+
+        synchronized (hysteresisLock) {
+            if (health.equals(lastLoggedHealth)) {
+                return;
+            }
+            lastLoggedHealth = health;
+            final var reason = health.getDetails().get("reason");
+            if (reason instanceof String text && StringUtils.isNotBlank(text)) {
+                log.info("Subscriber status is {} due to {}", health.getStatus(), text);
+            } else {
+                log.info("Subscriber status is {}", health.getStatus());
+            }
+        }
     }
 
     private void recordHealthMetric(Health health) {
