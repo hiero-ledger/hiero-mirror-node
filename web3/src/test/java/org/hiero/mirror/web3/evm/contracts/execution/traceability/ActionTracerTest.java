@@ -26,7 +26,6 @@ import org.hiero.mirror.rest.model.ActionResponse;
 import org.hiero.mirror.rest.model.ActionResponse.TypeEnum;
 import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.common.ContractCallContext;
-import org.hiero.mirror.web3.utils.HexUtils;
 import org.hyperledger.besu.datatypes.Address;
 import org.hyperledger.besu.datatypes.Wei;
 import org.hyperledger.besu.evm.EVM;
@@ -192,14 +191,33 @@ class ActionTracerTest {
     }
 
     @Test
-    void recordsNonZeroValueAsShortHex() {
+    void recordsNonZeroValueInTinybars() {
         givenOriginFrameData();
         given(messageFrame.getValue()).willReturn(Wei.of(255));
 
         actionTracer.traceOriginAction(messageFrame);
 
-        assertThat(actionContext.getActions().getFirst().getValue())
-                .isEqualTo(HexUtils.convertValueToHexString(Wei.of(255)));
+        assertThat(actionContext.getActions().getFirst().getValue()).isEqualTo(255L);
+    }
+
+    @Test
+    void recordsMissingValueAsZero() {
+        givenOriginFrameData();
+        given(messageFrame.getValue()).willReturn(null);
+
+        actionTracer.traceOriginAction(messageFrame);
+
+        assertThat(actionContext.getActions().getFirst().getValue()).isZero();
+    }
+
+    @Test
+    void capsValueAboveTheLongRange() {
+        givenOriginFrameData();
+        given(messageFrame.getValue()).willReturn(Wei.MAX_WEI);
+
+        actionTracer.traceOriginAction(messageFrame);
+
+        assertThat(actionContext.getActions().getFirst().getValue()).isEqualTo(Long.MAX_VALUE);
     }
 
     @Test
@@ -299,10 +317,8 @@ class ActionTracerTest {
         actionTracer.tracePostExecution(messageFrame, operationResult);
 
         final var topLevel = actionContext.getActions().getFirst();
-        assertThat(topLevel.getGasUsed())
-                .isEqualTo(HexUtils.convertLongToHexString(INITIAL_GAS - parentRemainingAfterNested));
-        assertThat(topLevel.getCalls().getFirst().getGasUsed())
-                .isEqualTo(HexUtils.convertLongToHexString(NESTED_GAS - NESTED_REMAINING_GAS));
+        assertThat(topLevel.getGasUsed()).isEqualTo(INITIAL_GAS - parentRemainingAfterNested);
+        assertThat(topLevel.getCalls().getFirst().getGasUsed()).isEqualTo(NESTED_GAS - NESTED_REMAINING_GAS);
     }
 
     @Test
@@ -560,7 +576,7 @@ class ActionTracerTest {
         assertThat(action.getRevertReason()).isEqualTo("failed");
         assertThat(action.getOutput())
                 .isEqualTo(org.hiero.mirror.web3.convert.BytesDecoder.getAbiEncodedRevertReason("failed"));
-        assertThat(action.getGasUsed()).isEqualTo(HexUtils.convertLongToHexString(INITIAL_GAS - REMAINING_GAS));
+        assertThat(action.getGasUsed()).isEqualTo(INITIAL_GAS - REMAINING_GAS);
     }
 
     @ParameterizedTest
@@ -596,7 +612,7 @@ class ActionTracerTest {
 
         final var action = actionContext.getActions().getFirst();
         assertThat(action.getError()).isEqualTo(ExceptionalHaltReason.INSUFFICIENT_GAS.toString());
-        assertThat(action.getGasUsed()).isEqualTo(HexUtils.convertLongToHexString(INITIAL_GAS));
+        assertThat(action.getGasUsed()).isEqualTo(INITIAL_GAS);
     }
 
     @Test
@@ -614,7 +630,7 @@ class ActionTracerTest {
 
         final var action = actionContext.getActions().getFirst();
         assertThat(action.getError()).isEqualTo("TIMEOUT");
-        assertThat(action.getGasUsed()).isEqualTo(HexUtils.convertLongToHexString(INITIAL_GAS - REMAINING_GAS));
+        assertThat(action.getGasUsed()).isEqualTo(INITIAL_GAS - REMAINING_GAS);
     }
 
     @Test
@@ -627,8 +643,7 @@ class ActionTracerTest {
 
         actionTracer.tracePostExecution(messageFrame, operationResult);
 
-        assertThat(actionContext.getActions().getFirst().getGasUsed())
-                .isEqualTo(HexUtils.convertLongToHexString(INITIAL_GAS));
+        assertThat(actionContext.getActions().getFirst().getGasUsed()).isEqualTo(INITIAL_GAS);
     }
 
     private void givenOriginFrameData() {
@@ -666,13 +681,13 @@ class ActionTracerTest {
         assertThat(action.getTo()).isEqualTo(RECIPIENT.toHexString());
         assertThat(action.getInput()).isEqualTo(INPUT.toHexString());
         assertThat(action.getType()).isEqualTo(TypeEnum.CALL);
-        assertThat(action.getGas()).isEqualTo(HexUtils.convertLongToHexString(INITIAL_GAS));
-        assertThat(action.getValue()).isEqualTo(HexUtils.convertValueToHexString(Wei.ZERO));
+        assertThat(action.getGas()).isEqualTo(INITIAL_GAS);
+        assertThat(action.getValue()).isEqualTo(0L);
         if (finalized) {
             assertThat(action.getOutput()).isEqualTo(OUTPUT.toHexString());
             assertThat(action.getError()).isNull();
             assertThat(action.getRevertReason()).isNull();
-            assertThat(action.getGasUsed()).isEqualTo(HexUtils.convertLongToHexString(INITIAL_GAS - REMAINING_GAS));
+            assertThat(action.getGasUsed()).isEqualTo(INITIAL_GAS - REMAINING_GAS);
         }
     }
 
@@ -681,14 +696,13 @@ class ActionTracerTest {
         assertThat(action.getTo()).isEqualTo(NESTED_RECIPIENT.toHexString());
         assertThat(action.getInput()).isEqualTo(NESTED_INPUT.toHexString());
         assertThat(action.getType()).isEqualTo(TypeEnum.CALL);
-        assertThat(action.getGas()).isEqualTo(HexUtils.convertLongToHexString(NESTED_GAS));
-        assertThat(action.getValue()).isEqualTo(HexUtils.convertValueToHexString(Wei.ZERO));
+        assertThat(action.getGas()).isEqualTo(NESTED_GAS);
+        assertThat(action.getValue()).isEqualTo(0L);
         if (finalized) {
             assertThat(action.getOutput()).isEqualTo(NESTED_OUTPUT.toHexString());
             assertThat(action.getError()).isNull();
             assertThat(action.getRevertReason()).isNull();
-            assertThat(action.getGasUsed())
-                    .isEqualTo(HexUtils.convertLongToHexString(NESTED_GAS - NESTED_REMAINING_GAS));
+            assertThat(action.getGasUsed()).isEqualTo(NESTED_GAS - NESTED_REMAINING_GAS);
         }
     }
 }

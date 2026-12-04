@@ -126,7 +126,7 @@ public class ActionContext {
     public void finalizeAction(
             final int depth,
             final @Nullable String error,
-            final String gasUsed,
+            final long gasUsed,
             final @Nullable String output,
             final @Nullable String revertReason) {
         final var action = getCurrentAction(depth);

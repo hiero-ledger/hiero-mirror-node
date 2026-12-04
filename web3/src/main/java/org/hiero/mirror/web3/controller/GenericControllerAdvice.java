@@ -30,6 +30,7 @@ import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.hiero.mirror.common.CommonProperties;
+import org.hiero.mirror.rest.model.ActionTraceResponse;
 import org.hiero.mirror.web3.ApiEndpointName;
 import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.evm.exception.PrecompileNotSupportedException;
@@ -164,7 +165,7 @@ class GenericControllerAdvice extends ResponseEntityExceptionHandler {
     @ExceptionHandler
     private ResponseEntity<?> traceTimeoutException(final TraceTimeoutException e, final WebRequest request) {
         request.setAttribute(WebUtils.ERROR_EXCEPTION_ATTRIBUTE, e, SCOPE_REQUEST);
-        return new ResponseEntity<>(e.getActionResponses(), REQUEST_TIMEOUT);
+        return new ResponseEntity<>(new ActionTraceResponse().bundles(e.getActionResponses()), REQUEST_TIMEOUT);
     }
 
     /**

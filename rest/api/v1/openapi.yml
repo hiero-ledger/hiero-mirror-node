@@ -532,7 +532,7 @@ paths:
     post:
       summary: Trace simulated contract calls
       description:
-        "Simulates contract calls and returns one call-action tree per transaction, in bundle order. One bundle with
+        "Simulates contract calls and returns bundles, a list of one call-action tree per transaction, in bundle order. One bundle with
         one transaction maps to debug_traceCall. Multiple bundles, or a bundle with multiple transactions, map to
         debug_traceCallMany, which returns 501 when it is disabled on the server. block, state_overrides, and transaction_index apply to the whole request.
         only_top_call applies to every transaction. When true, each transaction returns only its root call and omits
@@ -567,9 +567,7 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/ActionResponse"
+                $ref: "#/components/schemas/ActionTraceResponse"
         400:
           description: Validation error or failed transaction
           content:
@@ -587,9 +585,7 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/ActionResponse"
+                $ref: "#/components/schemas/ActionTraceResponse"
         429:
           description: Too many requests
           content:
@@ -2576,8 +2572,7 @@ components:
         A debug_traceCallMany request. A single bundle containing a single transaction is treated like a debug_traceCall.
         block, state_overrides, and transaction_index apply to every bundle. only_top_call applies to every
         transaction. When true, each transaction returns only its root call and omits nested actions. State changes
-        persist from one bundle to the next within this request only. The request body is limited to 263168 bytes
-        (about 257 KiB) and 7000 JSON tokens, shared by every transaction.
+        persist from one bundle to the next within this request only.
       required:
         - bundles
       properties:
@@ -2597,6 +2592,12 @@ components:
             in every bundle.
           type: boolean
           default: false
+        state_overrides:
+          description: Per-account state overrides applied to every bundle. Requires state overrides to be enabled.
+          items:
+            $ref: "#/components/schemas/StateOverride"
+          maxItems: 10
+          type: [array, "null"]
         transaction_index:
           description:
             Selects the state the simulation starts from inside block. The EVM transactions of the block are the
@@ -2613,14 +2614,33 @@ components:
           format: int32
           minimum: -1
           type: [integer, "null"]
-        state_overrides:
-          description: Per-account state overrides applied to every bundle. Requires state overrides to be enabled.
+    ActionTraceResponse:
+      type: object
+      description:
+        The result of a /contracts/call/actions trace. A trace that exceeds the server-side actions response timeout
+        returns the actions collected so far.
+      required:
+        - bundles
+      properties:
+        bundles:
+          description: One call-action tree per transaction, in the order of the request bundles and their transactions
           items:
-            $ref: "#/components/schemas/StateOverride"
-          maxItems: 10
-          type: [array, "null"]
+            $ref: "#/components/schemas/ActionResponse"
+          type: array
     ActionResponse:
       type: object
+      required:
+        - calls
+        - error
+        - from
+        - gas
+        - gas_used
+        - input
+        - output
+        - revert_reason
+        - to
+        - type
+        - value
       properties:
         calls:
           description: The list of all nested contract actions related to the top-level execution
@@ -2632,35 +2652,42 @@ components:
           description: The error message for the call action
           type: [string, "null"]
         from:
-          description: The sender address for the call action
-          type: string
+          description: The hex encoded sender address for the call action
+          format: binary
+          type: [string, "null"]
         gas:
-          description: Hexadecimal value of the gas sent for the execution
-          type: string
+          description: The gas sent for the execution
+          format: int64
+          type: [integer, "null"]
         gas_used:
-          description: Hexadecimal value of the actually used gas
-          type: string
+          description: The gas actually used
+          format: int64
+          type: [integer, "null"]
         input:
-          description: The input for the call action
+          description: The hex encoded input for the call action
+          format: binary
           type: [string, "null"]
         output:
-          description: The output for the given call action
+          description: The hex encoded output for the given call action
+          format: binary
           type: [string, "null"]
         revert_reason:
           description: The decoded Solidity Error(string) reason, if available. Raw revert bytes are retained in output.
           type: [string, "null"]
         to:
-          description: The recipient address for the call action
-          type: string
+          description: The hex encoded recipient address for the call action
+          format: binary
+          type: [string, "null"]
         type:
           description: The type of the call operation
           enum:
             [CALL, CALLCODE, CREATE, CREATE2, DELEGATECALL, STATICCALL, UNKNOWN]
           example: CALL
-          type: string
+          type: [string, "null"]
         value:
-          description: The hexadecimal value passed for the contract action in tinybars
-          type: string
+          description: The value passed for the contract action in tinybars
+          format: int64
+          type: [integer, "null"]
     ContractAction:
       type: object
       properties:

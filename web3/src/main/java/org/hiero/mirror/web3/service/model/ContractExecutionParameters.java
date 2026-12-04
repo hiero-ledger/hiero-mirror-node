@@ -2,12 +2,17 @@
 
 package org.hiero.mirror.web3.service.model;
 
+import static org.hiero.mirror.web3.convert.BytesDecoder.hexToBytes;
+import static org.hiero.mirror.web3.service.model.CallServiceParameters.CallType.ETH_CALL;
+import static org.hiero.mirror.web3.service.model.CallServiceParameters.CallType.ETH_ESTIMATE_GAS;
+
 import java.util.List;
 import lombok.Builder;
 import lombok.Value;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.TracerType;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.BlockType;
+import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
 import org.hiero.mirror.web3.viewmodel.StateOverride;
 import org.hyperledger.besu.datatypes.Address;
 
@@ -37,5 +42,29 @@ public class ContractExecutionParameters implements CallServiceParameters {
     @Override
     public byte[] getEthereumData() {
         throw new UnsupportedOperationException("getEthereumData");
+    }
+
+    /**
+     * Converts an already validated request. {@code block} and {@code blockOverride} are separate because a trace runs
+     * every transaction in the request block with the block override of its bundle. A missing {@code from} or
+     * {@code to} is the zero address, and missing {@code data} is empty call data.
+     */
+    public static ContractExecutionParameters of(
+            final ContractCallRequest request, final BlockType block, final BlockOverride blockOverride) {
+        final var from = request.getFrom();
+        final var to = request.getTo();
+        return builder()
+                .block(block)
+                .blockOverride(blockOverride)
+                .callData(hexToBytes(request.getData()))
+                .callType(request.isEstimate() ? ETH_ESTIMATE_GAS : ETH_CALL)
+                .gas(request.getGas())
+                .gasPrice(request.getGasPrice())
+                .isEstimate(request.isEstimate())
+                .receiver(to == null || to.isEmpty() ? Address.ZERO : Address.fromHexString(to))
+                .sender(from == null ? Address.ZERO : Address.fromHexString(from))
+                .stateOverrides(request.getStateOverrides())
+                .value(request.getValue())
+                .build();
     }
 }

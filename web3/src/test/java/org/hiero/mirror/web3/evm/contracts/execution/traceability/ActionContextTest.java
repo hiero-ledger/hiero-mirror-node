@@ -81,7 +81,7 @@ class ActionContextTest {
 
         context.addAction(root, 0, 0L);
         context.addAction(child, 1, 0L);
-        context.finalizeAction(1, null, "0x1", "0x", null);
+        context.finalizeAction(1, null, 1L, "0x", null);
         context.addAction(sibling, 1, 0L);
 
         assertThat(root.getCalls()).containsExactly(child, sibling);
@@ -98,9 +98,9 @@ class ActionContextTest {
 
         assertThat(root.getCalls()).isEmpty();
 
-        context.finalizeAction(0, null, "0xa", "0xbb", null);
+        context.finalizeAction(0, null, 10L, "0xbb", null);
 
-        assertThat(root.getGasUsed()).isEqualTo("0xa");
+        assertThat(root.getGasUsed()).isEqualTo(10L);
         assertThat(root.getOutput()).isEqualTo("0xbb");
         assertThat(root.getError()).isNull();
     }
@@ -116,8 +116,8 @@ class ActionContextTest {
         context.addAction(root, 0, 0L);
         context.addAction(child, 1, 0L);
         context.addAction(grandchild, 2, 0L);
-        context.finalizeAction(2, null, "0x1", "0x", null);
-        context.finalizeAction(1, null, "0x2", "0x", null);
+        context.finalizeAction(2, null, 1L, "0x", null);
+        context.finalizeAction(1, null, 2L, "0x", null);
         context.addAction(sibling, 1, 0L);
 
         assertThat(context.getActions()).containsExactly(root);
@@ -152,10 +152,10 @@ class ActionContextTest {
         }
         context.addAction(new ActionResponse().type(TypeEnum.CALL).from("0xoverflow"), 0, 0L);
 
-        context.finalizeAction(0, null, "0xa", "0xbb", null);
+        context.finalizeAction(0, null, 10L, "0xbb", null);
 
         assertThat(context.getActions().getLast().getError()).isEqualTo(ActionContext.TRUNCATED_ERROR);
-        assertThat(context.getActions().getLast().getGasUsed()).isEqualTo("0xa");
+        assertThat(context.getActions().getLast().getGasUsed()).isEqualTo(10L);
         assertThat(context.getActions().getLast().getOutput()).isEqualTo("0xbb");
     }
 
@@ -204,11 +204,11 @@ class ActionContextTest {
         final var root = new ActionResponse().type(TypeEnum.CALL).from("0x0").input("0x");
         context.addAction(root, 0, 0L);
 
-        context.finalizeAction(0, null, "0x1", "ab".repeat(ActionContext.MAX_RETAINED_BYTES), null);
+        context.finalizeAction(0, null, 1L, "ab".repeat(ActionContext.MAX_RETAINED_BYTES), null);
 
         assertThat(context.isTruncated()).isTrue();
         assertThat(root.getError()).isEqualTo(ActionContext.TRUNCATED_ERROR);
-        assertThat(root.getGasUsed()).isEqualTo("0x1");
+        assertThat(root.getGasUsed()).isEqualTo(1L);
         assertThat(root.getOutput()).isNull();
     }
 
@@ -276,8 +276,8 @@ class ActionContextTest {
         final var root = new ActionResponse().from("0x0");
         context.addAction(root, 0, 0L);
 
-        context.finalizeAction(1, "err", "0x1", "0x", null);
-        context.finalizeAction(-1, "err", "0x1", "0x", null);
+        context.finalizeAction(1, "err", 1L, "0x", null);
+        context.finalizeAction(-1, "err", 1L, "0x", null);
 
         assertThat(root.getGasUsed()).isNull();
         assertThat(root.getError()).isNull();

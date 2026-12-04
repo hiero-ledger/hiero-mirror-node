@@ -289,6 +289,34 @@ class TransactionRepositoryTest extends Web3IntegrationTest {
     }
 
     @Test
+    void findConsensusTimestampAtPositionReadsAcrossKeysetPages() {
+        // Exactly two full pages, so the lookup past the end reads a third, empty page.
+        final int count = 2 * TransactionRepository.CONSENSUS_TIMESTAMP_PAGE_SIZE;
+        final long consensusStart = 1_000L;
+        final long consensusEnd = consensusStart + (count - 1) * 10L;
+        final var payerAccountId = domainBuilder.entityId();
+        final var otherPayerAccountId = domainBuilder.entityId();
+        persistTransaction(consensusStart - 1, payerAccountId);
+        for (int i = 0; i < count; i++) {
+            persistTransaction(consensusStart + i * 10L, i % 2 == 0 ? payerAccountId : otherPayerAccountId);
+        }
+        persistChildTransaction(consensusStart + 5, consensusStart);
+        persistTransaction(consensusEnd + 1, payerAccountId);
+
+        for (final int position : new int[] {0, count / 2 - 1, count / 2, count - 1}) {
+            assertThat(transactionRepository.findConsensusTimestampAtPosition(
+                            consensusStart, consensusEnd, consensusEnd, position))
+                    .isEqualTo(consensusStart + position * 10L);
+        }
+        assertThat(transactionRepository.findConsensusTimestampAtPosition(
+                        consensusStart, consensusEnd, consensusEnd, count))
+                .isNull();
+        assertThat(transactionRepository.findConsensusTimestampAtPosition(
+                        consensusStart, consensusEnd, consensusEnd, Integer.MAX_VALUE))
+                .isNull();
+    }
+
+    @Test
     void findConsensusTimestampAtPositionCountsContractTransactionsOnly() {
         final long consensusStart = 1_000L;
         final long consensusEnd = 8_000L;

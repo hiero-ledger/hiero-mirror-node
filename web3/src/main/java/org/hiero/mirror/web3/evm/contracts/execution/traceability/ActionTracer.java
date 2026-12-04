@@ -4,8 +4,6 @@ package org.hiero.mirror.web3.evm.contracts.execution.traceability;
 
 import static org.hiero.mirror.web3.ApiEndpointName.ACTIONS;
 import static org.hiero.mirror.web3.convert.BytesDecoder.decodeErrorString;
-import static org.hiero.mirror.web3.utils.HexUtils.convertLongToHexString;
-import static org.hiero.mirror.web3.utils.HexUtils.convertValueToHexString;
 import static org.hyperledger.besu.evm.frame.MessageFrame.State.CODE_EXECUTING;
 import static org.hyperledger.besu.evm.frame.MessageFrame.State.CODE_SUSPENDED;
 import static org.hyperledger.besu.evm.frame.MessageFrame.State.COMPLETED_FAILED;
@@ -26,6 +24,7 @@ import org.hiero.mirror.rest.model.ActionResponse;
 import org.hiero.mirror.rest.model.ActionResponse.TypeEnum;
 import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.common.ContractCallContext;
+import org.hyperledger.besu.datatypes.Wei;
 import org.hyperledger.besu.evm.frame.ExceptionalHaltReason;
 import org.hyperledger.besu.evm.frame.MessageFrame;
 import org.hyperledger.besu.evm.operation.Operation;
@@ -154,11 +153,11 @@ public class ActionTracer implements ActionSidecarContentTracer {
         final long gas = frame.getRemainingGas();
         final var action = new ActionResponse()
                 .from(frame.getSenderAddress().toHexString())
-                .gas(convertLongToHexString(gas))
+                .gas(gas)
                 .input(actionContext.hexWithinBudget(frame.getInputData()))
                 .to(frame.getRecipientAddress().toHexString())
                 .type(type)
-                .value(convertValueToHexString(frame.getValue()));
+                .value(tinybars(frame.getValue()));
         actionContext.addAction(action, frame.getDepth(), gas);
     }
 
@@ -189,7 +188,7 @@ public class ActionTracer implements ActionSidecarContentTracer {
         actionContext.finalizeAction(
                 frame.getDepth(),
                 reverted ? EXECUTION_REVERTED : haltError(actionContext, frame),
-                gasUsedHex(actionContext, frame),
+                gasUsed(actionContext, frame),
                 output,
                 reverted && output != null ? decodeErrorString(outputData) : null);
     }
@@ -198,13 +197,13 @@ public class ActionTracer implements ActionSidecarContentTracer {
      * Gas burned by this frame, clamped to the gas recorded when the frame was entered. An exceptional halt consumes
      * the whole frame. A timeout reports only the gas used before the deadline. A revert keeps gas consumed so far.
      */
-    private String gasUsedHex(final ActionContext actionContext, final MessageFrame frame) {
+    private long gasUsed(final ActionContext actionContext, final MessageFrame frame) {
         final long gas = actionContext.getCurrentGas(frame.getDepth());
         if (burnsFrameGas(actionContext, frame)) {
-            return convertLongToHexString(gas);
+            return gas;
         }
         final long remaining = Math.max(0L, frame.getRemainingGas());
-        return convertLongToHexString(Math.max(0L, gas - remaining));
+        return Math.max(0L, gas - remaining);
     }
 
     private @Nullable String haltError(final ActionContext actionContext, final MessageFrame frame) {
@@ -234,7 +233,7 @@ public class ActionTracer implements ActionSidecarContentTracer {
         if (action != null && !ActionContext.TRUNCATED_ERROR.equals(action.getError())) {
             action.error(TIMEOUT_HALT_REASON.toString());
             if (action.getGasUsed() == null) {
-                action.gasUsed(gasUsedHex(actionContext, frame));
+                action.gasUsed(gasUsed(actionContext, frame));
             }
         }
     }
@@ -252,6 +251,14 @@ public class ActionTracer implements ActionSidecarContentTracer {
             return;
         }
         addAction(actionContext, child, callTypeFromParent(frame));
+    }
+
+    /** The frame value in tinybars. A value above the long range can never be transferred, so it is capped. */
+    private static long tinybars(final @Nullable Wei value) {
+        if (value == null) {
+            return 0L;
+        }
+        return value.fitsLong() ? value.toLong() : Long.MAX_VALUE;
     }
 
     private TypeEnum toTypeEnum(final CallOperationType callOperationType) {

@@ -80,33 +80,58 @@ public interface TransactionRepository extends CrudRepository<Transaction, Long>
             @Param("consensusTimestampStart") long consensusTimestampStart,
             @Param("payerAccountId") long payerAccountId);
 
+    /** Rows in one keyset page of {@link #findConsensusTimestampAtPosition}. */
+    int CONSENSUS_TIMESTAMP_PAGE_SIZE = 100;
+
     /**
      * Consensus timestamp of the transaction at {@code position}, ordered by consensus timestamp ascending. Uses the
      * same selection and consensus window as {@link #findByTransactionId}: top-level {@code ContractCall},
      * {@code ContractCreate}, or {@code EthereumTransaction}. A scheduled execution may fall after
      * {@code consensusTimestampEnd} when it is still within {@code scheduledConsensusTimestampEnd}. Child rows,
      * non-zero nonces, duplicate results, and every other transaction type are skipped. {@code position} is
-     * zero-based.
+     * zero-based. Returns {@code null} when the window has fewer transactions. Reads keyset pages, each starting after
+     * the last timestamp of the page before, until it reaches {@code position}.
      */
+    @Nullable
+    default Long findConsensusTimestampAtPosition(
+            final long consensusTimestampStart,
+            final long consensusTimestampEnd,
+            final long scheduledConsensusTimestampEnd,
+            final int position) {
+        long after = consensusTimestampStart - 1;
+        int remaining = position;
+        while (true) {
+            final var page = findConsensusTimestampsAfter(
+                    after, consensusTimestampEnd, scheduledConsensusTimestampEnd, CONSENSUS_TIMESTAMP_PAGE_SIZE);
+            if (remaining < page.size()) {
+                return page.get(remaining);
+            }
+            if (page.size() < CONSENSUS_TIMESTAMP_PAGE_SIZE) {
+                return null;
+            }
+            remaining -= page.size();
+            after = page.getLast();
+        }
+    }
+
+    /** Up to {@code limit} timestamps of {@link #findConsensusTimestampAtPosition} after {@code after}, ascending. */
     @Query(value = """
             select consensus_timestamp
             from transaction
             where nonce = 0
               and type in (7, 8, 50)
               and result <> 11
-              and consensus_timestamp >= :consensusTimestampStart
+              and consensus_timestamp > :after
               and (
                     consensus_timestamp <= :consensusTimestampEnd
                     or (scheduled and consensus_timestamp <= :scheduledConsensusTimestampEnd)
                   )
             order by consensus_timestamp
-            offset :position
-            limit 1
+            limit :limit
             """, nativeQuery = true)
-    @Nullable
-    Long findConsensusTimestampAtPosition(
-            @Param("consensusTimestampStart") long consensusTimestampStart,
+    List<Long> findConsensusTimestampsAfter(
+            @Param("after") long after,
             @Param("consensusTimestampEnd") long consensusTimestampEnd,
             @Param("scheduledConsensusTimestampEnd") long scheduledConsensusTimestampEnd,
-            @Param("position") int position);
+            @Param("limit") int limit);
 }

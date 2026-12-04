@@ -8,6 +8,8 @@ import static com.hedera.node.app.service.token.impl.schemas.V0490TokenSchema.TO
 import static com.hedera.services.utils.EntityIdUtils.toAccountId;
 import static com.hedera.services.utils.EntityIdUtils.toTokenId;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_RECORD_FILE_LATEST;
+import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_RECORD_FILE_LATEST;
 import static org.hiero.mirror.web3.evm.utils.EvmTokenUtils.entityIdFromEvmAddress;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -23,18 +25,22 @@ import com.hedera.hapi.node.state.token.TokenRelation;
 import com.hedera.node.app.service.token.TokenService;
 import com.swirlds.state.spi.ReadableKVState;
 import com.swirlds.state.spi.WritableKVState;
+import jakarta.annotation.Resource;
 import java.math.BigInteger;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.tuweni.bytes.Bytes;
 import org.hiero.mirror.common.domain.entity.Entity;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.token.TokenPauseStatusEnum;
+import org.hiero.mirror.rest.model.ActionResponse;
 import org.hiero.mirror.web3.common.ContractCallContext;
-import org.hiero.mirror.web3.service.model.ContractExecutionParameters;
 import org.hiero.mirror.web3.service.model.EvmTransactionResult;
-import org.hiero.mirror.web3.service.model.TraceCall;
 import org.hiero.mirror.web3.state.keyvalue.AccountReadableKVState;
+import org.hiero.mirror.web3.viewmodel.ActionTraceBundle;
+import org.hiero.mirror.web3.viewmodel.ActionTraceRequest;
+import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
 import org.hiero.mirror.web3.web3j.generated.EthCall;
 import org.hiero.mirror.web3.web3j.generated.ModificationPrecompileTestContract;
 import org.hiero.mirror.web3.web3j.generated.ModificationPrecompileTestContract.AccountAmount;
@@ -42,6 +48,8 @@ import org.hiero.mirror.web3.web3j.generated.ModificationPrecompileTestContract.
 import org.hiero.mirror.web3.web3j.generated.ModificationPrecompileTestContract.TransferList;
 import org.hyperledger.besu.datatypes.Address;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.cache.CacheManager;
 import org.web3j.protocol.core.RemoteFunctionCall;
 
 /**
@@ -54,6 +62,10 @@ class ContractDebugServiceTraceCommitTest extends AbstractContractCallServiceOpc
     private static final long CREATE_TOKEN_VALUE = 10_000L * 100_000_000_000L;
 
     private static final long TREASURY_BALANCE = 1_000L;
+
+    @Qualifier(CACHE_MANAGER_RECORD_FILE_LATEST)
+    @Resource
+    private CacheManager recordFileLatestCacheManager;
 
     private Entity receiverEntity;
     private EntityIDPair receiverRelation;
@@ -133,35 +145,28 @@ class ContractDebugServiceTraceCommitTest extends AbstractContractCallServiceOpc
         final var value = 1_000L;
         // The second transaction does not touch the receiver of the first one's hbar. hedera-app checks that its hbar
         // changes net to zero against the readable state, so the trace must commit the transfer before it runs.
-        final var traceCall = TraceCall.builder()
-                .block(org.hiero.mirror.web3.viewmodel.BlockType.of(
-                        domainBuilder.recordFile().persist().getIndex().toString()))
-                .transactions(List.of(
-                        getContractExecutionParameters(
-                                contract.send_transferHbarsToAddress(
-                                        getAddressFromEntity(receiver), BigInteger.valueOf(value)),
-                                contract,
-                                payer,
-                                value),
-                        getContractExecutionParameters(contract.call_multiplySimpleNumbers(), contract, payer, 0L)))
-                .build();
+        final var request = traceRequest(List.of(
+                getContractCallRequest(
+                        contract.send_transferHbarsToAddress(getAddressFromEntity(receiver), BigInteger.valueOf(value)),
+                        contract,
+                        payer,
+                        value),
+                getContractCallRequest(contract.call_multiplySimpleNumbers(), contract, payer, 0L)));
 
-        ContractCallContext.run(ctx -> {
-            final var actions = contractDebugService.processTraceCall(traceCall, ctx);
-
-            assertThat(actions)
-                    .hasSize(2)
-                    .allSatisfy(action -> assertThat(action.getError()).isNull());
-            assertThat(Bytes.fromHexString(actions.getLast().getOutput()).toUnsignedBigInteger())
-                    .isEqualTo(BigInteger.valueOf(4L));
+        final var actions = traceAndInspect(request, () -> {
             final var receiverId = toAccountId(receiver.toEntityId());
             final ReadableKVState<AccountID, Account> readable =
                     state.getReadableStates(TokenService.NAME).get(AccountReadableKVState.STATE_ID);
             final WritableKVState<AccountID, Account> writable =
                     state.getWritableStates(TokenService.NAME).get(AccountReadableKVState.STATE_ID);
             assertThat(readable.get(receiverId)).isNotNull().isEqualTo(writable.get(receiverId));
-            return actions;
         });
+
+        assertThat(actions)
+                .hasSize(2)
+                .allSatisfy(action -> assertThat(action.getError()).isNull());
+        assertThat(Bytes.fromHexString(actions.getLast().getOutput()).toUnsignedBigInteger())
+                .isEqualTo(BigInteger.valueOf(4L));
     }
 
     @Test
@@ -176,36 +181,24 @@ class ContractDebugServiceTraceCommitTest extends AbstractContractCallServiceOpc
 
         // Each transaction after the first works with the token the first one created. Its address exists only in
         // that transaction's committed state, as the contract storage slot the later transactions read it from.
-        final var transactions = List.of(
-                getContractExecutionParameters(
+        final var request = traceRequest(List.of(
+                getContractCallRequest(
                         contract.call_createAndStoreFungibleTokenExternal(BigInteger.valueOf(TREASURY_BALANCE)),
                         contract,
                         payer,
                         CREATE_TOKEN_VALUE),
-                getContractExecutionParameters(
+                getContractCallRequest(
                         contract.call_associateLastCreatedTokenExternal(receiverAddress), contract, payer, 0L),
-                getContractExecutionParameters(
+                getContractCallRequest(
                         contract.call_transferLastCreatedTokenExternal(receiverAddress, amount), contract, payer, 0L),
-                getContractExecutionParameters(
-                        contract.call_lastCreatedTokenBalanceOf(receiverAddress), contract, payer, 0L));
-        final var traceCall = TraceCall.builder()
-                .block(org.hiero.mirror.web3.viewmodel.BlockType.of(
-                        domainBuilder.recordFile().persist().getIndex().toString()))
-                .transactions(transactions)
-                .build();
+                getContractCallRequest(contract.call_lastCreatedTokenBalanceOf(receiverAddress), contract, payer, 0L)));
 
-        ContractCallContext.run(ctx -> {
-            final var actions = contractDebugService.processTraceCall(traceCall, ctx);
-
-            assertThat(actions)
-                    .hasSize(4)
-                    .allSatisfy(action -> assertThat(action.getError()).isNull());
-            final var createdToken = Address.wrap(
-                    Bytes.fromHexString(actions.getFirst().getOutput()).slice(12, Address.SIZE));
+        final var actions = traceAndInspect(request, () -> {
+            final var firstAction =
+                    ContractCallContext.get().getActionContext().getActions().getFirst();
+            final var createdToken =
+                    Address.wrap(Bytes.fromHexString(firstAction.getOutput()).slice(12, Address.SIZE));
             assertThat(createdToken).isNotEqualTo(Address.ZERO);
-            // The last transaction reads the receiver's balance of that token through its ERC-20 redirect.
-            assertThat(Bytes.fromHexString(actions.getLast().getOutput()).toUnsignedBigInteger())
-                    .isEqualTo(amount);
 
             // The token and both relations exist only in the request's committed state.
             final var createdTokenId =
@@ -220,16 +213,22 @@ class ContractDebugServiceTraceCommitTest extends AbstractContractCallServiceOpc
                     .isEqualTo(TREASURY_BALANCE - amount.longValue());
             assertThat(relationBalance(relations, createdTokenId, toAccountId(receiver.toEntityId())))
                     .isEqualTo(amount.longValue());
-            return actions;
         });
+
+        assertThat(actions)
+                .hasSize(4)
+                .allSatisfy(action -> assertThat(action.getError()).isNull());
+        // The last transaction reads the receiver's balance of that token through its ERC-20 redirect.
+        assertThat(Bytes.fromHexString(actions.getLast().getOutput()).toUnsignedBigInteger())
+                .isEqualTo(amount);
     }
 
     private TraceState trace(final ModificationPrecompileTestContract contract, final List<RemoteFunctionCall<?>> calls)
             throws Exception {
-        final var parameters = new ArrayList<ContractExecutionParameters>(calls.size());
+        final var transactions = new ArrayList<ContractCallRequest>(calls.size());
         for (final var call : calls) {
-            parameters.add(getContractExecutionParameters(
-                    call, contract, Address.fromHexString(contract.getContractAddress()), 0L));
+            transactions.add(
+                    getContractCallRequest(call, contract, Address.fromHexString(contract.getContractAddress()), 0L));
         }
         final var states = new ArrayList<KvSnapshot>();
         final var statuses = new ArrayList<ResponseCodeEnum>();
@@ -245,13 +244,43 @@ class ContractDebugServiceTraceCommitTest extends AbstractContractCallServiceOpc
                 .when(transactionExecutionService)
                 .execute(any(), anyLong());
 
-        final var traceCall = TraceCall.builder()
-                .block(org.hiero.mirror.web3.viewmodel.BlockType.of(
-                        domainBuilder.recordFile().persist().getIndex().toString()))
-                .transactions(parameters)
-                .build();
-        ContractCallContext.run(ctx -> contractDebugService.processTraceCall(traceCall, ctx));
+        contractDebugService.processTraceCall(traceRequest(transactions), _ -> {});
         return new TraceState(states, statuses);
+    }
+
+    /**
+     * Runs {@code request} and calls {@code inspectState} once its last transaction has executed. The trace runs in
+     * its own {@link ContractCallContext}, so the state its transactions committed can be read only while it is bound.
+     */
+    private List<ActionResponse> traceAndInspect(final ActionTraceRequest request, final Runnable inspectState) {
+        final int transactionCount =
+                request.getBundles().getFirst().getTransactions().size();
+        final var executed = new AtomicInteger();
+        doAnswer(invocation -> {
+                    final var result = invocation.callRealMethod();
+                    if (executed.incrementAndGet() == transactionCount) {
+                        inspectState.run();
+                    }
+                    return result;
+                })
+                .when(transactionExecutionService)
+                .execute(any(), anyLong());
+        return contractDebugService.processTraceCall(request, _ -> {});
+    }
+
+    /**
+     * A request at {@code latest}, with {@code transactions} in one bundle. It publishes a block holding the fixture
+     * state, which the trace pins as it has more than one transaction. A historical block would run the EVM version of
+     * that block instead.
+     */
+    private ActionTraceRequest traceRequest(final List<ContractCallRequest> transactions) {
+        domainBuilder.recordFile().persist();
+        recordFileLatestCacheManager.getCache(CACHE_NAME_RECORD_FILE_LATEST).invalidate();
+        final var bundle = new ActionTraceBundle();
+        bundle.setTransactions(transactions);
+        final var request = new ActionTraceRequest();
+        request.setBundles(List.of(bundle));
+        return request;
     }
 
     /**

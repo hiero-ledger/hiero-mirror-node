@@ -20,6 +20,7 @@ import org.hamcrest.core.StringContains;
 import org.hiero.mirror.web3.Web3IntegrationTest;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
+import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -91,6 +92,25 @@ final class JacksonConfigurationTest extends Web3IntegrationTest {
         assertThat(request.getStateOverrides()).singleElement().satisfies(o -> {
             assertThat(o.getAddress()).isEqualTo("0x00000000000000000000000000000000000004e2");
             assertThat(o.getNonce()).isEqualTo(1L);
+        });
+        assertThat(validator.validate(request)).isEmpty();
+    }
+
+    @Test
+    void keepsDefaultsForNullValues() {
+        final var body = """
+                {"to":"0x00000000000000000000000000000000000004e4","block":null,"block_override":null,"gas":null,
+                 "state_overrides":[{"address":"0x00000000000000000000000000000000000004e2","state":null,
+                                     "state_diff":null}]}
+                """;
+
+        final var request = jsonMapper.readValue(body, ContractCallRequest.class);
+        assertThat(request.getBlock()).isEqualTo(BlockType.LATEST);
+        assertThat(request.getBlockOverride()).isEqualTo(BlockOverride.EMPTY);
+        assertThat(request.getGas()).isEqualTo(new ContractCallRequest().getGas());
+        assertThat(request.getStateOverrides()).singleElement().satisfies(o -> {
+            assertThat(o.getState()).isEmpty();
+            assertThat(o.getStateDiff()).isEmpty();
         });
         assertThat(validator.validate(request)).isEmpty();
     }

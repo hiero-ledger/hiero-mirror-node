@@ -19,12 +19,13 @@ import static org.hiero.mirror.web3.ApiEndpointName.ACTIONS;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_RECORD_FILE_LATEST;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_RECORD_FILE_LATEST;
 import static org.hiero.mirror.web3.evm.utils.EvmTokenUtils.toAddress;
-import static org.hiero.mirror.web3.service.model.CallServiceParameters.CallType.ETH_CALL;
 import static org.hiero.mirror.web3.utils.ContractCallTestUtil.TRANSACTION_GAS_LIMIT;
 import static org.hiero.mirror.web3.utils.ContractCallTestUtil.stateOverride;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -66,14 +67,15 @@ import org.hiero.mirror.web3.exception.TraceTimeoutException;
 import org.hiero.mirror.web3.repository.ContractActionRepository;
 import org.hiero.mirror.web3.repository.RecordFileRepository;
 import org.hiero.mirror.web3.service.model.ContractDebugParameters;
-import org.hiero.mirror.web3.service.model.ContractExecutionParameters;
 import org.hiero.mirror.web3.service.model.EvmTransactionResult;
 import org.hiero.mirror.web3.service.model.OpcodeRequest;
-import org.hiero.mirror.web3.service.model.TraceCall;
 import org.hiero.mirror.web3.state.MirrorNodeState;
 import org.hiero.mirror.web3.utils.BytecodeUtils;
+import org.hiero.mirror.web3.viewmodel.ActionTraceBundle;
+import org.hiero.mirror.web3.viewmodel.ActionTraceRequest;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.BlockType;
+import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
 import org.hiero.mirror.web3.viewmodel.StateOverride;
 import org.hiero.mirror.web3.web3j.generated.EthCall;
 import org.hiero.mirror.web3.web3j.generated.EvmCodes;
@@ -156,12 +158,12 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
 
         actionsCall(body)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$", hasSize(3)))
-                .andExpect(jsonPath("$[0].to", equalToIgnoringCase(evmCodes.getContractAddress())))
-                .andExpect(jsonPath("$[0].output").value(uint256Hex(80L)))
-                .andExpect(jsonPath("$[1].output").value(uint256Hex(recordFile.getIndex())))
-                .andExpect(jsonPath("$[2].error").value("execution reverted"))
-                .andExpect(jsonPath("$[2].revert_reason").value("Custom revert message"));
+                .andExpect(jsonPath("$.bundles", hasSize(3)))
+                .andExpect(jsonPath("$.bundles[0].to", equalToIgnoringCase(evmCodes.getContractAddress())))
+                .andExpect(jsonPath("$.bundles[0].output").value(uint256Hex(80L)))
+                .andExpect(jsonPath("$.bundles[1].output").value(uint256Hex(recordFile.getIndex())))
+                .andExpect(jsonPath("$.bundles[2].error").value("execution reverted"))
+                .andExpect(jsonPath("$.bundles[2].revert_reason").value("Custom revert message"));
     }
 
     @Test
@@ -173,8 +175,8 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
 
         actionsCall(body)
                 .andExpect(status().isRequestTimeout())
-                .andExpect(jsonPath("$", hasSize(1)))
-                .andExpect(jsonPath("$[0].from").value("0x01"));
+                .andExpect(jsonPath("$.bundles", hasSize(1)))
+                .andExpect(jsonPath("$.bundles[0].from").value("0x01"));
     }
 
     @Test
@@ -195,23 +197,18 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
     }
 
     @Test
-    void processTraceCallAppliesTheBlockOverrideOfEachTransaction() {
+    void processTraceCallAppliesTheBlockOverrideOfEachBundle() {
         final var contract = testWeb3jService.deploy(EvmCodes::deploy);
         final var recordFile = publishFixtureBlock();
         final long firstTime = 1_793_619_195L;
         final var first =
                 BlockOverride.builder().blockNumber(80L).time(firstTime).build();
         final var second = BlockOverride.builder().blockNumber(90L).build();
-        final var number = getContractExecutionParameters(contract.call_getBlockNumber(), contract);
-        final var time = getContractExecutionParameters(contract.call_getBlockTimestamp(), contract);
+        final var number = getContractCallRequest(contract.call_getBlockNumber(), contract);
+        final var time = getContractCallRequest(contract.call_getBlockTimestamp(), contract);
 
-        final var result = trace(TraceCall.builder()
-                .transactions(List.of(
-                        withBlockOverride(number, first),
-                        withBlockOverride(time, first),
-                        withBlockOverride(number, second),
-                        number))
-                .build());
+        final var result = trace(
+                traceRequest(bundle(first, number, time), bundle(second, number), bundle(BlockOverride.EMPTY, number)));
 
         assertThat(result)
                 .hasSize(4)
@@ -231,18 +228,12 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         final var ethCall = testWeb3jService.deploy(EthCall::deploy);
         final var recordFile = publishFixtureBlock();
         final var override = BlockOverride.builder().blockNumber(80L).build();
-        final var number = getContractExecutionParameters(evmCodes.call_getBlockNumber(), evmCodes);
-        final var revert = getContractExecutionParameters(ethCall.send_testRevert(), ethCall);
+        final var number = getContractCallRequest(evmCodes.call_getBlockNumber(), evmCodes);
+        final var revert = getContractCallRequest(ethCall.send_testRevert(), ethCall);
 
         // The reverted transaction is rolled back in the middle of the overridden bundle, and at its end.
-        final var result = trace(TraceCall.builder()
-                .transactions(List.of(
-                        withBlockOverride(number, override),
-                        withBlockOverride(revert, override),
-                        withBlockOverride(number, override),
-                        withBlockOverride(revert, override),
-                        number))
-                .build());
+        final var result = trace(
+                traceRequest(bundle(override, number, revert, number, revert), bundle(BlockOverride.EMPTY, number)));
 
         assertThat(result).hasSize(5);
         for (final int reverted : new int[] {1, 3}) {
@@ -287,12 +278,10 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
                 .when(transactionExecutionService)
                 .execute(any(), anyLong());
 
-        trace(TraceCall.builder()
-                .block(block)
-                .transactionIndex(1)
-                .transactions(
-                        List.of(executionParameters(block, override), executionParameters(block, BlockOverride.EMPTY)))
-                .build());
+        final var request = traceRequest(bundle(override, transaction()), bundle(BlockOverride.EMPTY, transaction()));
+        request.setBlock(block);
+        request.setTransactionIndex(1);
+        trace(request);
 
         // The override changes only the EVM block header. Both bundles read the state after the first transaction of
         // the block, and the bundle without an override sees the requested block again.
@@ -365,8 +354,7 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         stubActions(topLevelAction);
 
         // When
-        final var params = executionParameters();
-        final var result = trace(traceCall(params, false));
+        final var result = trace(traceRequest(transaction(), false));
 
         // Then
         assertThat(result).containsExactly(topLevelAction);
@@ -380,8 +368,7 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         stubActions(topLevelAction);
 
         // When
-        final var params = executionParameters();
-        final var result = trace(traceCall(params, true));
+        final var result = trace(traceRequest(transaction(), true));
 
         // Then
         assertThat(result).containsExactly(topLevelAction);
@@ -393,11 +380,11 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         // Given
         final var contract = testWeb3jService.deploy(EthCall::deploy);
         final var functionCall = contract.call_multiplySimpleNumbers();
-        final var params = getContractExecutionParameters(functionCall, contract);
+        final var transaction = getContractCallRequest(functionCall, contract);
         publishFixtureBlock();
 
         // When
-        final var result = trace(traceCall(params, false));
+        final var result = trace(traceRequest(transaction, false));
 
         // Then
         assertThat(result).isNotEmpty();
@@ -409,12 +396,12 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         // Given
         final var contract = testWeb3jService.deploy(InternalCaller::deploy);
         final var functionCall = contract.call_callNonExisting(contract.getContractAddress());
-        final var params = getContractExecutionParameters(functionCall, contract);
+        final var transaction = getContractCallRequest(functionCall, contract);
         publishFixtureBlock();
 
         // When
-        final var allActions = trace(traceCall(params, false));
-        final var topCallOnly = trace(traceCall(params, true));
+        final var allActions = trace(traceRequest(transaction, false));
+        final var topCallOnly = trace(traceRequest(transaction, true));
 
         // Then
         assertThat(allActions).hasSize(1);
@@ -429,14 +416,13 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
     void processTraceCallManyIntegrationOnlyTopCall() {
         final var contract = testWeb3jService.deploy(InternalCaller::deploy);
         final var functionCall = contract.call_callNonExisting(contract.getContractAddress());
-        final var params = getContractExecutionParameters(functionCall, contract);
+        final var transaction = getContractCallRequest(functionCall, contract);
         publishFixtureBlock();
 
-        final var allActions = trace(traceCall(params, false));
-        final var topCallsOnly = trace(TraceCall.builder()
-                .transactions(List.of(params, params, params))
-                .onlyTopCall(true)
-                .build());
+        final var allActions = trace(traceRequest(transaction, false));
+        final var topCallsOnlyRequest = traceRequest(transaction, transaction, transaction);
+        topCallsOnlyRequest.setOnlyTopCall(true);
+        final var topCallsOnly = trace(topCallsOnlyRequest);
 
         assertThat(allActions).hasSize(1);
         assertThat(allActions.getFirst().getCalls()).isNotEmpty();
@@ -452,7 +438,7 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         final var contract = testWeb3jService.deployWithoutPersist(EthCall::deploy);
         final var account = toAddress(9001L);
         final var functionCall = contract.call_getAccountBalance(account.toHexString());
-        final var params = getContractExecutionParameters(functionCall, contract);
+        final var transaction = getContractCallRequest(functionCall, contract);
         publishFixtureBlock();
 
         final var codeOverride = new StateOverride();
@@ -460,10 +446,9 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         codeOverride.setCode(BytecodeUtils.extractRuntimeBytecode(EthCall.BINARY));
         final var balanceOverride = balanceOverride(account, 100L);
 
-        final var result = trace(TraceCall.builder()
-                .transactions(List.of(params))
-                .stateOverrides(List.of(codeOverride, balanceOverride))
-                .build());
+        final var request = traceRequest(transaction);
+        request.setStateOverrides(List.of(codeOverride, balanceOverride));
+        final var result = trace(request);
 
         assertThat(result).hasSize(1);
         assertThat(result.getFirst().getError()).isNull();
@@ -477,15 +462,14 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         final var firstAccount = toAddress(9001L);
         final var secondAccount = toAddress(9002L);
         final var firstCall =
-                getContractExecutionParameters(contract.call_getAccountBalance(firstAccount.toHexString()), contract);
+                getContractCallRequest(contract.call_getAccountBalance(firstAccount.toHexString()), contract);
         final var secondCall =
-                getContractExecutionParameters(contract.call_getAccountBalance(secondAccount.toHexString()), contract);
+                getContractCallRequest(contract.call_getAccountBalance(secondAccount.toHexString()), contract);
         publishFixtureBlock();
 
-        final var result = trace(TraceCall.builder()
-                .transactions(List.of(firstCall, secondCall))
-                .stateOverrides(List.of(balanceOverride(firstAccount, 100L), balanceOverride(secondAccount, 200L)))
-                .build());
+        final var request = traceRequest(firstCall, secondCall);
+        request.setStateOverrides(List.of(balanceOverride(firstAccount, 100L), balanceOverride(secondAccount, 200L)));
+        final var result = trace(request);
 
         assertThat(result).hasSize(2);
         assertThat(result).allSatisfy(action -> assertThat(action.getError()).isNull());
@@ -497,10 +481,10 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
     void processTraceCallIncludesSha256Precompile() {
         final var contract = testWeb3jService.deploy(EvmCodes::deploy);
         final var functionCall = contract.call_calculateSHA256();
-        final var params = getContractExecutionParameters(functionCall, contract);
+        final var transaction = getContractCallRequest(functionCall, contract);
         publishFixtureBlock();
 
-        final var result = trace(traceCall(params, false));
+        final var result = trace(traceRequest(transaction, false));
 
         assertThat(result).isNotEmpty();
         assertThat(result.getFirst().getCalls())
@@ -526,9 +510,7 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
                 .when(transactionExecutionService)
                 .execute(any(), anyLong());
 
-        final var result = trace(TraceCall.builder()
-                .transactions(List.of(executionParameters(), executionParameters()))
-                .build());
+        final var result = trace(traceRequest(transaction(), transaction()));
 
         assertThat(result).containsExactly(first, second);
         assertThat(remaining).isEmpty();
@@ -624,13 +606,40 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
                 .when(transactionExecutionService)
                 .execute(any(), anyLong());
 
-        trace(TraceCall.builder()
-                .block(BlockType.of("21"))
-                .transactions(List.of(executionParameters(), executionParameters(), executionParameters()))
-                .build());
+        final var request = traceRequest(transaction(), transaction(), transaction());
+        request.setBlock(BlockType.of("21"));
+        trace(request);
 
         assertThat(timestamps)
                 .containsExactly(Optional.of(consensusEnd), Optional.of(consensusEnd), Optional.of(consensusEnd));
+    }
+
+    @Test
+    void processTraceCallRunsEveryTransactionInTheRequestBlock() {
+        final var block = BlockType.of(Long.toString(persistRecordFile(40L).getIndex()));
+        final var blocks = new ArrayList<BlockType>();
+        doAnswer(invocation -> {
+                    blocks.add(
+                            ContractCallContext.get().getCallServiceParameters().getBlock());
+                    return new EvmTransactionResult(
+                            SUCCESS,
+                            ContractFunctionResult.newBuilder()
+                                    .gasUsed(TRANSACTION_GAS_LIMIT)
+                                    .build());
+                })
+                .when(transactionExecutionService)
+                .execute(any(), anyLong());
+        // A transaction's own block is ignored.
+        final var first = transaction();
+        first.setBlock(BlockType.of("16"));
+        final var second = transaction();
+        second.setBlock(BlockType.EARLIEST);
+        final var request = traceRequest(bundle(BlockOverride.EMPTY, first), bundle(BlockOverride.EMPTY, second));
+        request.setBlock(block);
+
+        trace(request);
+
+        assertThat(blocks).containsExactly(block, block);
     }
 
     @ParameterizedTest
@@ -690,11 +699,10 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
                 .when(transactionExecutionService)
                 .execute(any(), anyLong());
 
-        trace(TraceCall.builder()
-                .block(BlockType.of(Long.toString(recordFile.getIndex())))
-                .transactions(List.of(executionParameters(), executionParameters(), executionParameters()))
-                .transactionIndex(0)
-                .build());
+        final var request = traceRequest(transaction(), transaction(), transaction());
+        request.setBlock(BlockType.of(Long.toString(recordFile.getIndex())));
+        request.setTransactionIndex(0);
+        trace(request);
 
         final long base = consensusStart - 1;
         assertThat(timestamps).containsExactly(Optional.of(base), Optional.of(base), Optional.of(base));
@@ -729,18 +737,17 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
                 .when(transactionExecutionService)
                 .execute(any(), anyLong());
 
-        trace(TraceCall.builder()
-                .block(BlockType.of("16"))
-                .transactions(List.of(
-                        executionParameters(),
-                        executionParameters(),
-                        executionParameters(),
-                        executionParameters(),
-                        executionParameters(),
-                        executionParameters(),
-                        executionParameters()))
-                .transactionIndex(2)
-                .build());
+        final var request = traceRequest(
+                transaction(),
+                transaction(),
+                transaction(),
+                transaction(),
+                transaction(),
+                transaction(),
+                transaction());
+        request.setBlock(BlockType.of("16"));
+        request.setTransactionIndex(2);
+        trace(request);
 
         final var stateRead = Optional.of(stateTimestamp + 1_001L);
         assertThat(timestamps)
@@ -763,9 +770,7 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
                 .when(transactionExecutionService)
                 .execute(any(), anyLong());
 
-        trace(TraceCall.builder()
-                .transactions(List.of(executionParameters(), executionParameters(), executionParameters()))
-                .build());
+        trace(traceRequest(transaction(), transaction(), transaction()));
 
         assertThat(timestamps).containsExactly(Optional.of(pinnedEnd), Optional.of(pinnedEnd), Optional.of(pinnedEnd));
     }
@@ -793,12 +798,10 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
                 .when(transactionExecutionService)
                 .execute(any(), anyLong());
 
-        final var result = trace(TraceCall.builder()
-                .block(BlockType.of(Long.toString(recordFile.getIndex())))
-                .transactions(List.of(
-                        executionParameters(), executionParameters(), executionParameters(), executionParameters()))
-                .stateOverrides(List.of(stateOverride))
-                .build());
+        final var request = traceRequest(transaction(), transaction(), transaction(), transaction());
+        request.setBlock(BlockType.of(Long.toString(recordFile.getIndex())));
+        request.setStateOverrides(List.of(stateOverride));
+        final var result = trace(request);
 
         assertThat(result).hasSize(4);
         assertThat(snapshots).hasSize(4);
@@ -835,10 +838,7 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
                 .execute(any(), anyLong());
 
         final var thrown = catchThrowableOfType(
-                MirrorEvmTransactionException.class,
-                () -> trace(TraceCall.builder()
-                        .transactions(List.of(executionParameters(), executionParameters()))
-                        .build()));
+                MirrorEvmTransactionException.class, () -> trace(traceRequest(transaction(), transaction())));
 
         assertThat(thrown.getResponseCode()).isEqualTo(PAYER_ACCOUNT_NOT_FOUND);
         assertThat(thrown.getDetail()).isEqualTo("sender not found");
@@ -868,40 +868,24 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
                 .when(transactionExecutionService)
                 .execute(any(), anyLong());
 
-        final var failedParams = ContractExecutionParameters.builder()
-                .block(BlockType.LATEST)
-                .callData(new byte[0])
-                .callType(ETH_CALL)
-                .gas(TRANSACTION_GAS_LIMIT / 2)
-                .receiver(Address.ZERO)
-                .sender(Address.ZERO)
-                .value(0L)
-                .build();
-        final var skippedParams = ContractExecutionParameters.builder()
-                .block(BlockType.LATEST)
-                .callData(new byte[0])
-                .callType(ETH_CALL)
-                .gas(TRANSACTION_GAS_LIMIT / 4)
-                .receiver(Address.ZERO)
-                .sender(Address.ZERO)
-                .value(0L)
-                .build();
+        final var failed = transaction();
+        failed.setGas(TRANSACTION_GAS_LIMIT / 2);
+        final var skipped = transaction();
+        skipped.setGas(TRANSACTION_GAS_LIMIT / 4);
+        final var request = traceRequest(
+                bundle(BlockOverride.EMPTY, transaction()),
+                bundle(BlockOverride.EMPTY, failed),
+                bundle(BlockOverride.EMPTY, skipped));
 
-        final var traceCall = TraceCall.builder()
-                .transactions(List.of(executionParameters(), failedParams, skippedParams))
-                .build();
-
-        final long refundableGas = ContractCallContext.run(context -> {
-            assertThatThrownBy(() -> contractDebugService.processTraceCall(traceCall, context))
-                    .isInstanceOf(MirrorEvmTransactionException.class)
-                    .hasMessageContaining(PAYER_ACCOUNT_NOT_FOUND.name());
-            return context.getRefundableGas();
-        });
+        final var restoredGas = new ArrayList<Long>();
+        assertThatThrownBy(() -> contractDebugService.processTraceCall(request, restoredGas::add))
+                .isInstanceOf(MirrorEvmTransactionException.class)
+                .hasMessageContaining(PAYER_ACCOUNT_NOT_FOUND.name());
 
         assertThat(calls).hasValue(2);
         // The unused two thirds of each transaction that ran, plus the whole gas limit of the one that did not.
-        assertThat(refundableGas)
-                .isEqualTo(
+        assertThat(restoredGas)
+                .containsExactly(
                         TRANSACTION_GAS_LIMIT * 2 / 3 + TRANSACTION_GAS_LIMIT / 2 * 2 / 3 + TRANSACTION_GAS_LIMIT / 4);
     }
 
@@ -918,16 +902,26 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
                 })
                 .when(transactionExecutionService)
                 .execute(any(), anyLong());
-        final var traceCall = TraceCall.builder()
-                .transactions(List.of(executionParameters(), executionParameters(), executionParameters()))
-                .build();
+        final var request = traceRequest(transaction(), transaction(), transaction());
 
-        final long refundableGas = ContractCallContext.run(context -> {
-            contractDebugService.processTraceCall(traceCall, context);
-            return context.getRefundableGas();
-        });
+        final var restoredGas = new ArrayList<Long>();
+        contractDebugService.processTraceCall(request, restoredGas::add);
 
-        assertThat(refundableGas).isEqualTo(3 * TRANSACTION_GAS_LIMIT * 2 / 3);
+        assertThat(restoredGas).containsExactly(3 * TRANSACTION_GAS_LIMIT * 2 / 3);
+    }
+
+    @Test
+    void processTraceCallRestoresAllGasWhenFailingBeforeExecution() {
+        // An address that is not hex fails while the state overrides are read, before any transaction starts.
+        final var request = traceRequest(transaction(), transaction());
+        request.setStateOverrides(List.of(stateOverride("0xzz")));
+
+        final var restoredGas = new ArrayList<Long>();
+        assertThatThrownBy(() -> contractDebugService.processTraceCall(request, restoredGas::add))
+                .isInstanceOf(NumberFormatException.class);
+
+        assertThat(restoredGas).containsExactly(2 * TRANSACTION_GAS_LIMIT);
+        verify(transactionExecutionService, never()).execute(any(), anyLong());
     }
 
     @Test
@@ -1123,17 +1117,17 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
     }
 
     /**
-     * Runs {@code traceCall}, which must time out with {@code expectedActions}, and returns the refundable gas it
-     * leaves in the context.
+     * Runs {@code request}, which must time out with {@code expectedActions}, and returns the refundable gas it
+     * restores.
      */
-    private long refundableGasAfterTimeout(final TraceCall traceCall, final ActionResponse... expectedActions) {
-        return ContractCallContext.run(context -> {
-            final var thrown = catchThrowableOfType(
-                    TraceTimeoutException.class, () -> contractDebugService.processTraceCall(traceCall, context));
-            assertThat(thrown).isNotNull();
-            assertThat(thrown.getActionResponses()).containsExactly(expectedActions);
-            return context.getRefundableGas();
-        });
+    private long refundableGasAfterTimeout(final ActionTraceRequest request, final ActionResponse... expectedActions) {
+        final var restoredGas = new ArrayList<Long>();
+        final var thrown = catchThrowableOfType(
+                TraceTimeoutException.class, () -> contractDebugService.processTraceCall(request, restoredGas::add));
+        assertThat(thrown).isNotNull();
+        assertThat(thrown.getActionResponses()).containsExactly(expectedActions);
+        assertThat(restoredGas).hasSize(1);
+        return restoredGas.getFirst();
     }
 
     /**
@@ -1159,27 +1153,15 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         return calls;
     }
 
-    private TraceCall threeTransactions() {
-        return TraceCall.builder()
-                .transactions(List.of(executionParameters(), executionParameters(), executionParameters()))
-                .build();
+    private static ActionTraceRequest threeTransactions() {
+        return traceRequest(transaction(), transaction(), transaction());
     }
 
-    private ContractExecutionParameters executionParameters() {
-        return executionParameters(BlockType.LATEST, BlockOverride.EMPTY);
-    }
-
-    private ContractExecutionParameters executionParameters(final BlockType block, final BlockOverride blockOverride) {
-        return ContractExecutionParameters.builder()
-                .block(block)
-                .blockOverride(blockOverride)
-                .callData(new byte[0])
-                .callType(ETH_CALL)
-                .gas(TRANSACTION_GAS_LIMIT)
-                .receiver(Address.ZERO)
-                .sender(Address.ZERO)
-                .value(0L)
-                .build();
+    /** An empty call from and to the zero address. */
+    private static ContractCallRequest transaction() {
+        final var transaction = new ContractCallRequest();
+        transaction.setGas(TRANSACTION_GAS_LIMIT);
+        return transaction;
     }
 
     private Optional<Long> executionTimestamp(final BlockType block, final int transactionIndex) {
@@ -1199,12 +1181,11 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         return timestamps.getFirst();
     }
 
-    private TraceCall traceCallAtIndex(final BlockType block, final int transactionIndex) {
-        return TraceCall.builder()
-                .block(block)
-                .transactions(List.of(executionParameters()))
-                .transactionIndex(transactionIndex)
-                .build();
+    private static ActionTraceRequest traceCallAtIndex(final BlockType block, final int transactionIndex) {
+        final var request = traceRequest(transaction());
+        request.setBlock(block);
+        request.setTransactionIndex(transactionIndex);
+        return request;
     }
 
     private static StateOverride balanceOverride(final Address address, final long balance) {
@@ -1242,37 +1223,38 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         return recordFile;
     }
 
-    private static ContractExecutionParameters withBlockOverride(
-            final ContractExecutionParameters params, final BlockOverride blockOverride) {
-        return ContractExecutionParameters.builder()
-                .block(params.getBlock())
-                .blockOverride(blockOverride)
-                .callData(params.getCallData())
-                .callType(params.getCallType())
-                .gas(params.getGas())
-                .gasPrice(params.getGasPrice())
-                .isEstimate(params.isEstimate())
-                .isStatic(params.isStatic())
-                .receiver(params.getReceiver())
-                .sender(params.getSender())
-                .stateOverrides(params.getStateOverrides())
-                .value(params.getValue())
-                .build();
-    }
-
     private static BigInteger decodedUint256(final String output) {
         return Bytes.fromHexString(output).toBigInteger();
     }
 
-    private List<ActionResponse> trace(final TraceCall traceCall) {
-        return ContractCallContext.run(ctx -> contractDebugService.processTraceCall(traceCall, ctx));
+    private List<ActionResponse> trace(final ActionTraceRequest request) {
+        return contractDebugService.processTraceCall(request, _ -> {});
     }
 
-    private static TraceCall traceCall(final ContractExecutionParameters params, final boolean onlyTopCall) {
-        return TraceCall.builder()
-                .transactions(List.of(params))
-                .onlyTopCall(onlyTopCall)
-                .build();
+    private static ActionTraceBundle bundle(
+            final BlockOverride blockOverride, final ContractCallRequest... transactions) {
+        final var bundle = new ActionTraceBundle();
+        bundle.setBlockOverride(blockOverride);
+        bundle.setTransactions(List.of(transactions));
+        return bundle;
+    }
+
+    /** A request at {@code latest} with one bundle per entry of {@code bundles}. */
+    private static ActionTraceRequest traceRequest(final ActionTraceBundle... bundles) {
+        final var request = new ActionTraceRequest();
+        request.setBundles(List.of(bundles));
+        return request;
+    }
+
+    /** A request at {@code latest} with one bundle that holds {@code transactions}. */
+    private static ActionTraceRequest traceRequest(final ContractCallRequest... transactions) {
+        return traceRequest(bundle(BlockOverride.EMPTY, transactions));
+    }
+
+    private static ActionTraceRequest traceRequest(final ContractCallRequest transaction, final boolean onlyTopCall) {
+        final var request = traceRequest(transaction);
+        request.setOnlyTopCall(onlyTopCall);
+        return request;
     }
 
     private record OverrideSnapshot(
@@ -1290,6 +1272,6 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
     }
 
     private ActionResponse action(final String from, final TypeEnum type) {
-        return new ActionResponse().from(from).to("0x03").type(type).gas("0x0").gasUsed("0x0");
+        return new ActionResponse().from(from).to("0x03").type(type).gas(0L).gasUsed(0L);
     }
 }

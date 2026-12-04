@@ -2,12 +2,7 @@
 
 package org.hiero.mirror.web3.viewmodel;
 
-import static org.hiero.mirror.web3.viewmodel.ContractCallRequest.MAX_TRACE_TRANSACTIONS;
-
-import com.fasterxml.jackson.annotation.JsonSetter;
-import com.fasterxml.jackson.annotation.Nulls;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -28,8 +23,10 @@ import tools.jackson.databind.annotation.JsonSerialize;
 @NullMarked
 public class ActionTraceRequest {
 
+    /** Maximum transactions across every bundle in one {@code debug_traceCallMany} request. */
+    public static final int MAX_TRACE_TRANSACTIONS = 16;
+
     @JsonSerialize(using = BlockTypeSerializer.class)
-    @JsonSetter(nulls = Nulls.SKIP)
     @NotNull
     private BlockType block = BlockType.LATEST;
 
@@ -40,7 +37,6 @@ public class ActionTraceRequest {
 
     private boolean onlyTopCall;
 
-    @JsonSetter(nulls = Nulls.SKIP)
     @NotNull
     @Size(max = 10)
     private List<@NotNull @Valid StateOverride> stateOverrides = new ArrayList<>();
@@ -52,22 +48,6 @@ public class ActionTraceRequest {
      * the simulation after every transaction in the block. It has no effect when {@link #block} is {@code latest}. The
      * timestamp applies to the whole request. Values less than {@code -1} are rejected.
      */
-    @JsonSetter(nulls = Nulls.SKIP)
     @Min(-1)
     private int transactionIndex = -1;
-
-    @AssertTrue(message = "transactions field size must be between 1 and " + MAX_TRACE_TRANSACTIONS)
-    private boolean hasTransactionLimit() {
-        if (bundles == null) {
-            return true;
-        }
-        int count = 0;
-        for (final var bundle : bundles) {
-            if (bundle == null || bundle.getTransactions() == null) {
-                continue;
-            }
-            count += bundle.getTransactions().size();
-        }
-        return count <= MAX_TRACE_TRANSACTIONS;
-    }
 }
