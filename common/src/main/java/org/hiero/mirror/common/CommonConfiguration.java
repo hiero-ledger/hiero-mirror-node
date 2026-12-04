@@ -20,7 +20,6 @@ import org.hiero.mirror.common.converter.PGobjectToRangeReadingConverter;
 import org.hiero.mirror.common.converter.RangeToPGobjectWritingConverter;
 import org.hiero.mirror.common.domain.SystemEntity;
 import org.hiero.mirror.common.repository.AssignedIdDataAccessStrategy;
-import org.hiero.mirror.common.repository.MergingJdbcRepository;
 import org.hiero.mirror.common.util.DatabaseWaiter;
 import org.hiero.mirror.common.util.SpelHelper;
 import org.springframework.beans.factory.ObjectProvider;
@@ -48,7 +47,6 @@ import org.springframework.data.jdbc.core.dialect.JdbcPostgresDialect;
 import org.springframework.data.jdbc.core.mapping.JdbcMappingContext;
 import org.springframework.data.jdbc.repository.config.AbstractJdbcConfiguration;
 import org.springframework.data.jdbc.repository.config.DefaultQueryMappingConfiguration;
-import org.springframework.data.jdbc.repository.config.EnableJdbcRepositories;
 import org.springframework.data.jdbc.repository.config.JdbcConfiguration;
 import org.springframework.data.mapping.callback.EntityCallbacks;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -58,10 +56,6 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 @Configuration(proxyBeanMethods = false)
 @ConfigurationPropertiesScan("org.hiero.mirror")
 @EnableConfigurationProperties(CommonProperties.class)
-// Replaces JPA Repository scanning; the base class replicates JPA merge semantics for save()
-@EnableJdbcRepositories(
-        basePackages = "org.hiero.mirror.common.repository",
-        repositoryBaseClass = MergingJdbcRepository.class)
 @ImportRuntimeHints(CommonRuntimeHints.class)
 public final class CommonConfiguration extends AbstractJdbcConfiguration {
 

@@ -13,7 +13,6 @@ import lombok.ToString;
 import org.apache.commons.lang3.ArrayUtils;
 import org.hiero.mirror.common.domain.UpsertColumn;
 import org.hiero.mirror.common.domain.Upsertable;
-import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.springframework.data.annotation.AccessType;
 import org.springframework.data.annotation.Transient;
@@ -49,14 +48,14 @@ public class HookStorage {
     private Long modifiedTimestamp;
 
     @Transient
-    private EntityId ownerId;
+    private long ownerId;
 
     @ToString.Exclude
     private byte[] value;
 
     @Builder(toBuilder = true)
     private HookStorage(
-            long createdTimestamp, long hookId, byte[] key, Long modifiedTimestamp, EntityId ownerId, byte[] value) {
+            long createdTimestamp, long hookId, byte[] key, Long modifiedTimestamp, long ownerId, byte[] value) {
         this.createdTimestamp = createdTimestamp;
         this.hookId = hookId;
         this.key = DomainUtils.leftPadBytes(key, KEY_BYTE_LENGTH);
@@ -106,17 +105,6 @@ public class HookStorage {
 
         private long hookId;
         private byte[] key;
-        private EntityId ownerId;
-    }
-
-    public static class HookStorageBuilder {
-        public HookStorageBuilder ownerId(EntityId ownerId) {
-            this.ownerId = ownerId;
-            return this;
-        }
-
-        public HookStorageBuilder ownerId(long ownerId) {
-            return ownerId(EntityId.of(ownerId));
-        }
+        private long ownerId;
     }
 }

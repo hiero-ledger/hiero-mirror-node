@@ -3,6 +3,7 @@
 package org.hiero.mirror.common.domain.token;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import java.io.Serial;
 import java.io.Serializable;
 import lombok.AccessLevel;
@@ -24,7 +25,7 @@ public class TokenTransfer implements Persistable<TokenTransfer.Id> {
 
     @org.springframework.data.annotation.Id
     @Embedded(onEmpty = Embedded.OnEmpty.USE_NULL)
-    @JsonIgnore
+    @JsonUnwrapped
     private Id id;
 
     private long amount;
@@ -36,18 +37,6 @@ public class TokenTransfer implements Persistable<TokenTransfer.Id> {
     public TokenTransfer(long consensusTimestamp, long amount, EntityId tokenId, EntityId accountId) {
         this.id = new Id(consensusTimestamp, tokenId, accountId);
         this.amount = amount;
-    }
-
-    public long getConsensusTimestamp() {
-        return id != null ? id.getConsensusTimestamp() : 0L;
-    }
-
-    public EntityId getTokenId() {
-        return id != null ? id.getTokenId() : null;
-    }
-
-    public EntityId getAccountId() {
-        return id != null ? id.getAccountId() : null;
     }
 
     @JsonIgnore

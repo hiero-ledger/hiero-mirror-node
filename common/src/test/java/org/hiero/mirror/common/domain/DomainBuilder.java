@@ -150,6 +150,7 @@ import org.hiero.mirror.common.domain.transaction.AssessedCustomFee;
 import org.hiero.mirror.common.domain.transaction.Authorization;
 import org.hiero.mirror.common.domain.transaction.CryptoTransfer;
 import org.hiero.mirror.common.domain.transaction.EthereumTransaction;
+import org.hiero.mirror.common.domain.transaction.ItemizedTransfer;
 import org.hiero.mirror.common.domain.transaction.LiveHash;
 import org.hiero.mirror.common.domain.transaction.NetworkFreeze;
 import org.hiero.mirror.common.domain.transaction.Prng;
@@ -1302,8 +1303,8 @@ public class DomainBuilder {
                 .balance(number())
                 .balanceTimestamp(timestamp)
                 .createdTimestamp(timestamp)
-                .freezeStatus(TokenFreezeStatusEnum.NOT_APPLICABLE)
-                .kycStatus(TokenKycStatusEnum.NOT_APPLICABLE)
+                .freezeStatus(null)
+                .kycStatus(null)
                 .timestampRange(Range.atLeast(timestamp))
                 .tokenId(id());
         return new DomainWrapperImpl<>(builder, builder::build);
@@ -1319,8 +1320,8 @@ public class DomainBuilder {
                 .balance(number())
                 .balanceTimestamp(timestamp)
                 .createdTimestamp(timestamp)
-                .freezeStatus(TokenFreezeStatusEnum.NOT_APPLICABLE)
-                .kycStatus(TokenKycStatusEnum.NOT_APPLICABLE)
+                .freezeStatus(null)
+                .kycStatus(null)
                 .timestampRange(Range.closedOpen(timestamp, timestamp + 10))
                 .tokenId(id());
         return new DomainWrapperImpl<>(builder, builder::build);
@@ -1489,6 +1490,11 @@ public class DomainBuilder {
                 .highVolumePricingMultiplier(1L)
                 .index(transactionIndex())
                 .initialBalance(10000000L)
+                .itemizedTransfer(List.of(ItemizedTransfer.builder()
+                        .amount(100L)
+                        .entityId(entityId())
+                        .isApproval(false)
+                        .build()))
                 .maxCustomFees(new byte[][] {bytes(6), bytes(8)})
                 .maxFee(100000000L)
                 .memo(bytes(10))

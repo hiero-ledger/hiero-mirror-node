@@ -54,7 +54,7 @@ public abstract class AbstractHook implements History {
     private long hookId;
 
     @Transient
-    private EntityId ownerId;
+    private long ownerId;
 
     private Range<Long> timestampRange;
 
@@ -79,11 +79,11 @@ public abstract class AbstractHook implements History {
     }
 
     public void setOwnerId(EntityId ownerId) {
-        this.ownerId = ownerId;
+        this.ownerId = ownerId.getId();
     }
 
     public void setOwnerId(long ownerId) {
-        this.ownerId = EntityId.of(ownerId);
+        this.ownerId = ownerId;
     }
 
     @AllArgsConstructor
@@ -94,22 +94,6 @@ public abstract class AbstractHook implements History {
         private static final long serialVersionUID = -8745629837592847563L;
 
         private long hookId;
-        private EntityId ownerId;
-
-        public Id(long hookId, long ownerId) {
-            this(hookId, EntityId.of(ownerId));
-        }
-    }
-
-    public abstract static class AbstractHookBuilder<C extends AbstractHook, B extends AbstractHookBuilder<C, B>> {
-
-        public B ownerId(EntityId ownerId) {
-            this.ownerId = ownerId;
-            return self();
-        }
-
-        public B ownerId(long ownerId) {
-            return ownerId(EntityId.of(ownerId));
-        }
+        private long ownerId;
     }
 }

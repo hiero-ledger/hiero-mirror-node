@@ -41,7 +41,8 @@ public interface EntityRepository extends CrudRepository<Entity, Long> {
             cacheManager = CACHE_MANAGER_ENTITY,
             key = "@spelHelper.getCacheKey(#alias)",
             unless = "@spelHelper.isNullOrEmpty(#result)")
-    @Query("select * from entity where evm_address = :alias and deleted is not true")
+    // Not derived: Spring Data JDBC treats byte[] as a multi-valued property and can't build a query on it
+    @Query("select * from entity where evm_address = :alias and deleted = false")
     Optional<Entity> findByEvmAddressAndDeletedIsFalse(byte[] alias);
 
     @Cacheable(

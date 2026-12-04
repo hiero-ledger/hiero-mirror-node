@@ -11,7 +11,7 @@ import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.Repository;
 
-public interface NetworkNodeRepository extends Repository<AddressBookEntry, AddressBookEntry.Id> {
+public interface AddressBookEntryRepository extends Repository<AddressBookEntry, AddressBookEntry.Id> {
 
     record NetworkNodeView(
             long consensusTimestamp,
@@ -53,9 +53,9 @@ public interface NetworkNodeRepository extends Repository<AddressBookEntry, Addr
                     from address_book_entry abe
                     left join node n on n.node_id = abe.node_id
                     where abe.consensus_timestamp = :consensusTimestamp
-                      and abe.node_id >= :minNodeId
+                      and abe.node_id >= :nodeId
                     order by abe.node_id asc
                     limit :limit
                     """)
-    List<NetworkNodeView> findByConsensusTimestampAndMinNodeId(long consensusTimestamp, long minNodeId, int limit);
+    List<NetworkNodeView> findByConsensusTimestampAndNodeId(long consensusTimestamp, long nodeId, int limit);
 }

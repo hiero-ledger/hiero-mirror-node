@@ -157,7 +157,7 @@ class AccountReadableKVStateTest {
 
         treasuryAccountId = systemEntity.treasuryAccount();
         entity = new Entity();
-        entity.setId(EntityId.of(SHARD, REALM, NUM).getId());
+        entity.setId(EntityIdUtils.toAccountId(SHARD, REALM, NUM).accountNum());
         entity.setCreatedTimestamp(timestamp.get());
         entity.setShard(SHARD);
         entity.setRealm(REALM);
@@ -173,7 +173,7 @@ class AccountReadableKVStateTest {
         entity.setEvmAddress(EVM_ADDRESS_BYTES.value().toByteArray());
 
         token = new Entity();
-        token.setId(EntityId.of(SHARD, REALM, TOKEN_NUM).getId());
+        token.setId(EntityIdUtils.toAccountId(SHARD, REALM, TOKEN_NUM).accountNum());
         token.setCreatedTimestamp(timestamp.get());
         token.setShard(SHARD);
         token.setRealm(REALM);

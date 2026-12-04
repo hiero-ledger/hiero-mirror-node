@@ -9,8 +9,6 @@ import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
 
 public interface TransactionSignatureRepository extends CrudRepository<TransactionSignature, TransactionSignature.Id> {
-
-    @Query("select * from transaction_signature where entity_id = :entityId")
     List<TransactionSignature> findByEntityId(EntityId entityId);
 
     /**

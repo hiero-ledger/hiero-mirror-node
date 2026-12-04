@@ -266,12 +266,7 @@ class TokenAccountBalanceMigrationTest extends ImporterIntegrationTest {
         disassociatedTokenAccount5.setBalance(30L);
         assertThat(tokenAccountRepository.findAll())
                 .usingRecursiveFieldByFieldElementComparatorIgnoringFields(
-                        "associated",
-                        "automaticAssociation",
-                        "createdTimestamp",
-                        "freezeStatus",
-                        "kycStatus",
-                        "timestampRange")
+                        "associated", "automaticAssociation", "createdTimestamp", "timestampRange")
                 .containsExactlyInAnyOrder(
                         tokenAccount,
                         tokenAccount2,
@@ -282,8 +277,6 @@ class TokenAccountBalanceMigrationTest extends ImporterIntegrationTest {
                         .returns(true, TokenAccount::getAssociated)
                         .returns(null, TokenAccount::getAutomaticAssociation)
                         .returns(0L, TokenAccount::getCreatedTimestamp)
-                        .returns(null, TokenAccount::getFreezeStatus)
-                        .returns(null, TokenAccount::getKycStatus)
                         .returns(Range.atLeast(0L), TokenAccount::getTimestampRange));
         assertThat(tokenAccountHistoryRepository.findAll()).isEmpty();
     }

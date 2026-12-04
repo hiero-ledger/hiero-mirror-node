@@ -2,10 +2,8 @@
 
 package org.hiero.mirror.common.domain.node;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.google.common.collect.Range;
-import java.util.Arrays;
 import java.util.List;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -18,7 +16,6 @@ import org.hiero.mirror.common.domain.UpsertColumn;
 import org.hiero.mirror.common.domain.Upsertable;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.springframework.data.annotation.Id;
-import org.springframework.data.relational.core.mapping.Column;
 import org.springframework.data.relational.core.mapping.InsertOnlyProperty;
 
 @Data
@@ -39,9 +36,8 @@ public abstract class AbstractNode implements History {
 
     private boolean deleted;
 
-    @JsonIgnore
-    @Column("associated_registered_nodes")
-    private Long[] associatedRegisteredNodesColumn;
+    @JsonSerialize(using = ListToStringSerializer.class)
+    private List<Long> associatedRegisteredNodes;
 
     @JsonSerialize(using = ObjectToStringSerializer.class)
     @UpsertColumn(coalesce = "case when ({0} -> ''port'')::integer = -1 then null else coalesce({0}, e_{0}) end")
@@ -51,21 +47,4 @@ public abstract class AbstractNode implements History {
     private Long nodeId;
 
     private Range<Long> timestampRange;
-
-    @JsonSerialize(using = ListToStringSerializer.class)
-    public List<Long> getAssociatedRegisteredNodes() {
-        return associatedRegisteredNodesColumn == null ? null : Arrays.asList(associatedRegisteredNodesColumn);
-    }
-
-    public void setAssociatedRegisteredNodes(List<Long> value) {
-        this.associatedRegisteredNodesColumn = value == null ? null : value.toArray(Long[]::new);
-    }
-
-    public abstract static class AbstractNodeBuilder<C extends AbstractNode, B extends AbstractNodeBuilder<C, B>> {
-
-        public B associatedRegisteredNodes(List<Long> ids) {
-            this.associatedRegisteredNodesColumn = ids == null ? null : ids.toArray(Long[]::new);
-            return self();
-        }
-    }
 }

@@ -17,6 +17,7 @@ import org.hiero.mirror.common.converter.ObjectToStringSerializer;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.token.NftTransfer;
 import org.hiero.mirror.common.util.DomainUtils;
+import org.jspecify.annotations.NonNull;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.domain.Persistable;
 import org.springframework.data.relational.core.mapping.Column;
@@ -126,40 +127,18 @@ public class Transaction implements Persistable<Long> {
         this.nftTransferColumn = NftTransferListHolder.of(value);
     }
 
-    public void addItemizedTransfer(ItemizedTransfer itemizedTransfer) {
-        if (itemizedTransfer == null) {
-            return;
-        }
-        var transfers = getItemizedTransfer() == null
-                ? new ArrayList<ItemizedTransfer>()
-                : new ArrayList<>(getItemizedTransfer());
+    public void addItemizedTransfer(@NonNull ItemizedTransfer itemizedTransfer) {
+        final var current = getItemizedTransfer();
+        final var transfers = current == null ? new ArrayList<ItemizedTransfer>() : new ArrayList<>(current);
         transfers.add(itemizedTransfer);
         setItemizedTransfer(transfers);
     }
 
-    public void addNftTransfer(NftTransfer nftTransfer) {
-        if (nftTransfer == null) {
-            return;
-        }
-        var transfers = getNftTransfer() == null ? new ArrayList<NftTransfer>() : new ArrayList<>(getNftTransfer());
+    public void addNftTransfer(@NonNull NftTransfer nftTransfer) {
+        final var current = getNftTransfer();
+        final var transfers = current == null ? new ArrayList<NftTransfer>() : new ArrayList<>(current);
         transfers.add(nftTransfer);
         setNftTransfer(transfers);
-    }
-
-    public void addInnerTransaction(Transaction innerTransaction) {
-        if (type == null || !type.equals(TransactionType.ATOMIC_BATCH.getProtoId())) {
-            throw new IllegalStateException("Inner transactions can only be added to atomic batch transaction");
-        }
-        if (innerTransaction == null) {
-            return;
-        }
-        if (innerTransactions == null) {
-            innerTransactions = new ArrayList<>();
-        } else if (!(innerTransactions instanceof ArrayList)) {
-            innerTransactions = new ArrayList<>(innerTransactions);
-        }
-        innerTransactions.add(innerTransaction.getPayerAccountId().getId());
-        innerTransactions.add(innerTransaction.getValidStartNs());
     }
 
     @JsonIgnore
@@ -180,6 +159,19 @@ public class Transaction implements Persistable<Long> {
 
     public void setType(Integer type) {
         this.type = DomainUtils.toSmallint(type);
+    }
+
+    public void addInnerTransaction(Transaction transaction) {
+        if (this.type != TransactionType.ATOMIC_BATCH.getProtoId()) {
+            throw new IllegalStateException("Inner transactions can only be added to atomic batch transaction");
+        }
+
+        if (innerTransactions == null) {
+            innerTransactions = new ArrayList<>();
+        }
+
+        innerTransactions.add(transaction.getPayerAccountId().getId());
+        innerTransactions.add(transaction.getValidStartNs());
     }
 
     public TransactionHash toTransactionHash() {

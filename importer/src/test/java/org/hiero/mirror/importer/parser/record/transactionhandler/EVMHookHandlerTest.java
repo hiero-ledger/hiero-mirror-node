@@ -126,12 +126,12 @@ final class EVMHookHandlerTest {
                         .isEqualTo(hookCreationDetails.getAdminKey().toByteArray()),
                 () -> assertThat(capturedHook.getExtensionPoint()).isEqualTo(HookExtensionPoint.ACCOUNT_ALLOWANCE_HOOK),
                 () -> assertThat(capturedHook.getType()).isEqualTo(HookType.EVM),
-                () -> assertThat(capturedHook.getOwnerId()).isEqualTo(entityId),
+                () -> assertThat(capturedHook.getOwnerId()).isEqualTo(entityId.getId()),
                 () -> assertThat(capturedHook.getCreatedTimestamp()).isEqualTo(consensusTimestamp),
                 () -> assertThat(capturedHook.getTimestampRange()).isEqualTo(Range.atLeast(consensusTimestamp)),
                 () -> assertThat(capturedHook.getDeleted()).isFalse(),
                 () -> assertThat(capturedHookStorageChange.getHookId()).isEqualTo(hookId),
-                () -> assertThat(capturedHookStorageChange.getOwnerId()).isEqualTo(entityId),
+                () -> assertThat(capturedHookStorageChange.getOwnerId()).isEqualTo(entityId.getNum()),
                 () -> assertThat(capturedHookStorageChange.getKey()).isEqualTo(key),
                 () -> assertThat(capturedHookStorageChange.getValueRead()).isEqualTo(trimmedValue),
                 () -> assertThat(capturedHookStorageChange.getValueWritten()).isEqualTo(trimmedValue));
@@ -181,7 +181,7 @@ final class EVMHookHandlerTest {
                         .isEqualTo(hookCreationDetails.getAdminKey().toByteArray()),
                 () -> assertThat(capturedHook.getExtensionPoint()).isEqualTo(HookExtensionPoint.ACCOUNT_ALLOWANCE_HOOK),
                 () -> assertThat(capturedHook.getType()).isEqualTo(HookType.EVM),
-                () -> assertThat(capturedHook.getOwnerId()).isEqualTo(entityId),
+                () -> assertThat(capturedHook.getOwnerId()).isEqualTo(entityId.getId()),
                 () -> assertThat(capturedHook.getCreatedTimestamp()).isEqualTo(consensusTimestamp),
                 () -> assertThat(capturedHook.getTimestampRange()).isEqualTo(Range.atLeast(consensusTimestamp)),
                 () -> assertThat(capturedHook.getDeleted()).isFalse());
@@ -251,7 +251,7 @@ final class EVMHookHandlerTest {
 
         assertAll(
                 () -> assertThat(firstHook.getHookId()).isEqualTo(hookId1),
-                () -> assertThat(firstHook.getOwnerId()).isEqualTo(entityId),
+                () -> assertThat(firstHook.getOwnerId()).isEqualTo(entityId.getId()),
                 () -> assertThat(firstHook.getDeleted()).isTrue(),
                 () -> assertThat(firstHook.getTimestampRange()).isEqualTo(Range.atLeast(consensusTimestamp)),
                 () -> assertThat(firstHook.getAdminKey()).isNull(),
@@ -260,7 +260,7 @@ final class EVMHookHandlerTest {
                 () -> assertThat(firstHook.getExtensionPoint()).isNull(),
                 () -> assertThat(firstHook.getType()).isNull(),
                 () -> assertThat(secondHook.getHookId()).isEqualTo(hookId2),
-                () -> assertThat(secondHook.getOwnerId()).isEqualTo(entityId),
+                () -> assertThat(secondHook.getOwnerId()).isEqualTo(entityId.getId()),
                 () -> assertThat(secondHook.getDeleted()).isTrue(),
                 () -> assertThat(secondHook.getTimestampRange()).isEqualTo(Range.atLeast(consensusTimestamp)));
     }
@@ -286,7 +286,7 @@ final class EVMHookHandlerTest {
         var capturedHook = hookCaptor.getValue();
         assertAll(
                 () -> assertThat(capturedHook.getHookId()).isEqualTo(hookId),
-                () -> assertThat(capturedHook.getOwnerId()).isEqualTo(entityId),
+                () -> assertThat(capturedHook.getOwnerId()).isEqualTo(entityId.getId()),
                 () -> assertThat(capturedHook.getDeleted()).isTrue(),
                 () -> assertThat(capturedHook.getCreatedTimestamp()).isNull(),
                 () -> assertThat(capturedHook.getTimestampRange()).isEqualTo(Range.atLeast(consensusTimestamp)));
@@ -597,7 +597,7 @@ final class EVMHookHandlerTest {
             final var change = changes.get(i);
             assertThat(change.getConsensusTimestamp()).isEqualTo(consensusTimestamp);
             assertThat(change.getHookId()).isEqualTo(hookId);
-            assertThat(change.getOwnerId()).isEqualTo(EntityId.of(ownerId));
+            assertThat(change.getOwnerId()).isEqualTo(ownerId);
             assertThat(change.getKey()).isEqualTo(expectedKeys.get(i));
             assertThat(change.getValueRead()).isEqualTo(expectedValuesRead.get(i));
 

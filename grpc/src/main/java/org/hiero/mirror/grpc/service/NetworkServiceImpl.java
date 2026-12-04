@@ -7,6 +7,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.inject.Named;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -28,8 +29,8 @@ import org.hiero.mirror.grpc.domain.AddressBookFilter;
 import org.hiero.mirror.grpc.exception.EntityNotFoundException;
 import org.hiero.mirror.grpc.exception.SubscriptionLimitException;
 import org.hiero.mirror.grpc.exception.SubscriptionTimeoutException;
+import org.hiero.mirror.grpc.repository.AddressBookEntryRepository;
 import org.hiero.mirror.grpc.repository.AddressBookRepository;
-import org.hiero.mirror.grpc.repository.NetworkNodeRepository;
 import org.hiero.mirror.grpc.repository.NodeStakeRepository;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.transaction.support.TransactionOperations;
@@ -54,7 +55,7 @@ public class NetworkServiceImpl implements NetworkService {
     private final AtomicInteger activeSubscriptions = new AtomicInteger();
     private final AddressBookProperties addressBookProperties;
     private final AddressBookRepository addressBookRepository;
-    private final NetworkNodeRepository networkNodeRepository;
+    private final AddressBookEntryRepository addressBookEntryRepository;
     private final NodeStakeRepository nodeStakeRepository;
 
     @Qualifier("addressBook")
@@ -127,39 +128,32 @@ public class NetworkServiceImpl implements NetworkService {
             var nodeStakeMap = context.getNodeStakeMap();
             var nextNodeId = context.getNextNodeId();
             var pageSize = addressBookProperties.getPageSize();
-            var nodeViews = networkNodeRepository.findByConsensusTimestampAndMinNodeId(
+            var nodeViews = addressBookEntryRepository.findByConsensusTimestampAndNodeId(
                     addressBookTimestamp, nextNodeId, pageSize);
-            var endpoints = new AtomicInteger(0);
+            final var nodes = new ArrayList<AddressBookEntry>(nodeViews.size());
+            int endpoints = 0;
 
-            var nodes = nodeViews.stream()
-                    .map(v -> AddressBookEntry.builder()
-                            .consensusTimestamp(v.consensusTimestamp())
-                            .nodeId(v.nodeId())
-                            .description(v.description())
-                            .memo(v.memo())
-                            .nodeAccountId(EntityId.of(v.nodeAccountId()))
-                            .nodeCertHash(v.nodeCertHash())
-                            .publicKey(v.publicKey())
-                            .stake(v.stake())
-                            .build())
-                    .toList();
-
-            nodes.forEach(node -> {
-                // Override node stake
-                node.setStake(nodeStakeMap.getOrDefault(node.getNodeId(), 0L));
+            for (final var view : nodeViews) {
+                final long nodeId = view.nodeId();
+                final var node = AddressBookEntry.builder()
+                        .consensusTimestamp(view.consensusTimestamp())
+                        .nodeId(nodeId)
+                        .description(view.description())
+                        .memo(view.memo())
+                        .nodeAccountId(EntityId.of(view.nodeAccountId()))
+                        .nodeCertHash(view.nodeCertHash())
+                        .publicKey(view.publicKey())
+                        // Override node stake
+                        .stake(nodeStakeMap.getOrDefault(nodeId, 0L))
+                        .build();
 
                 // Populate service endpoints from JSON produced by SQL subquery (rest-java pattern)
-                var view = nodeViews.stream()
-                        .filter(v -> v.nodeId() == node.getNodeId())
-                        .findFirst()
-                        .orElse(null);
-                if (view != null) {
-                    var serviceEndpoints =
-                            parseServiceEndpoints(view.serviceEndpointsJson(), addressBookTimestamp, node.getNodeId());
-                    node.getServiceEndpoints().addAll(serviceEndpoints);
-                    endpoints.addAndGet(serviceEndpoints.size());
-                }
-            });
+                final var serviceEndpoints =
+                        parseServiceEndpoints(view.serviceEndpointsJson(), addressBookTimestamp, nodeId);
+                node.getServiceEndpoints().addAll(serviceEndpoints);
+                endpoints += serviceEndpoints.size();
+                nodes.add(node);
+            }
 
             if (nodes.size() < pageSize) {
                 context.completed();

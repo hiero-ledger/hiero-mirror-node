@@ -5,7 +5,6 @@ package org.hiero.mirror.common.domain.node;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.google.common.collect.Range;
-import java.util.Arrays;
 import java.util.List;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -44,18 +43,8 @@ public abstract class AbstractRegisteredNode implements History {
 
     private Range<Long> timestampRange;
 
-    @JsonIgnore
-    @Column("type")
-    private Short[] typeColumn;
-
     @JsonSerialize(using = ListToStringSerializer.class)
-    public List<Short> getType() {
-        return typeColumn == null ? null : Arrays.asList(typeColumn);
-    }
-
-    public void setType(List<Short> value) {
-        this.typeColumn = value == null ? null : value.toArray(Short[]::new);
-    }
+    private List<Short> type;
 
     @JsonSerialize(using = ObjectToStringSerializer.class)
     public List<RegisteredServiceEndpoint> getServiceEndpoints() {
@@ -71,11 +60,6 @@ public abstract class AbstractRegisteredNode implements History {
 
         public B serviceEndpoints(List<RegisteredServiceEndpoint> endpoints) {
             this.serviceEndpointsColumn = ServiceEndpointsHolder.of(endpoints);
-            return self();
-        }
-
-        public B type(List<Short> types) {
-            this.typeColumn = types == null ? null : types.toArray(Short[]::new);
             return self();
         }
     }

@@ -11,7 +11,6 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
-import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.springframework.data.annotation.AccessType;
 import org.springframework.data.annotation.Transient;
@@ -38,7 +37,7 @@ public class HookStorageChange implements Persistable<HookStorageChange.Id> {
     private byte[] key;
 
     @Transient
-    private EntityId ownerId;
+    private long ownerId;
 
     @ToString.Exclude
     private byte[] valueRead;
@@ -48,7 +47,7 @@ public class HookStorageChange implements Persistable<HookStorageChange.Id> {
 
     @Builder(toBuilder = true)
     private HookStorageChange(
-            long consensusTimestamp, long hookId, byte[] key, EntityId ownerId, byte[] valueRead, byte[] valueWritten) {
+            long consensusTimestamp, long hookId, byte[] key, long ownerId, byte[] valueRead, byte[] valueWritten) {
         this.consensusTimestamp = consensusTimestamp;
         this.hookId = hookId;
         this.key = key;
@@ -108,17 +107,6 @@ public class HookStorageChange implements Persistable<HookStorageChange.Id> {
         private long consensusTimestamp;
         private long hookId;
         private byte[] key;
-        private EntityId ownerId;
-    }
-
-    public static class HookStorageChangeBuilder {
-        public HookStorageChangeBuilder ownerId(EntityId ownerId) {
-            this.ownerId = ownerId;
-            return this;
-        }
-
-        public HookStorageChangeBuilder ownerId(long ownerId) {
-            return ownerId(EntityId.of(ownerId));
-        }
+        private long ownerId;
     }
 }
