@@ -140,7 +140,7 @@ class InMemoryCommitsTest extends AbstractContractCallServiceTest {
     private void warmUpExecutor() {
         try {
             final var params = params(contract.send_multiplySimpleNumbers());
-            ContractCallContext.run(ctx -> contractExecutionService.processCall(params, ctx));
+            contractExecutionService.processCall(params, _ -> {}).result();
         } catch (final MirrorEvmTransactionException | QueryTimeoutException e) {
             // Only a cold start is expected to fail here.
         } catch (final CannotCreateTransactionException e) {

@@ -15,24 +15,28 @@ import org.hiero.mirror.web3.service.model.EvmTransactionResult;
 @RequiredArgsConstructor
 @Named
 public class BinaryGasEstimator {
+
+    // (gasUsed + 2300 call stipend) * 64 / 63 - gasUsed, rounded up: the 1/64 that EIP-150 withholds from a CALL.
+    private static final long OPTIMISTIC_PROBE_OFFSET = 2_337L;
+    private static final long OPTIMISTIC_PROBE_RESERVE_DIVISOR = 63L;
+
     private final EvmProperties properties;
 
     public long search(
             final ObjIntConsumer<Long> metricUpdater, final LongFunction<EvmTransactionResult> call, long lo, long hi) {
+        final double errorRatio = properties.getEstimateGasErrorRatio();
+        final int maxIterations = properties.getMaxGasEstimateRetriesCount();
         long prevGasLimit = lo;
         int iterationsMade = 0;
         long totalGasUsed = 0;
 
-        // Stop once a successful probe is close to the previous one. Any slack left between hi and the true minimum
-        // adds
-        // to the 5% safety margin below, so the threshold must stay small.
-        final long estimateIterationThreshold = (long) (lo * properties.getEstimateGasIterationThresholdPercent());
-
+        // Any slack left between hi and the true minimum adds to the 5% safety margin below, and stopping once the
+        // range is within errorRatio of hi bounds that slack.
         final var contractCallContext = ContractCallContext.get();
-        while (lo < hi - 1 && iterationsMade < properties.getMaxGasEstimateRetriesCount()) {
+        while (lo < hi - 1 && hi - lo >= hi * errorRatio && iterationsMade < maxIterations) {
             contractCallContext.reset();
 
-            final long mid = lo + (hi - lo) / 2;
+            final long mid = nextGasLimit(lo, hi, iterationsMade == 0);
 
             // If modularizedServices is true - we call the safeCall function that handles if an exception is thrown
             final var transactionResult = safeCall(mid, call);
@@ -47,9 +51,6 @@ public class BinaryGasEstimator {
                 lo = mid;
             } else {
                 hi = mid;
-                if (Math.abs(prevGasLimit - mid) < estimateIterationThreshold) {
-                    lo = hi;
-                }
             }
             prevGasLimit = mid;
         }
@@ -61,13 +62,25 @@ public class BinaryGasEstimator {
         return Math.addExact(hi, Math.ceilDiv(hi, 20));
     }
 
+    /**
+     * Returns the next gas limit to try: first the limit most calls succeed with, then a bisection whose step is capped
+     * at lo, since the required limit is usually much closer to the gas used than to the requested gas.
+     */
+    private static long nextGasLimit(final long lo, final long hi, final boolean first) {
+        final long half = (hi - lo) / 2;
+        if (first) {
+            return lo + Math.min(half, lo / OPTIMISTIC_PROBE_RESERVE_DIVISOR + OPTIMISTIC_PROBE_OFFSET);
+        }
+        return lo + (lo > 0 ? Math.min(half, lo) : half);
+    }
+
     // This method is needed because within the modularized services if the contract call fails an exception is thrown
     // instead of transaction result with 'failed' status which will result in a failing test. This way we handle the
     // exception and return estimated gas
-    private EvmTransactionResult safeCall(long mid, LongFunction<EvmTransactionResult> call) {
+    private EvmTransactionResult safeCall(final long mid, final LongFunction<EvmTransactionResult> call) {
         try {
             return call.apply(mid);
-        } catch (Exception ignored) {
+        } catch (final Exception ignored) {
             log.info("Exception while calling contract for gas estimation");
             return null;
         }

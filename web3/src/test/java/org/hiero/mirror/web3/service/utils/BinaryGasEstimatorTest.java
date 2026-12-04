@@ -37,14 +37,13 @@ class BinaryGasEstimatorTest extends Web3IntegrationTest {
     @DisplayName("binarySearch")
     @ParameterizedTest(name = "#{index} (low {0}, high {1}, iterationLimit{2}")
     @CsvSource({
-        "23850, 100000, 8",
-        "35000, 15_000_000, 15",
+        "23850, 100000, 4",
+        "35000, 15_000_000, 4",
         "55555, 58333, 2",
         "77777, 81666, 2",
-        "1_000_000, 1_000_000_000, 20",
-        "21000, 15_000_000, 16",
-        "21000, 50_000_000, 17",
-        "1_000_000, 1_000_000_000, 20"
+        "1_000_000, 1_000_000_000, 2",
+        "21000, 15_000_000, 5",
+        "21000, 50_000_000, 5"
     })
     void binarySearch(final long low, final long high, final int iterationLimit) {
         // First call with no failing contract calls for gasUsed reference
@@ -151,8 +150,32 @@ class BinaryGasEstimatorTest extends Web3IntegrationTest {
 
         final long expectedFee = estimated * tinybarsPerGas;
         final long expectedCalls = (contractBalance - expectedFee) / expectedFee + 1;
-        assertThat(estimated).isEqualTo(1_537_270L);
+        assertThat(estimated).isEqualTo(1_535_869L);
         assertThat(expectedCalls).isEqualTo(actualRecursiveCalls);
+        assertThat(iterations.get()).isEqualTo(2);
+    }
+
+    /**
+     * The first probe covers the gas used plus the EIP-150 call reserve, so most calls finish in a couple of EVM
+     * executions. A failed probe (e.g. a storage refund) falls back to a bisection skewed toward the gas used.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        // k6 contractCallEstimateReadStorage: every limit from the gas used up succeeds
+        "6360000, 6360000, 15_000_000, 2",
+        "1437577, 1460062, 15_000_000, 2",
+        "21669, 26469, 15_000_000, 8",
+        "21000, 21000, 15_000_000, 5"
+    })
+    void searchIterations(
+            final long initialGasUsed, final long requiredGasLimit, final long high, final int maxIterations) {
+        binaryGasEstimator.search(
+                (_, b) -> iterations.addAndGet(b),
+                gasLimit -> createTxnResult(initialGasUsed, gasLimit >= requiredGasLimit),
+                initialGasUsed,
+                high);
+
+        assertThat(iterations.get()).isLessThanOrEqualTo(maxIterations);
     }
 
     @ParameterizedTest
@@ -164,7 +187,8 @@ class BinaryGasEstimatorTest extends Web3IntegrationTest {
         "50000, 62500, 70000",
         "35000, 35000, 15_000_000"
     })
-    void searchAddsSingleMarginOverRequiredGasLimit(long initialGasUsed, long requiredGasLimit, long high) {
+    void searchAddsSingleMarginOverRequiredGasLimit(
+            final long initialGasUsed, final long requiredGasLimit, final long high) {
         final long estimated = binaryGasEstimator.search(
                 (_, b) -> iterations.addAndGet(b),
                 gasLimit -> createTxnResult(initialGasUsed, gasLimit >= requiredGasLimit),
@@ -174,11 +198,11 @@ class BinaryGasEstimatorTest extends Web3IntegrationTest {
         assertThat(estimated)
                 .as("the estimate keeps the 5% margin over the lowest successful gas limit")
                 .isGreaterThanOrEqualTo(requiredGasLimit + Math.ceilDiv(requiredGasLimit, 20));
+        final long maxSuccessfulLimit =
+                (long) Math.ceil(requiredGasLimit / (1 - properties.getEstimateGasErrorRatio()));
         assertThat(estimated)
-                .as("search slack adds at most the iteration threshold on top of the 5% margin")
-                .isLessThanOrEqualTo((long) Math.ceil(
-                        (requiredGasLimit + initialGasUsed * properties.getEstimateGasIterationThresholdPercent())
-                                * 1.05));
+                .as("search slack adds at most the error ratio on top of the 5% margin")
+                .isLessThanOrEqualTo(maxSuccessfulLimit + Math.ceilDiv(maxSuccessfulLimit, 20));
         assertThat(iterations.get()).isLessThanOrEqualTo(properties.getMaxGasEstimateRetriesCount());
     }
 

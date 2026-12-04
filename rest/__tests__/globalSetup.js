@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {extract} from 'tar';
-import {createGunzip} from 'node:zlib';
-import {pipeline} from 'node:stream/promises';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -11,7 +9,7 @@ import {PostgreSqlContainer} from '@testcontainers/postgresql';
 import {isV2Schema} from './testutils.js';
 
 const FLYWAY_DATA_PATH = path.join('.', 'build', process.platform === 'win32' ? 'flyway data' : 'flyway');
-const FLYWAY_VERSION = '13.11.1';
+const FLYWAY_VERSION = '13.13.0';
 const FLYWAY_EXE_PATH = path.join('.', 'node_modules', 'flyway', FLYWAY_VERSION, 'flyway');
 
 const DB_NAME = 'mirror_node';
@@ -80,7 +78,7 @@ const initializeFlyway = async () => {
       const response = await fetch(url);
 
       if (response.ok) {
-        await pipeline(response.body, createGunzip(), extract({cwd: destDir, strip: 1}));
+        await extract({input: response.body, cwd: destDir, strip: 1});
         console.info(`Downloaded Flyway CLI to ${FLYWAY_EXE_PATH}`);
         return;
       }
