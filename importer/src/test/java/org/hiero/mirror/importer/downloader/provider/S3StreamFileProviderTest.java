@@ -33,6 +33,7 @@ import java.util.concurrent.ForkJoinPool;
 import java.util.stream.Collectors;
 import lombok.SneakyThrows;
 import org.gaul.s3proxy.S3Proxy;
+import org.hiero.mirror.common.CommonProperties;
 import org.hiero.mirror.common.domain.StreamType;
 import org.hiero.mirror.common.domain.addressbook.AddressBookEntry;
 import org.hiero.mirror.common.domain.entity.EntityId;
@@ -80,7 +81,12 @@ import software.amazon.awssdk.services.s3.model.S3Exception;
 
 final class S3StreamFileProviderTest extends AbstractStreamFileProviderTest {
 
-    private static final String BAD_NODE_DIRECTORY = "record0.0.3";
+    // The node directories and the address book's node account IDs both follow the configured shard and realm
+    private static final String BAD_NODE_DIRECTORY = StreamType.RECORD.getNodePrefix()
+            + EntityId.of(
+                    CommonProperties.getInstance().getShard(),
+                    CommonProperties.getInstance().getRealm(),
+                    3L);
     private static final String FILE1 = "2022-07-13T08_46_08.041986003Z.rcd.gz";
     private static final String FILE1_SIGNATURE = "2022-07-13T08_46_08.041986003Z.rcd_sig";
     private static final String FILE2 = "2022-07-13T08_46_11.304284003Z.rcd.gz";
@@ -276,7 +282,6 @@ final class S3StreamFileProviderTest extends AbstractStreamFileProviderTest {
         properties.init();
 
         final var fileCopier = createDefaultFileCopier();
-        fileCopier.setIgnoreNonZeroRealmShard(true); // The address book's node account IDs have zero shard and realm
         fileCopier.copy();
         applyFailure(fileCopier.getTo().resolve(BAD_NODE_DIRECTORY), failure);
 
