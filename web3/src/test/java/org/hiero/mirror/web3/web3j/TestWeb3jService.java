@@ -25,7 +25,6 @@ import lombok.SneakyThrows;
 import org.bouncycastle.util.encoders.Hex;
 import org.hiero.mirror.common.domain.DomainBuilder;
 import org.hiero.mirror.common.domain.entity.EntityId;
-import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.service.ContractExecutionService;
 import org.hiero.mirror.web3.service.model.CallServiceParameters;
@@ -181,7 +180,9 @@ public class TestWeb3jService implements Web3jService {
         if (useContractCallDeploy) {
             var serviceParameters =
                     serviceParametersForTopLevelContractCreate(rawTransaction.getData(), ETH_CALL, sender);
-            runtimeCode = ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParameters, ctx));
+            runtimeCode = contractExecutionService
+                    .processCall(serviceParameters, _ -> {})
+                    .result();
         } else {
             runtimeCode = BytecodeUtils.extractRuntimeBytecode(rawTransaction.getData());
         }
@@ -213,7 +214,7 @@ public class TestWeb3jService implements Web3jService {
                 sender);
 
         final var mirrorNodeResult =
-                ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParameters, ctx));
+                contractExecutionService.processCall(serviceParameters, _ -> {}).result();
         res.setResult(transactionHash);
         res.setRawResponse(mirrorNodeResult);
         res.setId(request.getId());
@@ -229,8 +230,9 @@ public class TestWeb3jService implements Web3jService {
 
         // First get the transaction result
         final var serviceParametersForCall = serviceParametersForExecutionSingle(transaction, ETH_CALL, blockType);
-        final var result =
-                ContractCallContext.run(ctx -> contractExecutionService.processCall(serviceParametersForCall, ctx));
+        final var result = contractExecutionService
+                .processCall(serviceParametersForCall, _ -> {})
+                .result();
         transactionResult = result;
 
         // estimate gas is not supported for historical blocks so we ignore the estimate gas logic in historical context
@@ -238,8 +240,9 @@ public class TestWeb3jService implements Web3jService {
             // Then get the estimated gas
             final var serviceParametersForEstimate =
                     serviceParametersForExecutionSingle(transaction, ETH_ESTIMATE_GAS, blockType);
-            estimatedGas = () -> ContractCallContext.run(
-                    ctx -> contractExecutionService.processCall(serviceParametersForEstimate, ctx));
+            estimatedGas = () -> contractExecutionService
+                    .processCall(serviceParametersForEstimate, _ -> {})
+                    .result();
         }
 
         final var ethCall = new EthCall();

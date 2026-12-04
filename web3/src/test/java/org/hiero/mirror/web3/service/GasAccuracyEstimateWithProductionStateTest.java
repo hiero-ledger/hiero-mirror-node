@@ -28,7 +28,6 @@ import org.hiero.hapi.support.fees.FeeSchedule;
 import org.hiero.mirror.common.domain.balance.AccountBalance;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.entity.EntityType;
-import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.service.model.ContractExecutionParameters;
 import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hyperledger.besu.datatypes.Address;
@@ -65,7 +64,7 @@ class GasAccuracyEstimateWithProductionStateTest extends AbstractContractCallSer
                 request.path("value").asLong(0L),
                 request.get("gas").asLong());
         final long estimated = longValueOf.applyAsLong(
-                ContractCallContext.run(ctx -> contractExecutionService.processCall(params, ctx)));
+                contractExecutionService.processCall(params, _ -> {}).result());
 
         assertThat(isWithinExpectedGasRange(estimated, gasUsed))
                 .withFailMessage(ESTIMATE_GAS_ERROR_MESSAGE, estimated, gasUsed)
@@ -86,7 +85,7 @@ class GasAccuracyEstimateWithProductionStateTest extends AbstractContractCallSer
                 request.path("value").asLong(0L),
                 request.get("gas").asLong());
         final long estimated = longValueOf.applyAsLong(
-                ContractCallContext.run(ctx -> contractExecutionService.processCall(params, ctx)));
+                contractExecutionService.processCall(params, _ -> {}).result());
 
         assertThat(isWithinExpectedGasRange(estimated, gasUsed))
                 .withFailMessage(ESTIMATE_GAS_ERROR_MESSAGE, estimated, gasUsed)

@@ -49,6 +49,8 @@ public class ContractResult implements Persistable<Long> {
     @JsonSerialize(using = ListToStringSerializer.class)
     private List<Long> createdContractIds = Collections.emptyList();
 
+    private String errorDetails;
+
     private String errorMessage;
 
     @ToString.Exclude
@@ -95,6 +97,10 @@ public class ContractResult implements Persistable<Long> {
         return true; // Since we never update and use a natural ID, avoid Hibernate querying before insert
     }
 
+    public void setErrorDetails(String errorDetails) {
+        this.errorDetails = DomainUtils.sanitize(errorDetails);
+    }
+
     public void setErrorMessage(String errorMessage) {
         this.errorMessage = DomainUtils.sanitize(errorMessage);
     }
@@ -111,6 +117,11 @@ public class ContractResult implements Persistable<Long> {
 
     public abstract static class ContractResultBuilder<
             C extends ContractResult, B extends ContractResultBuilder<C, B>> {
+        public B errorDetails(String errorDetails) {
+            this.errorDetails = DomainUtils.sanitize(errorDetails);
+            return self();
+        }
+
         public B errorMessage(String errorMessage) {
             this.errorMessage = DomainUtils.sanitize(errorMessage);
             return self();

@@ -16,6 +16,9 @@ dependencies {
         add("implementation", "org.apache.ant:ant") {
             version { require("1.10.18") }
         }
+        add("implementation", "org.bouncycastle:bcprov-jdk18on") {
+            version { require("1.87") } // docker-java is out of date
+        }
     }
 
     val dockerJavaVersion = "3.7.1"
@@ -39,12 +42,12 @@ dependencies {
     implementation("org.cyclonedx:cyclonedx-gradle-plugin:3.6.1")
     // Also update version in db.go & globalSetup.js
     implementation("org.flywaydb:flyway-database-postgresql:13.13.0")
-    implementation("org.graalvm.buildtools:native-gradle-plugin:1.1.19")
+    implementation("org.graalvm.buildtools:native-gradle-plugin:1.1.20")
     implementation("org.gradle:test-retry-gradle-plugin:1.6.6")
     implementation("org.jooq:jooq-codegen-gradle:$jooqVersion")
     implementation("org.jooq:jooq-meta:$jooqVersion")
     implementation("org.jooq:jooq-postgres-extensions:${jooqVersion}")
-    implementation("org.openapitools:openapi-generator-gradle-plugin:7.27.0")
+    implementation("org.openapitools:openapi-generator-gradle-plugin:7.28.0")
     implementation("org.owasp:dependency-check-gradle:13.0.0")
     implementation("org.springframework.boot:spring-boot-gradle-plugin:4.2.0")
     implementation("org.testcontainers:testcontainers-postgresql:2.0.5")
