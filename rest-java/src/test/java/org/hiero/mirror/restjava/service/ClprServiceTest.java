@@ -14,11 +14,15 @@ import static org.mockito.Mockito.when;
 
 import java.util.List;
 import org.hiero.mirror.common.domain.clpr.ClprChannel;
+import org.hiero.mirror.common.domain.clpr.ClprConnector;
 import org.hiero.mirror.rest.model.ClprChannelStatus;
+import org.hiero.mirror.rest.model.ClprConnectorStatus;
 import org.hiero.mirror.restjava.common.RangeOperator;
 import org.hiero.mirror.restjava.dto.ClprChannelsRequest;
+import org.hiero.mirror.restjava.dto.ClprConnectorsRequest;
 import org.hiero.mirror.restjava.parameter.TimestampParameter;
 import org.hiero.mirror.restjava.repository.ClprChannelRepository;
+import org.hiero.mirror.restjava.repository.ClprConnectorRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.Sort.Direction;
@@ -26,14 +30,17 @@ import org.springframework.data.domain.Sort.Direction;
 final class ClprServiceTest {
 
     private static final byte[] CHANNEL_ID = new byte[] {1, 2, 3};
+    private static final byte[] CONNECTOR_ID = new byte[] {4, 5};
 
     private ClprChannelRepository channelRepository;
+    private ClprConnectorRepository connectorRepository;
     private ClprService service;
 
     @BeforeEach
     void setup() {
         channelRepository = mock(ClprChannelRepository.class);
-        service = new ClprServiceImpl(channelRepository);
+        connectorRepository = mock(ClprConnectorRepository.class);
+        service = new ClprServiceImpl(channelRepository, connectorRepository);
     }
 
     @Test
@@ -166,8 +173,110 @@ final class ClprServiceTest {
         verifyNoInteractions(channelRepository);
     }
 
+    @Test
+    void getConnectorsById() {
+        // given: without a timestamp the bounds are open, so this is the current state
+        when(connectorRepository.findByChannelIdAndConnectorIdAndTimestampBetween(
+                        CHANNEL_ID, CONNECTOR_ID, 0L, Long.MAX_VALUE, null))
+                .thenReturn(List.of(connector(org.hiero.mirror.common.domain.clpr.ClprConnectorStatus.ACTIVE)));
+        final var request = ClprConnectorsRequest.builder()
+                .channelId(CHANNEL_ID)
+                .connectorId(CONNECTOR_ID)
+                .build();
+
+        // when / then
+        assertThat(service.getConnectors(request)).singleElement().satisfies(c -> {
+            assertThat(c.getChannelId()).isEqualTo(CHANNEL_ID);
+            assertThat(c.getConnectorId()).isEqualTo(CONNECTOR_ID);
+            assertThat(c.getLockedStake()).isEqualTo(100L);
+            assertThat(c.getStatus()).isEqualTo(org.hiero.mirror.common.domain.clpr.ClprConnectorStatus.ACTIVE);
+        });
+    }
+
+    @Test
+    void getConnectorsByIdWithStatus() {
+        // given
+        final var request = ClprConnectorsRequest.builder()
+                .channelId(CHANNEL_ID)
+                .connectorId(CONNECTOR_ID)
+                .status(ClprConnectorStatus.ACTIVE)
+                .build();
+
+        // when
+        service.getConnectors(request);
+
+        // then
+        verify(connectorRepository)
+                .findByChannelIdAndConnectorIdAndTimestampBetween(
+                        CHANNEL_ID, CONNECTOR_ID, 0L, Long.MAX_VALUE, "ACTIVE");
+    }
+
+    @Test
+    void getConnectorsByIdAsOfTimestamp() {
+        // given: eq becomes lte, so the as-of range is (0, 150]
+        final var request = ClprConnectorsRequest.builder()
+                .channelId(CHANNEL_ID)
+                .connectorId(CONNECTOR_ID)
+                .status(ClprConnectorStatus.DELETED)
+                .timestamp(timestamp(param(RangeOperator.EQ, 150L)))
+                .build();
+
+        // when
+        service.getConnectors(request);
+
+        // then
+        verify(connectorRepository)
+                .findByChannelIdAndConnectorIdAndTimestampBetween(CHANNEL_ID, CONNECTOR_ID, 0L, 150L, "DELETED");
+    }
+
+    @Test
+    void getConnectorsList() {
+        // given
+        when(connectorRepository.findAllByChannelIdAndCreatedTimestampBetween(
+                        CHANNEL_ID, 0L, Long.MAX_VALUE, null, Direction.DESC, 25))
+                .thenReturn(List.of(
+                        connector(org.hiero.mirror.common.domain.clpr.ClprConnectorStatus.ACTIVE),
+                        connector(org.hiero.mirror.common.domain.clpr.ClprConnectorStatus.DELETED)));
+
+        // when / then
+        assertThat(service.getConnectors(
+                        ClprConnectorsRequest.builder().channelId(CHANNEL_ID).build()))
+                .extracting(c -> c.getStatus())
+                .containsExactly(
+                        org.hiero.mirror.common.domain.clpr.ClprConnectorStatus.ACTIVE,
+                        org.hiero.mirror.common.domain.clpr.ClprConnectorStatus.DELETED);
+    }
+
+    @Test
+    void getConnectorsListWithStatusAndOrder() {
+        // given
+        final var request = ClprConnectorsRequest.builder()
+                .channelId(CHANNEL_ID)
+                .order(Direction.ASC)
+                .status(ClprConnectorStatus.DELETED)
+                .timestamp(timestamp(param(RangeOperator.GTE, 100L), param(RangeOperator.LT, 200L)))
+                .build();
+
+        // when
+        service.getConnectors(request);
+
+        // then
+        verify(connectorRepository)
+                .findAllByChannelIdAndCreatedTimestampBetween(CHANNEL_ID, 100L, 199L, "DELETED", Direction.ASC, 25);
+    }
+
     private static ClprChannel channel(int status) {
         return item(CHANNEL_ID, 0L, status);
+    }
+
+    private static ClprConnector connector(org.hiero.mirror.common.domain.clpr.ClprConnectorStatus status) {
+        return ClprConnector.builder()
+                .channelId(CHANNEL_ID)
+                .connectorId(CONNECTOR_ID)
+                .createdTimestamp(1_000L)
+                .lockedStake(100L)
+                .status(status)
+                .build();
     }
 
     private static TimestampParameter param(RangeOperator operator, long value) {

@@ -494,6 +494,31 @@ paths:
           $ref: "#/components/responses/InvalidParameterError"
       tags:
         - clpr
+  /api/v1/clpr/channels/{channelId}/connectors:
+    get:
+      summary: List CLPR connectors on a channel
+      description: >-
+        Returns a list of the connectors created on a channel, ordered by `created_timestamp`. When `connector.id` is
+        supplied together with `timestamp`, returns that connector's state as of the given consensus timestamp.
+      operationId: getClprConnectors
+      parameters:
+        - $ref: "#/components/parameters/clprChannelIdPathParam"
+        - $ref: "#/components/parameters/clprConnectorIdQueryParam"
+        - $ref: "#/components/parameters/clprConnectorStatusQueryParam"
+        - $ref: "#/components/parameters/limitQueryParam"
+        - $ref: "#/components/parameters/orderQueryParamDesc"
+        - $ref: "#/components/parameters/timestampQueryParam"
+      responses:
+        200:
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClprConnectorsResponse"
+        400:
+          $ref: "#/components/responses/InvalidParameterError"
+      tags:
+        - clpr
   /api/v1/contracts/call:
     post:
       summary: Invoke a smart contract
@@ -2700,6 +2725,100 @@ components:
     ClprChannelStatus:
       description: The channel status
       enum: [ACTIVE, PAUSED, CLOSING, DRAINED, CLOSED]
+      example: ACTIVE
+      type: string
+    ClprConnectorInfo:
+      type: object
+      required:
+        - admin_key
+        - channel_id
+        - connector_contract_id
+        - connector_id
+        - created_timestamp
+        - identity_key
+        - in_flight_message_count
+        - locked_stake
+        - salt
+        - slash_count
+        - stake_recipient_id
+        - status
+        - timestamp
+      properties:
+        admin_key:
+          $ref: "#/components/schemas/Key"
+          description: The key that administers the connector
+        channel_id:
+          $ref: "#/components/schemas/HexBytes"
+          description: The id of the channel the connector was created on
+        connector_contract_id:
+          $ref: "#/components/schemas/EntityId"
+          description: The id of the connector contract
+        connector_id:
+          $ref: "#/components/schemas/HexBytes"
+          description: The connector id, keccak256(identity key, salt)
+        created_timestamp:
+          $ref: "#/components/schemas/Timestamp"
+          description: The consensus timestamp when the connector was created
+        identity_key:
+          $ref: "#/components/schemas/HexBytes"
+          description: The serialized public key the connector was created with
+        in_flight_message_count:
+          description: The number of messages the connector has authorized that haven't been acknowledged yet
+          format: int64
+          type: integer
+        locked_stake:
+          description: The stake locked by the connector
+          type: string
+          pattern: ^\d+$
+        salt:
+          $ref: "#/components/schemas/HexBytes"
+          description: The salt the connector id was derived with
+        slash_count:
+          description: The number of times the connector has been slashed
+          format: int64
+          type: integer
+        stake_recipient_id:
+          $ref: "#/components/schemas/EntityId"
+          description: The account that received the locked stake when the connector was deleted
+        status:
+          $ref: "#/components/schemas/ClprConnectorStatus"
+          description: The connector status
+        timestamp:
+          $ref: "#/components/schemas/TimestampRangeNullable"
+          description: The consensus timestamp range during which this connector state was valid
+      example:
+        admin_key:
+          _type: ED25519
+          key: "e5b2c4f1a0d3b6e9172839a4b5c6d7e8f9011223344556677889900aabbccddee"
+        channel_id: "0x1a2b3c"
+        connector_contract_id: "0.0.789"
+        connector_id: "0x4d5e6f"
+        created_timestamp: "1726874345.123456789"
+        identity_key: "0x04a1b2c3"
+        in_flight_message_count: 2
+        locked_stake: "100000000"
+        salt: "0x0000000000000000000000000000000000000000000000000000000000000001"
+        slash_count: 0
+        stake_recipient_id: null
+        status: ACTIVE
+        timestamp:
+          from: "1726874345.123456789"
+          to: null
+    ClprConnectorsResponse:
+      type: object
+      required:
+        - connectors
+        - links
+      properties:
+        connectors:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClprConnectorInfo"
+        links:
+          $ref: "#/components/schemas/Links"
+    ClprConnectorStatus:
+      description: The connector status. `DELETED` is deleted or banned by slashing.
+      enum: [ACTIVE, DELETED]
       example: ACTIVE
       type: string
     HexBytes:
@@ -5488,6 +5607,15 @@ components:
         channelId:
           summary: Example of a channel id
           value: 0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809
+    clprChannelIdPathParam:
+      name: channelId
+      description: The 32 byte channel id as 0x prefixed hex
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^0x[0-9a-fA-F]{64}$
+      example: "0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809"
     clprChannelStatusQueryParam:
       name: status
       description: Filter by channel status.
@@ -5495,6 +5623,34 @@ components:
       schema:
         type: string
         pattern: ^(ACTIVE|PAUSED|CLOSING|DRAINED|CLOSED)$
+      examples:
+        noValue:
+          summary: --
+          value: ""
+        active:
+          summary: Example of a status
+          value: ACTIVE
+    clprConnectorIdQueryParam:
+      name: connector.id
+      description: The 32 byte connector id as 0x prefixed hex.
+      in: query
+      schema:
+        type: string
+        pattern: ^0x[0-9a-fA-F]{64}$
+      examples:
+        noValue:
+          summary: --
+          value: ""
+        connectorId:
+          summary: Example of a connector id
+          value: 0x4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c
+    clprConnectorStatusQueryParam:
+      name: status
+      description: Filter by connector status.
+      in: query
+      schema:
+        type: string
+        pattern: ^(ACTIVE|DELETED)$
       examples:
         noValue:
           summary: --
