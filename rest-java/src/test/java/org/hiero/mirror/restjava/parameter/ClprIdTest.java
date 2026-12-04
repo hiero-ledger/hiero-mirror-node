@@ -32,11 +32,27 @@ final class ClprIdTest {
                 .isEqualTo(ClprId.valueOf("0x" + HEX).bytes());
     }
 
+    @Test
+    void equalsAndHashCode() {
+        final var id = ClprId.valueOf(HEX);
+        final var same = ClprId.valueOf("0x" + HEX.toUpperCase());
+        final var different = ClprId.valueOf("00" + HEX.substring(2));
+
+        assertThat(id).isEqualTo(same).hasSameHashCodeAs(same).isNotEqualTo(different);
+        assertThat(id).isNotEqualTo(null).isNotEqualTo(HEX);
+    }
+
+    @Test
+    void toStringReturnsHex() {
+        assertThat(ClprId.valueOf(HEX)).hasToString("0x" + HEX);
+    }
+
     @ParameterizedTest
     @NullAndEmptySource
     @ValueSource(
             strings = {
                 "0x",
+                "0X" + HEX,
                 "0x1234",
                 "eq:0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
                 "0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f80",
