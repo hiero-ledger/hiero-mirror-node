@@ -470,7 +470,7 @@ final class ClprControllerTest extends ControllerTest {
         }
 
         @ParameterizedTest
-        @ValueSource(strings = {"0x1234", "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809"})
+        @ValueSource(strings = {"0x1234", "xyz"})
         void invalidChannelId(String invalidChannelId) {
             // when
             final var callable = (org.assertj.core.api.ThrowableAssert.ThrowingCallable)

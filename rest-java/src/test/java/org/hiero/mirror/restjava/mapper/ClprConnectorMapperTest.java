@@ -18,7 +18,7 @@ final class ClprConnectorMapperTest {
 
     @BeforeEach
     void setup() {
-        mapper = new ClprConnectorMapperImpl(new CommonMapperImpl());
+        mapper = new ClprConnectorMapperImpl(new BytesMapperImpl(), new CommonMapperImpl());
     }
 
     @Test
