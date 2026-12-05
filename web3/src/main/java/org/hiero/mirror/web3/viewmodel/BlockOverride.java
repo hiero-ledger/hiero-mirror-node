@@ -4,13 +4,23 @@ package org.hiero.mirror.web3.viewmodel;
 
 import static org.hiero.mirror.web3.viewmodel.ContractCallRequest.ADDRESS_LENGTH;
 
+import com.fasterxml.jackson.annotation.JsonAutoDetect;
+import com.fasterxml.jackson.annotation.JsonAutoDetect.Visibility;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
+import java.time.Duration;
+import java.util.Objects;
+import lombok.AllArgsConstructor;
 import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+import lombok.experimental.Accessors;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.units.bigints.UInt256;
+import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.common.util.DomainUtils;
+import org.hiero.mirror.web3.exception.InvalidParametersException;
 import org.hiero.mirror.web3.validation.Hex;
 import org.hyperledger.besu.datatypes.Address;
 import org.jspecify.annotations.NullMarked;
@@ -23,35 +33,76 @@ import org.springframework.validation.annotation.Validated;
  * address. JSON names are snake_case through the global {@code spring.jackson.property-naming-strategy}.
  * {@code block_number} and {@code time} flow through the block state singletons, so the frame's block values and
  * {@code BLOCKHASH} see them too. The other fields are read by the mirror node opcode overrides.
- *
- * @param baseFeePerGas EVM {@code block.basefee} in weibar per gas
- * @param blobBaseFee   EVM {@code block.blobbasefee} in weibar per blob gas
- * @param blockNumber   EVM {@code block.number}. Also moves the range {@code BLOCKHASH} checks
- * @param feeRecipient  EVM {@code block.coinbase}. Defaults to the network fee collection account
- * @param gasLimit      EVM {@code block.gaslimit}
- * @param prevRandao    value returned by {@code PREVRANDAO}, zero-extended to 32 bytes
- * @param time          EVM {@code block.timestamp} in Unix seconds
  */
-@Builder
+@AllArgsConstructor
+@Builder(toBuilder = true)
+@Data
+@Accessors(fluent = true)
+@JsonAutoDetect(fieldVisibility = Visibility.ANY)
+@NoArgsConstructor
 @NullMarked
 @Validated
-public record BlockOverride(
-        @Nullable @PositiveOrZero Long baseFeePerGas,
-        @Nullable @Positive Long blobBaseFee,
-        @Nullable @PositiveOrZero Long blockNumber,
-
-        @Nullable @Hex(minLength = ADDRESS_LENGTH, maxLength = ADDRESS_LENGTH)
-        String feeRecipient,
-
-        @Nullable @Positive Long gasLimit,
-        @Nullable @PositiveOrZero Long prevRandao,
-        @Nullable @PositiveOrZero Long time) {
+public class BlockOverride {
 
     public static final BlockOverride EMPTY = BlockOverride.builder().build();
+
+    // The number of blocks a request can simulate ahead of the selected block, as in Ethereum clients.
+    static final long MAX_BLOCK_SPAN = 256L;
+
+    /** EVM {@code block.basefee} in weibar per gas. */
+    private @Nullable @PositiveOrZero Long baseFeePerGas;
+
+    /** EVM {@code block.blobbasefee} in weibar per blob gas. */
+    private @Nullable @Positive Long blobBaseFee;
+
+    /** EVM {@code block.number}. Also moves the range {@code BLOCKHASH} checks. */
+    private @Nullable @PositiveOrZero Long blockNumber;
+
+    /** EVM {@code block.coinbase}. Defaults to the network fee collection account. */
+    @Hex(minLength = ADDRESS_LENGTH, maxLength = ADDRESS_LENGTH)
+    private @Nullable String feeRecipient;
+
+    /** EVM {@code block.gaslimit}. */
+    private @Nullable @Positive Long gasLimit;
+
+    /** Value returned by {@code PREVRANDAO}, zero-extended to 32 bytes. */
+    private @Nullable @PositiveOrZero Long prevRandao;
+
+    /** EVM {@code block.timestamp} in Unix seconds. */
+    private @Nullable @PositiveOrZero Long time;
 
     /** Value returned by {@code COINBASE}, or null to keep the frame value. */
     public @Nullable Address feeRecipientAddress() {
         return feeRecipient == null || feeRecipient.isBlank() ? null : Address.fromHexString(feeRecipient.trim());
+    }
+
+    /**
+     * Completes the override of a simulated block that follows {@code previous}, or the selected {@code anchor} block
+     * for the first one. The block is the next block number unless overridden, and its time is one {@code blockPeriod}
+     * later for every block number it advances, unless overridden. Block numbers and times must increase, and a block
+     * number can be at most {@link #MAX_BLOCK_SPAN} blocks ahead of the selected block, as HIP-1485 requires.
+     */
+    public void initialize(
+            final RecordFile anchor, final @Nullable BlockOverride previous, final Duration blockPeriod) {
+        final long previousNumber = previous != null ? Objects.requireNonNull(previous.blockNumber) : anchor.getIndex();
+        final long previousTime = previous != null
+                ? Objects.requireNonNull(previous.time)
+                : anchor.getConsensusStart() / DomainUtils.NANOS_PER_SECOND;
+        if (blockNumber == null) {
+            blockNumber = previousNumber + 1;
+        } else if (blockNumber <= previousNumber) {
+            throw new InvalidParametersException(
+                    "block_override.block_number must be greater than the previous block's");
+        }
+        if (blockNumber - anchor.getIndex() > MAX_BLOCK_SPAN) {
+            throw new InvalidParametersException("block_override.block_number is too far ahead of the selected block");
+        }
+        if (time == null) {
+            // Block times must increase, so a block is at least a second after the previous one.
+            time = previousTime + (blockNumber - previousNumber) * Math.max(1L, blockPeriod.toSeconds());
+        } else if (time <= previousTime) {
+            throw new InvalidParametersException("block_override.time must be greater than the previous block's");
+        }
     }
 
     @JsonIgnore
