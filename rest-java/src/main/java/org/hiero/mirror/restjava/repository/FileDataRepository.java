@@ -4,14 +4,15 @@ package org.hiero.mirror.restjava.repository;
 
 import java.util.Optional;
 import org.hiero.mirror.common.domain.file.FileData;
-import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.stereotype.Repository;
 
 @Repository
 public interface FileDataRepository extends CrudRepository<FileData, Long> {
 
-    @Query(nativeQuery = true, value = """
+    // Without a match the aggregates return one row of nulls, which having filters out so the result is empty
+    @Query("""
             select
               max(consensus_timestamp) as consensus_timestamp,
               :fileId as entity_id,
@@ -30,10 +31,11 @@ public interface FileDataRepository extends CrudRepository<FileData, Long> {
               limit 1
             ) and consensus_timestamp <= :upperTimestamp
               and (transaction_type <> 19 or length(file_data) <> 0)
+            having count(*) > 0
             """)
     Optional<FileData> getFileAtTimestamp(long fileId, long lowerTimestamp, long upperTimestamp);
 
-    @Query(nativeQuery = true, value = """
+    @Query("""
             select max(consensus_timestamp)
             from file_data
             where entity_id = :fileId

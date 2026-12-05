@@ -8,9 +8,10 @@ import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME;
 import java.util.List;
 import java.util.Optional;
 import org.hiero.mirror.common.domain.contract.ContractState;
+import org.hiero.mirror.common.repository.ByteArrayResultSetExtractor;
 import org.hiero.mirror.web3.state.ContractSlotValue;
 import org.springframework.cache.annotation.Cacheable;
-import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.query.Param;
 
@@ -18,14 +19,14 @@ public interface ContractStateRepository extends CrudRepository<ContractState, L
 
     @Query(
             value = "select value from contract_state where contract_id = :contractId and slot =:key",
-            nativeQuery = true)
+            resultSetExtractorClass = ByteArrayResultSetExtractor.class)
     Optional<byte[]> findStorage(final Long contractId, final byte[] key);
 
-    @Query(value = """
+    @Query("""
                     select slot, value from contract_state
                     where contract_id = :contractId
                     and slot = any(:slots)
-                    """, nativeQuery = true)
+                    """)
     List<ContractSlotValue> findStorageBatch(@Param("contractId") Long contractId, @Param("slots") byte[][] slots);
 
     /**
@@ -52,6 +53,6 @@ public interface ContractStateRepository extends CrudRepository<ContractState, L
             and consensus_timestamp <= :blockTimestamp
             order by consensus_timestamp desc
             limit 1
-            """, nativeQuery = true)
+            """, resultSetExtractorClass = ByteArrayResultSetExtractor.class)
     Optional<byte[]> findStorageByBlockTimestamp(long id, byte[] slot, long blockTimestamp);
 }

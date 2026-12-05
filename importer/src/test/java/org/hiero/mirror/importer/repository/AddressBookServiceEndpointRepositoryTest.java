@@ -7,7 +7,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import jakarta.annotation.Resource;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -110,7 +109,7 @@ class AddressBookServiceEndpointRepositoryTest extends ImporterIntegrationTest {
                 .fileData("address book memo".getBytes())
                 .fileId(addressBookEntityId102);
 
-        List<AddressBookEntry> addressBookEntries = new ArrayList<>();
+        Set<AddressBookEntry> addressBookEntries = new HashSet<>();
         for (Integer accountNum : accountNums) {
             addressBookEntries.add(addressBookEntry(consensusTimestamp, accountNum, portNums));
         }

@@ -61,6 +61,21 @@ final class HookStorageRepositoryTest extends RestJavaIntegrationTest {
 
     @ParameterizedTest
     @EnumSource(Direction.class)
+    void findByOwnerIdAndHookIdAndKeyInAndDeletedIsFalseEmptyKeys(Direction order) {
+        // given
+        final var ownerId = domainBuilder.entityId();
+        persistHookStorage(ownerId, HOOK_ID, generateKeys(1).getFirst());
+
+        // when
+        final var hookStorage = repository.findByOwnerIdAndHookIdAndKeyInAndDeletedIsFalse(
+                ownerId.getId(), HOOK_ID, List.of(), order, 10);
+
+        // then
+        assertThat(hookStorage).isNotNull().isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Direction.class)
     void findByOwnerIdAndHookIdAndKeyBetweenAndDeletedIsFalse(Direction order) {
         // given
         final var keys = generateKeys(6);

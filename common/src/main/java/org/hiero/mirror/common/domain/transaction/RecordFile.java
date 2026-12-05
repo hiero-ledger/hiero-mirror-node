@@ -4,11 +4,6 @@ package org.hiero.mirror.common.domain.transaction;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.Enumerated;
-import jakarta.persistence.Id;
-import jakarta.persistence.Transient;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -24,12 +19,16 @@ import org.hiero.mirror.common.domain.StreamFile;
 import org.hiero.mirror.common.domain.StreamType;
 import org.hiero.mirror.common.domain.contract.Contract;
 import org.hiero.mirror.common.domain.file.FileData;
+import org.springframework.data.annotation.Id;
+import org.springframework.data.annotation.Transient;
+import org.springframework.data.relational.core.mapping.Column;
+import org.springframework.data.relational.core.mapping.Table;
 import org.springframework.data.util.Version;
 import org.springframework.util.CollectionUtils;
 
 @Builder(toBuilder = true)
 @Data
-@Entity
+@Table
 @AllArgsConstructor
 @NoArgsConstructor
 public class RecordFile implements StreamFile<RecordItem> {
@@ -58,7 +57,6 @@ public class RecordFile implements StreamFile<RecordItem> {
 
     private Long count;
 
-    @Enumerated
     private DigestAlgorithm digestAlgorithm;
 
     @ToString.Exclude
@@ -107,7 +105,7 @@ public class RecordFile implements StreamFile<RecordItem> {
 
     private String name;
 
-    @Column(name = "prev_hash")
+    @Column("prev_hash")
     @JsonProperty("prev_hash")
     @ToString.Exclude
     private String previousHash;

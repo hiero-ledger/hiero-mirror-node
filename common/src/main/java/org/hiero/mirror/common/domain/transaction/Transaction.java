@@ -4,11 +4,6 @@ package org.hiero.mirror.common.domain.transaction;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
-import jakarta.persistence.Convert;
-import jakarta.persistence.Entity;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
-import jakarta.persistence.Id;
 import java.util.ArrayList;
 import java.util.List;
 import lombok.AccessLevel;
@@ -17,21 +12,21 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
-import org.hiero.mirror.common.converter.EntityIdConverter;
 import org.hiero.mirror.common.converter.ListToStringSerializer;
 import org.hiero.mirror.common.converter.ObjectToStringSerializer;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.token.NftTransfer;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.jspecify.annotations.NonNull;
+import org.springframework.data.annotation.Id;
 import org.springframework.data.domain.Persistable;
+import org.springframework.data.relational.core.mapping.Column;
+import org.springframework.data.relational.core.mapping.Table;
 
 @AllArgsConstructor(access = AccessLevel.PRIVATE) // For builder
 @Builder
 @Data
-@Entity
+@Table
 @NoArgsConstructor
 public class Transaction implements Persistable<Long> {
 
@@ -45,11 +40,8 @@ public class Transaction implements Persistable<Long> {
     @Id
     private Long consensusTimestamp;
 
-    @Convert(converter = EntityIdConverter.class)
     private EntityId entityId;
 
-    @Enumerated(EnumType.STRING)
-    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
     private ErrataType errata;
 
     private Boolean highVolume;
@@ -64,30 +56,30 @@ public class Transaction implements Persistable<Long> {
 
     private Long initialBalance;
 
-    @JsonSerialize(using = ObjectToStringSerializer.class)
-    @JdbcTypeCode(SqlTypes.JSON)
-    private List<ItemizedTransfer> itemizedTransfer;
+    @JsonIgnore
+    @Column("itemized_transfer")
+    private ItemizedTransferListHolder itemizedTransferColumn;
 
+    @JsonIgnore
+    @Column("max_custom_fees")
     @ToString.Exclude
-    private byte[][] maxCustomFees;
+    private MaxCustomFeesHolder maxCustomFeesColumn;
 
     private Long maxFee;
 
     @ToString.Exclude
     private byte[] memo;
 
-    @JsonSerialize(using = ObjectToStringSerializer.class)
-    @JdbcTypeCode(SqlTypes.JSON)
-    private List<NftTransfer> nftTransfer;
+    @JsonIgnore
+    @Column("nft_transfer")
+    private NftTransferListHolder nftTransferColumn;
 
-    @Convert(converter = EntityIdConverter.class)
     private EntityId nodeAccountId;
 
     private Integer nonce;
 
     private Long parentConsensusTimestamp;
 
-    @Convert(converter = EntityIdConverter.class)
     private EntityId payerAccountId;
 
     private Integer result;
@@ -110,19 +102,19 @@ public class Transaction implements Persistable<Long> {
     private Long validStartNs;
 
     public void addItemizedTransfer(@NonNull ItemizedTransfer itemizedTransfer) {
-        if (this.itemizedTransfer == null) {
-            this.itemizedTransfer = new ArrayList<>();
+        if (itemizedTransferColumn == null) {
+            itemizedTransferColumn = new ItemizedTransferListHolder(new ArrayList<>());
         }
 
-        this.itemizedTransfer.add(itemizedTransfer);
+        itemizedTransferColumn.items().add(itemizedTransfer);
     }
 
     public void addNftTransfer(@NonNull NftTransfer nftTransfer) {
-        if (this.nftTransfer == null) {
-            this.nftTransfer = new ArrayList<>();
+        if (nftTransferColumn == null) {
+            nftTransferColumn = new NftTransferListHolder(new ArrayList<>());
         }
 
-        this.nftTransfer.add(nftTransfer);
+        nftTransferColumn.items().add(nftTransfer);
     }
 
     @JsonIgnore
@@ -131,10 +123,36 @@ public class Transaction implements Persistable<Long> {
         return consensusTimestamp;
     }
 
+    @JsonSerialize(using = ObjectToStringSerializer.class)
+    public List<ItemizedTransfer> getItemizedTransfer() {
+        return itemizedTransferColumn == null ? null : itemizedTransferColumn.items();
+    }
+
+    public byte[][] getMaxCustomFees() {
+        return maxCustomFeesColumn == null ? null : maxCustomFeesColumn.items();
+    }
+
+    @JsonSerialize(using = ObjectToStringSerializer.class)
+    public List<NftTransfer> getNftTransfer() {
+        return nftTransferColumn == null ? null : nftTransferColumn.items();
+    }
+
     @JsonIgnore
     @Override
     public boolean isNew() {
-        return true; // Since we never update and use a natural ID, avoid Hibernate querying before insert
+        return true; // Since we never update and use a natural ID, avoid querying before insert
+    }
+
+    public void setItemizedTransfer(List<ItemizedTransfer> value) {
+        this.itemizedTransferColumn = ItemizedTransferListHolder.of(value);
+    }
+
+    public void setMaxCustomFees(byte[][] value) {
+        this.maxCustomFeesColumn = MaxCustomFeesHolder.of(value);
+    }
+
+    public void setNftTransfer(List<NftTransfer> value) {
+        this.nftTransferColumn = NftTransferListHolder.of(value);
     }
 
     public void setResult(Integer result) {
@@ -167,6 +185,21 @@ public class Transaction implements Persistable<Long> {
     }
 
     public static class TransactionBuilder {
+        public TransactionBuilder itemizedTransfer(List<ItemizedTransfer> value) {
+            this.itemizedTransferColumn = ItemizedTransferListHolder.of(value);
+            return this;
+        }
+
+        public TransactionBuilder maxCustomFees(byte[][] value) {
+            this.maxCustomFeesColumn = MaxCustomFeesHolder.of(value);
+            return this;
+        }
+
+        public TransactionBuilder nftTransfer(List<NftTransfer> value) {
+            this.nftTransferColumn = NftTransferListHolder.of(value);
+            return this;
+        }
+
         public TransactionBuilder result(Integer result) {
             this.result = DomainUtils.toSmallint(result);
             return this;

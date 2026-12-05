@@ -2,35 +2,29 @@
 
 package org.hiero.mirror.common.domain.clpr;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
 import com.google.common.collect.Range;
-import jakarta.persistence.AttributeOverride;
-import jakarta.persistence.AttributeOverrides;
-import jakarta.persistence.Column;
-import jakarta.persistence.Convert;
-import jakarta.persistence.Embedded;
-import jakarta.persistence.Id;
-import jakarta.persistence.MappedSuperclass;
 import java.util.List;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
-import org.hibernate.annotations.JdbcTypeCode;
-import org.hibernate.type.SqlTypes;
-import org.hiero.mirror.common.converter.EntityIdConverter;
 import org.hiero.mirror.common.converter.ObjectToStringSerializer;
 import org.hiero.mirror.common.domain.History;
 import org.hiero.mirror.common.domain.Upsertable;
 import org.hiero.mirror.common.domain.entity.EntityId;
+import org.springframework.data.annotation.Id;
+import org.springframework.data.relational.core.mapping.Column;
+import org.springframework.data.relational.core.mapping.Embedded;
+import org.springframework.data.relational.core.mapping.InsertOnlyProperty;
 
 /**
  * On-ledger state for a single CLPR Channel, created in ACTIVE status by a single {@code ClprCreateChannel}
  * transaction.
  */
 @Data
-@MappedSuperclass
 @NoArgsConstructor
 @SuperBuilder(toBuilder = true)
 @ToString(onlyExplicitlyIncluded = true)
@@ -39,31 +33,31 @@ public abstract class AbstractClprChannel implements History {
 
     private Long ackedMessageId;
 
-    @Column(updatable = false)
+    @InsertOnlyProperty
     private String chainId;
 
     // CN encodes the channel ID (32 bytes) followed by the peer service address. The CLPR verifier
     // specification requires the cached manifest's service address to match this address, so we do
     // not store endpoint_manifest.service_address separately.
-    @Column(updatable = false)
+    @InsertOnlyProperty
     private byte[] channelContext;
 
     @Id
     @ToString.Include
     private byte[] channelId;
 
-    @Column(updatable = false)
+    @InsertOnlyProperty
     private byte[] configProofBytes;
 
-    @Column(updatable = false)
+    @InsertOnlyProperty
     @ToString.Include
     private Long createdTimestamp;
 
-    @JsonSerialize(using = ObjectToStringSerializer.class)
-    @JdbcTypeCode(SqlTypes.JSON)
-    private List<ClprEndpoint> endpointManifest;
+    @Column("endpoint_manifest")
+    @JsonIgnore
+    private ClprEndpointListHolder endpointManifestColumn;
 
-    @Column(updatable = false)
+    @InsertOnlyProperty
     private byte[] endpointManifestProofBytes;
 
     private Long endpointManifestProofTimestamp;
@@ -78,27 +72,18 @@ public abstract class AbstractClprChannel implements History {
 
     private Boolean peerManifestRecovered;
 
-    @AttributeOverrides({
-        @AttributeOverride(name = "maxGasPerMessage", column = @Column(name = "peer_max_gas_per_message")),
-        @AttributeOverride(name = "maxLocalEndpoints", column = @Column(name = "peer_max_local_endpoints")),
-        @AttributeOverride(name = "maxMessagePayloadBytes", column = @Column(name = "peer_max_message_payload_bytes")),
-        @AttributeOverride(name = "maxMessagesPerBundle", column = @Column(name = "peer_max_messages_per_bundle")),
-        @AttributeOverride(name = "maxPeerEndpoints", column = @Column(name = "peer_max_peer_endpoints")),
-        @AttributeOverride(name = "maxQueueDepth", column = @Column(name = "peer_max_queue_depth")),
-        @AttributeOverride(name = "maxSyncBytes", column = @Column(name = "peer_max_sync_bytes"))
-    })
-    @Embedded
+    @Embedded.Nullable(prefix = "peer_")
     @JsonUnwrapped(prefix = "peer_")
     private ClprThrottle peerThrottle;
 
-    @Column(updatable = false)
+    @InsertOnlyProperty
     private byte[] peerVerifier;
 
     private Long receivedMessageId;
 
     private byte[] receivedRunningHash;
 
-    @Column(updatable = false)
+    @InsertOnlyProperty
     private byte[] salt;
 
     private byte[] sentRunningHash;
@@ -115,10 +100,27 @@ public abstract class AbstractClprChannel implements History {
 
     private byte[] trustAnchorId;
 
-    @Column(updatable = false)
-    @Convert(converter = EntityIdConverter.class)
+    @InsertOnlyProperty
     private EntityId verifierContractId;
 
-    @Column(updatable = false)
+    @InsertOnlyProperty
     private byte[] verifierFingerprint;
+
+    @JsonSerialize(using = ObjectToStringSerializer.class)
+    public List<ClprEndpoint> getEndpointManifest() {
+        return endpointManifestColumn == null ? null : endpointManifestColumn.items();
+    }
+
+    public void setEndpointManifest(List<ClprEndpoint> endpointManifest) {
+        this.endpointManifestColumn = ClprEndpointListHolder.of(endpointManifest);
+    }
+
+    public abstract static class AbstractClprChannelBuilder<
+            C extends AbstractClprChannel, B extends AbstractClprChannelBuilder<C, B>> {
+
+        public B endpointManifest(List<ClprEndpoint> endpointManifest) {
+            this.endpointManifestColumn = ClprEndpointListHolder.of(endpointManifest);
+            return self();
+        }
+    }
 }

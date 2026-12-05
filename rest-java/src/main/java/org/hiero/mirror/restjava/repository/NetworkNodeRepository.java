@@ -5,10 +5,12 @@ package org.hiero.mirror.restjava.repository;
 import java.util.List;
 import org.hiero.mirror.common.domain.addressbook.AddressBookEntry;
 import org.hiero.mirror.restjava.dto.NetworkNodeDto;
-import org.springframework.data.jpa.repository.Query;
-import org.springframework.data.repository.CrudRepository;
+import org.springframework.data.jdbc.repository.query.Query;
+import org.springframework.data.repository.Repository;
 
-public interface NetworkNodeRepository extends CrudRepository<AddressBookEntry, AddressBookEntry.Id> {
+// Not a CrudRepository: the address book entry's Spring Data id, consensus_timestamp, is shared by every entry of a
+// book
+public interface NetworkNodeRepository extends Repository<AddressBookEntry, AddressBookEntry.Id> {
 
     /**
      * Unified query that handles optional nodeIds[] parameters. Performance is maintained through conditional SQL that
@@ -22,7 +24,7 @@ public interface NetworkNodeRepository extends CrudRepository<AddressBookEntry, 
      * @param limit          Maximum number of results to return
      * @return List of network node query results
      */
-    @Query(value = """
+    @Query("""
             with latest_address_book as (
                 select start_consensus_timestamp, end_consensus_timestamp, file_id
                 from address_book
@@ -100,7 +102,7 @@ public interface NetworkNodeRepository extends CrudRepository<AddressBookEntry, 
               case when :orderDirection = 'ASC' then abe.node_id end asc,
               case when :orderDirection = 'DESC' then abe.node_id end desc
             limit :limit
-            """, nativeQuery = true)
+            """)
     List<NetworkNodeDto> findNetworkNodes(
             Long fileId, Long[] nodeIds, long minNodeId, long maxNodeId, String orderDirection, int limit);
 }
