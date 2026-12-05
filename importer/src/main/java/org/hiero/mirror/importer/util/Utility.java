@@ -240,6 +240,24 @@ public class Utility {
         return DomainUtils.toSmallint(value);
     }
 
+    /**
+     * Maps a protobuf uint64, which Java reads as a signed long, onto a {@code bigint} column. A value of 2^63 or more
+     * reads as negative, so it's clamped to {@link Long#MAX_VALUE} and logged. Unlike {@link #handleRecoverableError},
+     * this only logs and never halts, even when halt-on-error is set, so it's safe for values that a peer controls.
+     */
+    public static long clampUint64(String description, long value) {
+        if (value >= 0) {
+            return value;
+        }
+
+        DomainUtils.logRecoverableError(
+                "{} {} exceeds the signed bigint range, storing {}",
+                description,
+                Long.toUnsignedString(value),
+                Long.MAX_VALUE);
+        return Long.MAX_VALUE;
+    }
+
     private static byte[] stripHexPrefix(byte[] data) {
         // If the first two bytes are hex prefix '0x', strip them
         if (data.length >= 2 && data[0] == (byte) 0x30 && data[1] == (byte) 0x78) {

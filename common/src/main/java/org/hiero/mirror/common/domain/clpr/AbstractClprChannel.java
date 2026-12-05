@@ -21,8 +21,8 @@ import org.springframework.data.relational.core.mapping.Embedded;
 import org.springframework.data.relational.core.mapping.InsertOnlyProperty;
 
 /**
- * On-ledger state for a single CLPR Channel, written once {@code channel_id} is known (see
- * {@link ClprChannelPendingCommitment} for the commit-only phase).
+ * On-ledger state for a single CLPR Channel, created in ACTIVE status by a single {@code ClprCreateChannel}
+ * transaction.
  */
 @Data
 @NoArgsConstructor
@@ -36,6 +36,9 @@ public abstract class AbstractClprChannel implements History {
     @InsertOnlyProperty
     private String chainId;
 
+    // CN encodes the channel ID (32 bytes) followed by the peer service address. The CLPR verifier
+    // specification requires the cached manifest's service address to match this address, so we do
+    // not store endpoint_manifest.service_address separately.
     @InsertOnlyProperty
     private byte[] channelContext;
 
@@ -57,39 +60,36 @@ public abstract class AbstractClprChannel implements History {
     @InsertOnlyProperty
     private byte[] endpointManifestProofBytes;
 
+    private Long endpointManifestProofTimestamp;
+
     private Long endpointManifestVersion;
 
     private Long lastConfigTimestamp;
 
     private Long nextMessageId;
 
-    @InsertOnlyProperty
-    private byte[] ownershipCommitment;
-
     private Long peerConfigTimestamp;
+
+    private Boolean peerManifestRecovered;
 
     @Embedded.Nullable(prefix = "peer_")
     @JsonUnwrapped(prefix = "peer_")
     private ClprThrottle peerThrottle;
 
     @InsertOnlyProperty
-    private byte[] publicKey;
+    private byte[] peerVerifier;
 
     private Long receivedMessageId;
 
     private byte[] receivedRunningHash;
 
+    @InsertOnlyProperty
+    private byte[] salt;
+
     private byte[] sentRunningHash;
 
-    @InsertOnlyProperty
-    private byte[] signature;
-
-    // Raw com.hederahashgraph.api.proto.java.ClprSignatureScheme wire number -- preserved as-is even if this mirror
+    // Raw com.hederahashgraph.api.proto.java.ClprChannelStatus wire number -- preserved as-is even if this mirror
     // node doesn't recognize it yet, rather than losing a value a newer consensus node sent.
-    @InsertOnlyProperty
-    private Integer signatureScheme;
-
-    // Raw com.hederahashgraph.api.proto.java.ClprChannelStatus wire number, same reasoning as signatureScheme above.
     @ToString.Include
     private Integer status;
 

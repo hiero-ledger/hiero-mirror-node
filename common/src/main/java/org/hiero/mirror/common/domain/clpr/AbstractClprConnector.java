@@ -17,10 +17,11 @@ import org.hiero.mirror.common.domain.entity.EntityId;
 import org.springframework.data.annotation.AccessType;
 import org.springframework.data.annotation.Transient;
 import org.springframework.data.relational.core.mapping.Embedded;
+import org.springframework.data.relational.core.mapping.InsertOnlyProperty;
 
 /**
- * On-ledger state for a single CLPR Connector, keyed by {@code (channelId, commitment)} since {@code connectorId}
- * isn't known until {@code ClprCompleteConnector} reveals it.
+ * On-ledger state for a single CLPR Connector, keyed by {@code (channelId, connectorId)} and created by a single
+ * {@code ClprCreateConnector} transaction. {@code deleted} is set once the connector is deregistered or banned.
  */
 @Data
 @NoArgsConstructor
@@ -28,49 +29,41 @@ import org.springframework.data.relational.core.mapping.Embedded;
 @Upsertable(history = true, skipPartialUpdate = true)
 public abstract class AbstractClprConnector implements History {
 
+    @InsertOnlyProperty
     @ToString.Exclude
     private byte[] adminKey;
 
     @Transient
     private byte[] channelId;
 
-    @Transient
-    private byte[] commitment;
-
+    @InsertOnlyProperty
     private EntityId connectorContractId;
 
-    // Null until ClprCompleteConnector reveals it.
+    @Transient
     private byte[] connectorId;
 
-    // Reset fresh by every ClprCompleteConnector, including reactivation after deregistration -- not the row's
-    // original registration time.
+    @InsertOnlyProperty
     private Long createdTimestamp;
+
+    private Boolean deleted;
+
+    // The registering public key as a serialized Key; connector_id is keccak256(public key || salt).
+    @InsertOnlyProperty
+    @ToString.Exclude
+    private byte[] identityKey;
 
     private Long inFlightMessageCount;
 
     // Mutable: ClprSubmitBundle slashing reduces this.
     private Long lockedStake;
 
-    // Not updatable=false: null at registration, set once by ClprCompleteConnector -- on an UPDATE of the existing
-    // row, not an INSERT, since the row already exists from registration.
-    @ToString.Exclude
-    private byte[] publicKey;
-
+    @InsertOnlyProperty
     @ToString.Exclude
     private byte[] salt;
-
-    @ToString.Exclude
-    private byte[] signature;
-
-    // Raw com.hederahashgraph.api.proto.java.ClprSignatureScheme wire number -- preserved as-is even if this mirror
-    // node doesn't recognize it yet, rather than losing a value a newer consensus node sent.
-    private Integer signatureScheme;
 
     private Long slashCount;
 
     private EntityId stakeRecipientId;
-
-    private ClprConnectorStatus status;
 
     private Range<Long> timestampRange;
 
@@ -79,7 +72,7 @@ public abstract class AbstractClprConnector implements History {
     @org.springframework.data.annotation.Id
     @JsonIgnore
     public Id getId() {
-        return new Id(channelId, commitment);
+        return new Id(channelId, connectorId);
     }
 
     public void setId(Id id) {
@@ -88,7 +81,7 @@ public abstract class AbstractClprConnector implements History {
         }
 
         this.channelId = id.getChannelId();
-        this.commitment = id.getCommitment();
+        this.connectorId = id.getConnectorId();
     }
 
     @AllArgsConstructor
@@ -99,6 +92,6 @@ public abstract class AbstractClprConnector implements History {
         private static final long serialVersionUID = 5327164893021746587L;
 
         private byte[] channelId;
-        private byte[] commitment;
+        private byte[] connectorId;
     }
 }
