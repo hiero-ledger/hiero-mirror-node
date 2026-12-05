@@ -15,6 +15,6 @@ public record AccessListHolder(List<AccessList> items) implements ListHolder<Acc
         if (list == null) {
             return null;
         }
-        return new AccessListHolder(List.copyOf(list));
+        return new AccessListHolder(list);
     }
 }

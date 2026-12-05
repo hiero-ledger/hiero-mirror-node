@@ -874,6 +874,32 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
         assertThat(addressBookRepository.count()).isOne();
     }
 
+    // Early address books set every node id to 0, so each entry's node id is derived from its account
+    @SneakyThrows
+    @Test
+    void verifyEarlyAddressBookEndpointsUseEntryNodeId() {
+        final var nodeAddressBook = NodeAddressBook.newBuilder()
+                .addNodeAddress(earlyNodeAddress(3, "127.0.0.3"))
+                .addNodeAddress(earlyNodeAddress(4, "127.0.0.4"))
+                .build();
+        final var path = dataPath.resolve("addressbook.bin");
+        Files.write(path, nodeAddressBook.toByteArray());
+        importerProperties.setInitialAddressBook(path);
+
+        addressBookService.migrate();
+        cacheManager.getCache(CACHE_NAME).clear();
+
+        assertThat(jdbcOperations.queryForList(
+                        "select node_id from address_book_service_endpoint order by ip_address_v4", Long.class))
+                .containsExactly(0L, 1L);
+        assertThat(addressBookService.getCurrent().getEntries())
+                .hasSize(2)
+                .allSatisfy(entry -> assertThat(entry.getServiceEndpoints())
+                        .singleElement()
+                        .returns(entry.getNodeId(), AddressBookServiceEndpoint::getNodeId)
+                        .returns("127.0.0." + (entry.getNodeId() + 3), AddressBookServiceEndpoint::getIpAddressV4));
+    }
+
     @Test
     void verifyDuplicateNodeAddressPerNodeIdAreCollapsed() throws UnknownHostException {
         List<NodeAddress> nodeAddressList = new ArrayList<>();
@@ -1313,6 +1339,15 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
     }
 
     @SuppressWarnings("deprecation")
+    private NodeAddress earlyNodeAddress(int accountNum, String ip) {
+        return NodeAddress.newBuilder()
+                .setIpAddress(ByteString.copyFromUtf8(ip))
+                .setNodeAccountId(domainBuilder.entityNum(accountNum).toAccountID())
+                .setNodeId(0L)
+                .setPortno(BASE_PORT)
+                .build();
+    }
+
     private NodeAddress getNodeAddress(
             int accountNum, String deprecatedMemo, String deprecatedIp, List<String> serviceEndpoints)
             throws UnknownHostException {

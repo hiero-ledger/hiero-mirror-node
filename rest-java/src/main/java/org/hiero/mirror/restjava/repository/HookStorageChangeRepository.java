@@ -92,6 +92,11 @@ public interface HookStorageChangeRepository extends PagingAndSortingRepository<
             long timestampUpperBound,
             Direction order,
             int limit) {
+        // An empty collection expands to "in ()", which is invalid SQL
+        if (keys.isEmpty()) {
+            return List.of();
+        }
+
         return order.isAscending()
                 ? findByKeyInAsc(ownerId, hookId, keys, timestampLowerBound, timestampUpperBound, limit)
                 : findByKeyInDesc(ownerId, hookId, keys, timestampLowerBound, timestampUpperBound, limit);

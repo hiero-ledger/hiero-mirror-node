@@ -15,6 +15,6 @@ public record FractionalFeesHolder(List<FractionalFee> items) implements ListHol
         if (list == null) {
             return null;
         }
-        return new FractionalFeesHolder(List.copyOf(list));
+        return new FractionalFeesHolder(list);
     }
 }

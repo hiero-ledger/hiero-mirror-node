@@ -10,8 +10,8 @@ import java.util.List;
  * Data JDBC as a separate aggregate table, so each JSONB list column is declared as a holder implementing this
  * interface and converted by {@link org.hiero.mirror.common.converter.JsonbJdbcConverters}.
  *
- * <p>Holders keep an immutable copy of the list, so the entity's getter can't be used to add elements, and changes
- * to a list after it was passed to the setter aren't seen. Build the list first, or use the entity's add methods.
+ * <p>Holders keep the list as given, without copying, like the {@code List} fields they replace: the entity's getter
+ * returns that same list, and the entity's add methods append to it.
  */
 public interface ListHolder<T> extends Serializable {
 

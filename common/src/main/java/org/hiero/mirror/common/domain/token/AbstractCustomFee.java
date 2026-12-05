@@ -73,31 +73,24 @@ public abstract class AbstractCustomFee implements History {
     }
 
     public void addFixedFee(@NonNull FixedFee fixedFee) {
-        // The setter stores an immutable copy, so switch to a mutable copy once and then append in place
-        if (fixedFeesColumn == null || !(fixedFeesColumn.items() instanceof ArrayList)) {
-            final var current = getFixedFees();
-            fixedFeesColumn = new FixedFeesHolder(current == null ? new ArrayList<>() : new ArrayList<>(current));
+        if (fixedFeesColumn == null) {
+            fixedFeesColumn = new FixedFeesHolder(new ArrayList<>());
         }
 
         fixedFeesColumn.items().add(fixedFee);
     }
 
     public void addFractionalFee(@NonNull FractionalFee fractionalFee) {
-        // The setter stores an immutable copy, so switch to a mutable copy once and then append in place
-        if (fractionalFeesColumn == null || !(fractionalFeesColumn.items() instanceof ArrayList)) {
-            final var current = getFractionalFees();
-            fractionalFeesColumn =
-                    new FractionalFeesHolder(current == null ? new ArrayList<>() : new ArrayList<>(current));
+        if (fractionalFeesColumn == null) {
+            fractionalFeesColumn = new FractionalFeesHolder(new ArrayList<>());
         }
 
         fractionalFeesColumn.items().add(fractionalFee);
     }
 
     public void addRoyaltyFee(@NonNull RoyaltyFee royaltyFee) {
-        // The setter stores an immutable copy, so switch to a mutable copy once and then append in place
-        if (royaltyFeesColumn == null || !(royaltyFeesColumn.items() instanceof ArrayList)) {
-            final var current = getRoyaltyFees();
-            royaltyFeesColumn = new RoyaltyFeesHolder(current == null ? new ArrayList<>() : new ArrayList<>(current));
+        if (royaltyFeesColumn == null) {
+            royaltyFeesColumn = new RoyaltyFeesHolder(new ArrayList<>());
         }
 
         royaltyFeesColumn.items().add(royaltyFee);

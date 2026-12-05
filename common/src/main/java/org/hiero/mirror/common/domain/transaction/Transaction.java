@@ -102,22 +102,16 @@ public class Transaction implements Persistable<Long> {
     private Long validStartNs;
 
     public void addItemizedTransfer(@NonNull ItemizedTransfer itemizedTransfer) {
-        // The setter stores an immutable copy, so switch to a mutable copy once and then append in place
-        if (itemizedTransferColumn == null || !(itemizedTransferColumn.items() instanceof ArrayList)) {
-            final var current = getItemizedTransfer();
-            itemizedTransferColumn =
-                    new ItemizedTransferListHolder(current == null ? new ArrayList<>() : new ArrayList<>(current));
+        if (itemizedTransferColumn == null) {
+            itemizedTransferColumn = new ItemizedTransferListHolder(new ArrayList<>());
         }
 
         itemizedTransferColumn.items().add(itemizedTransfer);
     }
 
     public void addNftTransfer(@NonNull NftTransfer nftTransfer) {
-        // The setter stores an immutable copy, so switch to a mutable copy once and then append in place
-        if (nftTransferColumn == null || !(nftTransferColumn.items() instanceof ArrayList)) {
-            final var current = getNftTransfer();
-            nftTransferColumn =
-                    new NftTransferListHolder(current == null ? new ArrayList<>() : new ArrayList<>(current));
+        if (nftTransferColumn == null) {
+            nftTransferColumn = new NftTransferListHolder(new ArrayList<>());
         }
 
         nftTransferColumn.items().add(nftTransfer);

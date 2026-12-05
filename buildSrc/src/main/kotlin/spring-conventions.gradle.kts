@@ -18,9 +18,8 @@ if (project.name != "graphql") {
 }
 
 // Spring Data AOT walks persistent types with ReflectionUtils; JDK internals (Throwable.backtrace,
-// FilterInputStream.in,
-// Reference.referent, etc.) require explicit opens on Java 16+ when third-party types subclass JDK
-// classes (protobuf).
+// FilterInputStream.in, Reference.referent, etc.) require explicit opens on Java 16+ when
+// third-party types subclass JDK classes (protobuf).
 tasks.withType<ProcessAot>().configureEach {
     jvmArgs(
         "--add-opens=java.base/java.lang=ALL-UNNAMED",
@@ -28,15 +27,11 @@ tasks.withType<ProcessAot>().configureEach {
         "--add-opens=java.base/java.io=ALL-UNNAMED",
     )
 
-    // Spring Data 4.0 generates bytecode property accessors (Entity__Accessor classes) that get/set
-    // fields through MethodHandles. In a native image, setting a primitive boolean field through
-    // them
-    // hits a GraalVM bug (oracle/graal#12596 / GR-71699) and fails with "Can not set boolean field
-    // ...
-    // to java.lang.Integer". Disable them so Spring Data falls back to reflection-based access,
-    // which
-    // also keeps importer ingestion on par with the original JPA based solution.
-    // TODO(GR-71699): drop the flag once the native builder ships the graal#13042 fix.
+    // Disable the bytecode property accessors Spring Data 4 generates (Entity__Accessor classes),
+    // so it gets and sets fields through reflection. With them, importer native image ingestion
+    // had higher and spikier batch latency than before the move from JPA. They also hit a GraalVM
+    // bug (oracle/graal#12596 / GR-71699) that's fixed in the pinned svm version, but the flag
+    // stays for ingestion performance. Measure ingestion with and without it before removing it.
     jvmArgs("-Dspring.aot.data.accessors.enabled=false")
 }
 

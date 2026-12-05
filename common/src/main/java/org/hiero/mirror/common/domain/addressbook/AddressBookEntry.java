@@ -34,24 +34,24 @@ import org.springframework.data.relational.core.mapping.Table;
  * (address_book_entry_consensus_timestamp/address_book_entry_node_id) on
  * address_book_service_endpoint, which do not exist.
  *
- * An @Id is required since AddressBookEntry is exposed as a standalone aggregate root through
- * CrudRepository<AddressBookEntry, Id> (which mandates exactly one id), and as the owner of the
- * {@link #serviceEndpoints} {@code @MappedCollection} it must supply the identifier value that Spring Data JDBC stamps
- * into each endpoint's back-reference column. That column is consensus_timestamp. Annotating nodeId with @Id instead
- * would write the node_id into the endpoints' consensus_timestamp column.
+ * An @Id is required since AddressBookEntry is loaded as a standalone aggregate root through its repositories, and as
+ * the owner of the {@link #serviceEndpoints} {@code @MappedCollection} it must supply the identifier value that Spring
+ * Data JDBC stamps into each endpoint's back-reference column. That column is consensus_timestamp. Annotating nodeId
+ * with @Id instead would write the node_id into the endpoints' consensus_timestamp column. Spring Data reads the
+ * identifier of a Persistable through getId() instead of the @Id property, so getId() returns consensusTimestamp too.
  *
- * Because that @Id is not unique on its own (all entries in one book share a timestamp),
- * AddressBookEntryRepository#findById is overridden to filter on both key
- * columns, and isNew() always returns true to force inserts and skip the id-based existence check.
- * nodeId is therefore persisted as a plain column while still participating in the entry's logical identity
- * through equals/hashCode.
+ * Because that @Id is not unique on its own (all entries in one book share a timestamp), the repositories extend
+ * Repository instead of CrudRepository, so no id-based delete, exists or find method acts on every entry of a book.
+ * AddressBookEntryRepository#findById filters on both key columns instead, and isNew() always returns true to force
+ * inserts and skip the id-based existence check. nodeId is therefore persisted as a plain column while still
+ * participating in the entry's logical identity through equals/hashCode and {@link Id}.
  */
 @Builder(toBuilder = true)
 @Data
 @Table
 @NoArgsConstructor
 @AllArgsConstructor(access = AccessLevel.PRIVATE) // For builder
-public class AddressBookEntry implements Persistable<AddressBookEntry.Id> {
+public class AddressBookEntry implements Persistable<Long> {
 
     private String description;
 
@@ -98,8 +98,8 @@ public class AddressBookEntry implements Persistable<AddressBookEntry.Id> {
 
     @JsonIgnore
     @Override
-    public Id getId() {
-        return new Id(consensusTimestamp, nodeId);
+    public Long getId() {
+        return consensusTimestamp;
     }
 
     @JsonIgnore
@@ -108,6 +108,9 @@ public class AddressBookEntry implements Persistable<AddressBookEntry.Id> {
         return true; // Since we never update and use a natural ID, avoid querying before insert
     }
 
+    /**
+     * The (consensus_timestamp, node_id) primary key, used as the key type of the repositories.
+     */
     @Data
     @AllArgsConstructor
     @NoArgsConstructor

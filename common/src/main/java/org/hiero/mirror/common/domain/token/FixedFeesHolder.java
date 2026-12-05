@@ -15,6 +15,6 @@ public record FixedFeesHolder(List<FixedFee> items) implements ListHolder<FixedF
         if (list == null) {
             return null;
         }
-        return new FixedFeesHolder(List.copyOf(list));
+        return new FixedFeesHolder(list);
     }
 }

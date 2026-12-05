@@ -16,6 +16,6 @@ public record NftTransferListHolder(List<NftTransfer> items) implements ListHold
         if (list == null) {
             return null;
         }
-        return new NftTransferListHolder(List.copyOf(list));
+        return new NftTransferListHolder(list);
     }
 }

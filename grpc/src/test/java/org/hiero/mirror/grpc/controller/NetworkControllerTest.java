@@ -15,11 +15,13 @@ import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import java.net.InetAddress;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.hiero.mirror.common.domain.addressbook.AddressBook;
 import org.hiero.mirror.common.domain.addressbook.AddressBookEntry;
+import org.hiero.mirror.common.domain.addressbook.AddressBookServiceEndpoint;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.grpc.GrpcIntegrationTest;
 import org.hiero.mirror.grpc.service.AddressBookProperties;
@@ -233,39 +235,23 @@ final class NetworkControllerTest extends GrpcIntegrationTest {
     }
 
     private AddressBookEntry addressBookEntry() {
-        final var addressBookEntry = domainBuilder
-                .addressBookEntry(0)
+        return domainBuilder
+                .addressBookEntry(1)
                 .customize(a -> a.consensusTimestamp(CONSENSUS_TIMESTAMP))
                 .persist();
-
-        final var endpoint = domainBuilder
-                .addressBookServiceEndpoint()
-                .customize(e -> e.consensusTimestamp(CONSENSUS_TIMESTAMP)
-                        .ipAddressV4("10.0.0.1")
-                        .nodeId(addressBookEntry.getNodeId())
-                        .port(50211)
-                        .domainName(""))
-                .persist();
-        addressBookEntry.getServiceEndpoints().add(endpoint);
-        return addressBookEntry;
     }
 
     private AddressBookEntry addressBookEntryCustomized(String domainName, String ipAddress, int port) {
-        final var addressBookEntry = domainBuilder
-                .addressBookEntry(0)
-                .customize(a -> a.consensusTimestamp(CONSENSUS_TIMESTAMP))
-                .persist();
-
+        final var serviceEndpoints = new HashSet<AddressBookServiceEndpoint>();
         final var endpoint = domainBuilder
                 .addressBookServiceEndpoint()
-                .customize(e -> e.consensusTimestamp(CONSENSUS_TIMESTAMP)
-                        .ipAddressV4(ipAddress)
-                        .nodeId(addressBookEntry.getNodeId())
-                        .port(port)
-                        .domainName(domainName))
+                .customize(a -> a.domainName(domainName).ipAddressV4(ipAddress).port(port))
+                .get();
+        serviceEndpoints.add(endpoint);
+        return domainBuilder
+                .addressBookEntry(1)
+                .customize(a -> a.serviceEndpoints(serviceEndpoints).consensusTimestamp(CONSENSUS_TIMESTAMP))
                 .persist();
-        addressBookEntry.getServiceEndpoints().add(endpoint);
-        return addressBookEntry;
     }
 
     @SuppressWarnings("deprecation")

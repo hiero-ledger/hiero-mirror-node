@@ -16,6 +16,6 @@ public record LedgerNodeContributionListHolder(List<LedgerNodeContribution> item
         if (list == null) {
             return null;
         }
-        return new LedgerNodeContributionListHolder(List.copyOf(list));
+        return new LedgerNodeContributionListHolder(list);
     }
 }

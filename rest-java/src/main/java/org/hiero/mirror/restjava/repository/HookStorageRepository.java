@@ -54,6 +54,11 @@ public interface HookStorageRepository extends PagingAndSortingRepository<HookSt
 
     default List<HookStorage> findByOwnerIdAndHookIdAndKeyInAndDeletedIsFalse(
             long ownerId, long hookId, List<byte[]> keys, Direction order, int limit) {
+        // An empty collection expands to "in ()", which is invalid SQL
+        if (keys.isEmpty()) {
+            return List.of();
+        }
+
         return order.isAscending()
                 ? findByKeyInAsc(ownerId, hookId, keys, limit)
                 : findByKeyInDesc(ownerId, hookId, keys, limit);

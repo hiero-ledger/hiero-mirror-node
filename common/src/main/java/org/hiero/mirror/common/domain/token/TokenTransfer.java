@@ -17,7 +17,7 @@ import org.springframework.data.relational.core.mapping.Embedded;
 import org.springframework.data.relational.core.mapping.Table;
 
 @AllArgsConstructor(access = AccessLevel.PRIVATE) // For Builder
-@Builder(toBuilder = true)
+@Builder
 @Data
 @Table
 @NoArgsConstructor
@@ -45,6 +45,7 @@ public class TokenTransfer implements Persistable<TokenTransfer.Id> {
         return true; // Since we never update and use a natural ID, avoid querying before insert
     }
 
+    @Builder(toBuilder = true)
     @Data
     @AllArgsConstructor
     @NoArgsConstructor

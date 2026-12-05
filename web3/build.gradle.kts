@@ -202,8 +202,6 @@ tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.removeIf { it == "-Werror" }
 }
 
-// Append flags; do not replace jvmArgs (processAot needs --add-opens from
-// spring-conventions).
 tasks.withType<JavaExec>().configureEach {
     jvmArgs("--enable-preview", "--enable-native-access=ALL-UNNAMED")
 }

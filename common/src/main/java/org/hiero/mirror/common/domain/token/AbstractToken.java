@@ -19,7 +19,7 @@ import org.springframework.data.relational.core.mapping.InsertOnlyProperty;
 @NoArgsConstructor
 @SuperBuilder(toBuilder = true)
 @Upsertable(history = true, skipPartialUpdate = true)
-public abstract class AbstractToken implements History {
+public class AbstractToken implements History {
 
     @InsertOnlyProperty
     private Long createdTimestamp;

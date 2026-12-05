@@ -413,7 +413,7 @@ public class AddressBookServiceImpl implements AddressBookService {
                     nodeIds.getLeft(), k -> getAddressBookEntry(nodeAddressProto, consensusTimestamp, nodeIds));
 
             Set<AddressBookServiceEndpoint> updatedList = new HashSet<>(addressBookEntry.getServiceEndpoints());
-            updatedList.addAll(getAddressBookServiceEndpoints(nodeAddressProto, consensusTimestamp));
+            updatedList.addAll(getAddressBookServiceEndpoints(nodeAddressProto, consensusTimestamp, nodeIds.getLeft()));
             addressBookEntry.setServiceEndpoints(updatedList);
         }
 
@@ -479,9 +479,9 @@ public class AddressBookServiceImpl implements AddressBookService {
         return builder.build();
     }
 
+    // nodeId is the entry's node id, which differs from the proto's for early address books (see getNodeIds)
     private Set<AddressBookServiceEndpoint> getAddressBookServiceEndpoints(
-            NodeAddress nodeAddressProto, long consensusTimestamp) throws UnknownHostException {
-        var nodeId = nodeAddressProto.getNodeId();
+            NodeAddress nodeAddressProto, long consensusTimestamp, long nodeId) throws UnknownHostException {
         Set<AddressBookServiceEndpoint> serviceEndpoints = new HashSet<>();
 
         // create an AddressBookServiceEndpoint for deprecated port and IP if populated

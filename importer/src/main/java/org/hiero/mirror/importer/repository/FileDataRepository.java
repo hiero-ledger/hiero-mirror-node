@@ -38,6 +38,7 @@ public interface FileDataRepository extends CrudRepository<FileData, Long> {
     List<FileData> findAddressBooksBetween(
             long startConsensusTimestamp, long endConsensusTimestamp, Collection<Long> entityIds, long limit);
 
+    // Without a match the aggregates return one row of nulls, which having filters out so the result is empty
     @Query("""
             select
               max(consensus_timestamp) as consensus_timestamp,
@@ -56,6 +57,7 @@ public interface FileDataRepository extends CrudRepository<FileData, Long> {
               limit 1
             ) and consensus_timestamp <= :timestamp
               and (transaction_type <> 19 or length(file_data) <> 0)
+            having count(*) > 0
             """)
     Optional<FileData> getFileAtTimestamp(long fileId, long timestamp);
 }

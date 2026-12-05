@@ -8,6 +8,7 @@ import static org.hiero.mirror.importer.config.CacheConfiguration.CACHE_NAME;
 import java.util.Optional;
 import org.hiero.mirror.common.domain.clpr.AbstractClprConnector;
 import org.hiero.mirror.common.domain.clpr.ClprConnector;
+import org.hiero.mirror.common.repository.ByteArrayResultSetExtractor;
 import org.jspecify.annotations.Nullable;
 import org.springframework.cache.annotation.CacheConfig;
 import org.springframework.cache.annotation.CachePut;
@@ -28,13 +29,12 @@ public interface ClprConnectorRepository extends CrudRepository<ClprConnector, A
     @Query("select * from clpr_connector where channel_id = :channelId and connector_id = :connectorId")
     Optional<ClprConnector> findByChannelIdAndConnectorId(byte[] channelId, byte[] connectorId);
 
-    // Spring Data JDBC treats a byte[] return type as a collection of bytes, so read the commitment from the entity
     @Cacheable(key = "@spelHelper.getCacheKey(#channelId, #connectorId)", sync = true)
-    default byte @Nullable [] findCommitmentByChannelIdAndConnectorId(byte[] channelId, byte[] connectorId) {
-        return findByChannelIdAndConnectorId(channelId, connectorId)
-                .map(ClprConnector::getCommitment)
-                .orElse(null);
-    }
+    @Query(
+            value =
+                    "select commitment from clpr_connector where channel_id = :channelId and connector_id = :connectorId",
+            resultSetExtractorClass = ByteArrayResultSetExtractor.class)
+    byte @Nullable [] findCommitmentByChannelIdAndConnectorId(byte[] channelId, byte[] connectorId);
 
     @CachePut(
             key = "@spelHelper.getCacheKey(#connector.channelId, #connector.connectorId)",

@@ -11,7 +11,7 @@ import org.springframework.data.jdbc.repository.config.DefaultQueryMappingConfig
 @Configuration
 class RestJavaQueryMappingConfiguration {
 
-    // Contributed to the common QueryMappingConfiguration bean, which adds JPA-like null-id row handling
+    // Spring Data JDBC repositories use this bean's row mappers for query methods returning these types
     @Bean
     DefaultQueryMappingConfiguration restJavaQueryMappings() {
         return new DefaultQueryMappingConfiguration()

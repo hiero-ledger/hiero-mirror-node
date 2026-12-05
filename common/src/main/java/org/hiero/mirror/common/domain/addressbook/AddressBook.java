@@ -32,7 +32,6 @@ public class AddressBook {
 
     @EqualsAndHashCode.Exclude
     @Builder.Default
-    @ToString.Exclude
     @MappedCollection(idColumn = "consensus_timestamp")
     private Set<AddressBookEntry> entries = new HashSet<>();
 

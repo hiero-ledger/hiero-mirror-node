@@ -6,9 +6,11 @@ import java.util.List;
 import org.hiero.mirror.common.domain.addressbook.AddressBookEntry;
 import org.hiero.mirror.restjava.dto.NetworkNodeDto;
 import org.springframework.data.jdbc.repository.query.Query;
-import org.springframework.data.repository.CrudRepository;
+import org.springframework.data.repository.Repository;
 
-public interface NetworkNodeRepository extends CrudRepository<AddressBookEntry, AddressBookEntry.Id> {
+// Not a CrudRepository: the address book entry's Spring Data id, consensus_timestamp, is shared by every entry of a
+// book
+public interface NetworkNodeRepository extends Repository<AddressBookEntry, AddressBookEntry.Id> {
 
     /**
      * Unified query that handles optional nodeIds[] parameters. Performance is maintained through conditional SQL that

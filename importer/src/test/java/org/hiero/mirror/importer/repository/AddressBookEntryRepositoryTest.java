@@ -18,7 +18,7 @@ class AddressBookEntryRepositoryTest extends ImporterIntegrationTest {
     void save() {
         var addressBookEntry = domainBuilder.addressBookEntry().get();
         addressBookEntryRepository.save(addressBookEntry);
-        assertThat(addressBookEntryRepository.findById(addressBookEntry.getId()))
+        assertThat(addressBookEntryRepository.findById(id(addressBookEntry)))
                 .get()
                 .isEqualTo(addressBookEntry);
     }
@@ -31,32 +31,27 @@ class AddressBookEntryRepositoryTest extends ImporterIntegrationTest {
         final var entry1 = addressBookEntryRepository.save(addressBookEntry(timestamp, 1L, 3));
 
         // when / then each entry is loaded with only its own node's endpoints
-        assertThat(addressBookEntryRepository.findById(entry0.getId()))
-                .get()
-                .satisfies(entry -> assertEndpoints(entry, 2));
-        assertThat(addressBookEntryRepository.findById(entry1.getId()))
-                .get()
-                .satisfies(entry -> assertEndpoints(entry, 3));
+        assertThat(addressBookEntryRepository.findById(id(entry0))).get().satisfies(entry -> assertEndpoints(entry, 2));
+        assertThat(addressBookEntryRepository.findById(id(entry1))).get().satisfies(entry -> assertEndpoints(entry, 3));
         assertThat(addressBookEntryRepository.findAll())
                 .hasSize(2)
                 .allSatisfy(entry -> assertEndpoints(entry, entry.getNodeId() == 0L ? 2 : 3));
     }
 
     private AddressBookEntry addressBookEntry(long consensusTimestamp, long nodeId, int endpoints) {
-        final var entry = domainBuilder
+        return domainBuilder
                 .addressBookEntry(endpoints)
                 .customize(e -> e.consensusTimestamp(consensusTimestamp).nodeId(nodeId))
                 .get();
-        entry.getServiceEndpoints().forEach(endpoint -> {
-            endpoint.setConsensusTimestamp(consensusTimestamp);
-            endpoint.setNodeId(nodeId);
-        });
-        return entry;
     }
 
     private void assertEndpoints(AddressBookEntry entry, int expectedCount) {
         assertThat(entry.getServiceEndpoints())
                 .hasSize(expectedCount)
                 .allSatisfy(endpoint -> assertThat(endpoint.getNodeId()).isEqualTo(entry.getNodeId()));
+    }
+
+    private static AddressBookEntry.Id id(AddressBookEntry entry) {
+        return new AddressBookEntry.Id(entry.getConsensusTimestamp(), entry.getNodeId());
     }
 }

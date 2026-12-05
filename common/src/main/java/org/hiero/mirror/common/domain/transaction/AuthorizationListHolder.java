@@ -15,6 +15,6 @@ public record AuthorizationListHolder(List<Authorization> items) implements List
         if (list == null) {
             return null;
         }
-        return new AuthorizationListHolder(List.copyOf(list));
+        return new AuthorizationListHolder(list);
     }
 }

@@ -16,6 +16,6 @@ public record ClprEndpointListHolder(List<ClprEndpoint> items) implements ListHo
         if (list == null) {
             return null;
         }
-        return new ClprEndpointListHolder(List.copyOf(list));
+        return new ClprEndpointListHolder(list);
     }
 }

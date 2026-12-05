@@ -15,6 +15,6 @@ public record ItemizedTransferListHolder(List<ItemizedTransfer> items) implement
         if (list == null) {
             return null;
         }
-        return new ItemizedTransferListHolder(List.copyOf(list));
+        return new ItemizedTransferListHolder(list);
     }
 }

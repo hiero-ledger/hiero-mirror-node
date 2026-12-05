@@ -16,6 +16,6 @@ public record ServiceEndpointsHolder(List<RegisteredServiceEndpoint> items)
         if (list == null) {
             return null;
         }
-        return new ServiceEndpointsHolder(List.copyOf(list));
+        return new ServiceEndpointsHolder(list);
     }
 }

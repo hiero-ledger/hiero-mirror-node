@@ -140,7 +140,7 @@ public class NetworkServiceImpl implements NetworkService {
                         .nodeId(nodeId)
                         .description(view.description())
                         .memo(view.memo())
-                        .nodeAccountId(EntityId.of(view.nodeAccountId()))
+                        .nodeAccountId(view.nodeAccountId() == null ? null : EntityId.of(view.nodeAccountId()))
                         .nodeCertHash(view.nodeCertHash())
                         .publicKey(view.publicKey())
                         // Override node stake

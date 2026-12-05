@@ -68,9 +68,8 @@ public final class OrdinalEnumJdbcConverters {
                 return null;
             }
 
-            final var values = TYPES.get(targetType.getType());
-            final int ordinal = (Integer) source;
-            return ordinal >= 0 && ordinal < values.length ? values[ordinal] : null;
+            // Like Hibernate's ORDINAL mapping, an ordinal outside the enum fails the read instead of reading as null
+            return TYPES.get(targetType.getType())[(Integer) source];
         }
     }
 }

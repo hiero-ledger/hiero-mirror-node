@@ -20,7 +20,7 @@ import org.springframework.data.relational.core.mapping.Embedded;
 @NoArgsConstructor
 @SuperBuilder(toBuilder = true)
 @Upsertable(history = true)
-public abstract class AbstractTokenAirdrop implements History {
+public class AbstractTokenAirdrop implements History {
 
     // A negative amount is a change to add to the existing pending amount
     @UpsertColumn(coalesce = """

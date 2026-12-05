@@ -3,16 +3,15 @@
 package org.hiero.mirror.common.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
 
 import com.google.common.base.CaseFormat;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Stream;
-import org.hiero.mirror.common.converter.EntityIdToLongConverter;
-import org.hiero.mirror.common.converter.LongToEntityIdConverter;
-import org.hiero.mirror.common.converter.PGobjectToRangeReadingConverter;
-import org.hiero.mirror.common.converter.RangeToPGobjectWritingConverter;
+import javax.sql.DataSource;
+import org.hiero.mirror.common.CommonConfiguration;
 import org.hiero.mirror.common.domain.addressbook.AddressBookServiceEndpoint;
 import org.hiero.mirror.common.domain.addressbook.NodeStake;
 import org.hiero.mirror.common.domain.clpr.ClprConnector;
@@ -51,24 +50,37 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.BeanWrapperImpl;
-import org.springframework.data.jdbc.core.convert.JdbcCustomConversions;
-import org.springframework.data.relational.core.conversion.MappingRelationalConverter;
-import org.springframework.data.relational.core.mapping.RelationalMappingContext;
+import org.springframework.context.support.StaticApplicationContext;
+import org.springframework.data.jdbc.core.convert.JdbcConverter;
+import org.springframework.data.jdbc.core.convert.RelationResolver;
+import org.springframework.data.jdbc.core.dialect.JdbcPostgresDialect;
+import org.springframework.data.jdbc.core.mapping.JdbcMappingContext;
+import org.springframework.data.relational.RelationalManagedTypes;
 import org.springframework.data.relational.domain.RowDocument;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcOperations;
 
 class CompositeIdMappingTest {
 
-    private final RelationalMappingContext mappingContext = new RelationalMappingContext();
-    private final MappingRelationalConverter converter;
+    private final JdbcConverter converter;
+    private final JdbcMappingContext mappingContext;
 
+    // Built by CommonConfiguration like in production, so the test reads with the same converters and JdbcConverter
     CompositeIdMappingTest() {
-        var conversions = new JdbcCustomConversions(List.of(
-                new EntityIdToLongConverter(),
-                new LongToEntityIdConverter(),
-                new PGobjectToRangeReadingConverter(),
-                new RangeToPGobjectWritingConverter()));
-        mappingContext.setSimpleTypeHolder(conversions.getSimpleTypeHolder());
-        converter = new MappingRelationalConverter(mappingContext, conversions);
+        final var applicationContext = new StaticApplicationContext();
+        applicationContext.getBeanFactory().registerSingleton("dataSource", mock(DataSource.class));
+        applicationContext.getBeanFactory().registerSingleton("jdbcDialect", JdbcPostgresDialect.INSTANCE);
+        applicationContext.refresh();
+        final var configuration = new CommonConfiguration(applicationContext.getBeanProvider(DataSource.class));
+        configuration.setApplicationContext(applicationContext);
+        final var conversions = configuration.jdbcCustomConversions();
+        mappingContext =
+                configuration.jdbcMappingContext(Optional.empty(), conversions, RelationalManagedTypes.empty());
+        converter = configuration.jdbcConverter(
+                mappingContext,
+                mock(NamedParameterJdbcOperations.class),
+                mock(RelationResolver.class),
+                conversions,
+                JdbcPostgresDialect.INSTANCE);
     }
 
     @ParameterizedTest(name = "{0}")

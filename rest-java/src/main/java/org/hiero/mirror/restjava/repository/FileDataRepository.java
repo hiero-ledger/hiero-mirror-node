@@ -11,6 +11,7 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface FileDataRepository extends CrudRepository<FileData, Long> {
 
+    // Without a match the aggregates return one row of nulls, which having filters out so the result is empty
     @Query("""
             select
               max(consensus_timestamp) as consensus_timestamp,
@@ -30,6 +31,7 @@ public interface FileDataRepository extends CrudRepository<FileData, Long> {
               limit 1
             ) and consensus_timestamp <= :upperTimestamp
               and (transaction_type <> 19 or length(file_data) <> 0)
+            having count(*) > 0
             """)
     Optional<FileData> getFileAtTimestamp(long fileId, long lowerTimestamp, long upperTimestamp);
 

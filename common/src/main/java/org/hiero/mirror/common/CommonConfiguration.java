@@ -8,7 +8,6 @@ import java.util.List;
 import javax.sql.DataSource;
 import org.hiero.mirror.common.config.AddressBookEntryEndpointCallback;
 import org.hiero.mirror.common.config.CommonRuntimeHints;
-import org.hiero.mirror.common.config.NullIdQueryMappingConfiguration;
 import org.hiero.mirror.common.converter.ByteArrayArrayJdbcConverters;
 import org.hiero.mirror.common.converter.EntityIdToLongConverter;
 import org.hiero.mirror.common.converter.JsonbJdbcConverters;
@@ -28,12 +27,10 @@ import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceProperties;
 import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails;
-import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.ImportRuntimeHints;
 import org.springframework.context.annotation.Lazy;
-import org.springframework.context.annotation.Primary;
 import org.springframework.data.jdbc.core.convert.DataAccessStrategy;
 import org.springframework.data.jdbc.core.convert.DefaultJdbcTypeFactory;
 import org.springframework.data.jdbc.core.convert.IdGeneratingEntityCallback;
@@ -45,9 +42,7 @@ import org.springframework.data.jdbc.core.dialect.JdbcDialect;
 import org.springframework.data.jdbc.core.dialect.JdbcPostgresDialect;
 import org.springframework.data.jdbc.core.mapping.JdbcMappingContext;
 import org.springframework.data.jdbc.repository.config.AbstractJdbcConfiguration;
-import org.springframework.data.jdbc.repository.config.DefaultQueryMappingConfiguration;
 import org.springframework.data.jdbc.repository.config.JdbcConfiguration;
-import org.springframework.data.mapping.callback.EntityCallbacks;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcOperations;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -189,23 +184,6 @@ public final class CommonConfiguration extends AbstractJdbcConfiguration {
 
     private NamedParameterJdbcOperations internalJdbcOperations() {
         return new NamedParameterJdbcTemplate(dataSourceProvider.getObject());
-    }
-
-    // Maps rows whose id column(s) are NULL to no entity, matching the previous JPA behavior for aggregate queries.
-    // Module-specific row mappers can be contributed via a DefaultQueryMappingConfiguration bean.
-    @Bean
-    @Primary
-    QueryMappingConfiguration queryMappingConfiguration(
-            ApplicationContext applicationContext,
-            JdbcMappingContext jdbcMappingContext,
-            JdbcConverter jdbcConverter,
-            ObjectProvider<DefaultQueryMappingConfiguration> customMappings) {
-        var delegate = customMappings.getIfAvailable(() -> null);
-        return new NullIdQueryMappingConfiguration(
-                jdbcConverter,
-                delegate != null ? delegate : QueryMappingConfiguration.EMPTY,
-                EntityCallbacks.create(applicationContext),
-                jdbcMappingContext);
     }
 
     @Override

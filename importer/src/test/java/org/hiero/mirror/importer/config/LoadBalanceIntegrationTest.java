@@ -3,10 +3,12 @@
 package org.hiero.mirror.importer.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Map;
 import javax.sql.DataSource;
 import org.hiero.mirror.importer.ImporterIntegrationTest;
+import org.hiero.mirror.importer.repository.ReconciliationJobRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -27,11 +29,40 @@ final class LoadBalanceIntegrationTest extends ImporterIntegrationTest {
     @Autowired
     private NamedParameterJdbcOperations namedParameterJdbcOperations;
 
+    @Autowired
+    private ReconciliationJobRepository reconciliationJobRepository;
+
     @Test
     void prefixesSpringDataJdbcQueries() {
-        // Spring Data JDBC repositories execute their queries through this bean
+        // Spring Data JDBC repositories execute their @Query and derived query methods through this bean
         assertThat(namedParameterJdbcOperations.queryForObject(SQL, Map.of(), String.class))
                 .isEqualTo(PREFIX + SQL);
+    }
+
+    @Test
+    void prefixesSpringDataJdbcRepositoryStatements() {
+        // CRUD methods such as save run through the data access strategy, which has its own JDBC template. The trigger
+        // fails the statement with the SQL as the database received it. Only the schema owner can create it.
+        final var ownerJdbcOperations = new JdbcTemplate(flywayDataSource);
+        ownerJdbcOperations.execute("""
+                create function fail_with_current_query() returns trigger language plpgsql as $$
+                begin
+                  raise exception '%', current_query();
+                end
+                $$;
+                create trigger fail_with_current_query before insert or update on reconciliation_job
+                  for each row execute function fail_with_current_query();
+                """);
+
+        try {
+            final var reconciliationJob = domainBuilder.reconciliationJob().get();
+            assertThatThrownBy(() -> reconciliationJobRepository.save(reconciliationJob))
+                    .rootCause()
+                    .hasMessageStartingWith("ERROR: " + PREFIX)
+                    .hasMessageContaining("reconciliation_job");
+        } finally {
+            ownerJdbcOperations.execute("drop function fail_with_current_query() cascade");
+        }
     }
 
     @Test

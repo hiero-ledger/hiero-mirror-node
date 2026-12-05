@@ -15,6 +15,6 @@ public record RoyaltyFeesHolder(List<RoyaltyFee> items) implements ListHolder<Ro
         if (list == null) {
             return null;
         }
-        return new RoyaltyFeesHolder(List.copyOf(list));
+        return new RoyaltyFeesHolder(list);
     }
 }
