@@ -3,6 +3,7 @@
 package org.hiero.mirror.restjava.repository;
 
 import java.util.List;
+import java.util.Optional;
 import org.hiero.mirror.common.domain.clpr.ClprMessage;
 import org.hiero.mirror.restjava.dto.ClprMessageDto;
 import org.jspecify.annotations.Nullable;
@@ -126,6 +127,20 @@ public interface ClprMessageRepository extends Repository<ClprMessage, ClprMessa
             @Nullable Integer type,
             int limit);
 
+    /** The start of a channel's message history, which is when the channel was created. */
+    @Query(value = "select created_timestamp from clpr_channel where channel_id = :channelId", nativeQuery = true)
+    Optional<Long> findStartTimestampByChannelId(byte[] channelId);
+
+    /** The start of a connector's message history, which is when the later of its channel and itself was created. */
+    @Query(value = """
+            select greatest(c.created_timestamp, cn.created_timestamp)
+            from clpr_channel c
+            join clpr_connector cn on cn.channel_id = c.channel_id
+            where c.channel_id = :channelId
+            and cn.connector_id = :connectorId
+            """, nativeQuery = true)
+    Optional<Long> findStartTimestampByChannelIdAndConnectorId(byte[] channelId, byte[] connectorId);
+
     /** Returns the channel's messages dispatched for the connector within the bounds, in the given order. */
     default List<ClprMessageDto> findByChannelIdAndConnectorIdAndTimestampBetween(
             byte[] channelId,
@@ -157,5 +172,15 @@ public interface ClprMessageRepository extends Repository<ClprMessage, ClprMessa
         return order.isAscending()
                 ? findByChannelIdAsc(channelId, lowerBound, upperBound, messageIdLower, messageIdUpper, type, limit)
                 : findByChannelIdDesc(channelId, lowerBound, upperBound, messageIdLower, messageIdUpper, type, limit);
+    }
+
+    /**
+     * Returns when the history of the channel's messages, or of the connector's messages when given, started. It's
+     * empty when the channel or connector doesn't exist, and it doesn't depend on there being any messages.
+     */
+    default Optional<Long> findStartTimestamp(byte[] channelId, byte @Nullable [] connectorId) {
+        return connectorId != null
+                ? findStartTimestampByChannelIdAndConnectorId(channelId, connectorId)
+                : findStartTimestampByChannelId(channelId);
     }
 }

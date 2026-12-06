@@ -180,6 +180,56 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
     }
 
     @Test
+    void findStartTimestamp() {
+        // given: a channel created at 1, and a connector created at 500 that has no messages
+        final var channelId = persistChannel(0L);
+        final var connectorId = domainBuilder.bytes(32);
+        persistConnector(channelId, connectorId, 500L);
+
+        // when / then
+        assertThat(repository.findStartTimestamp(channelId, null)).contains(1L);
+        assertThat(repository.findStartTimestamp(channelId, connectorId)).contains(500L);
+        assertThat(repository.findStartTimestamp(channelId, domainBuilder.bytes(32)))
+                .isEmpty();
+        assertThat(repository.findStartTimestamp(domainBuilder.bytes(32), null)).isEmpty();
+    }
+
+    @Test
+    void findByChannelIdReturnsResponseAndControlMessagesWithoutConnector() {
+        // given
+        final var channelId = persistChannel(0L);
+        final var response = domainBuilder
+                .clprResponseMessage()
+                .customize(m -> m.channelId(channelId).consensusTimestamp(100L).messageId(1L))
+                .persist();
+        final var control = domainBuilder
+                .clprControlMessage()
+                .customize(m -> m.channelId(channelId).consensusTimestamp(200L).messageId(2L))
+                .persist();
+
+        // when
+        final var actual = repository.findByChannelIdAndTimestampBetween(
+                channelId, 0L, 1000L, 0L, Long.MAX_VALUE, null, Direction.ASC, 10);
+
+        // then
+        assertThat(actual)
+                .satisfiesExactly(
+                        dto -> {
+                            assertThat(dto.messageId()).isEqualTo(response.getMessageId());
+                            assertThat(dto.messageType()).isEqualTo(PayloadCase.MESSAGE_REPLY.getNumber());
+                            assertThat(dto.connectorId()).isNull();
+                            assertThat(dto.replyStatus()).isEqualTo(response.getReplyStatus());
+                            assertThat(dto.replyToMessageId()).isEqualTo(response.getReplyToMessageId());
+                        },
+                        dto -> {
+                            assertThat(dto.messageId()).isEqualTo(control.getMessageId());
+                            assertThat(dto.messageType()).isEqualTo(PayloadCase.CONTROL.getNumber());
+                            assertThat(dto.connectorId()).isNull();
+                            assertThat(dto.messageData()).isNull();
+                        });
+    }
+
+    @Test
     void mapsColumns() {
         // given
         final var channelId = persistChannel(0L);

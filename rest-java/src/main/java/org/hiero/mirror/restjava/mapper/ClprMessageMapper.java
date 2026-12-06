@@ -31,18 +31,28 @@ public interface ClprMessageMapper extends CollectionMapper<ClprMessageDto, Clpr
             case MESSAGE -> ClprMessageType.DATA;
             case MESSAGE_REPLY -> ClprMessageType.RESPONSE;
             case CONTROL -> ClprMessageType.CONTROL;
-            case null, default -> throw new IllegalStateException("Unknown CLPR message type " + number);
+            case null, default -> ClprMessageType.UNKNOWN;
         };
     }
 
-    /** The stored value is the proto wire number. */
+    /** The stored value is the proto wire number. A number this version doesn't know is {@code UNKNOWN}. */
     default ClprMessageReplyStatus mapReplyStatus(@Nullable Integer number) {
         if (number == null) {
             return null;
         }
 
-        return ClprMessageReplyStatus.fromValue(
-                com.hederahashgraph.api.proto.java.ClprMessageReplyStatus.forNumber(number)
-                        .name());
+        // Matched by name since the proto enum's constants differ between the protobuf jars on the classpath
+        final var status = com.hederahashgraph.api.proto.java.ClprMessageReplyStatus.forNumber(number);
+        if (status == null) {
+            return ClprMessageReplyStatus.UNKNOWN;
+        }
+
+        for (final var value : ClprMessageReplyStatus.values()) {
+            if (value.getValue().equals(status.name())) {
+                return value;
+            }
+        }
+
+        return ClprMessageReplyStatus.UNKNOWN;
     }
 }

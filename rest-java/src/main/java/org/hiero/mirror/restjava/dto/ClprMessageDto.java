@@ -21,7 +21,7 @@ public record ClprMessageDto(
         long consensusTimestamp,
         byte[] messageData,
         long messageId,
-        Integer messageType,
+        int messageType,
         Integer replyStatus,
         Long replyToMessageId,
         byte[] runningHash,

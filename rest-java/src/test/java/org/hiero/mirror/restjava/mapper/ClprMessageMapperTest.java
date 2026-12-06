@@ -9,6 +9,8 @@ import com.hederahashgraph.api.proto.java.ClprMessageReplyStatus;
 import org.hiero.mirror.restjava.dto.ClprMessageDto;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 final class ClprMessageMapperTest {
 
@@ -76,5 +78,58 @@ final class ClprMessageMapperTest {
         assertThat(actual.getSender()).isNull();
         assertThat(actual.getTargetApplication()).isNull();
         assertThat(actual.getType().getValue()).isEqualTo("RESPONSE");
+    }
+
+    @Test
+    void mapUnknownTypeAndReplyStatus() {
+        // given: numbers this version doesn't know must not fail the whole response
+        final var message = ClprMessageDto.builder()
+                .channelId(new byte[] {0x01})
+                .messageType(99)
+                .replyStatus(99)
+                .build();
+
+        // when
+        final var actual = mapper.map(message);
+
+        // then
+        assertThat(actual.getType().getValue()).isEqualTo("UNKNOWN");
+        assertThat(actual.getReplyStatus().getValue()).isEqualTo("UNKNOWN");
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ClprMessageReplyStatus.class,
+            names = {"UNRECOGNIZED"},
+            mode = EnumSource.Mode.EXCLUDE)
+    void mapEveryReplyStatus(ClprMessageReplyStatus status) {
+        // given
+        final var message = ClprMessageDto.builder()
+                .channelId(new byte[] {0x01})
+                .messageType(PayloadCase.MESSAGE_REPLY.getNumber())
+                .replyStatus(status.getNumber())
+                .build();
+
+        // when / then
+        assertThat(mapper.map(message).getReplyStatus().getValue()).isEqualTo(status.name());
+    }
+
+    @Test
+    void mapControl() {
+        // given
+        final var message = ClprMessageDto.builder()
+                .channelId(new byte[] {0x01})
+                .messageType(PayloadCase.CONTROL.getNumber())
+                .build();
+
+        // when
+        final var actual = mapper.map(message);
+
+        // then
+        assertThat(actual.getType().getValue()).isEqualTo("CONTROL");
+        assertThat(actual.getConnectorId()).isNull();
+        assertThat(actual.getMessageData()).isNull();
+        assertThat(actual.getReplyStatus()).isNull();
+        assertThat(actual.getSender()).isNull();
     }
 }

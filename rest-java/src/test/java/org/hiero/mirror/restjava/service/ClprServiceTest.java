@@ -13,14 +13,16 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.hederahashgraph.api.proto.java.ClprMessagePayload.PayloadCase;
 import java.util.List;
-import org.hiero.mirror.common.domain.clpr.ClprChannel;
+import java.util.Optional;
 import java.util.stream.Stream;
+import org.hiero.mirror.common.domain.clpr.ClprChannel;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.rest.model.ClprChannelStatus;
 import org.hiero.mirror.rest.model.ClprMessageType;
@@ -33,7 +35,6 @@ import org.hiero.mirror.restjava.parameter.NumberRangeParameter;
 import org.hiero.mirror.restjava.parameter.TimestampParameter;
 import org.hiero.mirror.restjava.repository.ClprChannelRepository;
 import org.hiero.mirror.restjava.repository.ClprMessageRepository;
-import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -347,7 +348,7 @@ final class ClprServiceTest {
     }
 
     @Test
-    void getMessagesDefaultDescendingEmptyWindowHasNoResume() {
+    void getMessagesDefaultDescendingEmptyWindowOfUnknownChannelHasNoResume() {
         // when
         final var result = service.getMessages(
                 ClprMessagesRequest.builder().channelId(CHANNEL_ID).build());
@@ -359,10 +360,10 @@ final class ClprServiceTest {
     }
 
     @Test
-    void getMessagesDefaultAscendingReturnsLatestMaximumRangeWithoutResume() {
+    void getMessagesAscendingWithoutLowerBoundStartsAtHistoryAndResumesForward() {
         // given
         final long max = properties.getMaxClprMessagesTimestampRange().toNanos();
-        final long before = DomainUtils.now();
+        when(messageRepository.findStartTimestamp(CHANNEL_ID, null)).thenReturn(Optional.of(1_000L));
 
         // when
         final var result = service.getMessages(ClprMessagesRequest.builder()
@@ -370,12 +371,136 @@ final class ClprServiceTest {
                 .order(Direction.ASC)
                 .build());
 
-        // then
-        final long after = DomainUtils.now();
+        // then: the window is the first one, and the next link crawls on up to now
         final var bounds = captureMessageBounds();
-        assertThat(bounds.upper()).isBetween(before, after);
-        assertThat(bounds.upper() - bounds.lower()).isEqualTo(max);
+        assertThat(bounds.lower()).isEqualTo(1_000L);
+        assertThat(bounds.upper()).isEqualTo(1_000L + max);
+        assertThat(result.resumeTimestamp()).isEqualTo(1_000L + max);
+    }
+
+    @Test
+    void getMessagesAscendingWithUpperOnlyLinksOnToNewerMessages() {
+        // given: timestamp=lt:X&order=asc must not drop what's before X - 30d
+        final long max = properties.getMaxClprMessagesTimestampRange().toNanos();
+        when(messageRepository.findStartTimestamp(CHANNEL_ID, null)).thenReturn(Optional.of(1_000L));
+
+        // when
+        final var result = service.getMessages(ClprMessagesRequest.builder()
+                .channelId(CHANNEL_ID)
+                .order(Direction.ASC)
+                .timestamp(timestamp(param(RangeOperator.LT, 3 * max)))
+                .build());
+
+        // then
+        final var bounds = captureMessageBounds();
+        assertThat(bounds.lower()).isEqualTo(1_000L);
+        assertThat(bounds.upper()).isEqualTo(1_000L + max);
+        assertThat(result.resumeTimestamp()).isEqualTo(1_000L + max);
+    }
+
+    @Test
+    void getMessagesAscendingWithoutLowerBoundStartsAtConnectorCreation() {
+        // given: the connector was created long after the channel
+        when(messageRepository.findStartTimestamp(CHANNEL_ID, CONNECTOR_ID)).thenReturn(Optional.of(50_000L));
+
+        // when
+        service.getMessages(ClprMessagesRequest.builder()
+                .channelId(CHANNEL_ID)
+                .connectorId(CONNECTOR_ID)
+                .order(Direction.ASC)
+                .build());
+
+        // then
+        verifyMessagesQuery(
+                50_000L, 50_000L + properties.getMaxClprMessagesTimestampRange().toNanos(), true);
+    }
+
+    @Test
+    void getMessagesAscendingWithoutLowerBoundForUnknownChannelIsEmpty() {
+        // when
+        final var result = service.getMessages(ClprMessagesRequest.builder()
+                .channelId(CHANNEL_ID)
+                .order(Direction.ASC)
+                .build());
+
+        // then
+        assertThat(result.messages()).isEmpty();
         assertThat(result.resumeTimestamp()).isNull();
+        verify(messageRepository, never())
+                .findByChannelIdAndTimestampBetween(
+                        any(), anyLong(), anyLong(), anyLong(), anyLong(), any(), any(), anyInt());
+    }
+
+    @Test
+    void getMessagesDescendingEmptyWindowResumesBackToHistoryStart() {
+        // given: a quiet period longer than the window, with nothing returned
+        when(messageRepository.findStartTimestamp(CHANNEL_ID, null)).thenReturn(Optional.of(1L));
+
+        // when
+        final var result = service.getMessages(
+                ClprMessagesRequest.builder().channelId(CHANNEL_ID).build());
+
+        // then
+        assertThat(result.messages()).isEmpty();
+        assertThat(result.resumeTimestamp()).isEqualTo(captureMessageBounds().lower());
+    }
+
+    @Test
+    void getMessagesDescendingEmptyWindowStopsAtConnectorCreation() {
+        // given: the connector was created inside the window
+        when(messageRepository.findStartTimestamp(CHANNEL_ID, CONNECTOR_ID))
+                .thenReturn(Optional.of(DomainUtils.now() - 1_000_000_000L));
+
+        // when
+        final var result = service.getMessages(ClprMessagesRequest.builder()
+                .channelId(CHANNEL_ID)
+                .connectorId(CONNECTOR_ID)
+                .build());
+
+        // then
+        assertThat(result.resumeTimestamp()).isNull();
+    }
+
+    @ParameterizedTest
+    @EnumSource(Direction.class)
+    void getMessagesTruncatesLowerOnlyRange(Direction order) {
+        // given
+        final long max = properties.getMaxClprMessagesTimestampRange().toNanos();
+        final long lower = 1_000L;
+        final long now = DomainUtils.now();
+        final var request = ClprMessagesRequest.builder()
+                .channelId(CHANNEL_ID)
+                .order(order)
+                .timestamp(timestamp(param(RangeOperator.GTE, lower)))
+                .build();
+
+        // when
+        final var result = service.getMessages(request);
+
+        // then: the upper bound is now, and the window is the oldest part when ascending, the newest when descending
+        final var bounds = captureMessageBounds();
+        if (order == Direction.ASC) {
+            assertThat(bounds.lower()).isEqualTo(lower);
+            assertThat(bounds.upper()).isEqualTo(lower + max);
+            assertThat(result.resumeTimestamp()).isEqualTo(lower + max);
+        } else {
+            assertThat(bounds.upper()).isBetween(now, DomainUtils.now());
+            assertThat(bounds.upper() - bounds.lower()).isEqualTo(max);
+            assertThat(result.resumeTimestamp()).isEqualTo(bounds.lower());
+        }
+    }
+
+    @Test
+    void getMessagesRejectsUnknownType() {
+        // given
+        final var request = ClprMessagesRequest.builder()
+                .channelId(CHANNEL_ID)
+                .timestamp(timestamp(param(RangeOperator.GTE, 100L), param(RangeOperator.LTE, 200L)))
+                .type(ClprMessageType.UNKNOWN)
+                .build();
+
+        // when / then
+        assertThatThrownBy(() -> service.getMessages(request)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

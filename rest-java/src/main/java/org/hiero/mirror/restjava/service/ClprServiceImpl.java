@@ -7,10 +7,10 @@ import static com.hederahashgraph.api.proto.java.ClprChannelStatus.valueOf;
 import com.hederahashgraph.api.proto.java.ClprMessagePayload.PayloadCase;
 import jakarta.inject.Named;
 import java.util.List;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.clpr.ClprChannel;
 import org.hiero.mirror.common.util.DomainUtils;
-import org.hiero.mirror.rest.model.ClprChannelStatus;
 import org.hiero.mirror.rest.model.ClprMessageType;
 import org.hiero.mirror.restjava.RestJavaProperties;
 import org.hiero.mirror.restjava.common.RangeOperator;
@@ -56,12 +56,17 @@ final class ClprServiceImpl implements ClprService {
         final boolean lowerOpen = timestamp.getLower() == null;
         final var order = request.getOrder();
 
-        // An open upper bound is now. An open lower bound is the maximum range before the upper bound when ascending,
-        // so the default window is the latest one, and when descending it's left open and truncated below.
+        // An open upper bound is now. An open lower bound is where the history starts, so ascending begins there and
+        // is crawled forward by the next links, and descending is crawled back from the upper bound.
         long lower = bounds.lower();
         long upper = timestamp.getUpper() == null ? DomainUtils.now() : bounds.upper();
         if (lowerOpen && order == Direction.ASC) {
-            lower = Math.max(0L, upper - maxRange);
+            final var start = getStartTimestamp(request);
+            if (start.isEmpty()) {
+                return new ClprMessagesResult(List.of(), null);
+            }
+
+            lower = start.get();
         }
 
         if (lower > upper) {
@@ -85,11 +90,11 @@ final class ClprServiceImpl implements ClprService {
         }
 
         final var messages = findMessages(request, new TimestampBounds(lower, upper));
-        if (lowerOpen) {
-            return new ClprMessagesResult(messages, getResumeTimestamp(messages, resume));
+        if (!lowerOpen || order == Direction.ASC) {
+            return new ClprMessagesResult(messages, resume);
         }
 
-        return new ClprMessagesResult(messages, resume);
+        return new ClprMessagesResult(messages, getDescendingResumeTimestamp(request, messages, resume));
     }
 
     private List<ClprMessageDto> findMessages(ClprMessagesRequest request, TimestampBounds bounds) {
@@ -120,6 +125,23 @@ final class ClprServiceImpl implements ClprService {
                         typeNumber,
                         request.getOrder(),
                         request.getLimit());
+    }
+
+    /**
+     * Without a lower bound, a descending window continues back to where the history starts, which is the channel's
+     * creation, or the connector's when filtering by connector since it's later. The messages found say where, and
+     * an empty window can't, so it's looked up.
+     */
+    @Nullable
+    private Long getDescendingResumeTimestamp(ClprMessagesRequest request, List<ClprMessageDto> messages, long resume) {
+        final var start = messages.isEmpty()
+                ? getStartTimestamp(request)
+                : Optional.of(messages.getFirst().startTimestamp());
+        if (start.isEmpty() || resume <= start.get()) {
+            return null;
+        }
+
+        return resume;
     }
 
     /**
@@ -159,21 +181,12 @@ final class ClprServiceImpl implements ClprService {
             case CONTROL -> PayloadCase.CONTROL.getNumber();
             case DATA -> PayloadCase.MESSAGE.getNumber();
             case RESPONSE -> PayloadCase.MESSAGE_REPLY.getNumber();
+            case UNKNOWN -> throw new IllegalArgumentException("Unsupported message type " + type);
         };
     }
 
-    /**
-     * Without a lower bound, the messages' start timestamp says where the history ends, which is the channel's
-     * creation, or the connector's when filtering by connector since it's later. A window starting at or before it has
-     * nothing older. An empty window can't say, so it has no continuation.
-     */
-    @Nullable
-    private static Long getResumeTimestamp(List<ClprMessageDto> messages, long resume) {
-        if (messages.isEmpty() || resume <= messages.getFirst().startTimestamp()) {
-            return null;
-        }
-
-        return resume;
+    private Optional<Long> getStartTimestamp(ClprMessagesRequest request) {
+        return messageRepository.findStartTimestamp(request.getChannelId(), request.getConnectorId());
     }
 
     private record TimestampBounds(long lower, long upper) {}
