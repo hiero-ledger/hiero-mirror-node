@@ -17,6 +17,7 @@ import lombok.Value;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.web3.repository.ContractStateRepository;
 import org.hiero.mirror.web3.repository.properties.CacheProperties;
+import org.hiero.mirror.web3.state.ContractStateValue;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
@@ -75,7 +76,9 @@ final class ContractStateServiceImpl implements ContractStateService {
     @Override
     public Optional<byte[]> findStorageByBlockTimestamp(
             final EntityId entityId, final byte[] slotKeyByteArray, final long blockTimestamp) {
-        return contractStateRepository.findStorageByBlockTimestamp(entityId.getId(), slotKeyByteArray, blockTimestamp);
+        return contractStateRepository
+                .findStorageByBlockTimestamp(entityId.getId(), slotKeyByteArray, blockTimestamp)
+                .map(ContractStateValue::value);
     }
 
     /**
@@ -87,6 +90,7 @@ final class ContractStateServiceImpl implements ContractStateService {
                 cacheKey,
                 () -> contractStateRepository
                         .findStorage(contractId.getId(), key)
+                        .map(ContractStateValue::value)
                         .orElse(EMPTY_VALUE)));
     }
 

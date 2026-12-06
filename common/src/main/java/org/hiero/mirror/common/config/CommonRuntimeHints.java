@@ -16,7 +16,6 @@ import java.time.Instant;
 import java.util.List;
 import org.hibernate.validator.internal.util.logging.Log_$logger;
 import org.hibernate.validator.internal.util.logging.Messages_$bundle;
-import org.hiero.mirror.common.repository.ByteArrayResultSetExtractor;
 import org.hiero.mirror.common.util.SpelHelper;
 import org.springframework.aot.hint.ExecutableMode;
 import org.springframework.aot.hint.RuntimeHints;
@@ -54,9 +53,6 @@ public class CommonRuntimeHints implements RuntimeHintsRegistrar {
         // For ReconciliationJob.timestampStart use as an ID in Hibernate
         registerReflectionType(hints, Instant[].class, UNSAFE_ALLOCATED);
         registerReflectionType(hints, SpelHelper.class.getName(), METHODS_ONLY);
-
-        // Instantiated by Spring Data JDBC for @Query(resultSetExtractorClass = ...)
-        registerReflectionTypes(hints, CONSTRUCTORS_ONLY, ByteArrayResultSetExtractor.class);
     }
 
     private void registerCache(RuntimeHints hints, String className) {

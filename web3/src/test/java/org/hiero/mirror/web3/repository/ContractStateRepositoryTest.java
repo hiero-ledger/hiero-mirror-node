@@ -11,6 +11,7 @@ import org.hiero.mirror.common.domain.contract.ContractState;
 import org.hiero.mirror.common.domain.contract.ContractStateChange;
 import org.hiero.mirror.web3.Web3IntegrationTest;
 import org.hiero.mirror.web3.state.ContractSlotValue;
+import org.hiero.mirror.web3.state.ContractStateValue;
 import org.junit.jupiter.api.Test;
 
 @RequiredArgsConstructor
@@ -21,7 +22,9 @@ class ContractStateRepositoryTest extends Web3IntegrationTest {
     @Test
     void findStorageSuccessfulCall() {
         ContractState contractState = domainBuilder.contractState().persist();
-        assertThat(contractStateRepository.findStorage(contractState.getContractId(), contractState.getSlot()))
+        assertThat(contractStateRepository
+                        .findStorage(contractState.getContractId(), contractState.getSlot())
+                        .map(ContractStateValue::value))
                 .get()
                 .isEqualTo(contractState.getValue());
     }
@@ -36,10 +39,12 @@ class ContractStateRepositoryTest extends Web3IntegrationTest {
                         cs -> cs.contractId(olderContractState.getContractId()).slot(olderContractState.getSlot()))
                 .persist();
 
-        assertThat(contractStateRepository.findStorageByBlockTimestamp(
-                        contractStateChange.getContractId(),
-                        contractStateChange.getSlot(),
-                        contractStateChange.getConsensusTimestamp()))
+        assertThat(contractStateRepository
+                        .findStorageByBlockTimestamp(
+                                contractStateChange.getContractId(),
+                                contractStateChange.getSlot(),
+                                contractStateChange.getConsensusTimestamp())
+                        .map(ContractStateValue::value))
                 .get()
                 .isEqualTo(contractStateChange.getValueWritten());
     }
@@ -55,10 +60,12 @@ class ContractStateRepositoryTest extends Web3IntegrationTest {
                         .valueWritten(null))
                 .persist();
 
-        assertThat(contractStateRepository.findStorageByBlockTimestamp(
-                        contractStateChange.getContractId(),
-                        contractStateChange.getSlot(),
-                        contractStateChange.getConsensusTimestamp()))
+        assertThat(contractStateRepository
+                        .findStorageByBlockTimestamp(
+                                contractStateChange.getContractId(),
+                                contractStateChange.getSlot(),
+                                contractStateChange.getConsensusTimestamp())
+                        .map(ContractStateValue::value))
                 .get()
                 .isEqualTo(contractStateChange.getValueRead());
     }

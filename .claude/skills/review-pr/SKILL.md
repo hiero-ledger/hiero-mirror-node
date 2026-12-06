@@ -278,7 +278,8 @@ JDBC runs a `@Query` string as plain SQL.
   `@Transactional` when the statement must share a transaction with other statements
 - **`byte[]` return type read as is**: Spring Data JDBC treats a `byte[]` or `Optional<byte[]>` return type as a
   collection of bytes, so a found row fails to read and a missing one comes back as an empty list; read a single bytea
-  column with `resultSetExtractorClass = ByteArrayResultSetExtractor.class` or into a single-field wrapper type
+  column into a single-field wrapper type. A `resultSetExtractorClass` doesn't help here: the AOT repository code casts
+  the extractor's result to the return type's element type without wrapping it, so `compileAotJava` fails
 - **Paging or sorting a `@Query`**: string-based queries don't support it. A `Page`, `Slice` or `Limit` fails at
   startup, while a `Pageable` or `Sort` parameter is silently ignored; write the `ORDER BY` and `LIMIT` in the SQL and
   bind the values as parameters
