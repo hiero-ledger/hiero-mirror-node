@@ -17,7 +17,7 @@ plugins {
 // Can't use typed variable syntax due to Dependabot limitations
 extra.apply {
     set("besuVersion", "26.2.0")
-    set("blockNodeVersion", "0.46.0")
+    set("blockNodeVersion", "0.47.0")
     set("commons-codec.version", "1.23.0") // Temporary until next Spring Boot
     set("consensusNodeVersion", "0.79.4")
     set("hederaCryptographyVersion", "3.29.1")
