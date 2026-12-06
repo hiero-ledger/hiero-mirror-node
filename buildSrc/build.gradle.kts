@@ -34,7 +34,7 @@ dependencies {
     implementation("com.google.protobuf:protobuf-gradle-plugin:0.10.1")
     implementation("com.gorylenko.gradle-git-properties:gradle-git-properties:4.0.1")
     implementation("com.gradleup.shadow:shadow-gradle-plugin:9.6.1")
-    implementation("com.graphql-java-generator:graphql-gradle-plugin3:4.0.2")
+    implementation("com.graphql-java-generator:graphql-gradle-plugin3:4.0.3")
     implementation("io.freefair.gradle:lombok-plugin:9.8.3")
     implementation("io.spring.gradle:dependency-management-plugin:1.1.7")
     implementation("net.ltgt.gradle:gradle-errorprone-plugin:5.2.0")
