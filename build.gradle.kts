@@ -78,7 +78,7 @@ dependencies {
         api("org.apache.velocity:velocity-engine-core:2.4.1")
         api("org.bouncycastle:bcpkix-jdk18on:1.87") // Temporary until next hedera-app
         api("org.bouncycastle:bcprov-jdk18on:1.87")
-        api("org.gaul:s3proxy:4.2.0")
+        api("org.gaul:s3proxy:4.3.0")
         api("org.graalvm.nativeimage:svm:25.0.5.1")
         api("org.hiero.block-node:protobuf-sources:$blockNodeVersion")
         api("org.hyperledger.besu.internal:besu-crypto-algorithms:$besuVersion")
@@ -91,7 +91,7 @@ dependencies {
         api("org.web3j:core:$web3jVersion")
         api("org.web3j:utils:$web3jVersion")
         api("org.xerial.snappy:snappy-java:1.1.10.12") // Temporary until next Besu
-        api("software.amazon.awssdk:bom:2.59.10")
+        api("software.amazon.awssdk:bom:2.59.16")
         api("tech.pegasys:jc-kzg-4844:1.0.0")
         api("uk.org.webcompere:system-stubs-jupiter:2.1.8")
     }
