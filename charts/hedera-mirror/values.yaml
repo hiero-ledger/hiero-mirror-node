@@ -303,6 +303,7 @@ stackgres:
         dynamicConfig:
           failsafe_mode: "true"
     enableEnvoy: false
+    enableHugePages: false  # Nodes must have enough 2 MiB huge pages pre-allocated
     enablePostgresUtil: true
     instances: 1
     pgbouncer:
@@ -326,7 +327,7 @@ stackgres:
           max_user_connections: 250
     resources:
       cpu: 100m
-      memory: 1Gi
+      memory: 1Gi  # Excludes the huge pages pool when enableHugePages is true
     persistentVolume:
       size: 5Gi
   dedicatedResourcesRequests: true  # Set to true to make the patroni/PostgreSQL container's resource requests equal to the resources section
@@ -375,6 +376,7 @@ stackgres:
         dynamicConfig:
           failsafe_mode: "true"
     enableEnvoy: false
+    enableHugePages: false  # Nodes must have enough 2 MiB huge pages pre-allocated
     enablePostgresUtil: true
     instances: 1
     overrides: []  # Override shard(s) configuration
@@ -397,7 +399,7 @@ stackgres:
     replicasPerInstance: 1
     resources:
       cpu: 100m
-      memory: 1Gi
+      memory: 1Gi  # Excludes the huge pages pool when enableHugePages is true
     persistentVolume:
       size: 5Gi
 

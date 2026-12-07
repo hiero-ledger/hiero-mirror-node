@@ -117,10 +117,11 @@ stackgres:
       storageCredsSecretName: mirror-minio
       storageCredsNamespace: common
   coordinator:
+    enableHugePages: true
     instances: 2
     resources:
       cpu: 8100m
-      memory: 24Gi
+      memory: 17Gi  # Excludes the huge pages pool for the 7GB shared_buffers
       requests:
         containers:
           backup.create-backup:
@@ -139,11 +140,12 @@ stackgres:
       storageClass: zfs
   priorityClassName: critical
   worker:
+    enableHugePages: true
     instances: 3
     replicasPerInstance: 1
     resources:
       cpu: 10250m
-      memory: 40Gi
+      memory: 28Gi  # Excludes the huge pages pool for the 12GB shared_buffers
       requests:
         containers:
           backup.create-backup:
