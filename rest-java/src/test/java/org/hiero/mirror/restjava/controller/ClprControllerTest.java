@@ -243,6 +243,7 @@ final class ClprControllerTest extends ControllerTest {
                     "channel.id=eq:0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
                     "channel.id=gt:0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
                     "status=UNKNOWN",
+                    "status=UNRECOGNIZED",
                     "status=eq:ACTIVE",
                     "status=ne:ACTIVE",
                     "limit=0",

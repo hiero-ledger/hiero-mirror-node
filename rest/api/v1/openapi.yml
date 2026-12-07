@@ -2723,8 +2723,8 @@ components:
           type: integer
           example: 50211
     ClprChannelStatus:
-      description: The channel status
-      enum: [ACTIVE, PAUSED, CLOSING, DRAINED, CLOSED]
+      description: The channel status. `UNRECOGNIZED` is a status the mirror node doesn't know yet.
+      enum: [ACTIVE, PAUSED, CLOSING, DRAINED, CLOSED, UNRECOGNIZED]
       example: ACTIVE
       type: string
     ClprConnector:

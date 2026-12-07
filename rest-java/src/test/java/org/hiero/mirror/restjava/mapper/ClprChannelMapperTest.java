@@ -215,6 +215,12 @@ final class ClprChannelMapperTest {
     }
 
     @Test
+    void mapUnknownStatus() {
+        // when / then
+        assertThat(mapper.mapStatus(Integer.MAX_VALUE)).isEqualTo(ClprChannelStatus.UNRECOGNIZED);
+    }
+
+    @Test
     void mapNullableFields() {
         // given
         final var channel = channel().status(PAUSED_VALUE).build();

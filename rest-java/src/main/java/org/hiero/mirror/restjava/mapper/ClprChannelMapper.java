@@ -2,7 +2,11 @@
 
 package org.hiero.mirror.restjava.mapper;
 
-import static com.hederahashgraph.api.proto.java.ClprChannelStatus.forNumber;
+import static com.hederahashgraph.api.proto.java.ClprChannelStatus.ACTIVE_VALUE;
+import static com.hederahashgraph.api.proto.java.ClprChannelStatus.CLOSED_VALUE;
+import static com.hederahashgraph.api.proto.java.ClprChannelStatus.CLOSING_VALUE;
+import static com.hederahashgraph.api.proto.java.ClprChannelStatus.DRAINED_VALUE;
+import static com.hederahashgraph.api.proto.java.ClprChannelStatus.PAUSED_VALUE;
 import static org.hiero.mirror.restjava.mapper.CommonMapper.QUALIFIER_TIMESTAMP;
 
 import org.hiero.mirror.common.domain.clpr.ClprEndpoint;
@@ -30,8 +34,15 @@ public interface ClprChannelMapper
 
     ClprChannelEndpoint map(ClprEndpoint endpoint);
 
-    /** The stored value is the proto wire number. */
+    /** The stored value is the proto wire number. A status that isn't known yet maps to UNRECOGNIZED instead of failing. */
     default ClprChannelStatus mapStatus(Integer number) {
-        return ClprChannelStatus.fromValue(forNumber(number).name());
+        return switch (number) {
+            case ACTIVE_VALUE -> ClprChannelStatus.ACTIVE;
+            case CLOSED_VALUE -> ClprChannelStatus.CLOSED;
+            case CLOSING_VALUE -> ClprChannelStatus.CLOSING;
+            case DRAINED_VALUE -> ClprChannelStatus.DRAINED;
+            case PAUSED_VALUE -> ClprChannelStatus.PAUSED;
+            default -> ClprChannelStatus.UNRECOGNIZED;
+        };
     }
 }
