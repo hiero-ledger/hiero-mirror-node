@@ -52,7 +52,7 @@ final class ClprController {
 
     private static final Function<ClprConnector, Map<String, String>> CONNECTOR_EXTRACTOR =
             connector -> ImmutableSortedMap.of(TIMESTAMP, connector.getCreatedTimestamp());
-    private static final Function<ClprChannel, Map<String, String>> EXTRACTOR =
+    private static final Function<ClprChannel, Map<String, String>> CHANNEL_EXTRACTOR =
             channel -> ImmutableSortedMap.of(TIMESTAMP, channel.getCreatedTimestamp());
 
     private final ClprChannelMapper clprChannelMapper;
@@ -86,7 +86,7 @@ final class ClprController {
         // A channel id returns at most one channel, so there is no next page
         final var links = request.getChannelId() != null
                 ? new Links()
-                : linkFactory.create(channels, PageRequest.of(0, limit, Sort.by(order, TIMESTAMP)), EXTRACTOR);
+                : linkFactory.create(channels, PageRequest.of(0, limit, Sort.by(order, TIMESTAMP)), CHANNEL_EXTRACTOR);
 
         final var response = new ClprChannelsResponse();
         response.setChannels(channels);
