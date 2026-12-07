@@ -36,13 +36,18 @@ public interface ClprChannelMapper
 
     /** The stored value is the proto wire number. A status that isn't known yet maps to UNRECOGNIZED instead of failing. */
     default ClprChannelStatus mapStatus(Integer number) {
+
+        if (number == null) {
+            return null;
+        }
+
         return switch (number) {
             case ACTIVE_VALUE -> ClprChannelStatus.ACTIVE;
             case CLOSED_VALUE -> ClprChannelStatus.CLOSED;
             case CLOSING_VALUE -> ClprChannelStatus.CLOSING;
             case DRAINED_VALUE -> ClprChannelStatus.DRAINED;
             case PAUSED_VALUE -> ClprChannelStatus.PAUSED;
-            default -> ClprChannelStatus.UNRECOGNIZED;
+            default -> ClprChannelStatus.UNKNOWN;
         };
     }
 }

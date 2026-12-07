@@ -217,7 +217,7 @@ final class ClprChannelMapperTest {
     @Test
     void mapUnknownStatus() {
         // when / then
-        assertThat(mapper.mapStatus(Integer.MAX_VALUE)).isEqualTo(ClprChannelStatus.UNRECOGNIZED);
+        assertThat(mapper.mapStatus(Integer.MAX_VALUE)).isEqualTo(ClprChannelStatus.UNKNOWN);
     }
 
     @Test
