@@ -283,6 +283,8 @@ stackgres:
       citus.max_shared_pool_size: "850"
       citus.node_conninfo: "sslmode=disable"  # Disable SSL to work around issue 9143
       full_page_writes: "true"  # Required for replication to work in recovery scenarios
+      huge_page_size: '{{ ternary "2MB" "0" .Values.stackgres.coordinator.enableHugePages }}'
+      huge_pages: '{{ ternary "on" "off" .Values.stackgres.coordinator.enableHugePages }}'
       jit: "off"  # cost is largely inflated in pg18 + citus 14. Jit being enabled is not beneficial for our workload
       log_checkpoints: "true"
       log_temp_files: "10MB"
@@ -356,6 +358,8 @@ stackgres:
       checkpoint_timeout: "1800"
       citus.node_conninfo: "sslmode=disable"  # Disable SSL to work around issue 9143
       full_page_writes: "false"  # Not required for ZFS and Enabling this causes hash indexes to have spikes in write performance.
+      huge_page_size: '{{ ternary "2MB" "0" .Values.stackgres.worker.enableHugePages }}'
+      huge_pages: '{{ ternary "on" "off" .Values.stackgres.worker.enableHugePages }}'
       jit: "off"  # cost is largely inflated in pg18 + citus 14. Jit being enabled is not beneficial for our workload
       log_checkpoints: "true"
       log_temp_files: "10MB"
