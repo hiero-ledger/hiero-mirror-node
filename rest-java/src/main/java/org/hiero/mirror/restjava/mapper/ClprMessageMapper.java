@@ -41,18 +41,14 @@ public interface ClprMessageMapper extends CollectionMapper<ClprMessageDto, Clpr
             return null;
         }
 
-        // Matched by name since the proto enum's constants differ between the protobuf jars on the classpath
-        final var status = com.hederahashgraph.api.proto.java.ClprMessageReplyStatus.forNumber(number);
-        if (status == null) {
-            return ClprMessageReplyStatus.UNKNOWN;
-        }
-
-        for (final var value : ClprMessageReplyStatus.values()) {
-            if (value.getValue().equals(status.name())) {
-                return value;
-            }
-        }
-
-        return ClprMessageReplyStatus.UNKNOWN;
+        return switch (String.valueOf(com.hederahashgraph.api.proto.java.ClprMessageReplyStatus.forNumber(number))) {
+            case "SUCCESS" -> ClprMessageReplyStatus.SUCCESS;
+            case "APPLICATION_ERROR" -> ClprMessageReplyStatus.APPLICATION_ERROR;
+            case "CONNECTOR_NOT_FOUND" -> ClprMessageReplyStatus.CONNECTOR_NOT_FOUND;
+            case "CONNECTOR_UNDERFUNDED" -> ClprMessageReplyStatus.CONNECTOR_UNDERFUNDED;
+            case "REDACTED" -> ClprMessageReplyStatus.REDACTED;
+            case "CHANNEL_CLOSED" -> ClprMessageReplyStatus.CHANNEL_CLOSED;
+            default -> ClprMessageReplyStatus.UNKNOWN;
+        };
     }
 }

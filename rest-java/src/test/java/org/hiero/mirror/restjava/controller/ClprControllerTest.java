@@ -8,6 +8,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.google.common.collect.Range;
 import com.hederahashgraph.api.proto.java.ClprChannelStatus;
 import com.hederahashgraph.api.proto.java.ClprMessagePayload.PayloadCase;
+import com.hederahashgraph.api.proto.java.ClprMessageReplyStatus;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.HexFormat;
@@ -364,6 +365,87 @@ final class ClprControllerTest extends ControllerTest {
 
             // when
             final var actual = get("timestamp=gt:0.000000100&timestamp=lt:0.000000400&type=data");
+
+            // then
+            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(data)));
+        }
+
+        @Test
+        void typeResponseHasNoConnectorOrSender() {
+            // given
+            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
+            persistMessage(channelId, 100L, PayloadCase.MESSAGE.getNumber());
+            final var response = persistResponse(channelId, 200L);
+            persistControl(channelId, 300L);
+
+            // when
+            final var actual = get("timestamp=gte:0&timestamp=lte:1&type=response");
+
+            // then
+            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(response)));
+            assertThat(actual.getBody().getMessages()).singleElement().satisfies(message -> {
+                assertThat(message.getType().getValue()).isEqualTo("RESPONSE");
+                assertThat(message.getConnectorId()).isNull();
+                assertThat(message.getMessageData()).isNull();
+                assertThat(message.getReplyStatus().getValue()).isEqualTo("SUCCESS");
+                assertThat(message.getReplyToMessageId()).isEqualTo(7L);
+                assertThat(message.getSender()).isNull();
+                assertThat(message.getTargetApplication()).isNull();
+            });
+        }
+
+        @Test
+        void typeControlHasNoConnectorSenderOrReply() {
+            // given
+            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
+            persistMessage(channelId, 100L, PayloadCase.MESSAGE.getNumber());
+            persistResponse(channelId, 200L);
+            final var control = persistControl(channelId, 300L);
+
+            // when
+            final var actual = get("timestamp=gte:0&timestamp=lte:1&type=control");
+
+            // then
+            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(control)));
+            assertThat(actual.getBody().getMessages()).singleElement().satisfies(message -> {
+                assertThat(message.getType().getValue()).isEqualTo("CONTROL");
+                assertThat(message.getConnectorId()).isNull();
+                assertThat(message.getMessageData()).isNull();
+                assertThat(message.getReplyStatus()).isNull();
+                assertThat(message.getReplyToMessageId()).isNull();
+                assertThat(message.getSender()).isNull();
+                assertThat(message.getTargetApplication()).isNull();
+            });
+        }
+
+        @Test
+        void listReturnsAllTypesInOrder() {
+            // given
+            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
+            final var data = persistMessage(channelId, 100L, PayloadCase.MESSAGE.getNumber());
+            final var response = persistResponse(channelId, 200L);
+            final var control = persistControl(channelId, 300L);
+
+            // when
+            final var actual = get("timestamp=gte:0&timestamp=lte:1&order=asc");
+
+            // then
+            assertThat(actual.getBody().getMessages())
+                    .isEqualTo(messageMapper.map(asData(data, response, control)))
+                    .extracting(m -> m.getType().getValue())
+                    .containsExactly("DATA", "RESPONSE", "CONTROL");
+        }
+
+        @Test
+        void byConnectorIdExcludesResponseAndControl() {
+            // given
+            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
+            final var data = persistMessage(channelId, 100L, PayloadCase.MESSAGE.getNumber());
+            persistResponse(channelId, 200L);
+            persistControl(channelId, 300L);
+
+            // when
+            final var actual = get("timestamp=gte:0&timestamp=lte:1&connector.id=" + hex(data.getConnectorId()));
 
             // then
             assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(data)));
@@ -819,6 +901,42 @@ final class ClprControllerTest extends ControllerTest {
                         .timestampRange(Range.atLeast(1L)))
                 .persist();
         return message;
+    }
+
+    /** A Response has no connector, sender or target application, but has a reply status and the replied-to id. */
+    private ClprMessage persistResponse(byte[] channelId, long timestamp) {
+        return domainBuilder
+                .clprMessage()
+                .customize(m -> m.channelId(channelId)
+                        .connectorId(null)
+                        .consensusTimestamp(timestamp)
+                        .controlMessage(null)
+                        .messageData(null)
+                        .messageId(++lastMessageId)
+                        .messageType(PayloadCase.MESSAGE_REPLY.getNumber())
+                        .replyStatus(ClprMessageReplyStatus.SUCCESS_VALUE)
+                        .replyToMessageId(7L)
+                        .sender(null)
+                        .targetApplication(null))
+                .persist();
+    }
+
+    /** A Control message has no connector, sender, target application, payload or reply. */
+    private ClprMessage persistControl(byte[] channelId, long timestamp) {
+        return domainBuilder
+                .clprMessage()
+                .customize(m -> m.channelId(channelId)
+                        .connectorId(null)
+                        .consensusTimestamp(timestamp)
+                        .controlMessage(null)
+                        .messageData(null)
+                        .messageId(++lastMessageId)
+                        .messageType(PayloadCase.CONTROL.getNumber())
+                        .replyStatus(null)
+                        .replyToMessageId(null)
+                        .sender(null)
+                        .targetApplication(null))
+                .persist();
     }
 
     private static String hex(byte[] bytes) {

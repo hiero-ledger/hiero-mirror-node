@@ -39,6 +39,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.ArgumentCaptor;
@@ -235,6 +236,31 @@ final class ClprServiceTest {
         // then
         verify(messageRepository)
                 .findByChannelIdAndTimestampBetween(CHANNEL_ID, 100L, 200L, 6L, 9L, null, Direction.DESC, 25);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"DATA,1", "RESPONSE,2", "CONTROL,3"})
+    void getMessagesFiltersByTypeNumber(ClprMessageType type, int ignored) {
+        // given
+        final int number = switch (type) {
+            case DATA -> PayloadCase.MESSAGE.getNumber();
+            case RESPONSE -> PayloadCase.MESSAGE_REPLY.getNumber();
+            case CONTROL -> PayloadCase.CONTROL.getNumber();
+            case UNKNOWN -> throw new IllegalArgumentException();
+        };
+        when(messageRepository.findByChannelIdAndTimestampBetween(
+                        CHANNEL_ID, 100L, 200L, 0L, Long.MAX_VALUE, number, Direction.DESC, 25))
+                .thenReturn(List.of(message(150L, number)));
+        final var request = ClprMessagesRequest.builder()
+                .channelId(CHANNEL_ID)
+                .timestamp(timestamp(param(RangeOperator.GTE, 100L), param(RangeOperator.LTE, 200L)))
+                .type(type)
+                .build();
+
+        // when / then
+        assertThat(service.getMessages(request).messages())
+                .singleElement()
+                .satisfies(m -> assertThat(m.messageType()).isEqualTo(number));
     }
 
     @ParameterizedTest
@@ -522,6 +548,64 @@ final class ClprServiceTest {
         // then
         assertThat(result.resumeTimestamp()).isEqualTo(upper - maxRange);
         verifyMessagesQuery(upper - maxRange, upper, false);
+    }
+
+    @Test
+    void getMessagesTruncatesLowerOnlyRangeDescending() {
+        // given: an open upper bound is now, so the range from the lower bound is wider than the maximum
+        final long maxRange = properties.getMaxClprMessagesTimestampRange().toNanos();
+        final var request = ClprMessagesRequest.builder()
+                .channelId(CHANNEL_ID)
+                .timestamp(timestamp(param(RangeOperator.GTE, 100L)))
+                .build();
+        final long before = DomainUtils.now();
+
+        // when
+        final var result = service.getMessages(request);
+
+        // then: the newest part is kept, and the link continues back from its lower edge
+        final long after = DomainUtils.now();
+        final var bounds = captureMessageBounds();
+        assertThat(bounds.upper()).isBetween(before, after);
+        assertThat(bounds.upper() - bounds.lower()).isEqualTo(maxRange);
+        assertThat(result.resumeTimestamp()).isEqualTo(bounds.lower());
+        verifyNoInteractions(channelRepository);
+    }
+
+    @Test
+    void getMessagesTruncatesLowerOnlyRangeAscending() {
+        // given
+        final long maxRange = properties.getMaxClprMessagesTimestampRange().toNanos();
+        final var request = ClprMessagesRequest.builder()
+                .channelId(CHANNEL_ID)
+                .order(Direction.ASC)
+                .timestamp(timestamp(param(RangeOperator.GTE, 100L)))
+                .build();
+
+        // when
+        final var result = service.getMessages(request);
+
+        // then: the oldest part is kept, and the link continues forward from its upper edge
+        assertThat(result.resumeTimestamp()).isEqualTo(100L + maxRange);
+        verifyMessagesQuery(100L, 100L + maxRange, false);
+        verify(messageRepository, never()).findStartTimestamp(any(), any());
+    }
+
+    @Test
+    void getMessagesLowerOnlyRangeWithinMaximumHasNoResume() {
+        // given
+        final long lower = DomainUtils.now() - 1_000_000_000L;
+        final var request = ClprMessagesRequest.builder()
+                .channelId(CHANNEL_ID)
+                .timestamp(timestamp(param(RangeOperator.GTE, lower)))
+                .build();
+
+        // when
+        final var result = service.getMessages(request);
+
+        // then
+        assertThat(result.resumeTimestamp()).isNull();
+        assertThat(captureMessageBounds().lower()).isEqualTo(lower);
     }
 
     @Test
