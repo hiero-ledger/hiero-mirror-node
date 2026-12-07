@@ -56,6 +56,7 @@ import org.hiero.mirror.importer.parser.record.transactionhandler.ClprStateChang
 import org.hiero.mirror.importer.parser.record.transactionhandler.TransactionHandler;
 import org.hiero.mirror.importer.parser.record.transactionhandler.TransactionHandlerFactory;
 import org.hiero.mirror.importer.util.Utility;
+import org.jspecify.annotations.Nullable;
 
 @CustomLog
 @Named
@@ -722,8 +723,9 @@ public class EntityRecordItemListener implements RecordItemListener {
     }
 
     private void onScheduledTransaction(RecordItem recordItem) {
-        // A rolled-back scheduled execution leaves the schedule pending in consensus state
-        if (recordItem.getTransactionStatus() == ResponseCodeEnum.REVERTED_SUCCESS_VALUE) {
+        // A rolled-back execution leaves the schedule pending, but older consensus nodes still stream its record: as
+        // REVERTED_SUCCESS, or with its own failure status right after its REVERTED_SUCCESS ScheduleSign/ScheduleCreate
+        if (isReverted(recordItem) || isRevertedScheduleTrigger(recordItem.getPrevious())) {
             return;
         }
 
@@ -739,6 +741,19 @@ public class EntityRecordItemListener implements RecordItemListener {
             entityListener.onSchedule(schedule);
             recordItem.addEntityId(scheduleId);
         }
+    }
+
+    private static boolean isReverted(final RecordItem recordItem) {
+        return recordItem.getTransactionStatus() == ResponseCodeEnum.REVERTED_SUCCESS_VALUE;
+    }
+
+    private static boolean isRevertedScheduleTrigger(@Nullable final RecordItem previous) {
+        if (previous == null || !isReverted(previous)) {
+            return false;
+        }
+
+        final int type = previous.getTransactionType();
+        return type == TransactionType.SCHEDULESIGN.getProtoId() || type == TransactionType.SCHEDULECREATE.getProtoId();
     }
 
     private void insertAssessedCustomFees(RecordItem recordItem) {

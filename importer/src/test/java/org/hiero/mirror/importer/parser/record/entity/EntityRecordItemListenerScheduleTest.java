@@ -43,6 +43,7 @@ import org.hiero.mirror.importer.parser.domain.BlockTransactionBuilder;
 import org.hiero.mirror.importer.repository.ScheduleRepository;
 import org.hiero.mirror.importer.repository.TransactionRepository;
 import org.hiero.mirror.importer.repository.TransactionSignatureRepository;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -464,6 +465,37 @@ final class EntityRecordItemListenerScheduleTest extends AbstractEntityRecordIte
         assertScheduleInRepository(scheduleId, CREATE_TIMESTAMP, PAYER, null);
     }
 
+    @ValueSource(booleans = {true, false})
+    @ParameterizedTest
+    void scheduleExecuteFailedAfterRevertedTrigger(final boolean useBlockTransformer) {
+        insertScheduleCreateTransaction(CREATE_TIMESTAMP, null, scheduleId, useBlockTransformer);
+
+        // The scheduled transaction failed on its own, then its ScheduleSign trigger was rolled back by an EVM revert
+        final var trigger = insertScheduleSign(
+                EXECUTE_TIMESTAMP - 1,
+                getSigMap(1, true),
+                scheduleId,
+                useBlockTransformer,
+                ResponseCodeEnum.REVERTED_SUCCESS);
+        insertScheduledTransaction(
+                EXECUTE_TIMESTAMP, scheduleId, ResponseCodeEnum.INSUFFICIENT_ACCOUNT_BALANCE, trigger);
+
+        assertScheduleInRepository(scheduleId, CREATE_TIMESTAMP, PAYER, null);
+    }
+
+    @ValueSource(booleans = {true, false})
+    @ParameterizedTest
+    void scheduleExecuteFailedAfterSuccessfulTrigger(final boolean useBlockTransformer) {
+        insertScheduleCreateTransaction(CREATE_TIMESTAMP, null, scheduleId, useBlockTransformer);
+
+        final var trigger =
+                insertScheduleSign(EXECUTE_TIMESTAMP - 1, getSigMap(1, true), scheduleId, useBlockTransformer);
+        insertScheduledTransaction(
+                EXECUTE_TIMESTAMP, scheduleId, ResponseCodeEnum.INSUFFICIENT_ACCOUNT_BALANCE, trigger);
+
+        assertScheduleInRepository(scheduleId, CREATE_TIMESTAMP, PAYER, EXECUTE_TIMESTAMP);
+    }
+
     private ByteString byteString(int length) {
         return ByteString.copyFrom(domainBuilder.bytes(length));
     }
@@ -634,10 +666,19 @@ final class EntityRecordItemListenerScheduleTest extends AbstractEntityRecordIte
             final SignatureMap signatureMap,
             final ScheduleID scheduleId,
             final boolean useBlockTransformer) {
+        return insertScheduleSign(signTimestamp, signatureMap, scheduleId, useBlockTransformer, SUCCESS);
+    }
+
+    private RecordItem insertScheduleSign(
+            final long signTimestamp,
+            final SignatureMap signatureMap,
+            final ScheduleID scheduleId,
+            final boolean useBlockTransformer,
+            final ResponseCodeEnum responseCodeEnum) {
         final var signTransaction = scheduleSignTransaction(scheduleId, signatureMap);
         final var signTransactionBody = getTransactionBody(signTransaction);
         final var signTransactionRecord =
-                createTransactionRecord(signTimestamp, scheduleId, signTransactionBody, SUCCESS, false);
+                createTransactionRecord(signTimestamp, scheduleId, signTransactionBody, responseCodeEnum, false);
         final var recordItem = getRecordItem(
                 blockTransactionBuilder::scheduleSign, signTransaction, signTransactionRecord, useBlockTransformer);
 
@@ -647,11 +688,20 @@ final class EntityRecordItemListenerScheduleTest extends AbstractEntityRecordIte
 
     private RecordItem insertScheduledTransaction(
             final long signTimestamp, final ScheduleID scheduleId, final ResponseCodeEnum responseCodeEnum) {
+        return insertScheduledTransaction(signTimestamp, scheduleId, responseCodeEnum, null);
+    }
+
+    private RecordItem insertScheduledTransaction(
+            final long signTimestamp,
+            final ScheduleID scheduleId,
+            final ResponseCodeEnum responseCodeEnum,
+            @Nullable final RecordItem previous) {
         final var transaction = scheduledTransaction();
         final var transactionBody = getTransactionBody(transaction);
         final var txnRecord =
                 createTransactionRecord(signTimestamp, scheduleId, transactionBody, responseCodeEnum, true);
         var recordItem = RecordItem.builder()
+                .previous(previous)
                 .transactionRecord(txnRecord)
                 .transaction(transaction)
                 .build();
