@@ -10,6 +10,7 @@ import com.hederahashgraph.api.proto.java.ClprChannelStatus;
 import com.hederahashgraph.api.proto.java.ClprMessagePayload.PayloadCase;
 import com.hederahashgraph.api.proto.java.ClprMessageReplyStatus;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
@@ -645,6 +646,41 @@ final class ClprControllerTest extends ControllerTest {
                     .toEntity(ClprMessagesResponse.class);
             assertThat(next.getBody().getMessages()).hasSize(1);
             assertThat(next.getBody().getLinks().getNext()).isNull();
+        }
+
+        @Test
+        void defaultDescendingQuietPeriodLongerThanWindowStillLinksToOlderMessages() {
+            // given: a channel 100 days old whose only message is 75 days old, so the latest windows are empty
+            final long now = DomainUtils.now();
+            channelId = persistChannel(now - Duration.ofDays(100).toNanos(), ClprChannelStatus.ACTIVE)
+                    .getChannelId();
+            final var message =
+                    persistMessage(channelId, now - Duration.ofDays(75).toNanos(), PayloadCase.MESSAGE.getNumber());
+
+            // when
+            final var first = get("");
+
+            // then: the empty first page still links on, so the client doesn't conclude there's no data
+            assertThat(first.getBody().getMessages()).isEmpty();
+            assertThat(first.getBody().getLinks().getNext())
+                    .startsWith("/api/v1/clpr/channels/" + hex(channelId) + "/messages?timestamp=lt:");
+
+            // and following the links reaches the message and then ends at the start of the history
+            final var found = new ArrayList<>(first.getBody().getMessages());
+            String next = first.getBody().getLinks().getNext();
+            int pages = 1;
+            while (next != null) {
+                assertThat(++pages).isLessThanOrEqualTo(6);
+                final var page = restClient
+                        .get()
+                        .uri(next.replace("/api/v1/clpr/channels", ""))
+                        .retrieve()
+                        .toEntity(ClprMessagesResponse.class);
+                found.addAll(page.getBody().getMessages());
+                next = page.getBody().getLinks().getNext();
+            }
+
+            assertThat(found).isEqualTo(messageMapper.map(asData(message)));
         }
 
         @Test
