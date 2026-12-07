@@ -238,7 +238,10 @@ public abstract class Downloader<T extends StreamFile<I>, I extends StreamItem> 
                             streamFileSignature.setStreamType(streamType);
                             return streamFileSignature;
                         })
-                        .onErrorContinue((e, s) -> log.error("Error downloading signature files for node {}", node, e)))
+                        .onErrorContinue((e, s) -> log.error("Error downloading signature files for node {}", node, e))
+                        // An error that can't be skipped, like failing to list, only ends that node's signatures
+                        .doOnError(e -> log.error("Error listing signature files for node {}", node, e))
+                        .onErrorComplete())
                 .timeout(downloaderProperties.getCommon().getTimeout())
                 .collect(this::getStreamFileSignatureMultiMap, (map, s) -> map.put(s.getFilename(), s))
                 .subscribeOn(Schedulers.parallel())

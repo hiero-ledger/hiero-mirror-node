@@ -34,14 +34,17 @@ import com.hederahashgraph.api.proto.java.ClprMessageReply;
 import com.hederahashgraph.api.proto.java.ClprMessageReplyStatus;
 import com.hederahashgraph.api.proto.java.ClprMessageValue;
 import com.hederahashgraph.api.proto.java.ClprThrottles;
+import com.hederahashgraph.api.proto.java.ContractID;
 import com.hederahashgraph.api.proto.java.Key;
+import com.hederahashgraph.api.proto.java.ResponseCodeEnum;
 import com.hederahashgraph.api.proto.java.Timestamp;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import org.hiero.mirror.common.domain.DomainBuilder;
 import org.hiero.mirror.common.domain.RecordItemBuilder;
 import org.hiero.mirror.common.domain.clpr.ClprChannel;
 import org.hiero.mirror.common.domain.clpr.ClprConnector;
-import org.hiero.mirror.common.domain.clpr.ClprConnectorStatus;
 import org.hiero.mirror.common.domain.clpr.ClprControlConfiguration;
 import org.hiero.mirror.common.domain.clpr.ClprEndpoint;
 import org.hiero.mirror.common.domain.clpr.ClprEndpointManifest;
@@ -55,10 +58,13 @@ import org.hiero.mirror.common.domain.transaction.StateChangeContext.ClprConnect
 import org.hiero.mirror.common.domain.transaction.StateChangeContext.ClprMessageEntry;
 import org.hiero.mirror.common.domain.transaction.TransactionType;
 import org.hiero.mirror.common.util.DomainUtils;
+import org.hiero.mirror.importer.domain.EntityIdService;
 import org.hiero.mirror.importer.parser.record.entity.EntityListener;
-import org.hiero.mirror.importer.repository.ClprConnectorRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
@@ -73,9 +79,6 @@ final class ClprStateChangeHandlerTest {
     private final RecordItemBuilder recordItemBuilder = new RecordItemBuilder();
 
     @Mock
-    private ClprConnectorRepository clprConnectorRepository;
-
-    @Mock
     private ClprContext clprContext;
 
     @Mock
@@ -83,6 +86,9 @@ final class ClprStateChangeHandlerTest {
 
     @Mock
     private ClprLedgerConfigurationService clprLedgerConfigurationService;
+
+    @Mock
+    private EntityIdService entityIdService;
 
     @Mock
     private EntityListener entityListener;
@@ -96,13 +102,18 @@ final class ClprStateChangeHandlerTest {
     @Test
     void processUnsuccessfulIsNoOp() {
         // given
-        when(recordItem.isSuccessful()).thenReturn(false);
+        final var failed = recordItemBuilder
+                .clprSubmitBundle()
+                .status(ResponseCodeEnum.INVALID_TRANSACTION)
+                .build();
+        assertThat(failed.isSuccessful()).isFalse();
+        assertThat(failed.getClprContext().getClprChannels()).isNotEmpty();
 
         // when
-        clprStateChangeHandler.process(recordItem);
+        clprStateChangeHandler.process(failed);
 
         // then
-        verifyNoInteractions(entityListener);
+        verifyNoInteractions(entityListener, clprEndpointManifestService, clprLedgerConfigurationService);
     }
 
     @Test
@@ -118,7 +129,7 @@ final class ClprStateChangeHandlerTest {
     }
 
     @Test
-    void processChannel() {
+    void processChannel(CapturedOutput output) {
         // given
         mockEmptyClprState();
         final var channelId = domainBuilder.bytes(32);
@@ -142,7 +153,10 @@ final class ClprStateChangeHandlerTest {
                 .returns(channelId, ClprChannel::getChannelId)
                 .returns(4L, ClprChannel::getNextMessageId)
                 .returns(2L, ClprChannel::getAckedMessageId)
+                .returns(null, ClprChannel::getEndpointManifestProofTimestamp)
+                .returns(false, ClprChannel::getPeerManifestRecovered)
                 .returns(Range.atLeast(0L), ClprChannel::getTimestampRange);
+        assertThat(output.getAll()).doesNotContain("ClprChannel state change unexpectedly clears nullable fields");
     }
 
     @Test
@@ -171,8 +185,7 @@ final class ClprStateChangeHandlerTest {
 
     @Test
     void processChannelPendingStatus(CapturedOutput output) {
-        // given -- PENDING is pre-creation only (tracked via ClprChannelPendingCommitment); an existing ClprChannel
-        // state-change value should never revert to it, but it's still recorded rather than dropped
+        // given -- PENDING is not expected in the current channel lifecycle, but is still a valid protobuf enum value
         mockEmptyClprState();
         final var channelId = domainBuilder.bytes(32);
         final var clprChannelValue = com.hederahashgraph.api.proto.java.ClprChannel.newBuilder()
@@ -329,7 +342,7 @@ final class ClprStateChangeHandlerTest {
     }
 
     @Test
-    void processChannelPartialCounterOnlyDoesNotHistorizeAndLeavesOtherFieldsAbsent() {
+    void processChannelPartialCounterOnlyDoesNotHistorizeAndLeavesOtherFieldsAbsent(CapturedOutput output) {
         // given -- a partial update touching only counter-type fields (next_message_id, acked_message_id) must not
         // historize, and every field absent from the partial must be left unset so the merge/upsert layer carries
         // the existing value forward instead of overwriting it with a default
@@ -355,8 +368,37 @@ final class ClprStateChangeHandlerTest {
         assertThat(channelCaptor.getValue())
                 .returns(6L, ClprChannel::getNextMessageId)
                 .returns(3L, ClprChannel::getAckedMessageId)
+                .returns(null, ClprChannel::getEndpointManifest)
+                .returns(null, ClprChannel::getEndpointManifestProofTimestamp)
+                .returns(null, ClprChannel::getPeerManifestRecovered)
                 .returns(null, ClprChannel::getStatus)
                 .returns(null, ClprChannel::getTimestampRange);
+        assertThat(output.getAll()).doesNotContain("ClprChannel state change unexpectedly clears nullable fields");
+    }
+
+    @Test
+    void processChannelPartialClearedEndpointManifest() {
+        // An explicit clear resets the endpoint list rather than preserving the previous list.
+        mockEmptyClprState();
+        final var channelId = domainBuilder.bytes(32);
+        final var consensusTimestamp = domainBuilder.timestamp();
+        when(recordItem.getConsensusTimestamp()).thenReturn(consensusTimestamp);
+        final var mapUpdate = MapUpdateChange.newBuilder()
+                .setPartial(true)
+                .addClearedFields(com.hederahashgraph.api.proto.java.ClprChannel.ENDPOINT_MANIFEST_FIELD_NUMBER)
+                .setValue(MapChangeValue.newBuilder()
+                        .setClprChannelValue(com.hederahashgraph.api.proto.java.ClprChannel.getDefaultInstance()))
+                .build();
+        when(clprContext.getClprChannels())
+                .thenReturn(List.of(new ClprChannelEntry(DomainUtils.fromBytes(channelId), mapUpdate)));
+
+        clprStateChangeHandler.process(recordItem);
+
+        final var captor = ArgumentCaptor.forClass(ClprChannel.class);
+        verify(entityListener).onClprChannel(captor.capture());
+        assertThat(captor.getValue())
+                .returns(List.of(), ClprChannel::getEndpointManifest)
+                .returns(Range.atLeast(consensusTimestamp), ClprChannel::getTimestampRange);
     }
 
     @Test
@@ -383,6 +425,35 @@ final class ClprStateChangeHandlerTest {
         final var channelCaptor = ArgumentCaptor.forClass(ClprChannel.class);
         verify(entityListener).onClprChannel(channelCaptor.capture());
         assertThat(channelCaptor.getValue()).returns(Range.atLeast(consensusTimestamp), ClprChannel::getTimestampRange);
+    }
+
+    @Test
+    void processChannelEndpointManifestVersionAboveSignedRangeIsClamped(CapturedOutput output) {
+        // given -- endpoint_manifest_version is the peer's cached manifest version, so a uint64 above the signed
+        // bigint range is clamped and logged instead of being stored as a negative number
+        mockEmptyClprState();
+        final var channelId = domainBuilder.bytes(32);
+        long consensusTimestamp = domainBuilder.timestamp();
+        when(recordItem.getConsensusTimestamp()).thenReturn(consensusTimestamp);
+        final var partialValue = com.hederahashgraph.api.proto.java.ClprChannel.newBuilder()
+                .setEndpointManifestVersion(-1L)
+                .build();
+        final var mapUpdate = MapUpdateChange.newBuilder()
+                .setPartial(true)
+                .setValue(MapChangeValue.newBuilder().setClprChannelValue(partialValue))
+                .build();
+        when(clprContext.getClprChannels())
+                .thenReturn(List.of(new ClprChannelEntry(DomainUtils.fromBytes(channelId), mapUpdate)));
+
+        // when
+        clprStateChangeHandler.process(recordItem);
+
+        // then
+        final var channelCaptor = ArgumentCaptor.forClass(ClprChannel.class);
+        verify(entityListener).onClprChannel(channelCaptor.capture());
+        assertThat(channelCaptor.getValue()).returns(Long.MAX_VALUE, ClprChannel::getEndpointManifestVersion);
+        assertThat(output.getAll())
+                .contains("ClprChannel endpoint_manifest_version 18446744073709551615 exceeds the signed bigint range");
     }
 
     @Test
@@ -416,8 +487,71 @@ final class ClprStateChangeHandlerTest {
                 .returns(Range.atLeast(consensusTimestamp), ClprChannel::getTimestampRange);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void processChannelPartialManifestRecoveryMetadataHistorizes(boolean proofTimestampOnly) {
+        // given
+        mockEmptyClprState();
+        final var channelId = DomainUtils.fromBytes(domainBuilder.bytes(32));
+        final var consensusTimestamp = domainBuilder.timestamp();
+        when(recordItem.getConsensusTimestamp()).thenReturn(consensusTimestamp);
+        final var proofTimestamp =
+                Timestamp.newBuilder().setSeconds(200L).setNanos(123).build();
+        final var value = com.hederahashgraph.api.proto.java.ClprChannel.newBuilder();
+        if (proofTimestampOnly) {
+            value.setEndpointManifestProofTimestamp(proofTimestamp);
+        } else {
+            value.setPeerManifestRecovered(true);
+        }
+        final var update = MapUpdateChange.newBuilder()
+                .setPartial(true)
+                .setValue(MapChangeValue.newBuilder().setClprChannelValue(value))
+                .build();
+        when(clprContext.getClprChannels()).thenReturn(List.of(new ClprChannelEntry(channelId, update)));
+
+        // when
+        clprStateChangeHandler.process(recordItem);
+
+        // then
+        final var captor = ArgumentCaptor.forClass(ClprChannel.class);
+        verify(entityListener).onClprChannel(captor.capture());
+        assertThat(captor.getValue())
+                .returns(
+                        proofTimestampOnly ? DomainUtils.timestampInNanosMax(proofTimestamp) : null,
+                        ClprChannel::getEndpointManifestProofTimestamp)
+                .returns(proofTimestampOnly ? null : true, ClprChannel::getPeerManifestRecovered)
+                .returns(Range.atLeast(consensusTimestamp), ClprChannel::getTimestampRange);
+    }
+
     @Test
-    void processChannelPartialClearedFieldHistorizesWithDefaultValue() {
+    void processChannelPartialClearedPeerManifestRecovered() {
+        // given -- false is an explicit scalar default rather than an omitted update.
+        mockEmptyClprState();
+        final var channelId = DomainUtils.fromBytes(domainBuilder.bytes(32));
+        final var consensusTimestamp = domainBuilder.timestamp();
+        when(recordItem.getConsensusTimestamp()).thenReturn(consensusTimestamp);
+        final var update = MapUpdateChange.newBuilder()
+                .setPartial(true)
+                .addClearedFields(com.hederahashgraph.api.proto.java.ClprChannel.PEER_MANIFEST_RECOVERED_FIELD_NUMBER)
+                .setValue(MapChangeValue.newBuilder()
+                        .setClprChannelValue(com.hederahashgraph.api.proto.java.ClprChannel.getDefaultInstance()))
+                .build();
+        when(clprContext.getClprChannels()).thenReturn(List.of(new ClprChannelEntry(channelId, update)));
+
+        // when
+        clprStateChangeHandler.process(recordItem);
+
+        // then
+        final var captor = ArgumentCaptor.forClass(ClprChannel.class);
+        verify(entityListener).onClprChannel(captor.capture());
+        assertThat(captor.getValue())
+                .returns(false, ClprChannel::getPeerManifestRecovered)
+                .returns(null, ClprChannel::getEndpointManifestProofTimestamp)
+                .returns(Range.atLeast(consensusTimestamp), ClprChannel::getTimestampRange);
+    }
+
+    @Test
+    void processChannelPartialClearedFieldHistorizesWithDefaultValue(CapturedOutput output) {
         // given -- trust_anchor explicitly cleared (not just omitted) in an otherwise counter-only partial update
         // must historize, and the cleared field must be set to its proto default rather than left absent
         mockEmptyClprState();
@@ -445,19 +579,80 @@ final class ClprStateChangeHandlerTest {
                 .returns(7L, ClprChannel::getNextMessageId)
                 .returns(new byte[0], ClprChannel::getTrustAnchor)
                 .returns(Range.atLeast(consensusTimestamp), ClprChannel::getTimestampRange);
+        assertThat(output.getAll()).doesNotContain("ClprChannel state change unexpectedly clears nullable fields");
     }
 
-    @Test
-    void processSkipsSelfProcessedType() {
-        // given -- ClprCompleteChannel writes onClprChannel itself; process() must not also patch it generically
+    @ParameterizedTest
+    @ValueSource(
+            ints = {
+                com.hederahashgraph.api.proto.java.ClprChannel.ENDPOINT_MANIFEST_PROOF_TIMESTAMP_FIELD_NUMBER,
+                com.hederahashgraph.api.proto.java.ClprChannel.LAST_CONFIG_TIMESTAMP_FIELD_NUMBER,
+                com.hederahashgraph.api.proto.java.ClprChannel.PEER_CONFIG_TIMESTAMP_FIELD_NUMBER,
+                com.hederahashgraph.api.proto.java.ClprChannel.PEER_THROTTLES_FIELD_NUMBER
+            })
+    void processChannelPartialClearedNullableField(int fieldNumber, CapturedOutput output) {
+        // given
         mockEmptyClprState();
-        when(recordItem.getTransactionType()).thenReturn(TransactionType.CLPRCOMPLETECHANNEL.getProtoId());
+        final var channelId = domainBuilder.bytes(32);
+        final long consensusTimestamp = domainBuilder.timestamp();
+        when(recordItem.getConsensusTimestamp()).thenReturn(consensusTimestamp);
+        final var partialValue = com.hederahashgraph.api.proto.java.ClprChannel.newBuilder()
+                .setNextMessageId(7)
+                .build();
+        final var mapUpdate = MapUpdateChange.newBuilder()
+                .setPartial(true)
+                .addClearedFields(fieldNumber)
+                .setValue(MapChangeValue.newBuilder().setClprChannelValue(partialValue))
+                .build();
+        when(clprContext.getClprChannels())
+                .thenReturn(List.of(new ClprChannelEntry(DomainUtils.fromBytes(channelId), mapUpdate)));
 
         // when
         clprStateChangeHandler.process(recordItem);
 
         // then
-        verifyNoInteractions(entityListener);
+        final var channelCaptor = ArgumentCaptor.forClass(ClprChannel.class);
+        verify(entityListener).onClprChannel(channelCaptor.capture());
+        assertThat(channelCaptor.getValue())
+                .returns(channelId, ClprChannel::getChannelId)
+                .returns(7L, ClprChannel::getNextMessageId)
+                .returns(null, ClprChannel::getEndpointManifestProofTimestamp)
+                .returns(null, ClprChannel::getLastConfigTimestamp)
+                .returns(null, ClprChannel::getPeerConfigTimestamp)
+                .returns(null, ClprChannel::getPeerThrottle)
+                .returns(Range.atLeast(consensusTimestamp), ClprChannel::getTimestampRange);
+        assertThat(output.getAll())
+                .contains("Recoverable error. ClprChannel state change unexpectedly clears nullable fields: ["
+                        + fieldNumber + "]");
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = TransactionType.class,
+            names = {"CLPRCREATECHANNEL", "CLPRDELETECHANNEL", "CLPRCREATECONNECTOR", "CLPRDELETECONNECTOR"})
+    void processSkipsSelfProcessedType(TransactionType transactionType) {
+        // given
+        final var realRecordItem = switch (transactionType) {
+            case CLPRCREATECHANNEL -> recordItemBuilder.clprCreateChannel().build();
+            case CLPRDELETECHANNEL -> recordItemBuilder.clprDeleteChannel().build();
+            case CLPRCREATECONNECTOR -> recordItemBuilder.clprCreateConnector().build();
+            case CLPRDELETECONNECTOR -> recordItemBuilder.clprDeleteConnector().build();
+            default -> throw new IllegalArgumentException("Unexpected transaction type: " + transactionType);
+        };
+        final var realClprContext = realRecordItem.getClprContext();
+        assertThat(realRecordItem.isSuccessful()).isTrue();
+        assertThat(realRecordItem.getTransactionType()).isEqualTo(transactionType.getProtoId());
+        assertThat(realClprContext).isNotNull();
+        assertThat(realClprContext.getClprChannels().size()
+                        + realClprContext.getClprConnectors().size()
+                        + realClprContext.getClprConnectorsRemoved().size())
+                .isPositive();
+
+        // when
+        clprStateChangeHandler.process(realRecordItem);
+
+        // then
+        verifyNoInteractions(entityListener, clprEndpointManifestService, clprLedgerConfigurationService);
     }
 
     @Test
@@ -621,8 +816,8 @@ final class ClprStateChangeHandlerTest {
 
     @Test
     void processMessageControlUnexpectedPayloadCase() {
-        // given -- CONTROL payload set, but its own nested oneof is unset (future protocol value); must be
-        // skipped rather than persisted with an empty control message
+        // given -- CONTROL payload set, but its own nested oneof is unset (future protocol value); the row must
+        // still be persisted, with a null control message
         mockEmptyClprState();
         final var key = ClprMessageKey.newBuilder()
                 .setChannelId(DomainUtils.fromBytes(domainBuilder.bytes(32)))
@@ -638,7 +833,12 @@ final class ClprStateChangeHandlerTest {
         clprStateChangeHandler.process(recordItem);
 
         // then
-        verifyNoInteractions(entityListener);
+        verify(entityListener)
+                .onClprMessage(argThat(m -> m.getMessageId() == 1
+                        && m.getMessageType() == CONTROL_FIELD_NUMBER
+                        && m.getControlMessage() == null
+                        && Arrays.equals(
+                                m.getRunningHash(), DomainUtils.toBytes(value.getRunningHashAfterProcessing()))));
     }
 
     @Test
@@ -789,8 +989,9 @@ final class ClprStateChangeHandlerTest {
         assertThat(output.getAll()).contains("Encountered out-of-range CLPR message type 40000");
     }
 
-    @Test
-    void processConnectors() {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void processConnectors(boolean evmAddress) {
         // given -- an update for one connector and a removal for a different connector in the same transaction.
         // A single connector key can never appear in both getClprConnectors() and getClprConnectorsRemoved() for
         // the same transaction -- consensus-node collapses same-key put/remove pairs into a single net state
@@ -801,7 +1002,13 @@ final class ClprStateChangeHandlerTest {
 
         final var channelId = DomainUtils.fromBytes(domainBuilder.bytes(32));
         final var patchedConnectorId = DomainUtils.fromBytes(domainBuilder.bytes(32));
-        final var connectorContract = domainBuilder.entityNum(2500L).toContractID();
+        final var connectorContractId = domainBuilder.entityNum(2500L);
+        final var connectorContract = evmAddress
+                ? ContractID.newBuilder()
+                        .setEvmAddress(DomainUtils.fromBytes(domainBuilder.evmAddress()))
+                        .build()
+                : connectorContractId.toContractID();
+        when(entityIdService.lookup(connectorContract)).thenReturn(Optional.of(connectorContractId));
         final var adminKey = Key.newBuilder()
                 .setEd25519(DomainUtils.fromBytes(domainBuilder.key()))
                 .build();
@@ -825,15 +1032,6 @@ final class ClprStateChangeHandlerTest {
                 .setConnectorId(removedConnectorId)
                 .build();
 
-        final var patchedCommitment = domainBuilder.bytes(32);
-        final var removedCommitment = domainBuilder.bytes(32);
-        when(clprConnectorRepository.findCommitmentByChannelIdAndConnectorId(
-                        DomainUtils.toBytes(channelId), DomainUtils.toBytes(patchedConnectorId)))
-                .thenReturn(patchedCommitment);
-        when(clprConnectorRepository.findCommitmentByChannelIdAndConnectorId(
-                        DomainUtils.toBytes(channelId), DomainUtils.toBytes(removedConnectorId)))
-                .thenReturn(removedCommitment);
-
         when(clprContext.getClprConnectors())
                 .thenReturn(List.of(
                         new ClprConnectorEntry(patchedConnectorKey, clprConnectorMapUpdate(patchedConnectorValue))));
@@ -849,23 +1047,51 @@ final class ClprStateChangeHandlerTest {
                 .hasSize(2)
                 .anySatisfy(connector -> assertThat(connector)
                         .returns(DomainUtils.toBytes(channelId), ClprConnector::getChannelId)
-                        .returns(patchedCommitment, ClprConnector::getCommitment)
                         .returns(DomainUtils.toBytes(patchedConnectorId), ClprConnector::getConnectorId)
-                        .returns(EntityId.of(connectorContract), ClprConnector::getConnectorContractId)
+                        .returns(connectorContractId, ClprConnector::getConnectorContractId)
                         .returns(adminKey.toByteArray(), ClprConnector::getAdminKey)
                         .returns(90_000_000L, ClprConnector::getLockedStake)
                         .returns(1L, ClprConnector::getSlashCount)
                         .returns(1L, ClprConnector::getInFlightMessageCount)
                         .returns(Range.atLeast(consensusTimestamp), ClprConnector::getTimestampRange)
-                        .returns(null, ClprConnector::getStatus))
+                        .returns(null, ClprConnector::getDeleted))
                 .anySatisfy(connector -> assertThat(connector)
                         .returns(DomainUtils.toBytes(channelId), ClprConnector::getChannelId)
-                        .returns(removedCommitment, ClprConnector::getCommitment)
                         .returns(DomainUtils.toBytes(removedConnectorId), ClprConnector::getConnectorId)
                         .returns(null, ClprConnector::getLockedStake)
                         .returns(null, ClprConnector::getSlashCount)
-                        .returns(ClprConnectorStatus.DELETED, ClprConnector::getStatus)
+                        .returns(true, ClprConnector::getDeleted)
                         .returns(Range.atLeast(consensusTimestamp), ClprConnector::getTimestampRange));
+    }
+
+    @Test
+    void processConnectorUnresolvedContract() {
+        // given
+        mockEmptyClprState();
+        final var connectorKey = ClprConnectorKey.newBuilder()
+                .setChannelId(DomainUtils.fromBytes(domainBuilder.bytes(32)))
+                .setConnectorId(DomainUtils.fromBytes(domainBuilder.bytes(32)))
+                .build();
+        final var contractId = ContractID.newBuilder()
+                .setEvmAddress(DomainUtils.fromBytes(domainBuilder.evmAddress()))
+                .build();
+        final var value = com.hederahashgraph.api.proto.java.ClprConnector.newBuilder()
+                .setConnectorContract(contractId)
+                .setInFlightMessageCount(2)
+                .build();
+        when(clprContext.getClprConnectors())
+                .thenReturn(List.of(new ClprConnectorEntry(connectorKey, clprConnectorMapUpdate(value))));
+        when(entityIdService.lookup(contractId)).thenReturn(Optional.empty());
+
+        // when
+        clprStateChangeHandler.process(recordItem);
+
+        // then -- persist EntityId.EMPTY rather than leaving the not-null column unset
+        final var captor = ArgumentCaptor.forClass(ClprConnector.class);
+        verify(entityListener).onClprConnector(captor.capture());
+        assertThat(captor.getValue())
+                .returns(EntityId.EMPTY, ClprConnector::getConnectorContractId)
+                .returns(2L, ClprConnector::getInFlightMessageCount);
     }
 
     @Test
@@ -883,10 +1109,6 @@ final class ClprStateChangeHandlerTest {
                 .setChannelId(channelId)
                 .setConnectorId(connectorId)
                 .build();
-        final var commitment = domainBuilder.bytes(32);
-        when(clprConnectorRepository.findCommitmentByChannelIdAndConnectorId(
-                        DomainUtils.toBytes(channelId), DomainUtils.toBytes(connectorId)))
-                .thenReturn(commitment);
         when(clprContext.getClprConnectors())
                 .thenReturn(List.of(new ClprConnectorEntry(connectorKey, clprConnectorMapUpdate(connectorValue))));
 
@@ -918,10 +1140,6 @@ final class ClprStateChangeHandlerTest {
                 .setChannelId(channelId)
                 .setConnectorId(connectorId)
                 .build();
-        final var commitment = domainBuilder.bytes(32);
-        when(clprConnectorRepository.findCommitmentByChannelIdAndConnectorId(
-                        DomainUtils.toBytes(channelId), DomainUtils.toBytes(connectorId)))
-                .thenReturn(commitment);
         final var mapUpdate = MapUpdateChange.newBuilder()
                 .setValue(MapChangeValue.newBuilder().setClprConnectorValue(fullValue))
                 .build();
@@ -940,23 +1158,18 @@ final class ClprStateChangeHandlerTest {
 
     @Test
     void processConnectorPartialCounterOnlyDoesNotHistorizeAndLeavesOtherFieldsAbsent() {
-        // given -- a partial update touching only counter-type fields (locked_stake, in_flight_message_count) must
-        // not historize, and admin_key -- absent from the partial -- must be left unset
+        // given -- a partial update touching only in_flight_message_count must not historize, and admin_key and
+        // locked_stake -- absent from the partial -- must be left unset
         mockEmptyClprState();
         final var channelId = DomainUtils.fromBytes(domainBuilder.bytes(32));
         final var connectorId = DomainUtils.fromBytes(domainBuilder.bytes(32));
         final var partialValue = com.hederahashgraph.api.proto.java.ClprConnector.newBuilder()
-                .setLockedStake(80_000_000L)
                 .setInFlightMessageCount(2)
                 .build();
         final var connectorKey = ClprConnectorKey.newBuilder()
                 .setChannelId(channelId)
                 .setConnectorId(connectorId)
                 .build();
-        final var commitment = domainBuilder.bytes(32);
-        when(clprConnectorRepository.findCommitmentByChannelIdAndConnectorId(
-                        DomainUtils.toBytes(channelId), DomainUtils.toBytes(connectorId)))
-                .thenReturn(commitment);
         final var mapUpdate = MapUpdateChange.newBuilder()
                 .setPartial(true)
                 .setValue(MapChangeValue.newBuilder().setClprConnectorValue(partialValue))
@@ -970,7 +1183,7 @@ final class ClprStateChangeHandlerTest {
         final var connectorCaptor = ArgumentCaptor.forClass(ClprConnector.class);
         verify(entityListener).onClprConnector(connectorCaptor.capture());
         assertThat(connectorCaptor.getValue())
-                .returns(80_000_000L, ClprConnector::getLockedStake)
+                .returns(null, ClprConnector::getLockedStake)
                 .returns(2L, ClprConnector::getInFlightMessageCount)
                 .returns(null, ClprConnector::getAdminKey)
                 .returns(null, ClprConnector::getTimestampRange);
@@ -994,10 +1207,6 @@ final class ClprStateChangeHandlerTest {
                 .setChannelId(channelId)
                 .setConnectorId(connectorId)
                 .build();
-        final var commitment = domainBuilder.bytes(32);
-        when(clprConnectorRepository.findCommitmentByChannelIdAndConnectorId(
-                        DomainUtils.toBytes(channelId), DomainUtils.toBytes(connectorId)))
-                .thenReturn(commitment);
         final var mapUpdate = MapUpdateChange.newBuilder()
                 .setPartial(true)
                 .setValue(MapChangeValue.newBuilder().setClprConnectorValue(partialValue))
@@ -1016,6 +1225,72 @@ final class ClprStateChangeHandlerTest {
     }
 
     @Test
+    void processConnectorPartialLockedStakeChangeHistorizes() {
+        // given -- a partial update touching only locked_stake must historize
+        mockEmptyClprState();
+        long consensusTimestamp = domainBuilder.timestamp();
+        when(recordItem.getConsensusTimestamp()).thenReturn(consensusTimestamp);
+        final var channelId = DomainUtils.fromBytes(domainBuilder.bytes(32));
+        final var connectorId = DomainUtils.fromBytes(domainBuilder.bytes(32));
+        final var partialValue = com.hederahashgraph.api.proto.java.ClprConnector.newBuilder()
+                .setLockedStake(80_000_000L)
+                .build();
+        final var connectorKey = ClprConnectorKey.newBuilder()
+                .setChannelId(channelId)
+                .setConnectorId(connectorId)
+                .build();
+        final var mapUpdate = MapUpdateChange.newBuilder()
+                .setPartial(true)
+                .setValue(MapChangeValue.newBuilder().setClprConnectorValue(partialValue))
+                .build();
+        when(clprContext.getClprConnectors()).thenReturn(List.of(new ClprConnectorEntry(connectorKey, mapUpdate)));
+
+        // when
+        clprStateChangeHandler.process(recordItem);
+
+        // then
+        final var connectorCaptor = ArgumentCaptor.forClass(ClprConnector.class);
+        verify(entityListener).onClprConnector(connectorCaptor.capture());
+        assertThat(connectorCaptor.getValue())
+                .returns(80_000_000L, ClprConnector::getLockedStake)
+                .returns(Range.atLeast(consensusTimestamp), ClprConnector::getTimestampRange);
+    }
+
+    @Test
+    void processConnectorPartialSlashCountChangeHistorizes() {
+        // given -- a partial update touching slash_count must historize
+        mockEmptyClprState();
+        long consensusTimestamp = domainBuilder.timestamp();
+        when(recordItem.getConsensusTimestamp()).thenReturn(consensusTimestamp);
+        final var channelId = DomainUtils.fromBytes(domainBuilder.bytes(32));
+        final var connectorId = DomainUtils.fromBytes(domainBuilder.bytes(32));
+        final var partialValue = com.hederahashgraph.api.proto.java.ClprConnector.newBuilder()
+                .setLockedStake(70_000_000L)
+                .setSlashCount(2)
+                .build();
+        final var connectorKey = ClprConnectorKey.newBuilder()
+                .setChannelId(channelId)
+                .setConnectorId(connectorId)
+                .build();
+        final var mapUpdate = MapUpdateChange.newBuilder()
+                .setPartial(true)
+                .setValue(MapChangeValue.newBuilder().setClprConnectorValue(partialValue))
+                .build();
+        when(clprContext.getClprConnectors()).thenReturn(List.of(new ClprConnectorEntry(connectorKey, mapUpdate)));
+
+        // when
+        clprStateChangeHandler.process(recordItem);
+
+        // then
+        final var connectorCaptor = ArgumentCaptor.forClass(ClprConnector.class);
+        verify(entityListener).onClprConnector(connectorCaptor.capture());
+        assertThat(connectorCaptor.getValue())
+                .returns(70_000_000L, ClprConnector::getLockedStake)
+                .returns(2L, ClprConnector::getSlashCount)
+                .returns(Range.atLeast(consensusTimestamp), ClprConnector::getTimestampRange);
+    }
+
+    @Test
     void processRemovedConnector() {
         // given -- a plain removal; mergeClprConnector backfills from prior state
         mockEmptyClprState();
@@ -1028,10 +1303,6 @@ final class ClprStateChangeHandlerTest {
                 .setChannelId(channelId)
                 .setConnectorId(connectorId)
                 .build();
-        final var commitment = domainBuilder.bytes(32);
-        when(clprConnectorRepository.findCommitmentByChannelIdAndConnectorId(
-                        DomainUtils.toBytes(channelId), DomainUtils.toBytes(connectorId)))
-                .thenReturn(commitment);
         when(clprContext.getClprConnectorsRemoved()).thenReturn(List.of(removedKey));
 
         // when
@@ -1041,59 +1312,10 @@ final class ClprStateChangeHandlerTest {
         final var connectorCaptor = ArgumentCaptor.forClass(ClprConnector.class);
         verify(entityListener).onClprConnector(connectorCaptor.capture());
         assertThat(connectorCaptor.getValue())
-                .returns(ClprConnectorStatus.DELETED, ClprConnector::getStatus)
+                .returns(true, ClprConnector::getDeleted)
                 .returns(null, ClprConnector::getLockedStake)
                 .returns(null, ClprConnector::getSlashCount)
                 .returns(null, ClprConnector::getConnectorContractId);
-    }
-
-    @Test
-    void processConnectorMissingCommitmentDropped() {
-        // given -- the commitment lookup misses (e.g. not yet flushed in this batch), so the connector is dropped
-        mockEmptyClprState();
-        final var channelId = DomainUtils.fromBytes(domainBuilder.bytes(32));
-        final var connectorId = DomainUtils.fromBytes(domainBuilder.bytes(32));
-        final var connectorValue = com.hederahashgraph.api.proto.java.ClprConnector.newBuilder()
-                .setChannelId(channelId)
-                .setConnectorId(connectorId)
-                .build();
-        final var connectorKey = ClprConnectorKey.newBuilder()
-                .setChannelId(channelId)
-                .setConnectorId(connectorId)
-                .build();
-        when(clprConnectorRepository.findCommitmentByChannelIdAndConnectorId(
-                        DomainUtils.toBytes(channelId), DomainUtils.toBytes(connectorId)))
-                .thenReturn(null);
-        when(clprContext.getClprConnectors())
-                .thenReturn(List.of(new ClprConnectorEntry(connectorKey, clprConnectorMapUpdate(connectorValue))));
-
-        // when
-        clprStateChangeHandler.process(recordItem);
-
-        // then
-        verify(entityListener, never()).onClprConnector(any());
-    }
-
-    @Test
-    void processRemovedConnectorMissingCommitmentDropped() {
-        // given -- the commitment lookup misses, so the removal is dropped rather than persisted with a null key
-        mockEmptyClprState();
-        final var channelId = DomainUtils.fromBytes(domainBuilder.bytes(32));
-        final var connectorId = DomainUtils.fromBytes(domainBuilder.bytes(32));
-        final var removedKey = ClprConnectorKey.newBuilder()
-                .setChannelId(channelId)
-                .setConnectorId(connectorId)
-                .build();
-        when(clprConnectorRepository.findCommitmentByChannelIdAndConnectorId(
-                        DomainUtils.toBytes(channelId), DomainUtils.toBytes(connectorId)))
-                .thenReturn(null);
-        when(clprContext.getClprConnectorsRemoved()).thenReturn(List.of(removedKey));
-
-        // when
-        clprStateChangeHandler.process(recordItem);
-
-        // then
-        verify(entityListener, never()).onClprConnector(any());
     }
 
     @Test
@@ -1105,16 +1327,6 @@ final class ClprStateChangeHandlerTest {
         final var connectorEntry = realClprContext.getClprConnector();
         final var removedConnectorKey =
                 realClprContext.getClprConnectorsRemoved().getFirst();
-        final var connectorCommitment = domainBuilder.bytes(32);
-        final var removedCommitment = domainBuilder.bytes(32);
-        when(clprConnectorRepository.findCommitmentByChannelIdAndConnectorId(
-                        DomainUtils.toBytes(connectorEntry.key().getChannelId()),
-                        DomainUtils.toBytes(connectorEntry.key().getConnectorId())))
-                .thenReturn(connectorCommitment);
-        when(clprConnectorRepository.findCommitmentByChannelIdAndConnectorId(
-                        DomainUtils.toBytes(removedConnectorKey.getChannelId()),
-                        DomainUtils.toBytes(removedConnectorKey.getConnectorId())))
-                .thenReturn(removedCommitment);
 
         // when
         clprStateChangeHandler.process(realRecordItem);
@@ -1137,14 +1349,12 @@ final class ClprStateChangeHandlerTest {
                         .returns(
                                 DomainUtils.toBytes(connectorEntry.key().getConnectorId()),
                                 ClprConnector::getConnectorId)
-                        .returns(connectorCommitment, ClprConnector::getCommitment)
-                        .returns(null, ClprConnector::getStatus))
+                        .returns(null, ClprConnector::getDeleted))
                 .anySatisfy(connector -> assertThat(connector)
                         .returns(
                                 DomainUtils.toBytes(removedConnectorKey.getConnectorId()),
                                 ClprConnector::getConnectorId)
-                        .returns(removedCommitment, ClprConnector::getCommitment)
-                        .returns(ClprConnectorStatus.DELETED, ClprConnector::getStatus));
+                        .returns(true, ClprConnector::getDeleted));
     }
 
     @Test
@@ -1230,6 +1440,7 @@ final class ClprStateChangeHandlerTest {
         mockEmptyClprState();
         final var serviceAddress = domainBuilder.bytes(20);
         final var value = ClprLedgerConfiguration.newBuilder()
+                .setTimestamp(Timestamp.newBuilder().setSeconds(1L))
                 .setChainId("hedera:mainnet")
                 .setProtocolVersion(1)
                 .setServiceAddress(DomainUtils.fromBytes(serviceAddress))
@@ -1247,25 +1458,30 @@ final class ClprStateChangeHandlerTest {
         verify(entityListener).onClprLedgerConfiguration(captor.capture());
         assertThat(captor.getValue())
                 .returns("hedera:mainnet", org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration::getChainId)
+                .returns(
+                        1_000_000_000L,
+                        org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration::getConfigurationTimestamp)
                 .returns(1L, org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration::getProtocolVersion)
                 .returns(serviceAddress, org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration::getServiceAddress)
                 .returns(null, org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration::getThrottle);
         verify(clprLedgerConfigurationService).notify(captor.getValue());
     }
 
-    @Test
-    void processLedgerConfigurationPartialMergesWithBaseline() {
-        // given -- only chainId is set on the partial update; everything else carries forward from baseline
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void processLedgerConfigurationPartialMergesWithBaseline(boolean clearTimestamp, CapturedOutput output) {
+        // A chain ID migration preserves the timestamp; an unexpected clear is reported and ignored.
         mockEmptyClprState();
         final var baseline = domainBuilder.clprLedgerConfiguration().get();
         when(clprLedgerConfigurationService.lookup()).thenReturn(baseline);
-        final var value =
-                ClprLedgerConfiguration.newBuilder().setChainId("eip155:1").build();
-        when(clprContext.getClprLedgerConfigurationUpdate())
-                .thenReturn(SingletonUpdateChange.newBuilder()
-                        .setPartial(true)
-                        .setClprLedgerConfigurationValue(value)
-                        .build());
+        final var update = SingletonUpdateChange.newBuilder()
+                .setPartial(true)
+                .setClprLedgerConfigurationValue(
+                        ClprLedgerConfiguration.newBuilder().setChainId("eip155:1"));
+        if (clearTimestamp) {
+            update.addClearedFields(ClprLedgerConfiguration.TIMESTAMP_FIELD_NUMBER);
+        }
+        when(clprContext.getClprLedgerConfigurationUpdate()).thenReturn(update.build());
 
         // when
         clprStateChangeHandler.process(recordItem);
@@ -1275,6 +1491,9 @@ final class ClprStateChangeHandlerTest {
         verify(entityListener).onClprLedgerConfiguration(captor.capture());
         assertThat(captor.getValue())
                 .returns("eip155:1", org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration::getChainId)
+                .returns(
+                        baseline.getConfigurationTimestamp(),
+                        org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration::getConfigurationTimestamp)
                 .returns(
                         baseline.getProtocolVersion(),
                         org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration::getProtocolVersion)
@@ -1290,6 +1509,32 @@ final class ClprStateChangeHandlerTest {
                 .returns(
                         baseline.getThrottle(),
                         org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration::getThrottle);
+        if (clearTimestamp) {
+            assertThat(output.getAll()).contains("unexpectedly clears configuration timestamp");
+        } else {
+            assertThat(output.getAll()).doesNotContain("unexpectedly clears configuration timestamp");
+        }
+    }
+
+    @Test
+    void processLedgerConfigurationFullMissingTimestamp(CapturedOutput output) {
+        // given
+        mockEmptyClprState();
+        final var value = ClprLedgerConfiguration.newBuilder()
+                .setChainId("hedera:mainnet")
+                .build();
+        when(clprContext.getClprLedgerConfigurationUpdate())
+                .thenReturn(SingletonUpdateChange.newBuilder()
+                        .setClprLedgerConfigurationValue(value)
+                        .build());
+
+        // when
+        clprStateChangeHandler.process(recordItem);
+
+        // then
+        verify(entityListener, never()).onClprLedgerConfiguration(any());
+        verifyNoInteractions(clprLedgerConfigurationService);
+        assertThat(output.getAll()).contains("Missing CLPR ledger configuration timestamp");
     }
 
     @Test

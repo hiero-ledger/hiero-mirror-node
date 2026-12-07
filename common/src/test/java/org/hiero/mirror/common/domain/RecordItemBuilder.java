@@ -53,12 +53,12 @@ import com.hederahashgraph.api.proto.java.AssociatedRegisteredNodeList;
 import com.hederahashgraph.api.proto.java.AtomicBatchTransactionBody;
 import com.hederahashgraph.api.proto.java.ClprChannel;
 import com.hederahashgraph.api.proto.java.ClprChannelStatus;
-import com.hederahashgraph.api.proto.java.ClprCloseChannelTransactionBody;
-import com.hederahashgraph.api.proto.java.ClprCompleteChannelTransactionBody;
-import com.hederahashgraph.api.proto.java.ClprCompleteConnectorTransactionBody;
 import com.hederahashgraph.api.proto.java.ClprConnector;
 import com.hederahashgraph.api.proto.java.ClprConnectorKey;
-import com.hederahashgraph.api.proto.java.ClprDeregisterConnectorTransactionBody;
+import com.hederahashgraph.api.proto.java.ClprCreateChannelTransactionBody;
+import com.hederahashgraph.api.proto.java.ClprCreateConnectorTransactionBody;
+import com.hederahashgraph.api.proto.java.ClprDeleteChannelTransactionBody;
+import com.hederahashgraph.api.proto.java.ClprDeleteConnectorTransactionBody;
 import com.hederahashgraph.api.proto.java.ClprEndpoint;
 import com.hederahashgraph.api.proto.java.ClprEndpointManifest;
 import com.hederahashgraph.api.proto.java.ClprLedgerConfiguration;
@@ -66,10 +66,7 @@ import com.hederahashgraph.api.proto.java.ClprMessage;
 import com.hederahashgraph.api.proto.java.ClprMessageKey;
 import com.hederahashgraph.api.proto.java.ClprMessagePayload;
 import com.hederahashgraph.api.proto.java.ClprMessageValue;
-import com.hederahashgraph.api.proto.java.ClprRegisterChannelTransactionBody;
-import com.hederahashgraph.api.proto.java.ClprRegisterConnectorTransactionBody;
 import com.hederahashgraph.api.proto.java.ClprServiceEndpoint;
-import com.hederahashgraph.api.proto.java.ClprSignatureScheme;
 import com.hederahashgraph.api.proto.java.ClprSubmitBundleTransactionBody;
 import com.hederahashgraph.api.proto.java.ClprThrottles;
 import com.hederahashgraph.api.proto.java.ClprUpdateLedgerConfigurationTransactionBody;
@@ -308,11 +305,9 @@ public final class RecordItemBuilder {
                                 .toList()));
     }
 
-    public Builder<ClprCloseChannelTransactionBody.Builder> clprCloseChannel() {
+    public Builder<ClprDeleteChannelTransactionBody.Builder> clprDeleteChannel() {
         final var channelId = bytes(32);
-        final var builder = ClprCloseChannelTransactionBody.newBuilder()
-                .setChannelId(channelId)
-                .setOwnershipCommitment(bytes(32));
+        final var builder = ClprDeleteChannelTransactionBody.newBuilder().setChannelId(channelId);
         final var clprChannelValue = ClprChannel.newBuilder()
                 .setAckedMessageId(4)
                 .setChannelId(channelId)
@@ -322,57 +317,208 @@ public final class RecordItemBuilder {
                 .setSentRunningHash(bytes(32))
                 .setStatus(ClprChannelStatus.CLOSING)
                 .build();
-        return new Builder<>(TransactionType.CLPRCLOSECHANNEL, builder)
+        return new Builder<>(TransactionType.CLPRDELETECHANNEL, builder)
                 .recordItem(r -> r.clprContextBuilder()
                         .clprChannels(List.of(new StateChangeContext.ClprChannelEntry(
                                 channelId, clprChannelMapUpdate(channelId, clprChannelValue)))));
     }
 
-    public Builder<ClprCompleteChannelTransactionBody.Builder> clprCompleteChannel() {
+    public Builder<ClprCreateChannelTransactionBody.Builder> clprCreateChannel() {
         final var channelId = bytes(32);
         final var verifierContract = contractId();
-        final var builder = ClprCompleteChannelTransactionBody.newBuilder()
+        final var salt = bytes(32);
+        final var builder = ClprCreateChannelTransactionBody.newBuilder()
                 .setChannelId(channelId)
                 .setConfigProofBytes(bytes(16))
                 .setEndpointManifestProofBytes(bytes(16))
-                .setPublicKey(bytes(64))
-                .setSignature(bytes(64))
-                .setSignatureScheme(ClprSignatureScheme.ED25519)
+                .setPeerVerifier(bytes(20))
+                .setSalt(salt)
                 .setVerifierContract(verifierContract);
-        final var clprChannelValue = ClprChannel.newBuilder()
-                .setAckedMessageId(0)
-                .setChainId("hedera:mainnet")
-                .setChannelId(channelId)
-                .setNextMessageId(1)
-                .setOwnershipCommitment(bytes(32))
-                .setReceivedMessageId(0)
-                .setReceivedRunningHash(bytes(32))
-                .setSentRunningHash(bytes(32))
-                .setStatus(ClprChannelStatus.ACTIVE)
-                .setVerifierContract(verifierContract)
-                .setVerifierFingerprint(bytes(32))
-                .build();
-        return new Builder<>(TransactionType.CLPRCOMPLETECHANNEL, builder)
+        final var clprChannelValue =
+                clprChannelValue(channelId, salt, verifierContract).build();
+        return new Builder<>(TransactionType.CLPRCREATECHANNEL, builder)
                 .recordItem(r -> r.clprContextBuilder()
                         .clprChannels(List.of(new StateChangeContext.ClprChannelEntry(
                                 channelId, clprChannelMapUpdate(channelId, clprChannelValue)))));
     }
 
-    public Builder<ClprCompleteConnectorTransactionBody.Builder> clprCompleteConnector() {
+    // The full channel value written by a ClprCreateChannel
+    private ClprChannel.Builder clprChannelValue(ByteString channelId, ByteString salt, ContractID verifierContract) {
+        return ClprChannel.newBuilder()
+                .setAckedMessageId(0)
+                .setChainId("eip155:298")
+                .setChannelId(channelId)
+                .setChannelContext(channelId.concat(bytes(20)))
+                .setEndpointManifest(ClprEndpointManifest.newBuilder()
+                        .setServiceAddress(bytes(20))
+                        .setVersion(2)
+                        .addEndpoints(ClprEndpoint.newBuilder()
+                                .setAccountId(accountId().toByteString())
+                                .setServiceEndpoint(ClprServiceEndpoint.newBuilder()
+                                        .setIpAddress("127.0.0.1")
+                                        .setPort(32100))))
+                .setEndpointManifestVersion(2)
+                .setLastConfigTimestamp(timestamp(ChronoUnit.NANOS))
+                .setNextMessageId(1)
+                .setPeerConfigTimestamp(timestamp(ChronoUnit.NANOS))
+                .setPeerThrottles(ClprThrottles.newBuilder()
+                        .setMaxGasPerMessage(1_000_000L)
+                        .setMaxMessagePayloadBytes(65_536)
+                        .setMaxMessagesPerBundle(100)
+                        .setMaxQueueDepth(1000)
+                        .setMaxSyncBytes(1_048_576L))
+                .setReceivedMessageId(0)
+                .setReceivedRunningHash(ByteString.copyFrom(new byte[32]))
+                .setSalt(salt)
+                .setSentRunningHash(ByteString.copyFrom(new byte[32]))
+                .setServiceAddress(bytes(20))
+                .setStatus(ClprChannelStatus.ACTIVE)
+                .setTrustAnchor(bytes(32))
+                .setTrustAnchorId(bytes(32))
+                .setVerifierContract(verifierContract)
+                .setVerifierFingerprint(bytes(32));
+    }
+
+    public Builder<ClprDeleteConnectorTransactionBody.Builder> clprDeleteConnector() {
+        final var channelId = bytes(32);
+        final var connectorId = bytes(32);
+        final var builder = ClprDeleteConnectorTransactionBody.newBuilder()
+                .setChannelId(channelId)
+                .setConnectorId(connectorId)
+                .setStakeRecipient(accountId());
+        // Consensus removes the connector from state on deletion. Generic CLPR state-change extraction captures
+        // the removal even though ClprDeleteConnectorTransactionHandler uses the transaction body.
+        final var connectorKey = ClprConnectorKey.newBuilder()
+                .setChannelId(channelId)
+                .setConnectorId(connectorId)
+                .build();
+        return new Builder<>(TransactionType.CLPRDELETECONNECTOR, builder)
+                .recordItem(r -> r.clprContextBuilder().clprConnectorsRemoved(List.of(connectorKey)));
+    }
+
+    public Builder<ClprMaintenanceTransactionBody.Builder> clprMaintenance() {
+        final var builder = ClprMaintenanceTransactionBody.newBuilder()
+                .setReason(ClprMaintenanceReason.ENDPOINT_MANIFEST_RECONCILIATION);
+        final var manifest = clprReconciledEndpointManifestValue();
+        return new Builder<>(TransactionType.CLPRMAINTENANCE, builder)
+                .recordItem(r -> r.clprContextBuilder()
+                        .clprEndpointManifestUpdate(SingletonUpdateChange.newBuilder()
+                                .setClprEndpointManifestValue(manifest)
+                                .build()));
+    }
+
+    /**
+     * A {@code ClprMaintenance} genesis initialization with an empty version 1 endpoint
+     * manifest and a ledger configuration with no trust anchors and only {@code max_peer_endpoints} among the
+     * endpoint limits.
+     */
+    public Builder<ClprMaintenanceTransactionBody.Builder> clprMaintenanceGenesis() {
+        final var builder =
+                ClprMaintenanceTransactionBody.newBuilder().setReason(ClprMaintenanceReason.GENESIS_INITIALIZATION);
+        final var manifest = ClprEndpointManifest.newBuilder()
+                .setServiceAddress(bytes(20))
+                .setVersion(1)
+                .build();
+        final var configuration = ClprLedgerConfiguration.newBuilder()
+                .setChainId("eip155:298")
+                .setProtocolVersion(1)
+                .setServiceAddress(bytes(20))
+                .setThrottles(ClprThrottles.newBuilder()
+                        .setMaxGasPerMessage(15_000_000L)
+                        .setMaxMessagePayloadBytes(65_536)
+                        .setMaxMessagesPerBundle(1000)
+                        .setMaxPeerEndpoints(100)
+                        .setMaxQueueDepth(10_000)
+                        .setMaxSyncBytes(4_194_304L))
+                .setTimestamp(Timestamp.newBuilder().setSeconds(1L))
+                .build();
+        return new Builder<>(TransactionType.CLPRMAINTENANCE, builder)
+                .recordItem(r -> r.clprContextBuilder()
+                        .clprEndpointManifestUpdate(SingletonUpdateChange.newBuilder()
+                                .setClprEndpointManifestValue(manifest)
+                                .build())
+                        .clprLedgerConfigurationUpdate(SingletonUpdateChange.newBuilder()
+                                .setClprLedgerConfigurationValue(configuration)
+                                .build()));
+    }
+
+    /**
+     * A {@code ClprMaintenance} firing that only touches the ledger-configuration singleton, e.g. {@code
+     * GENESIS_INITIALIZATION} creating its very first row with no endpoint manifest change alongside it.
+     */
+    public Builder<ClprMaintenanceTransactionBody.Builder> clprMaintenanceLedgerConfiguration() {
+        final var builder =
+                ClprMaintenanceTransactionBody.newBuilder().setReason(ClprMaintenanceReason.GENESIS_INITIALIZATION);
+        final var configuration = clprLedgerConfigurationValue().toBuilder()
+                .setTimestamp(Timestamp.newBuilder().setSeconds(1L))
+                .build();
+        return new Builder<>(TransactionType.CLPRMAINTENANCE, builder)
+                .recordItem(r -> r.clprContextBuilder()
+                        .clprLedgerConfigurationUpdate(SingletonUpdateChange.newBuilder()
+                                .setClprLedgerConfigurationValue(configuration)
+                                .build()));
+    }
+
+    /**
+     * A {@code ClprMaintenance} firing that touches both singletons in the same transaction, e.g. {@code
+     * GENESIS_INITIALIZATION} creating both tables' very first rows together.
+     */
+    public Builder<ClprMaintenanceTransactionBody.Builder> clprMaintenanceEndpointManifestAndLedgerConfiguration() {
+        final var builder =
+                ClprMaintenanceTransactionBody.newBuilder().setReason(ClprMaintenanceReason.GENESIS_INITIALIZATION);
+        final var manifest = clprEndpointManifestValue();
+        final var configuration = clprLedgerConfigurationValue().toBuilder()
+                .setTimestamp(Timestamp.newBuilder().setSeconds(1L))
+                .build();
+        return new Builder<>(TransactionType.CLPRMAINTENANCE, builder)
+                .recordItem(r -> r.clprContextBuilder()
+                        .clprEndpointManifestUpdate(SingletonUpdateChange.newBuilder()
+                                .setClprEndpointManifestValue(manifest)
+                                .build())
+                        .clprLedgerConfigurationUpdate(SingletonUpdateChange.newBuilder()
+                                .setClprLedgerConfigurationValue(configuration)
+                                .build()));
+    }
+
+    // A version 2 manifest after reconciliation: one local endpoint, a serialized AccountID and no TLS certificate
+    private ClprEndpointManifest clprReconciledEndpointManifestValue() {
+        return ClprEndpointManifest.newBuilder()
+                .setServiceAddress(bytes(20))
+                .setVersion(2)
+                .addEndpoints(ClprEndpoint.newBuilder()
+                        .setAccountId(accountId().toByteString())
+                        .setServiceEndpoint(ClprServiceEndpoint.newBuilder()
+                                .setIpAddress("127.0.0.1")
+                                .setPort(32000)))
+                .build();
+    }
+
+    private ClprEndpointManifest clprEndpointManifestValue() {
+        return ClprEndpointManifest.newBuilder()
+                .setServiceAddress(bytes(20))
+                .setVersion(2)
+                .addEndpoints(ClprEndpoint.newBuilder()
+                        .setAccountId(bytes(20))
+                        .setServiceEndpoint(ClprServiceEndpoint.newBuilder()
+                                .setIpAddress("10.0.0.1")
+                                .setPort(50211))
+                        .setTlsCertificate(bytes(64)))
+                .build();
+    }
+
+    public Builder<ClprCreateConnectorTransactionBody.Builder> clprCreateConnector() {
         final var channelId = bytes(32);
         final var connectorId = bytes(32);
         final var connectorContract = contractId();
         final var adminKey = key();
-        final var builder = ClprCompleteConnectorTransactionBody.newBuilder()
+        final var builder = ClprCreateConnectorTransactionBody.newBuilder()
                 .setAdminKey(adminKey)
                 .setChannelId(channelId)
                 .setConnectorContract(connectorContract)
                 .setConnectorId(connectorId)
+                .setIdentityKey(key())
                 .setLockedStake(100_000_000L)
-                .setPublicKey(bytes(64))
-                .setSalt(bytes(32))
-                .setSignature(bytes(64))
-                .setSignatureScheme(ClprSignatureScheme.ECDSA_SECP256K1);
+                .setSalt(bytes(32));
         final var clprConnectorValue = ClprConnector.newBuilder()
                 .setAdminKey(adminKey)
                 .setChannelId(channelId)
@@ -384,59 +530,17 @@ public final class RecordItemBuilder {
                 .setChannelId(channelId)
                 .setConnectorId(connectorId)
                 .build();
-        return new Builder<>(TransactionType.CLPRCOMPLETECONNECTOR, builder)
+        return new Builder<>(TransactionType.CLPRCREATECONNECTOR, builder)
                 .recordItem(r -> r.clprContextBuilder()
                         .clprConnectors(List.of(new StateChangeContext.ClprConnectorEntry(
                                 key, clprConnectorMapUpdate(key, clprConnectorValue)))));
-    }
-
-    public Builder<ClprDeregisterConnectorTransactionBody.Builder> clprDeregisterConnector() {
-        final var builder = ClprDeregisterConnectorTransactionBody.newBuilder()
-                .setChannelId(bytes(32))
-                .setConnectorId(bytes(32))
-                .setStakeRecipient(accountId());
-        return new Builder<>(TransactionType.CLPRDEREGISTERCONNECTOR, builder);
-    }
-
-    public Builder<ClprMaintenanceTransactionBody.Builder> clprMaintenance() {
-        final var builder = ClprMaintenanceTransactionBody.newBuilder()
-                .setReason(ClprMaintenanceReason.ENDPOINT_MANIFEST_RECONCILIATION);
-        final var manifest = ClprEndpointManifest.newBuilder()
-                .setServiceAddress(bytes(20))
-                .setVersion(2)
-                .addEndpoints(ClprEndpoint.newBuilder()
-                        .setAccountId(bytes(20))
-                        .setServiceEndpoint(ClprServiceEndpoint.newBuilder()
-                                .setIpAddress("10.0.0.1")
-                                .setPort(50211))
-                        .setTlsCertificate(bytes(64)))
-                .build();
-        return new Builder<>(TransactionType.CLPRMAINTENANCE, builder)
-                .recordItem(r -> r.clprContextBuilder()
-                        .clprEndpointManifestUpdate(SingletonUpdateChange.newBuilder()
-                                .setClprEndpointManifestValue(manifest)
-                                .build()));
-    }
-
-    public Builder<ClprRegisterChannelTransactionBody.Builder> clprRegisterChannel() {
-        final var ownershipCommitment = bytes(32);
-        final var builder = ClprRegisterChannelTransactionBody.newBuilder().setOwnershipCommitment(ownershipCommitment);
-        return new Builder<>(TransactionType.CLPRREGISTERCHANNEL, builder);
-    }
-
-    public Builder<ClprRegisterConnectorTransactionBody.Builder> clprRegisterConnector() {
-        final var builder = ClprRegisterConnectorTransactionBody.newBuilder()
-                .setChannelId(bytes(32))
-                .setCommitment(bytes(32));
-        return new Builder<>(TransactionType.CLPRREGISTERCONNECTOR, builder);
     }
 
     public Builder<ClprSubmitBundleTransactionBody.Builder> clprSubmitBundle() {
         final var channelId = bytes(32);
         final var builder = ClprSubmitBundleTransactionBody.newBuilder()
                 .setBundlePayload(bytes(64))
-                .setChannelId(channelId)
-                .setEndpointNodeId(3);
+                .setChannelId(channelId);
         final var clprChannelValue = ClprChannel.newBuilder()
                 .setAckedMessageId(0)
                 .setChannelId(channelId)
@@ -488,8 +592,87 @@ public final class RecordItemBuilder {
                         .clprMessages(List.of(new StateChangeContext.ClprMessageEntry(messageKey, messageValue))));
     }
 
+    /**
+     * The state a {@code ClprSubmitBundle} carrying an ack commits: a full channel update with the
+     * acked and received ids advanced, and the connector's in-flight count back to zero (so unset). Consensus
+     * also deletes the acked message from the queue, which the importer does not model.
+     */
+    public Builder<ClprSubmitBundleTransactionBody.Builder> clprSubmitBundleAck() {
+        return clprSubmitBundleAck(bytes(32), bytes(32));
+    }
+
+    public Builder<ClprSubmitBundleTransactionBody.Builder> clprSubmitBundleAck(
+            ByteString channelId, ByteString connectorId) {
+        final var builder = ClprSubmitBundleTransactionBody.newBuilder()
+                .setBundlePayload(bytes(64))
+                .setChannelId(channelId);
+        final var clprChannelValue = clprChannelValue(channelId, bytes(32), contractId())
+                .setAckedMessageId(1)
+                .setNextMessageId(2)
+                .setReceivedMessageId(1)
+                .setReceivedRunningHash(bytes(32))
+                .setSentRunningHash(bytes(32))
+                .build();
+        final var connectorKey = ClprConnectorKey.newBuilder()
+                .setChannelId(channelId)
+                .setConnectorId(connectorId)
+                .build();
+        final var connectorValue = ClprConnector.newBuilder()
+                .setAdminKey(key())
+                .setChannelId(channelId)
+                .setConnectorContract(contractId())
+                .setConnectorId(connectorId)
+                .setLockedStake(100L)
+                .build();
+        return new Builder<>(TransactionType.CLPRSUBMITBUNDLE, builder)
+                .recordItem(r -> r.clprContextBuilder()
+                        .clprChannels(List.of(new StateChangeContext.ClprChannelEntry(
+                                channelId, clprChannelMapUpdate(channelId, clprChannelValue))))
+                        .clprConnectors(List.of(new StateChangeContext.ClprConnectorEntry(
+                                connectorKey, clprConnectorMapUpdate(connectorKey, connectorValue)))));
+    }
+
+    /**
+     * The submitted configuration carries the peer's chain id and only the throttles, while the
+     * committed state keeps the local chain id and adds the protocol version, trust anchors and timestamp. The
+     * throttles omit the endpoint limits a genesis configuration sets.
+     */
     public Builder<ClprUpdateLedgerConfigurationTransactionBody.Builder> clprUpdateLedgerConfiguration() {
-        final var configuration = ClprLedgerConfiguration.newBuilder()
+        final var configurationTimestamp = timestamp(ChronoUnit.NANOS);
+        final var serviceAddress = bytes(20);
+        final var throttles = ClprThrottles.newBuilder()
+                .setMaxGasPerMessage(1_000_000L)
+                .setMaxMessagePayloadBytes(65_536)
+                .setMaxMessagesPerBundle(100)
+                .setMaxQueueDepth(1000)
+                .setMaxSyncBytes(1_048_576L)
+                .build();
+        final var submitted = ClprLedgerConfiguration.newBuilder()
+                .setChainId("hiero:298")
+                .setServiceAddress(serviceAddress)
+                .setThrottles(throttles)
+                .build();
+        final var committed = ClprLedgerConfiguration.newBuilder()
+                .setChainId("eip155:298")
+                .setInitialTrustAnchor(bytes(32))
+                .setInitialTrustAnchorId(bytes(32))
+                .setProtocolVersion(1)
+                .setServiceAddress(serviceAddress)
+                .setThrottles(throttles)
+                .setTimestamp(configurationTimestamp)
+                .build();
+        final var builder =
+                ClprUpdateLedgerConfigurationTransactionBody.newBuilder().setConfiguration(submitted);
+        return new Builder<>(TransactionType.CLPRUPDATELEDGERCONFIGURATION, builder)
+                .record(r -> r.setConsensusTimestamp(configurationTimestamp))
+                .recordItem(r -> r.clprContextBuilder()
+                        .clprLedgerConfigurationUpdate(SingletonUpdateChange.newBuilder()
+                                .setClprLedgerConfigurationValue(committed)
+                                .build()));
+    }
+
+    private ClprLedgerConfiguration clprLedgerConfigurationValue() {
+        return ClprLedgerConfiguration.newBuilder()
                 .setChainId("hedera:mainnet")
                 .setInitialTrustAnchor(bytes(32))
                 .setInitialTrustAnchorId(bytes(32))
@@ -504,13 +687,6 @@ public final class RecordItemBuilder {
                         .setMaxQueueDepth(1000)
                         .setMaxSyncBytes(4_194_304L))
                 .build();
-        final var builder =
-                ClprUpdateLedgerConfigurationTransactionBody.newBuilder().setConfiguration(configuration);
-        return new Builder<>(TransactionType.CLPRUPDATELEDGERCONFIGURATION, builder)
-                .recordItem(r -> r.clprContextBuilder()
-                        .clprLedgerConfigurationUpdate(SingletonUpdateChange.newBuilder()
-                                .setClprLedgerConfigurationValue(configuration)
-                                .build()));
     }
 
     public Builder<ConsensusCreateTopicTransactionBody.Builder> consensusCreateTopic() {

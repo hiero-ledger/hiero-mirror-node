@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -56,6 +57,63 @@ class ImporterLagHealthIndicatorTest {
 
         assertThat(health.getStatus()).isEqualTo(Status.UP);
         verifyNoInteractions(client);
+    }
+
+    @Test
+    void cacheExpiryDefaultsToThirtySeconds() {
+        assertThat(new ImporterLagHealthProperties().getCacheExpiry()).isEqualTo(Duration.ofSeconds(30));
+    }
+
+    @Test
+    void cacheHit() {
+        final var props = props(p -> p.setCacheExpiry(Duration.ofSeconds(30)));
+        final var client = mock(PrometheusApiClient.class);
+        when(client.query(anyString()))
+                .thenReturn(success(List.of(series(THIS_CLUSTER, props.getThresholdSeconds() - 1))))
+                .thenReturn(success(List.of(
+                        series(THIS_CLUSTER, props.getThresholdSeconds() * 2),
+                        series(OTHER_CLUSTER, props.getThresholdSeconds() - 1))));
+
+        final var indicator = new ImporterLagHealthIndicator(props, client);
+
+        assertThat(indicator.health().getStatus()).isEqualTo(Status.UP);
+        assertThat(indicator.health().getStatus()).isEqualTo(Status.UP);
+        verify(client, times(1)).query(anyString());
+    }
+
+    @Test
+    void cacheExpired() throws InterruptedException {
+        final var props = props(p -> p.setCacheExpiry(Duration.ofMillis(1)));
+        final var client = mock(PrometheusApiClient.class);
+        when(client.query(anyString()))
+                .thenReturn(success(List.of(series(THIS_CLUSTER, props.getThresholdSeconds() - 1))))
+                .thenReturn(success(List.of(
+                        series(THIS_CLUSTER, props.getThresholdSeconds() * 2),
+                        series(OTHER_CLUSTER, props.getThresholdSeconds() - 1))));
+
+        final var indicator = new ImporterLagHealthIndicator(props, client);
+
+        assertThat(indicator.health().getStatus()).isEqualTo(Status.UP);
+        Thread.sleep(Duration.ofMillis(20));
+        assertThat(indicator.health().getStatus()).isEqualTo(Status.DOWN);
+        verify(client, times(2)).query(anyString());
+    }
+
+    @Test
+    void cachesFailedQueryUntilExpiry() throws InterruptedException {
+        final var props = props(p -> p.setCacheExpiry(Duration.ofMillis(1)));
+        final var client = mock(PrometheusApiClient.class);
+        when(client.query(anyString())).thenThrow(new RuntimeException("boom"));
+
+        final var indicator = new ImporterLagHealthIndicator(props, client);
+
+        assertThat(indicator.health().getStatus()).isEqualTo(Status.UNKNOWN);
+        assertThat(indicator.health().getStatus()).isEqualTo(Status.UNKNOWN);
+        verify(client, times(1)).query(anyString());
+
+        Thread.sleep(Duration.ofMillis(20));
+        assertThat(indicator.health().getStatus()).isEqualTo(Status.UNKNOWN);
+        verify(client, times(2)).query(anyString());
     }
 
     @Test
