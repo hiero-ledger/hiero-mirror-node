@@ -2767,6 +2767,7 @@ components:
           $ref: "#/components/schemas/HexBytes"
           description: The service address of the endpoint manifest
         version:
+          description: The version of the endpoint manifest
           format: int64
           type: integer
     HexBytes:
@@ -2794,6 +2795,7 @@ components:
         - throttles
       properties:
         chain_id:
+          description: The chain identifier of the ledger
           type: string
           example: "eip155:1"
         configuration_timestamp:
@@ -2809,6 +2811,7 @@ components:
           $ref: "#/components/schemas/HexBytes"
           description: The id of the initial trust anchor
         protocol_version:
+          description: The CLPR protocol version of the ledger configuration
           format: int64
           type: integer
         service_address:
