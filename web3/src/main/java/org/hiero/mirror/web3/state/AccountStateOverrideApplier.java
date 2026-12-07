@@ -90,11 +90,12 @@ public class AccountStateOverrideApplier {
         // Only a bytecode override should mark the account as a smart contract. Storage-only
         // overrides must not flip a delegated EOA to a contract, or the EIP-7702 / HIP-1340
         // delegation proxy is skipped and the call executes no delegated code.
-        final var hasCodeOverride = stateOverride.getCode() != null;
-        final var hasStorageOverride = isNonEmpty(stateOverride.getState()) || isNonEmpty(stateOverride.getStateDiff());
-        final var isDelegatedAccount = account.delegationAddress().length() > 0
+        final boolean hasCodeOverride = stateOverride.getCode() != null;
+        final boolean hasStorageOverride =
+                isNonEmpty(stateOverride.getState()) || isNonEmpty(stateOverride.getStateDiff());
+        final boolean isDelegatedAccount = account.delegationAddress().length() > 0
                 && !Arrays.equals(account.delegationAddress().toByteArray(), ZERO_ADDRESS);
-        final var isSmartContract = hasCodeOverride || (hasStorageOverride && !isDelegatedAccount);
+        final boolean isSmartContract = hasCodeOverride || (hasStorageOverride && !isDelegatedAccount);
 
         final var builder = account.copyBuilder();
         if (balance != null) {

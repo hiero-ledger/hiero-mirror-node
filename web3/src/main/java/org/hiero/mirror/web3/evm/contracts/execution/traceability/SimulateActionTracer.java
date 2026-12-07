@@ -55,7 +55,10 @@ public class SimulateActionTracer implements ActionSidecarContentTracer {
         final var context = simulateContext();
         context.getLogSnapshots().push(context.getLogs().size());
         context.getFrameLogCounts().push(0);
-        addTransferLog(context, frame.getSenderAddress(), frame.getRecipientAddress(), frame.getValue());
+        // CALLCODE and DELEGATECALL run another contract's code in the caller's context, so no value leaves it.
+        if (frame.getRecipientAddress().equals(frame.getContractAddress())) {
+            addTransferLog(context, frame.getSenderAddress(), frame.getRecipientAddress(), frame.getValue());
+        }
     }
 
     // A frame's final state is only known on exit.

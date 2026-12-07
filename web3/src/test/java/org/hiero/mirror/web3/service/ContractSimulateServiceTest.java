@@ -79,6 +79,10 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
     private static final String BLOCK_HASH_CONTRACT = "0x00000000000000000000000000000000000b000a";
     // Returns BLOCKHASH of the block number in the call data: CALLDATALOAD(0) BLOCKHASH MSTORE(0) RETURN(0, 32).
     private static final String BLOCK_HASH_RUNTIME_CODE = "0x6000354060005260206000f3";
+    private static final String CALL_CODE_CALLER = "0x00000000000000000000000000000000000b000c";
+    // CALLCODE(GAS, SELF_BALANCE_CONTRACT, 1, 0, 0, 0, 0) POP STOP: runs the other code in its own context.
+    private static final String CALL_CODE_CALLER_RUNTIME_CODE =
+            "0x60006000600060006001" + "7300000000000000000000000000000000000b0005" + "5af25000";
     private static final String SELF_CALLER = "0x00000000000000000000000000000000000b000b";
     // Unless called by itself: CALL(GAS, ADDRESS, 1, 0, 0, 0, 0) POP STOP, so it sends one tinybar to itself.
     private static final String SELF_CALLER_RUNTIME_CODE = "0x30331460155760006000600060006001305af150005b00";
@@ -382,6 +386,27 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
         assertThat(result.getLogs())
                 .extracting(ContractSimulateServiceTest::describeTransfer)
                 .containsExactly(transfer(senderAddress, SELF_CALLER, 2), transfer(SELF_CALLER, SELF_CALLER, 1));
+    }
+
+    @Test
+    void traceTransfersSkipsCallCode() {
+        final var sender = accountEntityPersistCustomizable(e -> e.balance(DEFAULT_ACCOUNT_BALANCE));
+        final var senderAddress = getAliasAddressFromEntity(sender).toHexString();
+        final var entry = new SimulateBlockStateCall();
+        entry.setStateOverrides(List.of(
+                codeOverride(CALL_CODE_CALLER, CALL_CODE_CALLER_RUNTIME_CODE),
+                codeOverride(SELF_BALANCE_CONTRACT, SELF_BALANCE_RUNTIME_CODE)));
+        entry.setCalls(List.of(valueCall(senderAddress, CALL_CODE_CALLER)));
+        final var request = new SimulateRequest();
+        request.setBlockStateCalls(List.of(entry));
+        request.setTraceTransfers(true);
+
+        final var result = simulate(request).getResult().getFirst();
+
+        assertThat(result.getSuccess()).isTrue();
+        assertThat(result.getLogs())
+                .extracting(ContractSimulateServiceTest::describeTransfer)
+                .containsExactly(transfer(senderAddress, CALL_CODE_CALLER, 2));
     }
 
     @Test
