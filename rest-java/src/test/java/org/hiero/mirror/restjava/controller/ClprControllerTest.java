@@ -625,6 +625,37 @@ final class ClprControllerTest extends ControllerTest {
                     HttpClientErrorException.NotFound.class,
                     "CLPR endpoint manifest not found");
         }
+
+        @Test
+        void notFoundInRange() {
+            // given
+            domainBuilder
+                    .clprEndpointManifest()
+                    .customize(m -> m.consensusTimestamp(200L))
+                    .persist();
+
+            // when / then
+            validateError(
+                    () -> restClient
+                            .get()
+                            .uri("?timestamp=lt:0.000000100")
+                            .retrieve()
+                            .body(ClprEndpointManifest.class),
+                    HttpClientErrorException.NotFound.class,
+                    "CLPR endpoint manifest not found");
+        }
+
+        @Test
+        void invalidRange() {
+            validateError(
+                    () -> restClient
+                            .get()
+                            .uri("?timestamp=gt:0.000000200&timestamp=lt:0.000000100")
+                            .retrieve()
+                            .body(ClprEndpointManifest.class),
+                    HttpClientErrorException.BadRequest.class,
+                    "Invalid range provided for timestamp");
+        }
     }
 
     private static String hex(byte[] bytes) {

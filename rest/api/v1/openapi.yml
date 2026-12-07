@@ -2764,7 +2764,7 @@ components:
           items:
             $ref: "#/components/schemas/ClprChannelEndpoint"
         service_address:
-          $ref: "#/components/schemas/HexBytesNullable"
+          $ref: "#/components/schemas/HexBytes"
           description: The service address of the endpoint manifest
         version:
           format: int64
@@ -2785,6 +2785,7 @@ components:
       type: object
       required:
         - chain_id
+        - configuration_timestamp
         - consensus_timestamp
         - initial_trust_anchor
         - initial_trust_anchor_id
@@ -2795,20 +2796,23 @@ components:
         chain_id:
           type: string
           example: "eip155:1"
+        configuration_timestamp:
+          $ref: "#/components/schemas/Timestamp"
+          description: The timestamp embedded in the source ledger configuration
         consensus_timestamp:
           $ref: "#/components/schemas/Timestamp"
           description: The consensus timestamp when the ledger configuration was recorded
         initial_trust_anchor:
-          $ref: "#/components/schemas/HexBytesNullable"
+          $ref: "#/components/schemas/HexBytes"
           description: The initial trust anchor of the ledger
         initial_trust_anchor_id:
-          $ref: "#/components/schemas/HexBytesNullable"
+          $ref: "#/components/schemas/HexBytes"
           description: The id of the initial trust anchor
         protocol_version:
           format: int64
           type: integer
         service_address:
-          $ref: "#/components/schemas/HexBytesNullable"
+          $ref: "#/components/schemas/HexBytes"
           description: The service address of the ledger
         throttles:
           $ref: "#/components/schemas/ClprPeerThrottles"

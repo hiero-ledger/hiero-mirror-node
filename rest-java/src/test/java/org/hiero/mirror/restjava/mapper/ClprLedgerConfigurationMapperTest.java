@@ -25,6 +25,7 @@ final class ClprLedgerConfigurationMapperTest {
         // given
         final var configuration = ClprLedgerConfiguration.builder()
                 .chainId("eip155:1")
+                .configurationTimestamp(1726874300_000000001L)
                 .consensusTimestamp(1726874345_123456789L)
                 .initialTrustAnchor(new byte[] {0x33, 0x44})
                 .initialTrustAnchorId(new byte[] {(byte) 0x9f, (byte) 0x8e})
@@ -46,6 +47,7 @@ final class ClprLedgerConfigurationMapperTest {
 
         // then
         assertThat(actual.getChainId()).isEqualTo("eip155:1");
+        assertThat(actual.getConfigurationTimestamp()).isEqualTo("1726874300.000000001");
         assertThat(actual.getConsensusTimestamp()).isEqualTo("1726874345.123456789");
         assertThat(actual.getInitialTrustAnchor()).isEqualTo("0x3344");
         assertThat(actual.getInitialTrustAnchorId()).isEqualTo("0x9f8e");

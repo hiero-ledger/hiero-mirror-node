@@ -13,6 +13,7 @@ import org.mapstruct.Mapping;
 public interface ClprLedgerConfigurationMapper
         extends CollectionMapper<ClprLedgerConfiguration, org.hiero.mirror.rest.model.ClprLedgerConfiguration> {
 
+    @Mapping(target = "configurationTimestamp", qualifiedByName = QUALIFIER_TIMESTAMP)
     @Mapping(target = "consensusTimestamp", qualifiedByName = QUALIFIER_TIMESTAMP)
     @Mapping(target = "throttles", expression = "java(mapThrottles(configuration))")
     @Override
