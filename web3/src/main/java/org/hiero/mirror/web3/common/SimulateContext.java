@@ -6,8 +6,8 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import lombok.AccessLevel;
 import lombok.Getter;
-import lombok.RequiredArgsConstructor;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
@@ -18,11 +18,13 @@ import org.jspecify.annotations.NullMarked;
 
 @Getter
 @NullMarked
-@RequiredArgsConstructor
 public final class SimulateContext {
 
     /** The selected block the simulated blocks follow. */
     private final RecordFile anchor;
+
+    @Getter(AccessLevel.NONE)
+    private final Bytes anchorHash;
 
     /** For each currently open frame, innermost on top, the number of its logs that are already in {@link #logs}. */
     private final Deque<Integer> frameLogCounts = new ArrayDeque<>();
@@ -35,13 +37,18 @@ public final class SimulateContext {
 
     private final boolean traceTransfers;
 
+    public SimulateContext(final RecordFile anchor, final boolean traceTransfers) {
+        this.anchor = anchor;
+        this.anchorHash = Utils.toBlockHash(anchor).getBytes();
+        this.traceTransfers = traceTransfers;
+    }
+
     /**
      * The synthetic hash of a simulated block, derived from the anchor block's hash. Every block number above the
      * anchor has one, including the numbers skipped between two simulated blocks.
      */
     public Bytes32 blockHash(final long blockNumber) {
-        return Hash.keccak256(
-                Bytes.concatenate(Utils.toBlockHash(anchor).getBytes(), Bytes.ofUnsignedLong(blockNumber)));
+        return Hash.keccak256(Bytes.concatenate(anchorHash, Bytes.ofUnsignedLong(blockNumber)));
     }
 
     public boolean isSimulatedBlock(final long blockNumber) {

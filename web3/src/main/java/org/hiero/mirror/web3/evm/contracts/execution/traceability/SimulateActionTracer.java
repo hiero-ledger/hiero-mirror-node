@@ -118,13 +118,18 @@ public class SimulateActionTracer implements ActionSidecarContentTracer {
         if (operation == null || operation.getOpcode() != SELFDESTRUCT_OPCODE || frame.stackSize() == 0) {
             return;
         }
-        final var originator = frame.getRecipientAddress();
-        final var account = frame.getWorldUpdater().get(originator);
-        if (account == null) {
+        final var context = simulateContext();
+        if (!context.isTraceTransfers()) {
             return;
         }
+        final var originator = frame.getRecipientAddress();
         final var beneficiary = Words.toAddress(frame.getStackItem(0));
-        addTransferLog(simulateContext(), originator, beneficiary, account.getBalance());
+        final var account = frame.getWorldUpdater().get(originator);
+        // A contract that destructs to itself keeps its balance, unlike a call or transfer to itself.
+        if (account == null || beneficiary.equals(originator)) {
+            return;
+        }
+        addTransferLog(context, originator, beneficiary, account.getBalance());
     }
 
     @Override
@@ -157,13 +162,13 @@ public class SimulateActionTracer implements ActionSidecarContentTracer {
 
     private static void addTransferLog(
             final SimulateContext context, final Address sender, final Address recipient, final Wei value) {
-        if (!context.isTraceTransfers() || value.compareTo(Wei.ZERO) <= 0 || recipient.equals(sender)) {
+        if (!context.isTraceTransfers() || value.compareTo(Wei.ZERO) <= 0) {
             return;
         }
         context.getLogs()
                 .add(new Log(
                         TRANSFER_EVENT_EMITTER,
-                        Bytes32.fromHexString(value.toHexString()),
+                        value.toBytes(),
                         List.of(TRANSFER_EVENT_TOPIC0, addressTopic(sender), addressTopic(recipient))));
     }
 

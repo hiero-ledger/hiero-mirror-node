@@ -279,12 +279,28 @@ public class ContractCallContext {
 
         void moveTo(final StateCaches target) {
             for (int stateId = 0; stateId < INDEXED_STATE_IDS; stateId++) {
-                if (indexed[stateId] != null) {
-                    target.get(stateId).putAll(indexed[stateId]);
+                final var source = indexed[stateId];
+                if (source == null) {
+                    continue;
+                }
+                indexed[stateId] = null;
+
+                final var existing = target.indexed[stateId];
+                if (existing == null) {
+                    // Hand the map over, as there is nothing to merge it into.
+                    target.indexed[stateId] = source;
+                } else {
+                    existing.putAll(source);
                 }
             }
-            others.forEach((stateId, cache) -> target.get(stateId).putAll(cache));
-            clear();
+
+            for (final var entry : others.entrySet()) {
+                final var existing = target.others.putIfAbsent(entry.getKey(), entry.getValue());
+                if (existing != null) {
+                    existing.putAll(entry.getValue());
+                }
+            }
+            others.clear();
         }
 
         void remove(final int stateId) {

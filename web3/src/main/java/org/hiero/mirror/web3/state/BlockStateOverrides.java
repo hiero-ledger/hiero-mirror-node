@@ -66,15 +66,18 @@ public class BlockStateOverrides {
             if (!(aliases.get(aliasKey) instanceof AccountID)) {
                 aliases.remove(aliasKey);
             }
-            accounts.entrySet()
-                    .removeIf(cached -> !(cached.getValue() instanceof Account)
-                            && cached.getKey() instanceof AccountID accountId
-                            && accountNums.contains(accountId.accountNumOrElse(0L)));
-
-            // Other account changes of earlier transactions are kept.
-            for (final var cached : accounts.entrySet()) {
-                if (cached.getValue() instanceof Account account && isOverridden(account, address, accountNums)) {
-                    cached.setValue(AccountStateOverrideApplier.withStateOverride(account, stateOverride));
+            final var cachedAccounts = accounts.entrySet().iterator();
+            while (cachedAccounts.hasNext()) {
+                final var cached = cachedAccounts.next();
+                if (cached.getValue() instanceof Account account) {
+                    // Other account changes of earlier transactions are kept.
+                    if (isOverridden(account, address, accountNums)) {
+                        cached.setValue(AccountStateOverrideApplier.withStateOverride(account, stateOverride));
+                    }
+                } else if (cached.getKey() instanceof AccountID accountId
+                        && accountNums.contains(accountId.accountNumOrElse(0L))) {
+                    // A cached miss is read again, so that the override can create the account.
+                    cachedAccounts.remove();
                 }
             }
 
