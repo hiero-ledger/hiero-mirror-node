@@ -21,9 +21,6 @@ public class ClprConnectorsRequest {
     @Nullable
     private final ClprId connectorId;
 
-    @Nullable
-    private final Boolean deleted;
-
     @Builder.Default
     private final int limit = Integer.parseInt(DEFAULT_LIMIT);
 

@@ -6,7 +6,6 @@ import static org.hiero.mirror.restjava.common.Constants.APPLICATION_JSON;
 import static org.hiero.mirror.restjava.common.Constants.CHANNEL_ID;
 import static org.hiero.mirror.restjava.common.Constants.CONNECTOR_ID;
 import static org.hiero.mirror.restjava.common.Constants.DEFAULT_LIMIT;
-import static org.hiero.mirror.restjava.common.Constants.DELETED;
 import static org.hiero.mirror.restjava.common.Constants.MAX_LIMIT;
 import static org.hiero.mirror.restjava.common.Constants.STATUS;
 import static org.hiero.mirror.restjava.common.Constants.TIMESTAMP;
@@ -99,7 +98,6 @@ final class ClprController {
     ResponseEntity<ClprConnectorsResponse> getConnectors(
             @PathVariable ClprId channelId,
             @RequestParam(name = CONNECTOR_ID, required = false) @Nullable ClprId connectorId,
-            @RequestParam(name = DELETED, required = false) @Nullable Boolean deleted,
             @RequestParam(defaultValue = DEFAULT_LIMIT) @Positive @Max(MAX_LIMIT) int limit,
             @RequestParam(defaultValue = "desc") Direction order,
             @RequestParam(name = TIMESTAMP, required = false, defaultValue = "") @Size(max = 2)
@@ -107,7 +105,6 @@ final class ClprController {
         final var request = ClprConnectorsRequest.builder()
                 .channelId(channelId)
                 .connectorId(connectorId)
-                .deleted(deleted)
                 .limit(limit)
                 .order(order)
                 .timestamp(getTimestampBound(connectorId != null, timestamps))

@@ -504,7 +504,6 @@ paths:
       parameters:
         - $ref: "#/components/parameters/clprChannelIdPathParam"
         - $ref: "#/components/parameters/clprConnectorIdQueryParam"
-        - $ref: "#/components/parameters/clprConnectorDeletedQueryParam"
         - $ref: "#/components/parameters/limitQueryParam"
         - $ref: "#/components/parameters/orderQueryParamDesc"
         - $ref: "#/components/parameters/timestampQueryParam"
@@ -5638,19 +5637,6 @@ components:
         connectorId:
           summary: Example of a connector id
           value: 0x4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c
-    clprConnectorDeletedQueryParam:
-      name: deleted
-      description: Filter by whether the connector is deleted.
-      in: query
-      schema:
-        type: boolean
-      examples:
-        noValue:
-          summary: --
-          value: ""
-        deleted:
-          summary: Example of only deleted connectors
-          value: true
     limitQueryParam:
       name: limit
       in: query

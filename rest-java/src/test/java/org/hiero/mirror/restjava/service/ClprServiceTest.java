@@ -177,7 +177,7 @@ final class ClprServiceTest {
     void getConnectorsById() {
         // given: without a timestamp the bounds are open, so this is the current state
         when(connectorRepository.findByChannelIdAndConnectorIdAndTimestampBetween(
-                        CHANNEL_ID, CONNECTOR_ID, 0L, Long.MAX_VALUE, null))
+                        CHANNEL_ID, CONNECTOR_ID, 0L, Long.MAX_VALUE))
                 .thenReturn(List.of(connector(false)));
         final var request = ClprConnectorsRequest.builder()
                 .channelId(new ClprId(CHANNEL_ID))
@@ -194,29 +194,11 @@ final class ClprServiceTest {
     }
 
     @Test
-    void getConnectorsByIdWithDeleted() {
-        // given
-        final var request = ClprConnectorsRequest.builder()
-                .channelId(new ClprId(CHANNEL_ID))
-                .connectorId(new ClprId(CONNECTOR_ID))
-                .deleted(false)
-                .build();
-
-        // when
-        service.getConnectors(request);
-
-        // then
-        verify(connectorRepository)
-                .findByChannelIdAndConnectorIdAndTimestampBetween(CHANNEL_ID, CONNECTOR_ID, 0L, Long.MAX_VALUE, false);
-    }
-
-    @Test
     void getConnectorsByIdAsOfTimestamp() {
         // given: eq becomes lte, so the as-of range is (0, 150]
         final var request = ClprConnectorsRequest.builder()
                 .channelId(new ClprId(CHANNEL_ID))
                 .connectorId(new ClprId(CONNECTOR_ID))
-                .deleted(true)
                 .timestamp(timestamp(param(RangeOperator.EQ, 150L)))
                 .build();
 
@@ -225,14 +207,14 @@ final class ClprServiceTest {
 
         // then
         verify(connectorRepository)
-                .findByChannelIdAndConnectorIdAndTimestampBetween(CHANNEL_ID, CONNECTOR_ID, 0L, 150L, true);
+                .findByChannelIdAndConnectorIdAndTimestampBetween(CHANNEL_ID, CONNECTOR_ID, 0L, 150L);
     }
 
     @Test
     void getConnectorsList() {
         // given
         when(connectorRepository.findAllByChannelIdAndCreatedTimestampBetween(
-                        CHANNEL_ID, 0L, Long.MAX_VALUE, null, Direction.DESC, 25))
+                        CHANNEL_ID, 0L, Long.MAX_VALUE, Direction.DESC, 25))
                 .thenReturn(List.of(connector(false), connector(true)));
 
         // when / then
@@ -244,12 +226,11 @@ final class ClprServiceTest {
     }
 
     @Test
-    void getConnectorsListWithDeletedAndOrder() {
+    void getConnectorsListWithOrder() {
         // given
         final var request = ClprConnectorsRequest.builder()
                 .channelId(new ClprId(CHANNEL_ID))
                 .order(Direction.ASC)
-                .deleted(true)
                 .timestamp(timestamp(param(RangeOperator.GTE, 100L), param(RangeOperator.LT, 200L)))
                 .build();
 
@@ -258,7 +239,7 @@ final class ClprServiceTest {
 
         // then
         verify(connectorRepository)
-                .findAllByChannelIdAndCreatedTimestampBetween(CHANNEL_ID, 100L, 199L, true, Direction.ASC, 25);
+                .findAllByChannelIdAndCreatedTimestampBetween(CHANNEL_ID, 100L, 199L, Direction.ASC, 25);
     }
 
     private static ClprChannel channel(int status) {

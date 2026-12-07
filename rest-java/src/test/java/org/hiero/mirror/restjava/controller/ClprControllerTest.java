@@ -315,22 +315,22 @@ final class ClprControllerTest extends ControllerTest {
         }
 
         @Test
-        void orderAndStatus() {
+        void orderAndDeleted() {
             // given
-            final var active1 = persistConnector(channelId, 100L, false);
-            persistConnector(channelId, 200L, true);
+            final var active = persistConnector(channelId, 100L, false);
+            final var deleted = persistConnector(channelId, 200L, true);
             final var active2 = persistConnector(channelId, 300L, false);
 
             // when
             final var actual = restClient
                     .get()
-                    .uri("?deleted=false&order=asc", hex(channelId))
+                    .uri("?order=asc", hex(channelId))
                     .retrieve()
                     .body(ClprConnectorsResponse.class);
 
             // then
             assertThat(actual).isNotNull();
-            assertThat(actual.getConnectors()).isEqualTo(connectorMapper.map(List.of(active1, active2)));
+            assertThat(actual.getConnectors()).isEqualTo(connectorMapper.map(List.of(active, deleted, active2)));
         }
 
         @Test
@@ -447,9 +447,6 @@ final class ClprControllerTest extends ControllerTest {
                     "connector.id=0x1234",
                     "connector.id=eq:0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
                     "connector.id=gt:0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
-                    "deleted=UNKNOWN",
-                    "deleted=eq:true",
-                    "deleted=ne:true",
                     "limit=0",
                     "limit=101",
                     "order=up",

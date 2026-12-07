@@ -43,17 +43,16 @@ final class ClprServiceImpl implements ClprService {
     public List<ClprConnector> getConnectors(ClprConnectorsRequest request) {
         final var channelId = request.getChannelId().bytes();
         final var connectorId = request.getConnectorId();
-        final var deleted = request.getDeleted();
         final var bounds = getBounds(request.getTimestamp());
 
         // Without a timestamp the bounds are open, so this is the connector's current state
         if (connectorId != null) {
             return connectorRepository.findByChannelIdAndConnectorIdAndTimestampBetween(
-                    channelId, connectorId.bytes(), bounds.lower(), bounds.upper(), deleted);
+                    channelId, connectorId.bytes(), bounds.lower(), bounds.upper());
         }
 
         return connectorRepository.findAllByChannelIdAndCreatedTimestampBetween(
-                channelId, bounds.lower(), bounds.upper(), deleted, request.getOrder(), request.getLimit());
+                channelId, bounds.lower(), bounds.upper(), request.getOrder(), request.getLimit());
     }
 
     /** Validates the timestamp and returns its inclusive bounds. */

@@ -25,10 +25,10 @@ final class ClprConnectorRepositoryTest extends RestJavaIntegrationTest {
 
         // when / then
         assertThat(repository.findByChannelIdAndConnectorIdAndTimestampBetween(
-                        connector.getChannelId(), connector.getConnectorId(), 0L, Long.MAX_VALUE, null))
+                        connector.getChannelId(), connector.getConnectorId(), 0L, Long.MAX_VALUE))
                 .containsExactly(connector);
         assertThat(repository.findByChannelIdAndConnectorIdAndTimestampBetween(
-                        domainBuilder.bytes(32), connector.getConnectorId(), 0L, Long.MAX_VALUE, null))
+                        domainBuilder.bytes(32), connector.getConnectorId(), 0L, Long.MAX_VALUE))
                 .isEmpty();
     }
 
@@ -43,13 +43,10 @@ final class ClprConnectorRepositoryTest extends RestJavaIntegrationTest {
         // when / then
         assertStatus(channelId, connectorId, 150L, false);
         assertStatus(channelId, connectorId, 200L, true);
-        assertThat(repository.findByChannelIdAndConnectorIdAndTimestampBetween(
-                        channelId, connectorId, 150L, 150L, true))
-                .isEmpty();
-        assertThat(repository.findByChannelIdAndConnectorIdAndTimestampBetween(channelId, connectorId, 0L, 99L, null))
+        assertThat(repository.findByChannelIdAndConnectorIdAndTimestampBetween(channelId, connectorId, 0L, 99L))
                 .isEmpty();
         assertThat(repository.findByChannelIdAndConnectorIdAndTimestampBetween(
-                        channelId, connectorId, 0L, Long.MAX_VALUE, null))
+                        channelId, connectorId, 0L, Long.MAX_VALUE))
                 .extracting(ClprConnector::getDeleted)
                 .containsExactly(true);
     }
@@ -65,25 +62,17 @@ final class ClprConnectorRepositoryTest extends RestJavaIntegrationTest {
         final var all = Long.MAX_VALUE;
 
         // when / then
-        assertThat(repository.findAllByChannelIdAndCreatedTimestampBetween(
-                        channelId, 0L, all, null, Direction.DESC, 25))
+        assertThat(repository.findAllByChannelIdAndCreatedTimestampBetween(channelId, 0L, all, Direction.DESC, 25))
                 .containsExactly(deleted, active2, active);
-        assertThat(repository.findAllByChannelIdAndCreatedTimestampBetween(channelId, 0L, all, null, Direction.ASC, 2))
+        assertThat(repository.findAllByChannelIdAndCreatedTimestampBetween(channelId, 0L, all, Direction.ASC, 2))
                 .containsExactly(active, active2);
-        assertThat(repository.findAllByChannelIdAndCreatedTimestampBetween(
-                        channelId, 150L, 250L, null, Direction.DESC, 25))
+        assertThat(repository.findAllByChannelIdAndCreatedTimestampBetween(channelId, 150L, 250L, Direction.DESC, 25))
                 .containsExactly(active2);
-        assertThat(repository.findAllByChannelIdAndCreatedTimestampBetween(
-                        channelId, 0L, all, false, Direction.DESC, 25))
-                .containsExactly(active2, active);
-        assertThat(repository.findAllByChannelIdAndCreatedTimestampBetween(
-                        channelId, 0L, all, true, Direction.DESC, 25))
-                .containsExactly(deleted);
     }
 
     private void assertStatus(byte[] channelId, byte[] connectorId, long timestamp, boolean expected) {
         final List<ClprConnector> actual = repository.findByChannelIdAndConnectorIdAndTimestampBetween(
-                channelId, connectorId, timestamp, timestamp, null);
+                channelId, connectorId, timestamp, timestamp);
         assertThat(actual).extracting(ClprConnector::getDeleted).containsExactly(expected);
     }
 
