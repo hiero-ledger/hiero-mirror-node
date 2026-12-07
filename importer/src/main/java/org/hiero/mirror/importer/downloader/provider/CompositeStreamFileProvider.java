@@ -58,7 +58,8 @@ final class CompositeStreamFileProvider implements StreamFileProvider {
         final var index = new AtomicInteger(0);
         return Mono.fromSupplier(() -> getProvider(index))
                 .flatMapMany(p -> p.list(consensusNode, lastFilename))
-                .retryWhen(Retry.from(s -> s.map(r -> shouldRetry(r, index))));
+                // Stop a downstream onErrorContinue from swallowing the exception that ends retries, which would hang
+                .retryWhen(Retry.from(s -> s.map(r -> shouldRetry(r, index)).onErrorStop()));
     }
 
     @Override

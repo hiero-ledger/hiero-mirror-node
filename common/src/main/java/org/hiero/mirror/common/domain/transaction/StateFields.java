@@ -33,17 +33,18 @@ public class StateFields {
             v -> !v.getChannelContext().isEmpty());
     public static final StateField<ClprChannel> CLPR_CHANNEL_ENDPOINT_MANIFEST =
             new StateField<>(ClprChannel.ENDPOINT_MANIFEST_FIELD_NUMBER, ClprChannel::hasEndpointManifest);
+    public static final StateField<ClprChannel> CLPR_CHANNEL_ENDPOINT_MANIFEST_PROOF_TIMESTAMP = new StateField<>(
+            ClprChannel.ENDPOINT_MANIFEST_PROOF_TIMESTAMP_FIELD_NUMBER, ClprChannel::hasEndpointManifestProofTimestamp);
     public static final StateField<ClprChannel> CLPR_CHANNEL_ENDPOINT_MANIFEST_VERSION = new StateField<>(
             ClprChannel.ENDPOINT_MANIFEST_VERSION_FIELD_NUMBER, v -> v.getEndpointManifestVersion() != 0);
     public static final StateField<ClprChannel> CLPR_CHANNEL_LAST_CONFIG_TIMESTAMP =
             new StateField<>(ClprChannel.LAST_CONFIG_TIMESTAMP_FIELD_NUMBER, ClprChannel::hasLastConfigTimestamp);
     public static final StateField<ClprChannel> CLPR_CHANNEL_NEXT_MESSAGE_ID =
             new StateField<>(ClprChannel.NEXT_MESSAGE_ID_FIELD_NUMBER, v -> v.getNextMessageId() != 0);
-    public static final StateField<ClprChannel> CLPR_CHANNEL_OWNERSHIP_COMMITMENT = new StateField<>(
-            ClprChannel.OWNERSHIP_COMMITMENT_FIELD_NUMBER,
-            v -> !v.getOwnershipCommitment().isEmpty());
     public static final StateField<ClprChannel> CLPR_CHANNEL_PEER_CONFIG_TIMESTAMP =
             new StateField<>(ClprChannel.PEER_CONFIG_TIMESTAMP_FIELD_NUMBER, ClprChannel::hasPeerConfigTimestamp);
+    public static final StateField<ClprChannel> CLPR_CHANNEL_PEER_MANIFEST_RECOVERED =
+            new StateField<>(ClprChannel.PEER_MANIFEST_RECOVERED_FIELD_NUMBER, ClprChannel::getPeerManifestRecovered);
     public static final StateField<ClprChannel> CLPR_CHANNEL_PEER_THROTTLES =
             new StateField<>(ClprChannel.PEER_THROTTLES_FIELD_NUMBER, ClprChannel::hasPeerThrottles);
     public static final StateField<ClprChannel> CLPR_CHANNEL_RECEIVED_MESSAGE_ID =
@@ -51,6 +52,8 @@ public class StateFields {
     public static final StateField<ClprChannel> CLPR_CHANNEL_RECEIVED_RUNNING_HASH = new StateField<>(
             ClprChannel.RECEIVED_RUNNING_HASH_FIELD_NUMBER,
             v -> !v.getReceivedRunningHash().isEmpty());
+    public static final StateField<ClprChannel> CLPR_CHANNEL_SALT =
+            new StateField<>(ClprChannel.SALT_FIELD_NUMBER, v -> !v.getSalt().isEmpty());
     public static final StateField<ClprChannel> CLPR_CHANNEL_SENT_RUNNING_HASH = new StateField<>(
             ClprChannel.SENT_RUNNING_HASH_FIELD_NUMBER,
             v -> !v.getSentRunningHash().isEmpty());
@@ -95,6 +98,8 @@ public class StateFields {
                     v -> !v.getServiceAddress().isEmpty());
     public static final StateField<ClprLedgerConfiguration> CLPR_LEDGER_CONFIGURATION_THROTTLES =
             new StateField<>(ClprLedgerConfiguration.THROTTLES_FIELD_NUMBER, ClprLedgerConfiguration::hasThrottles);
+    public static final StateField<ClprLedgerConfiguration> CLPR_LEDGER_CONFIGURATION_TIMESTAMP =
+            new StateField<>(ClprLedgerConfiguration.TIMESTAMP_FIELD_NUMBER, ClprLedgerConfiguration::hasTimestamp);
     public static final StateField<SlotValue> SLOT_VALUE_VALUE =
             new StateField<>(SlotValue.VALUE_FIELD_NUMBER, v -> !v.getValue().isEmpty());
     public static final StateField<Token> TOKEN_TOTAL_SUPPLY =

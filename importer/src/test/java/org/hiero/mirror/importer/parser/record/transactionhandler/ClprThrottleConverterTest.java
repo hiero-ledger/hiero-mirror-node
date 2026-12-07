@@ -35,6 +35,23 @@ final class ClprThrottleConverterTest {
     }
 
     @Test
+    void fromThrottlesClampsUint64AboveSignedRange() {
+        // given -- -1 is uint64 max, which would store as a negative bigint
+        final var throttles = ClprThrottles.newBuilder()
+                .setMaxGasPerMessage(-1L)
+                .setMaxSyncBytes(Long.MIN_VALUE)
+                .build();
+
+        // when
+        final var throttle = ClprThrottleConverter.from(throttles);
+
+        // then
+        assertThat(throttle)
+                .returns(Long.MAX_VALUE, ClprThrottle::getMaxGasPerMessage)
+                .returns(Long.MAX_VALUE, ClprThrottle::getMaxSyncBytes);
+    }
+
+    @Test
     void fromLedgerConfigurationWithoutThrottlesReturnsNull() {
         assertThat(ClprThrottleConverter.from(ClprLedgerConfiguration.getDefaultInstance()))
                 .isNull();

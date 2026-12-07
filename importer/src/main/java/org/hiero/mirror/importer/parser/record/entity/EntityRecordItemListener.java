@@ -161,7 +161,9 @@ public class EntityRecordItemListener implements RecordItemListener {
 
         contractResultService.process(recordItem, transaction);
         // No-op unless recordItem (or a hook/batch it triggered) invoked CLPR sendMessage.
-        clprStateChangeHandler.process(recordItem);
+        if (entityProperties.getPersist().isClpr()) {
+            clprStateChangeHandler.process(recordItem);
+        }
 
         var entityTransactions = recordItem.getEntityTransactions();
         if (!entityTransactions.isEmpty()) {

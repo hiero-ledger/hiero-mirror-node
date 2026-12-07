@@ -4,7 +4,15 @@ package org.hiero.mirror.importer.parser.record;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hiero.mirror.common.domain.RecordItemBuilder.DEFAULT_GAS_USED;
+import static org.hiero.mirror.common.domain.transaction.StateChangeTestUtils.clprChannelMapUpdate;
+import static org.hiero.mirror.common.domain.transaction.StateChangeTestUtils.clprConnectorMapUpdate;
 
+import com.hedera.hapi.block.stream.output.protoc.SingletonUpdateChange;
+import com.hederahashgraph.api.proto.java.ClprChannel;
+import com.hederahashgraph.api.proto.java.ClprChannelStatus;
+import com.hederahashgraph.api.proto.java.ClprConnector;
+import com.hederahashgraph.api.proto.java.ClprConnectorKey;
+import com.hederahashgraph.api.proto.java.ClprLedgerConfiguration;
 import com.hederahashgraph.api.proto.java.ContractFunctionResult;
 import com.hederahashgraph.api.proto.java.ContractID;
 import com.hederahashgraph.api.proto.java.Timestamp;
@@ -21,11 +29,14 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.RecordItemBuilder;
+import org.hiero.mirror.common.domain.clpr.AbstractClprConnector;
 import org.hiero.mirror.common.domain.contract.ContractLog;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.topic.StreamMessage;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.common.domain.transaction.RecordItem;
+import org.hiero.mirror.common.domain.transaction.StateChangeContext.ClprChannelEntry;
+import org.hiero.mirror.common.domain.transaction.StateChangeContext.ClprConnectorEntry;
 import org.hiero.mirror.common.domain.transaction.TransactionType;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.common.util.LogsBloomFilter;
@@ -33,6 +44,10 @@ import org.hiero.mirror.importer.EnabledIfV1;
 import org.hiero.mirror.importer.ImporterIntegrationTest;
 import org.hiero.mirror.importer.exception.ParserException;
 import org.hiero.mirror.importer.parser.domain.RecordFileBuilder;
+import org.hiero.mirror.importer.repository.ClprChannelRepository;
+import org.hiero.mirror.importer.repository.ClprConnectorRepository;
+import org.hiero.mirror.importer.repository.ClprLedgerConfigurationRepository;
+import org.hiero.mirror.importer.repository.ClprMessageRepository;
 import org.hiero.mirror.importer.repository.ContractLogRepository;
 import org.hiero.mirror.importer.repository.ContractResultRepository;
 import org.hiero.mirror.importer.repository.CryptoTransferRepository;
@@ -60,6 +75,10 @@ class RecordFileParserIntegrationTest extends ImporterIntegrationTest {
     private static final ContractID HTS_PRECOMPILE_CONTRACT_ID =
             ContractID.newBuilder().setContractNum(0x167).build();
 
+    private final ClprChannelRepository clprChannelRepository;
+    private final ClprConnectorRepository clprConnectorRepository;
+    private final ClprLedgerConfigurationRepository clprLedgerConfigurationRepository;
+    private final ClprMessageRepository clprMessageRepository;
     private final CryptoTransferRepository cryptoTransferRepository;
     private final EntityRepository entityRepository;
     private final ReactiveRedisOperations<String, StreamMessage> reactiveRedisOperations;
@@ -380,6 +399,265 @@ class RecordFileParserIntegrationTest extends ImporterIntegrationTest {
                 .thenCancel()
                 .verify(java.time.Duration.ofMillis(2000L));
         assertRecordFile(recordFile);
+    }
+
+    @Test
+    void clprChannelLifecycle() {
+        // given -- open, submit a bundle, then close, correlated by channel_id; exercises the in-batch upsert-merge
+        // logic
+        final var channelId = DomainUtils.fromBytes(domainBuilder.bytes(32));
+
+        final var clprChannelActive = ClprChannel.newBuilder()
+                .setChannelId(channelId)
+                .setChainId("hedera:mainnet")
+                .setStatus(ClprChannelStatus.ACTIVE)
+                .setNextMessageId(1)
+                .setAckedMessageId(0)
+                .setSentRunningHash(DomainUtils.fromBytes(domainBuilder.bytes(32)))
+                .setReceivedMessageId(0)
+                .setReceivedRunningHash(DomainUtils.fromBytes(domainBuilder.bytes(32)))
+                .setVerifierContract(recordItemBuilder.contractId())
+                .setVerifierFingerprint(DomainUtils.fromBytes(domainBuilder.bytes(32)))
+                .build();
+        final var createChannel = recordItemBuilder
+                .clprCreateChannel()
+                .transactionBody(b -> b.setChannelId(channelId))
+                .recordItem(r -> r.clprContextBuilder()
+                        .clprChannels(
+                                List.of(new ClprChannelEntry(channelId, clprChannelMapUpdate(clprChannelActive)))))
+                .build();
+
+        final var clprChannelAfterBundle =
+                clprChannelActive.toBuilder().setNextMessageId(2).build();
+        final var submitBundle = recordItemBuilder
+                .clprSubmitBundle()
+                .transactionBody(b -> b.setChannelId(channelId))
+                .recordItem(r -> r.clprContextBuilder()
+                        .clprChannels(
+                                List.of(new ClprChannelEntry(channelId, clprChannelMapUpdate(clprChannelAfterBundle)))))
+                .build();
+
+        final var clprChannelClosing = clprChannelAfterBundle.toBuilder()
+                .setStatus(ClprChannelStatus.CLOSING)
+                .build();
+        final var deleteChannel = recordItemBuilder
+                .clprDeleteChannel()
+                .transactionBody(b -> b.setChannelId(channelId))
+                .recordItem(r -> r.clprContextBuilder()
+                        .clprChannels(
+                                List.of(new ClprChannelEntry(channelId, clprChannelMapUpdate(clprChannelClosing)))))
+                .build();
+
+        final var recordFile = recordFileWithItems(List.of(createChannel, submitBundle, deleteChannel), null);
+
+        // when
+        recordFileParser.parse(recordFile);
+
+        // then
+        assertRecordFile(recordFile);
+
+        final var channel =
+                clprChannelRepository.findById(DomainUtils.toBytes(channelId)).orElseThrow();
+        assertThat(channel.getStatus()).isEqualTo(ClprChannelStatus.CLOSING_VALUE);
+        assertThat(channel.getNextMessageId()).isEqualTo(2L);
+        // chainId was only set at open time; merging the later submitBundle/close updates must carry it
+        // forward rather than null it out
+        assertThat(channel.getChainId()).isEqualTo("hedera:mainnet");
+
+        assertThat(clprMessageRepository.count()).isOne();
+    }
+
+    @Test
+    void clprConnectorLifecycle() {
+        // given -- creation establishes the ACTIVE connector row, then deletion marks it DELETED, correlated by
+        // channel_id/connector_id; exercises the in-batch upsert-merge logic
+        final var channelId = DomainUtils.fromBytes(domainBuilder.bytes(32));
+        final var connectorId = DomainUtils.fromBytes(domainBuilder.bytes(32));
+
+        final var create = recordItemBuilder
+                .clprCreateConnector()
+                .transactionBody(b -> b.setChannelId(channelId).setConnectorId(connectorId))
+                .build();
+
+        final var stakeRecipient = domainBuilder.entityNum(5000L).toAccountID();
+        final var delete = recordItemBuilder
+                .clprDeleteConnector()
+                .transactionBody(b ->
+                        b.setChannelId(channelId).setConnectorId(connectorId).setStakeRecipient(stakeRecipient))
+                .build();
+
+        final var recordFile = recordFileWithItems(List.of(create, delete), null);
+
+        // when
+        recordFileParser.parse(recordFile);
+
+        // then
+        assertRecordFile(recordFile);
+
+        final var connector = clprConnectorRepository
+                .findById(
+                        new AbstractClprConnector.Id(DomainUtils.toBytes(channelId), DomainUtils.toBytes(connectorId)))
+                .orElseThrow();
+        assertThat(connector.getDeleted()).isTrue();
+        assertThat(connector.getConnectorId()).isEqualTo(DomainUtils.toBytes(connectorId));
+        // connectorContractId was only set at creation time; merging the later deletion update must carry it
+        // forward rather than null it out
+        assertThat(connector.getConnectorContractId()).isNotNull();
+    }
+
+    @Test
+    void clprConnectorSendMessageThenSubmitBundlePatch() {
+        // given -- creation establishes the connector directly, a ContractCall invoking the CLPR sendMessage system
+        // contract bumps in_flight_message_count, then a SubmitBundle reply slashes and decrements it; exercises the
+        // cross-handler (ContractCall + ClprSubmitBundle) same-batch merge onto one connector row
+        final var channelId = DomainUtils.fromBytes(domainBuilder.bytes(32));
+        final var connectorId = DomainUtils.fromBytes(domainBuilder.bytes(32));
+        final var connectorContract = domainBuilder.entityNum(4100L).toContractID();
+
+        final var create = recordItemBuilder
+                .clprCreateConnector()
+                .transactionBody(b -> b.setChannelId(channelId)
+                        .setConnectorId(connectorId)
+                        .setConnectorContract(connectorContract)
+                        .setLockedStake(100_000_000L))
+                .build();
+
+        final var connectorKey = ClprConnectorKey.newBuilder()
+                .setChannelId(channelId)
+                .setConnectorId(connectorId)
+                .build();
+        final var clprConnectorCreated = ClprConnector.newBuilder()
+                .setConnectorId(connectorId)
+                .setChannelId(channelId)
+                .setConnectorContract(connectorContract)
+                .setLockedStake(100_000_000L)
+                .build();
+
+        // This test uses full ClprConnector state changes rather than partial updates, so later snapshots
+        // are derived from the prior one rather than built from scratch.
+        final var clprConnectorAfterSend =
+                clprConnectorCreated.toBuilder().setInFlightMessageCount(1).build();
+        final var sendMessage = recordItemBuilder
+                .contractCall()
+                .recordItem(r -> r.clprContextBuilder()
+                        .clprConnectors(List.of(
+                                new ClprConnectorEntry(connectorKey, clprConnectorMapUpdate(clprConnectorAfterSend)))))
+                .build();
+
+        final var clprConnectorAfterBundle = clprConnectorAfterSend.toBuilder()
+                .setInFlightMessageCount(0)
+                .setSlashCount(1)
+                .setLockedStake(90_000_000L)
+                .build();
+        final var submitBundle = recordItemBuilder
+                .clprSubmitBundle()
+                .recordItem(r -> r.clprContextBuilder()
+                        .clprConnectors(List.of(new ClprConnectorEntry(
+                                connectorKey, clprConnectorMapUpdate(clprConnectorAfterBundle)))))
+                .build();
+
+        final var recordFile = recordFileWithItems(List.of(create, sendMessage, submitBundle), null);
+
+        // when
+        recordFileParser.parse(recordFile);
+
+        // then
+        assertRecordFile(recordFile);
+
+        final var connector = clprConnectorRepository
+                .findById(
+                        new AbstractClprConnector.Id(DomainUtils.toBytes(channelId), DomainUtils.toBytes(connectorId)))
+                .orElseThrow();
+        assertThat(connector.getInFlightMessageCount()).isZero();
+        assertThat(connector.getSlashCount()).isOne();
+        assertThat(connector.getLockedStake()).isEqualTo(90_000_000L);
+        // connectorContractId was only set at creation time; merging the sendMessage/submitBundle patches must
+        // carry it forward rather than null it out
+        assertThat(connector.getConnectorContractId()).isNotNull();
+    }
+
+    @Test
+    void clprConnectorBanRemoval() {
+        // given -- creation establishes the connector, then a SubmitBundle's own state change carries a map-delete
+        // (full ban) for the connector's key rather than a status patch; exercises the generic connectorsRemoved
+        // path backfilling fields from creation rather than nulling them out
+        final var channelId = DomainUtils.fromBytes(domainBuilder.bytes(32));
+        final var connectorId = DomainUtils.fromBytes(domainBuilder.bytes(32));
+        final var connectorContract = domainBuilder.entityNum(4200L).toContractID();
+
+        final var create = recordItemBuilder
+                .clprCreateConnector()
+                .transactionBody(b -> b.setChannelId(channelId)
+                        .setConnectorId(connectorId)
+                        .setConnectorContract(connectorContract)
+                        .setLockedStake(100_000_000L))
+                .build();
+
+        final var removedConnectorKey = ClprConnectorKey.newBuilder()
+                .setChannelId(channelId)
+                .setConnectorId(connectorId)
+                .build();
+
+        final var ban = recordItemBuilder
+                .clprSubmitBundle()
+                .recordItem(r -> r.clprContextBuilder().clprConnectorsRemoved(List.of(removedConnectorKey)))
+                .build();
+
+        final var recordFile = recordFileWithItems(List.of(create, ban), null);
+
+        // when
+        recordFileParser.parse(recordFile);
+
+        // then
+        assertRecordFile(recordFile);
+
+        final var connector = clprConnectorRepository
+                .findById(
+                        new AbstractClprConnector.Id(DomainUtils.toBytes(channelId), DomainUtils.toBytes(connectorId)))
+                .orElseThrow();
+        assertThat(connector.getDeleted()).isTrue();
+        // connectorContractId/lockedStake were only set at creation time; the ban's map-delete carries no patch
+        // of its own, so mergeClprConnector's fillIfAbsent must backfill them rather than leave them null
+        assertThat(connector.getConnectorContractId()).isNotNull();
+        assertThat(connector.getLockedStake()).isEqualTo(100_000_000L);
+    }
+
+    @Test
+    void clprUpdateLedgerConfiguration() {
+        // given -- protocol_version/chain_id differ between the submitted body and the state change to confirm the
+        // persisted row comes from the state change, not the submitted body
+        final var realConfiguration = ClprLedgerConfiguration.newBuilder()
+                .setTimestamp(Timestamp.newBuilder().setSeconds(1L))
+                .setProtocolVersion(1)
+                .setChainId("hedera:mainnet")
+                .setServiceAddress(DomainUtils.fromBytes(domainBuilder.bytes(20)))
+                .setInitialTrustAnchor(DomainUtils.fromBytes(domainBuilder.bytes(32)))
+                .setInitialTrustAnchorId(DomainUtils.fromBytes(domainBuilder.bytes(32)))
+                .build();
+        final var updateLedgerConfiguration = recordItemBuilder
+                .clprUpdateLedgerConfiguration()
+                .transactionBody(
+                        b -> b.getConfigurationBuilder().setProtocolVersion(999).setChainId("submitted-garbage"))
+                .recordItem(r -> r.clprContextBuilder()
+                        .clprLedgerConfigurationUpdate(SingletonUpdateChange.newBuilder()
+                                .setClprLedgerConfigurationValue(realConfiguration)
+                                .build()))
+                .build();
+
+        final var recordFile = recordFileWithItems(List.of(updateLedgerConfiguration), null);
+
+        // when
+        recordFileParser.parse(recordFile);
+
+        // then
+        assertRecordFile(recordFile);
+
+        final var persisted = clprLedgerConfigurationRepository
+                .findById(updateLedgerConfiguration.getConsensusTimestamp())
+                .orElseThrow();
+        assertThat(persisted.getProtocolVersion()).isEqualTo(1L);
+        assertThat(persisted.getChainId()).isEqualTo("hedera:mainnet");
+        assertThat(persisted.getConfigurationTimestamp()).isEqualTo(1_000_000_000L);
     }
 
     @Test

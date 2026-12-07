@@ -23,8 +23,8 @@
     "@bufbuild/protobuf": "2.17.0",
     "@godaddy/terminus": "4.12.1",
     "@opentelemetry/api": "1.10.0",
-    "@opentelemetry/exporter-prometheus": "0.301.2",
-    "@opentelemetry/sdk-metrics": "3.1.1",
+    "@opentelemetry/exporter-prometheus": "0.302.0",
+    "@opentelemetry/sdk-metrics": "3.1.2",
     "asn1js": "4.1.0",
     "basic-auth": "3.1.0",
     "compression": "1.8.2",
@@ -33,7 +33,7 @@
     "express-http-context": "2.0.1",
     "express-openapi-validator": "5.6.2",
     "extend": "3.0.2",
-    "ioredis": "6.1.0",
+    "ioredis": "6.1.1",
     "js-yaml": "5.5.0",
     "json-bigint": "1.0.0",
     "lodash": "4.18.1",
@@ -64,7 +64,7 @@
     "pgsql-parser": "18.4.9",
     "sinon": "22.1.0",
     "supertest": "7.3.2",
-    "tar": "8.0.4"
+    "tar": "8.1.0"
   },
   "peerDependencies": {
     "ansi-regex": "6.6.0",
