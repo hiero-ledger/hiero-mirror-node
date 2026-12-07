@@ -552,6 +552,65 @@ paths:
                 $ref: "#/components/schemas/Error"
       tags:
         - contracts
+  /api/v1/contracts/simulate:
+    post:
+      summary: Simulate a bundle of smart contract calls
+      description:
+        Backs `eth_simulateV1`. Each `block_state_calls` entry executes as a new virtual block on top of the block
+        selected by `block`, and each call sees the state changes of the calls before it, also across entries. Each
+        entry is the next block number, one selected block duration after the previous block, unless its
+        `block_override` sets them.
+        Block numbers and times must increase, and a block number can be at most 256 blocks ahead of the selected
+        block. An entry's `state_overrides` apply from that entry on. A reverted call does not abort the rest of the
+        batch. `state_overrides` and `block_override` reuse the schemas of
+        `POST /api/v1/contracts/call` and are subject to the same feature flags. More than one entry requires
+        `hiero.mirror.web3.evm.simulateMultipleBlocks`.
+      operationId: contractsSimulate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SimulateRequest"
+      responses:
+        200:
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SimulateResponse"
+        400:
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        415:
+          description: Unsupported media type error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        429:
+          description: Too many requests
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        500:
+          description: Generic error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        501:
+          description: Not implemented error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+      tags:
+        - contracts
   /api/v1/contracts:
     get:
       summary: List contract entities on network
@@ -3228,14 +3287,18 @@ components:
                     description: Error message
                     example: Generic error message
                     type: string
+    BlockType:
+      description:
+        Block number in decimal or 0x-prefixed hexadecimal, a 0x-prefixed 32 or 48 byte block hash, or one of
+        "earliest", "finalized", "latest", "pending", "safe". Defaults to "latest".
+      example: "latest"
+      pattern: "^((earliest|finalized|latest|pending|safe)|[0-9]{1,20}|0[xX]([0-9a-fA-F]{64}|[0-9a-fA-F]{96})|0[xX][0-9a-fA-F]{1,16})$"
+      type: [string, "null"]
     ContractCallRequest:
       type: object
       properties:
         block:
-          description: Hexadecimal block number or the string "latest", "pending", "earliest". Defaults to "latest".
-          example: "latest"
-          pattern: "^((0x)?[0-9a-fA-F]+|(earliest|pending|latest))$"
-          type: [string, "null"]
+          $ref: "#/components/schemas/BlockType"
         block_override:
           description: Optional EVM block context override for this call. Requires block overrides to be enabled.
           $ref: "#/components/schemas/BlockOverride"
@@ -3360,6 +3423,153 @@ components:
           format: binary
           pattern: "^0x[0-9a-fA-F]+$"
           type: string
+    SimulateBlockStateCall:
+      type: object
+      properties:
+        block_override:
+          $ref: "#/components/schemas/BlockOverride"
+        calls:
+          description: Calls executed in order in this entry. `block` and `estimate` are ignored, and `block_override` and `state_overrides` must be set on the entry instead.
+          items:
+            $ref: "#/components/schemas/ContractCallRequest"
+          maxItems: 2
+          minItems: 1
+          type: array
+        state_overrides:
+          description: State overrides applied before the calls of this entry. They persist into later entries.
+          items:
+            $ref: "#/components/schemas/StateOverride"
+          maxItems: 10
+          type: array
+    SimulateRequest:
+      type: object
+      properties:
+        block:
+          $ref: "#/components/schemas/BlockType"
+        block_state_calls:
+          description: The blocks to simulate, in order. More than one requires multiple block simulation to be enabled.
+          items:
+            $ref: "#/components/schemas/SimulateBlockStateCall"
+          maxItems: 16
+          minItems: 1
+          type: array
+        trace_transfers:
+          description: If true, synthesizes ERC20-style Transfer log entries for value transfers captured during execution. Defaults to false.
+          example: true
+          type: [boolean, "null"]
+    SimulateLog:
+      type: object
+      required:
+        - address
+        - block_hash
+        - block_number
+        - data
+        - index
+        - topics
+        - transaction_hash
+        - transaction_index
+      properties:
+        address:
+          description: The 20-byte hexadecimal EVM address that emitted this log. Transfer logs use 0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee.
+          example: "0x00000000000000000000000000000000000004e4"
+          format: binary
+          type: string
+        block_hash:
+          description: A synthetic hash of the simulated block of the entry, derived from the hash of the selected block.
+          example: "0x5e28f54a56dc9df973a058cd54b3eeef8c67a1a613cb5db1df8a0a434c931d56"
+          format: binary
+          type: string
+        block_number:
+          description: The number of the simulated block of the entry.
+          example: 20784967
+          format: int64
+          type: integer
+        data:
+          description: Hexadecimal non-indexed data of this log. For a transfer log, the transferred value as a 32-byte word.
+          example: "0x0000000000000000000000000000000000000000000000000000000000000001"
+          format: binary
+          type: string
+        index:
+          description: Position of this log within the simulated block of its entry.
+          example: 0
+          format: int64
+          type: integer
+        topics:
+          description: Hexadecimal 32-byte indexed topics of this log.
+          example:
+            - "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
+          items:
+            format: binary
+            type: string
+          type: array
+        transaction_hash:
+          description: Synthetic identifier - simulated calls are never mined, so there is no real transaction hash.
+          example: "0xe7217784e0c3f7b35d39303b1165046e9b7e8af9b9cf80d5d5f96c3163de8f51"
+          format: binary
+          type: string
+        transaction_index:
+          description: Position of the call within the simulated block of its entry.
+          example: 0
+          format: int64
+          type: integer
+    SimulateCallError:
+      description: Why a call failed. Empty for a successful call.
+      type: object
+      x-class-extra-annotation: "@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)"
+      properties:
+        code:
+          description: 3 for a reverted call, -32015 for any other failed execution.
+          example: 3
+          type: integer
+        data:
+          description: Raw revert data for a reverted call, otherwise 0x.
+          example: "0x08c379a0"
+          format: binary
+          type: string
+        message:
+          description: '"execution reverted", followed by the reason when it can be decoded, or the failure status.'
+          example: "execution reverted: Insufficient balance"
+          type: string
+    SimulateCallResult:
+      type: object
+      required:
+        - error
+        - gas_used
+        - logs
+        - return_data
+        - success
+      properties:
+        error:
+          $ref: "#/components/schemas/SimulateCallError"
+        gas_used:
+          description: Gas consumed by this call.
+          example: 21000
+          format: int64
+          type: integer
+        logs:
+          description: The logs of a successful call in the order they were emitted, including its transfer logs when trace_transfers is set.
+          items:
+            $ref: "#/components/schemas/SimulateLog"
+          type: array
+        return_data:
+          description: Hexadecimal return value of this call.
+          example: "0x"
+          format: binary
+          type: string
+        success:
+          description: Whether the call succeeded. A failed call does not abort the rest of the batch.
+          example: true
+          type: boolean
+    SimulateResponse:
+      type: object
+      required:
+        - result
+      properties:
+        result:
+          description: One result per call across all entries, in request order.
+          items:
+            $ref: "#/components/schemas/SimulateCallResult"
+          type: array
     HederaHash:
       type: string
       description: A hex encoded hedera transaction hash.

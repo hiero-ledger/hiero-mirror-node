@@ -79,16 +79,11 @@ class QueryTimeoutConfiguration {
             }
 
             final var context = ContractCallContext.get();
-            final long timeout = web3PropertiesProvider
+            context.failIfTimedOut(web3PropertiesProvider
                     .getObject()
                     .getApi(context.getApi())
                     .getResponse()
-                    .getTimeout()
-                    .toMillis();
-            final long elapsed = System.currentTimeMillis() - context.getStartTime();
-            if (elapsed >= timeout) {
-                throw new QueryTimeoutException("Transaction timed out after %s ms".formatted(elapsed));
-            }
+                    .getTimeout());
         }
     }
 }
