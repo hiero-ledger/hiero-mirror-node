@@ -2,17 +2,20 @@
 
 package org.hiero.mirror.web3.repository.projections;
 
+import lombok.Value;
+
 /**
  * Projection for a contract_transaction_hash row. A dedicated projection is used because the entity's id is the hash,
  * which is not unique across the results sharing it.
  */
-public interface ContractTransactionHashLookup {
+@Value
+public class ContractTransactionHashLookup {
 
-    long getConsensusTimestamp();
+    long consensusTimestamp;
 
-    long getEntityId();
+    long entityId;
 
-    long getPayerAccountId();
+    long payerAccountId;
 
-    Integer getTransactionResult();
+    Integer transactionResult;
 }
