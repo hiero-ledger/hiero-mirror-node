@@ -19,7 +19,7 @@ final class HookStorageMapperTest {
     @BeforeEach
     void setup() {
         commonMapper = new CommonMapperImpl();
-        mapper = new HookStorageMapperImpl(commonMapper);
+        mapper = new HookStorageMapperImpl(new PaddedBytesMapperImpl(), commonMapper);
     }
 
     @Test
