@@ -68,7 +68,7 @@ final class ClprController {
             @RequestParam(name = STATUS, required = false) @Nullable ClprChannelStatus status,
             @RequestParam(name = TIMESTAMP, required = false, defaultValue = "") @Size(max = 2)
                     TimestampParameter[] timestamps) {
-        // UNRECOGNIZED is only a response value for statuses the mirror node doesn't know, it can't be filtered on
+        // UNKNOWN is only a response value for statuses the mirror node doesn't know, it can't be filtered on
         if (status == ClprChannelStatus.UNKNOWN) {
             throw new IllegalArgumentException("Invalid status: " + status);
         }
