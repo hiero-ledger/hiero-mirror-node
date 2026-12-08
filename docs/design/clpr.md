@@ -367,11 +367,13 @@ the one shard that `channel_id` hashes to, without touching any other shard.
 
 Colocation only solves _which shard_ a query hits, though — it says nothing about _which time partition within that
 shard_. `clpr_message` is time-partitioned by `consensus_timestamp` (for the reasons in
-[Performance Considerations](#2-performance-considerations)), and a query filtered only by `channel_id`/`connector_id`
-still can't be pruned to one partition without a timestamp bound. So `clpr_message` needs both: colocation (shard
-pruning) _and_ a timestamp bound (partition pruning) — they're independent mechanisms solving two different
-dimensions, not alternatives to each other. The REST layer supplies the latter by requiring `timestamp` on every
-Messages per Channel query (see [REST API Implementation](#rest-api-implementation)).
+[Performance Considerations](#2-performance-considerations)), but messages are read by `(channel_id, message_id)`, and
+a message id carries no partition key. So `clpr_message` needs both: colocation (shard pruning) _and_ a way to map a
+message id to a partition (partition pruning) — they're independent mechanisms solving two different dimensions, not
+alternatives to each other. The `clpr_message_lookup` table supplies the latter: per channel and `clpr_message`
+partition, it holds the span of message ids and consensus timestamps stored there, so readers select only the
+partitions that can hold a given message id range, the same way `topic_message_lookup` does for topic messages. The
+importer maintains it in `ClprMessageLookupEntityListener`, controlled by `persist.clpr`.
 
 **`clpr_message` is time-partitioned by `consensus_timestamp` in both `v1` and `v2`.** Message volume grows with
 total network lifetime, not with sharding, so a `v1` (non-Citus) deployment accumulates the same unbounded growth
@@ -379,9 +381,10 @@ as `v2` — leaving `v1` unpartitioned would just mean no partition pruning is p
 index structure ends up identical between profiles; the only real differences are how partitions get created (`v2`
 has a Citus helper; `v1` does not) and `v2`'s additional `create_distributed_table` calls.
 
-Postgres requires a partitioned table's primary key (if any) to include the partition column. Rather than include
-`consensus_timestamp` in `clpr_message`'s primary key, this design drops the primary key entirely in both profiles
-— `clpr_message__channel_id_timestamp` covers every lookup this table needs instead, explained after the SQL.
+Postgres requires a partitioned table's primary key to include the partition column, so the primary key is
+`(channel_id, message_id, consensus_timestamp)` in both profiles, with `consensus_timestamp` last. Its leading columns
+also serve reads by channel and message id, so no separate index is needed. Reads are not ordered or filtered by
+timestamp, so there are no timestamp indexes.
 
 #### `v1`
 
@@ -404,17 +407,25 @@ create table if not exists clpr_message
     message_data           bytea,
     running_hash           bytea                       not null,
     sender                 bytea,
-    target_application     bytea
+    target_application     bytea,
+    primary key (channel_id, message_id, consensus_timestamp)
 ) partition by range (consensus_timestamp);
-
-create index if not exists clpr_message__channel_id_timestamp
-    on clpr_message (channel_id, consensus_timestamp);
 
 -- Partial index: only DATA messages ever have a non-null connector_id, so Response and Control rows (the other
 -- two thirds of the table) never enter this index at all.
-create index if not exists clpr_message__connector_id
-    on clpr_message (channel_id, connector_id, consensus_timestamp)
+create index if not exists clpr_message__channel_id_connector_id_message_id
+    on clpr_message (channel_id, connector_id, message_id)
     where connector_id is not null;
+
+create table if not exists clpr_message_lookup
+(
+    channel_id       bytea     not null,
+    message_id_range int8range not null,
+    partition        text      not null,
+    timestamp_range  int8range not null,
+
+    primary key (channel_id, partition)
+);
 
 create or replace procedure partition_clpr_message() as
 $$
@@ -467,19 +478,28 @@ create table if not exists clpr_message
     message_data           bytea,
     running_hash           bytea                       not null,
     sender                 bytea,
-    target_application     bytea
+    target_application     bytea,
+    primary key (channel_id, message_id, consensus_timestamp)
 ) partition by range (consensus_timestamp);
-
-create index if not exists clpr_message__channel_id_timestamp
-    on clpr_message (channel_id, consensus_timestamp);
 
 -- Partial index: only DATA messages ever have a non-null connector_id, so Response and Control rows (the other
 -- two thirds of the table) never enter this index at all.
-create index if not exists clpr_message__connector_id
-    on clpr_message (channel_id, connector_id, consensus_timestamp)
+create index if not exists clpr_message__channel_id_connector_id_message_id
+    on clpr_message (channel_id, connector_id, message_id)
     where connector_id is not null;
 
+create table if not exists clpr_message_lookup
+(
+    channel_id       bytea     not null,
+    message_id_range int8range not null,
+    partition        text      not null,
+    timestamp_range  int8range not null,
+
+    primary key (channel_id, partition)
+);
+
 select create_distributed_table('clpr_message', 'channel_id', colocate_with => 'clpr_channel');
+select create_distributed_table('clpr_message_lookup', 'channel_id', colocate_with => 'clpr_message');
 
 select create_time_partitions(table_name := 'public.clpr_message',
                               partition_interval := ${partitionTimeInterval},
@@ -505,12 +525,12 @@ timestamp, so that lookup would scan every partition.
 there is nothing to copy it from. This design assumes the consensus-node team's confirmed plan to make it derivable
 from state; until then it stays `null` for Response rows, like Control rows.
 
-The `(channel_id, connector_id, consensus_timestamp)` index serves the `connector.id`-filtered lookup in
-[Messages per Channel](#2-messages-per-channel-api), using the same `timestamp` sort key as every other query there.
+The `(channel_id, connector_id, message_id)` index serves the `connector.id`-filtered lookup in
+[Messages per Channel](#2-messages-per-channel-api), using the same `message_id` key as every other read there.
 `Messages per Channel` and `Connectors` are always shard-local because both require `channelId` in the path;
 `Channels` is shard-local only when filtered by `channel.id` (see [Channels API](#1-channels-api)). Shard-local
-doesn't mean partition-local: the REST layer's required `timestamp` bound is what prunes a Messages per Channel
-query to the right partition.
+doesn't mean partition-local: `clpr_message_lookup` is what prunes a Messages per Channel query to the right
+partitions.
 
 > **Distribution strategy.** `channel_id` and `connector_id` are protocol-level 32-byte values with no numeric
 > entity id. Since `channel_id` is the root of the natural parent-child relationship (Connectors and Messages both
