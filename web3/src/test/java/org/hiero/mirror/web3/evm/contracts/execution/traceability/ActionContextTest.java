@@ -147,16 +147,33 @@ class ActionContextTest {
         final var context = new ActionContext();
         final var root = new ActionResponse().from("0x0").type(TypeEnum.CALL);
         context.addAction(root, 0, 0L);
-        for (int i = 1; i < ActionContext.MAX_ACTIONS; i++) {
-            context.addAction(new ActionResponse().type(TypeEnum.CALL).from("0x" + i), 0, 0L);
-        }
-        context.addAction(new ActionResponse().type(TypeEnum.CALL).from("0xoverflow"), 0, 0L);
+        context.addAction(new ActionResponse().type(TypeEnum.CALL).from("0xdeep"), ActionContext.MAX_DEPTH, 0L);
 
         context.finalizeAction(0, null, 10L, "0xbb", null);
 
-        assertThat(context.getActions().getLast().getError()).isEqualTo(ActionContext.TRUNCATED_ERROR);
-        assertThat(context.getActions().getLast().getGasUsed()).isEqualTo(10L);
-        assertThat(context.getActions().getLast().getOutput()).isEqualTo("0xbb");
+        assertThat(root.getError()).isEqualTo(ActionContext.TRUNCATED_ERROR);
+        assertThat(root.getGasUsed()).isEqualTo(10L);
+        assertThat(root.getOutput()).isEqualTo("0xbb");
+    }
+
+    @Test
+    void droppedActionDoesNotFinalizeThePreviousActionAtItsDepth() {
+        final var context = new ActionContext();
+        context.addAction(new ActionResponse().from("0x0").type(TypeEnum.CALL), 0, 100L);
+        for (int i = 1; i < ActionContext.MAX_ACTIONS; i++) {
+            context.addAction(new ActionResponse().type(TypeEnum.CALL).from("0x" + i), 1, 50L);
+            context.finalizeAction(1, null, 5L, "0xaa", null);
+        }
+        final var lastRecorded = context.getActions().getFirst().getCalls().getLast();
+
+        context.addAction(new ActionResponse().type(TypeEnum.CALL).from("0xoverflow"), 1, 70L);
+        context.finalizeAction(1, "execution reverted", 60L, "0xbb", null);
+
+        assertThat(context.getCurrentAction(1)).isNull();
+        assertThat(lastRecorded.getError()).isEqualTo(ActionContext.TRUNCATED_ERROR);
+        assertThat(lastRecorded.getGasUsed()).isEqualTo(5L);
+        assertThat(lastRecorded.getOutput()).isEqualTo("0xaa");
+        assertThat(context.getActions().getFirst().getCalls()).hasSize(ActionContext.MAX_ACTIONS - 1);
     }
 
     @Test
@@ -268,6 +285,101 @@ class ActionContextTest {
 
         assertThat(context.getActions()).containsExactly(first, second);
         assertThat(context.getCurrentAction(0)).isEqualTo(second);
+    }
+
+    @Test
+    void isExhaustedOnceTheActionLimitIsReached() {
+        final var context = new ActionContext();
+        for (int i = 0; i < ActionContext.MAX_ACTIONS - 1; i++) {
+            context.addAction(new ActionResponse().type(TypeEnum.CALL), 0, 0L);
+        }
+        assertThat(context.isExhausted()).isFalse();
+
+        context.addAction(new ActionResponse().type(TypeEnum.CALL), 0, 0L);
+
+        // Not truncated yet, but the next transaction could record nothing.
+        assertThat(context.isTruncated()).isFalse();
+        assertThat(context.isExhausted()).isTrue();
+        context.beginCall();
+        assertThat(context.isExhausted()).isTrue();
+    }
+
+    @Test
+    void isExhaustedOnceNoInputFitsTheByteBudget() {
+        final var context = new ActionContext();
+        final var almostFull = "a".repeat(ActionContext.MAX_RETAINED_BYTES - 2);
+        context.addAction(new ActionResponse().type(TypeEnum.CALL).input(almostFull), 0, 0L);
+        assertThat(context.isExhausted()).isFalse();
+
+        context.finalizeAction(0, null, 1L, "a", null);
+
+        assertThat(context.isExhausted()).isTrue();
+    }
+
+    @Test
+    void isNotExhaustedWhenOnlyTheDepthLimitTruncatedTheTransaction() {
+        final var context = new ActionContext();
+        context.addAction(new ActionResponse().type(TypeEnum.CALL), 0, 0L);
+
+        context.addAction(new ActionResponse().type(TypeEnum.CALL), ActionContext.MAX_DEPTH, 0L);
+
+        assertThat(context.isTruncated()).isTrue();
+        assertThat(context.isExhausted()).isFalse();
+    }
+
+    @Test
+    void skipCallRecordsATruncationMarkerForTheTransaction() {
+        final var context = new ActionContext();
+        final var first = new ActionResponse().type(TypeEnum.CALL);
+        context.addAction(first, 0, 0L);
+
+        context.skipCall();
+
+        assertThat(context.getActions()).hasSize(2);
+        assertThat(first.getError()).isNull();
+        final var marker = context.getActions().getLast();
+        assertThat(marker.getError()).isEqualTo(ActionContext.TRUNCATED_ERROR);
+        assertThat(marker.getType()).isNull();
+    }
+
+    @Test
+    void endCallReportsTheTransactionGasOnTheRootOnly() {
+        final var context = new ActionContext();
+        final var root = new ActionResponse().type(TypeEnum.CALL).gas(900L);
+        final var nested = new ActionResponse().type(TypeEnum.CALL).gas(500L);
+        context.addAction(root, 0, 900L);
+        context.addAction(nested, 1, 500L);
+        context.finalizeAction(1, null, 100L, null, null);
+        context.finalizeAction(0, null, 300L, null, null);
+
+        context.endCall(1_000L, 400L);
+
+        assertThat(root.getGas()).isEqualTo(1_000L);
+        assertThat(root.getGasUsed()).isEqualTo(400L);
+        assertThat(nested.getGas()).isEqualTo(500L);
+        assertThat(nested.getGasUsed()).isEqualTo(100L);
+    }
+
+    @Test
+    void endCallIsANoOpForATransactionWithoutARoot() {
+        final var context = new ActionContext();
+        final var previous = new ActionResponse().type(TypeEnum.CALL).gas(900L);
+        context.addAction(previous, 0, 900L);
+        context.beginCall();
+
+        context.endCall(1_000L, 400L);
+
+        assertThat(previous.getGas()).isEqualTo(900L);
+        assertThat(context.getActions()).containsExactly(previous);
+    }
+
+    @Test
+    void deadlineIsExceededOnlyOnceItsTimeIsReached() {
+        assertThat(new ActionContext().isDeadlineExceeded()).isFalse();
+        assertThat(new ActionContext(System.currentTimeMillis() + 60_000L).isDeadlineExceeded())
+                .isFalse();
+        assertThat(new ActionContext(System.currentTimeMillis()).isDeadlineExceeded())
+                .isTrue();
     }
 
     @Test

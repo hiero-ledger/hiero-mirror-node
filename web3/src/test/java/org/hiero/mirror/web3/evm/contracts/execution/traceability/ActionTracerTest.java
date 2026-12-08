@@ -17,14 +17,15 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
+import com.hedera.hapi.streams.ContractActionType;
 import com.hedera.node.app.service.contract.impl.utils.OpcodeUtils;
 import java.util.Deque;
 import java.util.Optional;
 import org.apache.tuweni.bytes.Bytes;
 import org.hiero.mirror.rest.model.ActionResponse;
 import org.hiero.mirror.rest.model.ActionResponse.TypeEnum;
-import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hyperledger.besu.datatypes.Address;
 import org.hyperledger.besu.datatypes.Wei;
@@ -43,11 +44,16 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
-import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
 class ActionTracerTest {
+
+    /** Starts a new trace whose deadline is {@code deadlineMillis}. */
+    private void traceUntil(final long deadlineMillis) {
+        actionContext = new ActionContext(deadlineMillis);
+        lenient().when(contractCallContext.getActionContext()).thenReturn(actionContext);
+    }
 
     private static final Address RECIPIENT = Address.fromHexString("0x3");
     private static final Address SENDER = Address.fromHexString("0x4");
@@ -68,6 +74,20 @@ class ActionTracerTest {
                     return new OperationResult(0, null);
                 }
             };
+    private static final Operation CALLCODE_OPERATION =
+            new AbstractOperation(OpcodeUtils.OP_CODE_CALLCODE, "CALLCODE", 7, 1, null) {
+                @Override
+                public OperationResult execute(final MessageFrame frame, final EVM evm) {
+                    return new OperationResult(0, null);
+                }
+            };
+    private static final Operation DELEGATECALL_OPERATION =
+            new AbstractOperation(OpcodeUtils.OP_CODE_DELEGATECALL, "DELEGATECALL", 6, 1, null) {
+                @Override
+                public OperationResult execute(final MessageFrame frame, final EVM evm) {
+                    return new OperationResult(0, null);
+                }
+            };
     private static final Operation CREATE2_OPERATION =
             new AbstractOperation(OpcodeUtils.OP_CODE_CREATE2, "CREATE2", 4, 1, null) {
                 @Override
@@ -75,11 +95,6 @@ class ActionTracerTest {
                     return new OperationResult(0, null);
                 }
             };
-
-    private static MockedStatic<ContractCallContext> contextMockedStatic;
-
-    @Spy
-    private ContractCallContext contractCallContext;
 
     @Mock
     private MessageFrame messageFrame;
@@ -92,6 +107,11 @@ class ActionTracerTest {
 
     @Mock
     private Deque<MessageFrame> messageFrameStack;
+
+    private static MockedStatic<ContractCallContext> contextMockedStatic;
+
+    @Mock
+    private ContractCallContext contractCallContext;
 
     private ActionTracer actionTracer;
     private ActionContext actionContext;
@@ -108,29 +128,35 @@ class ActionTracerTest {
 
     @BeforeEach
     void setup() {
-        actionTracer = new ActionTracer(new Web3Properties());
-        actionContext = new ActionContext();
+        actionTracer = new ActionTracer();
         contextMockedStatic.when(ContractCallContext::get).thenReturn(contractCallContext);
-        lenient().when(contractCallContext.getActionContext()).thenReturn(actionContext);
+        traceUntil(Long.MAX_VALUE);
+    }
+
+    @Test
+    void hooksAreNoOpsWhenActionContextMissing() {
+        given(contractCallContext.getActionContext()).willReturn(null);
+
+        actionTracer.traceContextEnter(messageFrame);
+        actionTracer.traceContextReEnter(messageFrame);
+        actionTracer.traceOriginAction(messageFrame);
+        actionTracer.tracePostExecution(messageFrame, operationResult);
+        actionTracer.tracePrecompileResult(messageFrame, ContractActionType.SYSTEM);
+        actionTracer.traceNotExecuting(messageFrame);
+        actionTracer.traceAccountCreationResult(messageFrame, Optional.of(ExceptionalHaltReason.INSUFFICIENT_GAS));
+
+        assertThat(actionContext.getActions()).isEmpty();
+        verifyNoInteractions(messageFrame);
     }
 
     @Test
     void traceContextEnterHaltsWhenDeadlineExceeded() {
-        lenient().when(contractCallContext.getStartTime()).thenReturn(0L);
+        traceUntil(0L);
 
         actionTracer.traceContextEnter(messageFrame);
 
         verify(messageFrame).setState(MessageFrame.State.EXCEPTIONAL_HALT);
         assertThat(actionContext.isTimedOut()).isTrue();
-    }
-
-    @Test
-    void traceContextEnterIsNoOpWhenActionContextMissing() {
-        lenient().when(contractCallContext.getActionContext()).thenReturn(null);
-
-        actionTracer.traceContextEnter(messageFrame);
-
-        verify(messageFrame, never()).setState(any());
     }
 
     @Test
@@ -169,6 +195,73 @@ class ActionTracerTest {
         assertThat(actionContext.getActions().getFirst().getCalls()).hasSize(1);
         assertThat(actionContext.getActions().getFirst().getCalls().getFirst().getType())
                 .isEqualTo(TypeEnum.CREATE2);
+    }
+
+    @Test
+    void recordsDelegateCallFromTheCallingFrameToTheCodeAddress() {
+        givenOriginFrameData();
+        actionTracer.traceOriginAction(messageFrame);
+        given(messageFrame.getState()).willReturn(CODE_SUSPENDED);
+        given(messageFrame.getCurrentOperation()).willReturn(DELEGATECALL_OPERATION);
+        given(messageFrame.getMessageFrameStack()).willReturn(messageFrameStack);
+        // A DELEGATECALL frame keeps the sender and the recipient of the frame that made the call.
+        given(messageFrame.getRecipientAddress()).willReturn(RECIPIENT);
+        given(messageFrameStack.peek()).willReturn(nestedFrame);
+        given(nestedFrame.getDepth()).willReturn(1);
+        given(nestedFrame.getContractAddress()).willReturn(NESTED_RECIPIENT);
+        given(nestedFrame.getRemainingGas()).willReturn(NESTED_GAS);
+        given(nestedFrame.getInputData()).willReturn(NESTED_INPUT);
+        given(nestedFrame.getValue()).willReturn(Wei.ZERO);
+
+        actionTracer.tracePostExecution(messageFrame, operationResult);
+
+        final var delegateCall =
+                actionContext.getActions().getFirst().getCalls().getFirst();
+        assertThat(delegateCall.getType()).isEqualTo(TypeEnum.DELEGATECALL);
+        assertThat(delegateCall.getFrom()).isEqualTo(RECIPIENT.toHexString());
+        assertThat(delegateCall.getTo()).isEqualTo(NESTED_RECIPIENT.toHexString());
+        verify(nestedFrame, never()).getSenderAddress();
+    }
+
+    @Test
+    void recordsCallCodeToTheCodeAddress() {
+        givenOriginFrameData();
+        actionTracer.traceOriginAction(messageFrame);
+        givenSuspendedParentWithChild();
+        given(messageFrame.getCurrentOperation()).willReturn(CALLCODE_OPERATION);
+
+        actionTracer.tracePostExecution(messageFrame, operationResult);
+
+        final var callCode = actionContext.getActions().getFirst().getCalls().getFirst();
+        assertThat(callCode.getType()).isEqualTo(TypeEnum.CALLCODE);
+        assertThat(callCode.getFrom()).isEqualTo(NESTED_SENDER.toHexString());
+        assertThat(callCode.getTo()).isEqualTo(NESTED_RECIPIENT.toHexString());
+        // The frame's recipient is the caller's own address, which is not where the code is.
+        verify(nestedFrame, never()).getRecipientAddress();
+    }
+
+    @Test
+    void droppedNestedCallDoesNotOverwriteTheLastRecordedSibling() {
+        givenOriginFrameData();
+        actionTracer.traceOriginAction(messageFrame);
+        for (int i = 1; i < ActionContext.MAX_ACTIONS; i++) {
+            actionContext.addAction(new ActionResponse().type(TypeEnum.CALL).from("0x" + i), 1, NESTED_GAS);
+            actionContext.finalizeAction(1, null, 1L, "0xaa", null);
+        }
+        final var lastRecorded =
+                actionContext.getActions().getFirst().getCalls().getLast();
+        givenSuspendedParentWithChild();
+        actionTracer.tracePostExecution(messageFrame, operationResult);
+        given(nestedFrame.getState()).willReturn(COMPLETED_SUCCESS);
+
+        actionTracer.tracePostExecution(nestedFrame, operationResult);
+
+        assertThat(actionContext.isTruncated()).isTrue();
+        assertThat(actionContext.getActions().getFirst().getCalls()).hasSize(ActionContext.MAX_ACTIONS - 1);
+        assertThat(lastRecorded.getError()).isEqualTo(ActionContext.TRUNCATED_ERROR);
+        assertThat(lastRecorded.getGasUsed()).isEqualTo(1L);
+        assertThat(lastRecorded.getOutput()).isEqualTo("0xaa");
+        verify(nestedFrame, never()).getOutputData();
     }
 
     @Test
@@ -340,7 +433,7 @@ class ActionTracerTest {
         given(messageFrameStack.peek()).willReturn(siblingFrame);
         given(siblingFrame.getDepth()).willReturn(1);
         given(siblingFrame.getSenderAddress()).willReturn(NESTED_SENDER);
-        given(siblingFrame.getRecipientAddress()).willReturn(Address.fromHexString("0x6"));
+        given(siblingFrame.getContractAddress()).willReturn(Address.fromHexString("0x6"));
         given(siblingFrame.getRemainingGas()).willReturn(NESTED_GAS);
         given(siblingFrame.getInputData()).willReturn(NESTED_INPUT);
 
@@ -375,7 +468,7 @@ class ActionTracerTest {
         given(nestedStack.peek()).willReturn(depth2Frame);
         given(depth2Frame.getDepth()).willReturn(2);
         given(depth2Frame.getSenderAddress()).willReturn(NESTED_RECIPIENT);
-        given(depth2Frame.getRecipientAddress()).willReturn(Address.fromHexString("0x7"));
+        given(depth2Frame.getContractAddress()).willReturn(Address.fromHexString("0x7"));
         given(depth2Frame.getRemainingGas()).willReturn(200L);
         given(depth2Frame.getInputData()).willReturn(Bytes.of("deep".getBytes()));
 
@@ -429,7 +522,7 @@ class ActionTracerTest {
     @Test
     void haltsFrameWhenTimeoutExceeded() {
         // Given
-        lenient().when(contractCallContext.getStartTime()).thenReturn(0L);
+        traceUntil(0L);
         givenOriginFrameData();
         actionTracer.traceOriginAction(messageFrame);
 
@@ -451,7 +544,7 @@ class ActionTracerTest {
     @Test
     void doesNotHaltWhenTimeoutNotExceeded() {
         // Given
-        lenient().when(contractCallContext.getStartTime()).thenReturn(System.currentTimeMillis());
+        traceUntil(System.currentTimeMillis() + 60_000L);
         given(messageFrame.getState()).willReturn(CODE_EXECUTING);
 
         // When
@@ -480,7 +573,7 @@ class ActionTracerTest {
     @Test
     void checksDeadlineEveryIntervalOpcodesWhileCodeExecuting() {
         given(messageFrame.getState()).willReturn(CODE_EXECUTING);
-        lenient().when(contractCallContext.getStartTime()).thenReturn(0L);
+        traceUntil(0L);
 
         for (int i = 1; i < ActionContext.DEADLINE_CHECK_INTERVAL; i++) {
             actionTracer.tracePostExecution(messageFrame, operationResult);
@@ -495,7 +588,7 @@ class ActionTracerTest {
 
     @Test
     void haltsOnContextEnterWhenDeadlineExceeded() {
-        lenient().when(contractCallContext.getStartTime()).thenReturn(0L);
+        traceUntil(0L);
 
         actionTracer.traceContextEnter(messageFrame);
 
@@ -510,7 +603,7 @@ class ActionTracerTest {
 
         given(nestedFrame.getDepth()).willReturn(1);
         given(nestedFrame.getSenderAddress()).willReturn(NESTED_SENDER);
-        given(nestedFrame.getRecipientAddress()).willReturn(Address.SHA256);
+        given(nestedFrame.getContractAddress()).willReturn(Address.SHA256);
         given(nestedFrame.getRemainingGas()).willReturn(NESTED_GAS);
         given(nestedFrame.getInputData()).willReturn(NESTED_INPUT);
         given(nestedFrame.getValue()).willReturn(Wei.ZERO);
@@ -616,6 +709,107 @@ class ActionTracerTest {
     }
 
     @Test
+    void finalizesAFrameThatHaltsWithoutExecuting() {
+        givenOriginFrameData();
+        actionTracer.traceOriginAction(messageFrame);
+        givenSuspendedParentWithChild();
+        actionTracer.tracePostExecution(messageFrame, operationResult);
+        given(nestedFrame.getState()).willReturn(EXCEPTIONAL_HALT);
+        given(nestedFrame.getExceptionalHaltReason())
+                .willReturn(Optional.of(ExceptionalHaltReason.ILLEGAL_STATE_CHANGE));
+
+        actionTracer.traceNotExecuting(nestedFrame);
+
+        final var nested = actionContext.getActions().getFirst().getCalls().getFirst();
+        assertThat(nested.getError()).isEqualTo(ExceptionalHaltReason.ILLEGAL_STATE_CHANGE.toString());
+        assertThat(nested.getGasUsed()).isEqualTo(NESTED_GAS);
+        assertThat(nested.getOutput()).isEqualTo(Bytes.EMPTY.toHexString());
+    }
+
+    @Test
+    void finalizesTheTopLevelFrameTheExecutorHalts() {
+        givenOriginFrameData();
+        actionTracer.traceOriginAction(messageFrame);
+        given(messageFrame.getState()).willReturn(EXCEPTIONAL_HALT);
+        given(messageFrame.getExceptionalHaltReason()).willReturn(Optional.of(ExceptionalHaltReason.PRECOMPILE_ERROR));
+
+        actionTracer.traceNotExecuting(messageFrame);
+
+        final var action = actionContext.getActions().getFirst();
+        assertThat(action.getError()).isEqualTo(ExceptionalHaltReason.PRECOMPILE_ERROR.toString());
+        assertThat(action.getGasUsed()).isEqualTo(INITIAL_GAS);
+        assertThat(action.getOutput()).isEqualTo(Bytes.EMPTY.toHexString());
+    }
+
+    @Test
+    void finalizesANestedContractCreationThatNeverRan() {
+        givenOriginFrameData();
+        actionTracer.traceOriginAction(messageFrame);
+        givenSuspendedParentWithChild();
+        given(messageFrame.getCurrentOperation()).willReturn(CREATE2_OPERATION);
+        actionTracer.tracePostExecution(messageFrame, operationResult);
+        final var haltReason = Optional.of(ExceptionalHaltReason.ILLEGAL_STATE_CHANGE);
+        given(nestedFrame.getState()).willReturn(EXCEPTIONAL_HALT);
+        given(nestedFrame.getExceptionalHaltReason()).willReturn(haltReason);
+
+        actionTracer.traceAccountCreationResult(nestedFrame, haltReason);
+
+        final var topLevel = actionContext.getActions().getFirst();
+        final var creation = topLevel.getCalls().getFirst();
+        assertThat(creation.getType()).isEqualTo(TypeEnum.CREATE2);
+        assertThat(creation.getError()).isEqualTo(ExceptionalHaltReason.ILLEGAL_STATE_CHANGE.toString());
+        assertThat(creation.getGasUsed()).isEqualTo(NESTED_GAS);
+        // The parent frame is still open.
+        assertThat(topLevel.getError()).isNull();
+        assertThat(topLevel.getGasUsed()).isNull();
+    }
+
+    @Test
+    void doesNotFinalizeANestedHaltedFrameWhenOnlyTopCallEnabled() {
+        actionContext.setOnlyTopCall(true);
+        givenOriginFrameData();
+        actionTracer.traceOriginAction(messageFrame);
+        given(nestedFrame.getDepth()).willReturn(1);
+
+        actionTracer.traceNotExecuting(nestedFrame);
+
+        final var topLevel = actionContext.getActions().getFirst();
+        assertThat(topLevel.getError()).isNull();
+        assertThat(topLevel.getGasUsed()).isNull();
+    }
+
+    @Test
+    void contractCreationThatHaltsAfterItsInitCodeIsReportedAsFailed() {
+        givenOriginFrameData();
+        actionTracer.traceOriginAction(messageFrame);
+        givenCompletedFrameData(messageFrame, REMAINING_GAS, OUTPUT);
+        actionTracer.tracePostExecution(messageFrame, operationResult);
+        assertThat(actionContext.getActions().getFirst().getError()).isNull();
+        final var haltReason = Optional.of(ExceptionalHaltReason.INSUFFICIENT_GAS);
+        given(messageFrame.getState()).willReturn(EXCEPTIONAL_HALT);
+        given(messageFrame.getExceptionalHaltReason()).willReturn(haltReason);
+
+        actionTracer.traceAccountCreationResult(messageFrame, haltReason);
+
+        final var action = actionContext.getActions().getFirst();
+        assertThat(action.getError()).isEqualTo(ExceptionalHaltReason.INSUFFICIENT_GAS.toString());
+        assertThat(action.getGasUsed()).isEqualTo(INITIAL_GAS);
+        assertThat(action.getOutput()).isEqualTo(Bytes.EMPTY.toHexString());
+    }
+
+    @Test
+    void contractCreationResultWithoutAHaltReasonKeepsTheFinalizedAction() {
+        givenOriginFrameData();
+        actionTracer.traceOriginAction(messageFrame);
+        givenCompletedFrameData(messageFrame, REMAINING_GAS, OUTPUT);
+        actionTracer.tracePostExecution(messageFrame, operationResult);
+
+        actionTracer.traceAccountCreationResult(messageFrame, Optional.empty());
+
+        assertTopLevelAction(actionContext.getActions().getFirst(), true);
+    }
+
+    @Test
     void timeoutKeepsGasConsumedBeforeTheDeadline() {
         givenOriginFrameData();
         actionTracer.traceOriginAction(messageFrame);
@@ -651,7 +845,7 @@ class ActionTracerTest {
         given(messageFrame.getDepth()).willReturn(0);
         given(messageFrame.getType()).willReturn(MESSAGE_CALL);
         given(messageFrame.getSenderAddress()).willReturn(SENDER);
-        given(messageFrame.getRecipientAddress()).willReturn(RECIPIENT);
+        given(messageFrame.getContractAddress()).willReturn(RECIPIENT);
         given(messageFrame.getInputData()).willReturn(INPUT);
         given(messageFrame.getValue()).willReturn(Wei.ZERO);
     }
@@ -663,7 +857,7 @@ class ActionTracerTest {
         given(messageFrameStack.peek()).willReturn(nestedFrame);
         given(nestedFrame.getDepth()).willReturn(1);
         given(nestedFrame.getSenderAddress()).willReturn(NESTED_SENDER);
-        given(nestedFrame.getRecipientAddress()).willReturn(NESTED_RECIPIENT);
+        given(nestedFrame.getContractAddress()).willReturn(NESTED_RECIPIENT);
         given(nestedFrame.getRemainingGas()).willReturn(NESTED_GAS);
         given(nestedFrame.getInputData()).willReturn(NESTED_INPUT);
         given(nestedFrame.getValue()).willReturn(Wei.ZERO);

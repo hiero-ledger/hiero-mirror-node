@@ -276,22 +276,44 @@ class TransactionRepositoryTest extends Web3IntegrationTest {
         persistTransaction(third + 1, payerAccountId);
         persistTransaction(1_100L, otherPayerAccountId);
 
-        assertThat(transactionRepository.findConsensusTimestampAtPosition(first, third, third, 0))
+        assertThat(transactionRepository.findConsensusTimestampAtPosition(first, third, 0))
                 .isEqualTo(first);
-        assertThat(transactionRepository.findConsensusTimestampAtPosition(first, third, third, 1))
+        assertThat(transactionRepository.findConsensusTimestampAtPosition(first, third, 1))
                 .isEqualTo(1_100L);
-        assertThat(transactionRepository.findConsensusTimestampAtPosition(first, third, third, 2))
+        assertThat(transactionRepository.findConsensusTimestampAtPosition(first, third, 2))
                 .isEqualTo(second);
-        assertThat(transactionRepository.findConsensusTimestampAtPosition(first, third, third, 3))
+        assertThat(transactionRepository.findConsensusTimestampAtPosition(first, third, 3))
                 .isEqualTo(third);
-        assertThat(transactionRepository.findConsensusTimestampAtPosition(first, third, third, 4))
+        assertThat(transactionRepository.findConsensusTimestampAtPosition(first, third, 4))
+                .isNull();
+    }
+
+    @Test
+    void findConsensusTimestampAtPositionReturnsNullPastTheLastTransaction() {
+        final int count = 5;
+        final long consensusStart = 1_000L;
+        final long consensusEnd = consensusStart + (count - 1) * 10L;
+        final var payerAccountId = domainBuilder.entityId();
+        persistTransaction(consensusStart - 1, payerAccountId);
+        for (int i = 0; i < count; i++) {
+            persistTransaction(consensusStart + i * 10L, payerAccountId);
+        }
+        persistTransaction(consensusEnd + 1, payerAccountId);
+
+        assertThat(transactionRepository.findConsensusTimestampAtPosition(consensusStart, consensusEnd, count - 1))
+                .isEqualTo(consensusEnd);
+        assertThat(transactionRepository.findConsensusTimestampAtPosition(consensusStart, consensusEnd, count))
+                .isNull();
+        assertThat(transactionRepository.findConsensusTimestampAtPosition(
+                        consensusStart, consensusEnd, Integer.MAX_VALUE))
                 .isNull();
     }
 
     @Test
     void findConsensusTimestampAtPositionReadsAcrossKeysetPages() {
         // Exactly two full pages, so the lookup past the end reads a third, empty page.
-        final int count = 2 * TransactionRepository.CONSENSUS_TIMESTAMP_PAGE_SIZE;
+        final int pageSize = TransactionRepository.CONSENSUS_TIMESTAMP_PAGE_SIZE;
+        final int count = 2 * pageSize;
         final long consensusStart = 1_000L;
         final long consensusEnd = consensusStart + (count - 1) * 10L;
         final var payerAccountId = domainBuilder.entityId();
@@ -303,17 +325,29 @@ class TransactionRepositoryTest extends Web3IntegrationTest {
         persistChildTransaction(consensusStart + 5, consensusStart);
         persistTransaction(consensusEnd + 1, payerAccountId);
 
-        for (final int position : new int[] {0, count / 2 - 1, count / 2, count - 1}) {
-            assertThat(transactionRepository.findConsensusTimestampAtPosition(
-                            consensusStart, consensusEnd, consensusEnd, position))
+        for (final int position : new int[] {0, pageSize - 1, pageSize, pageSize + 1, count - 1}) {
+            assertThat(transactionRepository.findConsensusTimestampAtPosition(consensusStart, consensusEnd, position))
                     .isEqualTo(consensusStart + position * 10L);
         }
-        assertThat(transactionRepository.findConsensusTimestampAtPosition(
-                        consensusStart, consensusEnd, consensusEnd, count))
+        assertThat(transactionRepository.findConsensusTimestampAtPosition(consensusStart, consensusEnd, count))
                 .isNull();
         assertThat(transactionRepository.findConsensusTimestampAtPosition(
-                        consensusStart, consensusEnd, consensusEnd, Integer.MAX_VALUE))
+                        consensusStart, consensusEnd, Integer.MAX_VALUE))
                 .isNull();
+    }
+
+    @Test
+    void findConsensusTimestampsAfterReadsNoMoreThanTheLimit() {
+        final long consensusStart = 1_000L;
+        final var payerAccountId = domainBuilder.entityId();
+        for (int i = 0; i < 5; i++) {
+            persistTransaction(consensusStart + i * 10L, payerAccountId);
+        }
+
+        assertThat(transactionRepository.findConsensusTimestampsAfter(consensusStart, consensusStart + 40L, 2))
+                .containsExactly(consensusStart + 10L, consensusStart + 20L);
+        assertThat(transactionRepository.findConsensusTimestampsAfter(consensusStart + 20L, consensusStart + 30L, 2))
+                .containsExactly(consensusStart + 30L);
     }
 
     @Test
@@ -376,53 +410,81 @@ class TransactionRepositoryTest extends Web3IntegrationTest {
         persistTransaction(
                 2_200L, CONTRACTCALL.getProtoId(), 0, false, ResponseCodeEnum.SUCCESS.getNumber(), otherPayerAccountId);
 
-        assertThat(transactionRepository.findConsensusTimestampAtPosition(
-                        consensusStart, consensusEnd, consensusEnd, 0))
+        assertThat(transactionRepository.findConsensusTimestampAtPosition(consensusStart, consensusEnd, 0))
                 .isEqualTo(2_000L);
-        assertThat(transactionRepository.findConsensusTimestampAtPosition(
-                        consensusStart, consensusEnd, consensusEnd, 1))
+        assertThat(transactionRepository.findConsensusTimestampAtPosition(consensusStart, consensusEnd, 1))
                 .isEqualTo(2_200L);
-        assertThat(transactionRepository.findConsensusTimestampAtPosition(
-                        consensusStart, consensusEnd, consensusEnd, 2))
+        assertThat(transactionRepository.findConsensusTimestampAtPosition(consensusStart, consensusEnd, 2))
                 .isEqualTo(3_000L);
-        assertThat(transactionRepository.findConsensusTimestampAtPosition(
-                        consensusStart, consensusEnd, consensusEnd, 3))
+        assertThat(transactionRepository.findConsensusTimestampAtPosition(consensusStart, consensusEnd, 3))
                 .isEqualTo(4_500L);
-        assertThat(transactionRepository.findConsensusTimestampAtPosition(
-                        consensusStart, consensusEnd, consensusEnd, 4))
+        assertThat(transactionRepository.findConsensusTimestampAtPosition(consensusStart, consensusEnd, 4))
                 .isEqualTo(5_000L);
-        assertThat(transactionRepository.findConsensusTimestampAtPosition(
-                        consensusStart, consensusEnd, consensusEnd, 5))
+        assertThat(transactionRepository.findConsensusTimestampAtPosition(consensusStart, consensusEnd, 5))
                 .isEqualTo(6_000L);
-        assertThat(transactionRepository.findConsensusTimestampAtPosition(
-                        consensusStart, consensusEnd, consensusEnd, 6))
+        assertThat(transactionRepository.findConsensusTimestampAtPosition(consensusStart, consensusEnd, 6))
                 .isNull();
     }
 
     @Test
-    void findConsensusTimestampAtPositionIncludesScheduledExecutionAfterNormalEnd() {
+    void findConsensusTimestampAtPositionCountsOnlyTransactionsInsideTheBlock() {
         final long consensusStart = 1_000L;
         final long consensusEnd = 2_000L;
-        final long scheduledConsensusTimestampEnd = 5_000L;
         final var payerAccountId = domainBuilder.entityId();
         persistTransaction(
                 1_500L, CONTRACTCALL.getProtoId(), 0, false, ResponseCodeEnum.SUCCESS.getNumber(), payerAccountId);
         persistTransaction(
-                3_000L, CONTRACTCALL.getProtoId(), 0, false, ResponseCodeEnum.SUCCESS.getNumber(), payerAccountId);
+                consensusEnd, CONTRACTCALL.getProtoId(), 0, true, ResponseCodeEnum.SUCCESS.getNumber(), payerAccountId);
+        // A scheduled execution in a later block belongs to that block.
         persistTransaction(
                 4_000L, CONTRACTCALL.getProtoId(), 0, true, ResponseCodeEnum.SUCCESS.getNumber(), payerAccountId);
-        persistTransaction(
-                6_000L, CONTRACTCALL.getProtoId(), 0, true, ResponseCodeEnum.SUCCESS.getNumber(), payerAccountId);
 
-        assertThat(transactionRepository.findConsensusTimestampAtPosition(
-                        consensusStart, consensusEnd, scheduledConsensusTimestampEnd, 0))
+        assertThat(transactionRepository.findConsensusTimestampAtPosition(consensusStart, consensusEnd, 0))
                 .isEqualTo(1_500L);
-        assertThat(transactionRepository.findConsensusTimestampAtPosition(
-                        consensusStart, consensusEnd, scheduledConsensusTimestampEnd, 1))
-                .isEqualTo(4_000L);
-        assertThat(transactionRepository.findConsensusTimestampAtPosition(
-                        consensusStart, consensusEnd, scheduledConsensusTimestampEnd, 2))
+        assertThat(transactionRepository.findConsensusTimestampAtPosition(consensusStart, consensusEnd, 1))
+                .isEqualTo(consensusEnd);
+        assertThat(transactionRepository.findConsensusTimestampAtPosition(consensusStart, consensusEnd, 2))
                 .isNull();
+    }
+
+    @Test
+    void findLastRecordConsensusTimestampReturnsTheLastFollowingChild() {
+        final long parent = 1_000L;
+        final long consensusEnd = 5_000L;
+        final var payerAccountId = domainBuilder.entityId();
+        persistTransaction(parent, payerAccountId);
+        persistChildTransaction(parent + 1, parent);
+        persistChildTransaction(parent + 2, parent);
+        // The preceding child of the next transaction and that transaction's own child are not part of it.
+        persistChildTransaction(1_999L, 2_000L);
+        persistTransaction(2_000L, payerAccountId);
+        persistChildTransaction(2_001L, 2_000L);
+
+        assertThat(transactionRepository.findLastRecordConsensusTimestamp(parent, consensusEnd))
+                .isEqualTo(parent + 2);
+    }
+
+    @Test
+    void findLastRecordConsensusTimestampReturnsTheTransactionWithoutChildren() {
+        final long parent = 1_000L;
+        final var payerAccountId = domainBuilder.entityId();
+        persistTransaction(parent, payerAccountId);
+        persistTransaction(parent + 1, payerAccountId);
+
+        assertThat(transactionRepository.findLastRecordConsensusTimestamp(parent, 5_000L))
+                .isEqualTo(parent);
+    }
+
+    @Test
+    void findLastRecordConsensusTimestampStopsAtTheBlockEnd() {
+        final long parent = 1_000L;
+        final var payerAccountId = domainBuilder.entityId();
+        persistTransaction(parent, payerAccountId);
+        persistChildTransaction(parent + 1, parent);
+        persistChildTransaction(parent + 2, parent);
+
+        assertThat(transactionRepository.findLastRecordConsensusTimestamp(parent, parent + 1))
+                .isEqualTo(parent + 1);
     }
 
     @Test

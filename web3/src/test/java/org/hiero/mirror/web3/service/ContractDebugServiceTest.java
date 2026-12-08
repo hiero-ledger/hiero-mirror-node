@@ -59,6 +59,7 @@ import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.common.TransactionIdParameter;
 import org.hiero.mirror.web3.controller.OpcodesProperties;
 import org.hiero.mirror.web3.convert.BytesDecoder;
+import org.hiero.mirror.web3.evm.contracts.execution.traceability.ActionContext;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.OpcodeContext;
 import org.hiero.mirror.web3.exception.BlockNumberNotFoundException;
 import org.hiero.mirror.web3.exception.InvalidParametersException;
@@ -85,8 +86,6 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.cache.CacheManager;
@@ -174,7 +173,7 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
                 """.formatted(Address.ZERO.toHexString());
 
         actionsCall(body)
-                .andExpect(status().isRequestTimeout())
+                .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.bundles", hasSize(1)))
                 .andExpect(jsonPath("$.bundles[0].from").value("0x01"));
     }
@@ -392,6 +391,55 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
     }
 
     @Test
+    void processTraceCallRecordsItsOwnCallTypeInTheMetrics() {
+        final var contract = testWeb3jService.deploy(EthCall::deploy);
+        final var transaction = getContractCallRequest(contract.call_multiplySimpleNumbers(), contract);
+        publishFixtureBlock();
+        meterRegistry.clear(); // The contract deploy increases the gas limit metric
+
+        trace(traceRequest(transaction, transaction));
+
+        assertThat(meterRegistry
+                        .find(ContractCallService.EVM_INVOCATION_METRIC)
+                        .tag(ContractCallService.TAG_TYPE, "ETH_DEBUG_TRACE_CALL")
+                        .counter())
+                .isNotNull()
+                .extracting(counter -> counter.count())
+                .isEqualTo(2.0);
+        assertThat(meterRegistry
+                        .find(ContractCallService.GAS_LIMIT_METRIC)
+                        .tag(ContractCallService.TAG_TYPE, "ETH_DEBUG_TRACE_CALL")
+                        .counter())
+                .isNotNull()
+                .extracting(counter -> counter.count())
+                .isEqualTo(2.0 * transaction.getGas());
+        assertThat(meterRegistry
+                        .find(ContractCallService.EVM_INVOCATION_METRIC)
+                        .tag(ContractCallService.TAG_TYPE, "ETH_CALL")
+                        .counter())
+                .isNull();
+    }
+
+    @Test
+    void processTraceCallReportsTheCallerAndTheCodeAddressOfADelegateCall() {
+        final var contract = testWeb3jService.deploy(InternalCaller::deploy);
+        final var implementation = testWeb3jService.deploy(EthCall::deploy);
+        final var functionCall = contract.call_delegateCallExternalFunction(implementation.getContractAddress());
+        final var transaction = getContractCallRequest(functionCall, contract);
+        publishFixtureBlock();
+
+        final var result = trace(traceRequest(transaction, false));
+
+        assertThat(result).hasSize(1);
+        final var root = result.getFirst();
+        assertThat(root.getCalls()).hasSize(1);
+        final var delegateCall = root.getCalls().getFirst();
+        assertThat(delegateCall.getType()).isEqualTo(TypeEnum.DELEGATECALL);
+        assertThat(delegateCall.getFrom()).isEqualTo(root.getTo());
+        assertThat(delegateCall.getTo()).isEqualToIgnoringCase(implementation.getContractAddress());
+    }
+
+    @Test
     void processTraceCallIntegrationOnlyTopCall() {
         // Given
         final var contract = testWeb3jService.deploy(InternalCaller::deploy);
@@ -478,6 +526,160 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
     }
 
     @Test
+    void processTraceCallReportsTheCallerAndTheTargetOfANestedCall() {
+        final var contract = testWeb3jService.deploy(InternalCaller::deploy);
+        final var target = testWeb3jService.deploy(EthCall::deploy);
+        final var functionCall = contract.call_callExternalFunction(target.getContractAddress());
+        final var transaction = getContractCallRequest(functionCall, contract);
+        publishFixtureBlock();
+
+        final var result = trace(traceRequest(transaction, false));
+
+        assertThat(result).hasSize(1);
+        final var root = result.getFirst();
+        assertThat(root.getTo()).isEqualToIgnoringCase(contract.getContractAddress());
+        assertThat(root.getCalls()).hasSize(1);
+        final var call = root.getCalls().getFirst();
+        assertThat(call.getType()).isEqualTo(TypeEnum.CALL);
+        assertThat(call.getFrom()).isEqualTo(root.getTo());
+        assertThat(call.getTo()).isEqualToIgnoringCase(target.getContractAddress());
+        assertThat(call.getGasUsed()).isNotNull();
+    }
+
+    @Test
+    void processTraceCallRecordsANestedCreate2WithTheNewContractAddress() {
+        final var contract = testWeb3jService.deploy(EthCall::deploy);
+        final var transaction = getContractCallRequest(contract.call_deployViaCreate2(), contract);
+        publishFixtureBlock();
+
+        final var result = trace(traceRequest(transaction, false));
+
+        assertThat(result).hasSize(1);
+        final var root = result.getFirst();
+        assertThat(root.getError()).isNull();
+        assertThat(root.getCalls()).hasSize(1);
+        final var creation = root.getCalls().getFirst();
+        assertThat(creation.getType()).isEqualTo(TypeEnum.CREATE2);
+        assertThat(creation.getError()).isNull();
+        assertThat(creation.getFrom()).isEqualTo(root.getTo());
+        assertThat(creation.getGasUsed()).isPositive();
+        // The call returns the address of the contract it created, and the creation returns its runtime bytecode.
+        assertThat(root.getOutput()).endsWithIgnoringCase(creation.getTo().substring(2));
+        assertThat(creation.getOutput()).hasSizeGreaterThan(2);
+    }
+
+    @Test
+    void processTraceCallClosesANestedTransferWhoseLazyCreationFails() {
+        final var nonExistingAddress = toAddress(domainBuilder.entityId()).toHexString();
+
+        final var root = traceTransferTo(nonExistingAddress);
+
+        // The transfer never runs an opcode, so only the account creation hook can close it.
+        final var transfer = root.getCalls().getFirst();
+        assertThat(transfer.getError()).isEqualTo("INVALID_ALIAS_KEY");
+        assertThat(transfer.getGasUsed()).isEqualTo(transfer.getGas());
+        assertThat(root.getError()).isNull();
+        assertThat(root.getGasUsed()).isLessThan(root.getGas());
+    }
+
+    @Test
+    void processTraceCallClosesBothFramesWhenATransferToATokenAddressHalts() {
+        final var tokenAddress = toAddress(fungibleTokenPersist().getTokenId()).toHexString();
+
+        final var root = traceTransferTo(tokenAddress);
+
+        // Neither frame runs another opcode. The executor halts the transfer, then the frame that made it.
+        final var transfer = root.getCalls().getFirst();
+        assertThat(transfer.getError()).isEqualTo("INVALID_CONTRACT_ID");
+        assertThat(transfer.getGasUsed()).isEqualTo(transfer.getGas());
+        assertThat(root.getError()).isEqualTo("INVALID_CONTRACT_ID");
+        assertThat(root.getGasUsed()).isEqualTo(root.getGas());
+        assertThat(root.getOutput()).isEqualTo("0x");
+    }
+
+    @Test
+    void processTraceCallDoesNotRunTransactionsOnceTheTraceIsFull() {
+        // The first transaction uses up the action limit of the whole request.
+        doAnswer(invocation -> {
+                    final var actionContext = ContractCallContext.get().getActionContext();
+                    for (int i = 0; i < ActionContext.MAX_ACTIONS; i++) {
+                        actionContext.addAction(action("0x01", TypeEnum.CALL), 0, 0L);
+                    }
+                    return new EvmTransactionResult(
+                            SUCCESS,
+                            ContractFunctionResult.newBuilder()
+                                    .gasUsed(TRANSACTION_GAS_LIMIT)
+                                    .build());
+                })
+                .when(transactionExecutionService)
+                .execute(any(), anyLong());
+        final var restoredGas = new ArrayList<Long>();
+
+        final var result = contractDebugService.processTraceCall(
+                traceRequest(transaction(), transaction(), transaction()), restoredGas::add);
+
+        // Each transaction that was not run still gets its entry, and its whole gas limit back.
+        verify(transactionExecutionService).execute(any(), anyLong());
+        assertThat(result).hasSize(ActionContext.MAX_ACTIONS + 2);
+        assertThat(result.subList(0, ActionContext.MAX_ACTIONS))
+                .allSatisfy(action -> assertThat(action.getError()).isNull());
+        assertThat(result.subList(ActionContext.MAX_ACTIONS, result.size()))
+                .allSatisfy(action -> assertThat(action.getError()).startsWith("Trace truncated"));
+        assertThat(restoredGas).containsExactly(2 * TRANSACTION_GAS_LIMIT);
+    }
+
+    @Test
+    void processTraceCallReportsTheTransactionGasOnTheRootAction() {
+        final var contract = testWeb3jService.deploy(InternalCaller::deploy);
+        final var target = testWeb3jService.deploy(EthCall::deploy);
+        final var functionCall = contract.call_callExternalFunction(target.getContractAddress());
+        final var transaction = getContractCallRequest(functionCall, contract);
+        publishFixtureBlock();
+        final var restoredGas = new ArrayList<Long>();
+
+        final var result = contractDebugService.processTraceCall(traceRequest(transaction, false), restoredGas::add);
+
+        // The root holds the gas limit and the gas charged for the transaction, intrinsic gas included. A nested
+        // call holds the gas of its own frame.
+        final var root = result.getFirst();
+        assertThat(root.getGas()).isEqualTo(TRANSACTION_GAS_LIMIT);
+        assertThat(root.getGasUsed()).isGreaterThan(21_000L).isLessThan(TRANSACTION_GAS_LIMIT);
+        assertThat(restoredGas).containsExactly(TRANSACTION_GAS_LIMIT - root.getGasUsed());
+        final var call = root.getCalls().getFirst();
+        assertThat(call.getGas()).isLessThan(TRANSACTION_GAS_LIMIT);
+        assertThat(call.getGasUsed()).isLessThan(root.getGasUsed());
+    }
+
+    @Test
+    void processTraceCallRejectsMultipleTransactionsWithSharedWritableState() {
+        final var restoredGas = new ArrayList<Long>();
+        evmProperties.setSharedWritableState(true);
+        try {
+            final var request = traceRequest(transaction(), transaction());
+            assertThatThrownBy(() -> contractDebugService.processTraceCall(request, restoredGas::add))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("sharedWritableState must be disabled");
+        } finally {
+            evmProperties.setSharedWritableState(false);
+        }
+
+        assertThat(restoredGas).containsExactly(2 * TRANSACTION_GAS_LIMIT);
+        verify(transactionExecutionService, never()).execute(any(), anyLong());
+    }
+
+    @Test
+    void processTraceCallRunsASingleTransactionWithSharedWritableState() {
+        final var action = action("0x01", TypeEnum.CALL);
+        stubActions(action);
+        evmProperties.setSharedWritableState(true);
+        try {
+            assertThat(trace(traceRequest(transaction()))).containsExactly(action);
+        } finally {
+            evmProperties.setSharedWritableState(false);
+        }
+    }
+
+    @Test
     void processTraceCallIncludesSha256Precompile() {
         final var contract = testWeb3jService.deploy(EvmCodes::deploy);
         final var functionCall = contract.call_calculateSHA256();
@@ -551,6 +753,29 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         assertThatThrownBy(() -> trace(traceCallAtIndex(block, 6)))
                 .isInstanceOf(InvalidParametersException.class)
                 .hasMessage("transaction_index exceeds the number of transactions in the block");
+    }
+
+    @Test
+    void processTraceCallReadsStateAfterTheChildRecordsOfTheNthTransaction() {
+        final long first = 1_000L;
+        final long second = 3_000L;
+        domainBuilder
+                .recordFile()
+                .customize(recordFile -> recordFile
+                        .index(16L)
+                        .consensusStart(first)
+                        .consensusEnd(second)
+                        .count(4L))
+                .persist();
+        persistTransaction(first);
+        persistChildTransaction(first + 1, first);
+        persistChildTransaction(first + 2, first);
+        persistTransaction(second);
+
+        final var block = BlockType.of("16");
+        // Both child records of the first transaction are applied, not only the one at its timestamp plus one.
+        assertThat(executionTimestamp(block, 1)).contains(first + 3);
+        assertThat(executionTimestamp(block, 2)).contains(second + 1);
     }
 
     @Test
@@ -642,9 +867,8 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         assertThat(blocks).containsExactly(block, block);
     }
 
-    @ParameterizedTest
-    @ValueSource(ints = {-1, 0, 1, 2, 100})
-    void processTraceCallReadsCurrentStateForSingleTransactionAtLatest(final int transactionIndex) {
+    @Test
+    void processTraceCallReadsCurrentStateForSingleTransactionAtLatest() {
         final long consensusStart = genesisRecordFile.getConsensusEnd() + 1_000L;
         final long consensusEnd = consensusStart + 5_000L;
         domainBuilder
@@ -657,7 +881,7 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         recordFileLatestCacheManager.getCache(CACHE_NAME_RECORD_FILE_LATEST).invalidate();
 
         // Like eth_call, a single transaction at latest reads current state, so no timestamp is pinned.
-        assertThat(executionTimestamp(BlockType.LATEST, transactionIndex)).isEmpty();
+        assertThat(executionTimestamp(BlockType.LATEST, -1)).isEmpty();
     }
 
     @Test
@@ -755,9 +979,7 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
     }
 
     @Test
-    void processTraceCallWithoutTransactionIndexKeepsBlockState() {
-        recordFileLatestCacheManager.getCache(CACHE_NAME_RECORD_FILE_LATEST).invalidate();
-        final var pinnedEnd = recordFileRepository.findLatest().orElseThrow().getConsensusEnd();
+    void processTraceCallAtLatestReadsCurrentStateForEveryTransaction() {
         final var timestamps = new ArrayList<Optional<Long>>();
         doAnswer(invocation -> {
                     timestamps.add(ContractCallContext.get().getTimestamp());
@@ -772,7 +994,8 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
 
         trace(traceRequest(transaction(), transaction(), transaction()));
 
-        assertThat(timestamps).containsExactly(Optional.of(pinnedEnd), Optional.of(pinnedEnd), Optional.of(pinnedEnd));
+        // Like eth_call and /simulate, a trace at latest pins no timestamp, so it stays on the current-state path.
+        assertThat(timestamps).containsExactly(Optional.empty(), Optional.empty(), Optional.empty());
     }
 
     @Test
@@ -1082,6 +1305,39 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
                         .consensusTimestamp(consensusTimestamp)
                         .nonce(0)
                         .parentConsensusTimestamp(null)
+                        .type(CONTRACTCALL.getProtoId()))
+                .persist();
+    }
+
+    /** Sends one tinybar from a funded contract to {@code recipient} and returns the trace of that transaction. */
+    private ActionResponse traceTransferTo(final String recipient) {
+        final var contract = testWeb3jService.deploy(InternalCaller::deploy);
+        final var transaction = getContractCallRequest(contract.call_sendTo(recipient), contract);
+        final var request = traceRequest(transaction, false);
+        request.setStateOverrides(
+                List.of(balanceOverride(Address.fromHexString(contract.getContractAddress()), 1_000_000L)));
+        publishFixtureBlock();
+
+        final var result = trace(request);
+
+        assertThat(result).hasSize(1);
+        final var root = result.getFirst();
+        assertThat(root.getCalls()).hasSize(1);
+        final var transfer = root.getCalls().getFirst();
+        assertThat(transfer.getType()).isEqualTo(TypeEnum.CALL);
+        assertThat(transfer.getFrom()).isEqualTo(root.getTo());
+        assertThat(transfer.getTo()).isEqualToIgnoringCase(recipient);
+        assertThat(transfer.getOutput()).isEqualTo("0x");
+        return root;
+    }
+
+    private void persistChildTransaction(final long consensusTimestamp, final long parentConsensusTimestamp) {
+        domainBuilder
+                .transaction()
+                .customize(transaction -> transaction
+                        .consensusTimestamp(consensusTimestamp)
+                        .nonce(1)
+                        .parentConsensusTimestamp(parentConsensusTimestamp)
                         .type(CONTRACTCALL.getProtoId()))
                 .persist();
     }

@@ -38,6 +38,9 @@ public class ActionContext {
 
     static final String TRUNCATED_ERROR = "Trace truncated after reaching the configured limit";
 
+    /** The fewest characters a recorded action retains: an empty {@code 0x} input. */
+    private static final int MIN_ACTION_CHARS = 2;
+
     /**
      * One top-level {@link ActionResponse} per request body. Nested frames are attached under each body's
      * {@code calls} list.
@@ -50,10 +53,13 @@ public class ActionContext {
      */
     private final @Nullable ActionResponse[] currentByDepth = new ActionResponse[MAX_DEPTH];
 
-    /** The gas of the action at the same index of {@link #currentByDepth}, kept as a number for the gas used. */
-    private final long[] gasByDepth = new long[MAX_DEPTH];
+    /** Wall-clock time in milliseconds after which the trace stops. */
+    private final long deadlineMillis;
 
     private int executedOpcodes;
+
+    /** The gas of the action at the same index of {@link #currentByDepth}, kept as a number for the gas used. */
+    private final long[] gasByDepth = new long[MAX_DEPTH];
 
     private @Nullable ActionResponse lastAction;
 
@@ -75,28 +81,43 @@ public class ActionContext {
     @Getter
     private boolean truncated;
 
+    /** A trace without a deadline. */
+    public ActionContext() {
+        this(Long.MAX_VALUE);
+    }
+
+    /** A trace that stops once {@link System#currentTimeMillis()} reaches {@code deadlineMillis}. */
+    public ActionContext(final long deadlineMillis) {
+        this.deadlineMillis = deadlineMillis;
+    }
+
     /**
      * Records a new action with {@code gas} at the given call depth. Depth {@code 0} actions are roots; deeper actions
      * are appended to the parent action's {@code calls} list. Actions beyond {@link #MAX_ACTIONS} or at depth &gt;=
-     * {@link #MAX_DEPTH} are dropped and a truncation marker is recorded.
+     * {@link #MAX_DEPTH} are dropped and a truncation marker is recorded. A dropped action also clears the current
+     * action at its depth, so finalizing its frame changes nothing.
      */
     public void addAction(final ActionResponse actionResponse, final int depth, final long gas) {
-        if (truncated || totalActionCount >= MAX_ACTIONS || depth < 0 || depth >= MAX_DEPTH) {
+        final int inputLength = textLength(actionResponse.getInput());
+        final var retained = depth >= 0 && depth < MAX_DEPTH;
+        final var parent = retained && depth > 0 ? currentByDepth[depth - 1] : null;
+        if (truncated
+                || totalActionCount >= MAX_ACTIONS
+                || !retained
+                || (depth > 0 && parent == null)
+                || (long) retainedBytes + inputLength > MAX_RETAINED_BYTES) {
+            // The dropped frame must not be finalized into the previous action recorded at its depth.
+            if (retained) {
+                currentByDepth[depth] = null;
+            }
             markTruncated();
             return;
         }
-        if (!charge(textLength(actionResponse.getInput()))) {
-            return;
-        }
-        if (depth > 0) {
-            final var parent = currentByDepth[depth - 1];
-            if (parent == null) {
-                markTruncated();
-                return;
-            }
+        if (parent != null) {
             parent.addCallsItem(actionResponse);
         }
 
+        retainedBytes += inputLength;
         totalActionCount++;
         lastAction = actionResponse;
         if (depth == 0) {
@@ -117,6 +138,17 @@ public class ActionContext {
         Arrays.fill(currentByDepth, null);
         lastAction = null;
         truncated = false;
+    }
+
+    /**
+     * Reports the gas limit and the gas charged for the whole transaction on its root action, as Geth does. Until then
+     * the root holds the gas of its frame, which leaves out the intrinsic gas.
+     */
+    public void endCall(final long gasLimit, final long gasUsed) {
+        final var root = currentByDepth[0];
+        if (root != null) {
+            root.gas(gasLimit).gasUsed(gasUsed);
+        }
     }
 
     /**
@@ -189,11 +221,29 @@ public class ActionContext {
         return bytes.toHexString();
     }
 
+    public boolean isDeadlineExceeded() {
+        return System.currentTimeMillis() >= deadlineMillis;
+    }
+
+    /**
+     * {@code true} once the request has no room for another action. Unlike {@link #isTruncated()} it never resets, so
+     * running the transactions that follow could record nothing.
+     */
+    public boolean isExhausted() {
+        return totalActionCount >= MAX_ACTIONS || retainedBytes + MIN_ACTION_CHARS > MAX_RETAINED_BYTES;
+    }
+
     /**
      * {@code true} every {@link #DEADLINE_CHECK_INTERVAL} opcodes so the tracer can halt a tight loop.
      */
     public boolean shouldCheckDeadline() {
         return (++executedOpcodes & (DEADLINE_CHECK_INTERVAL - 1)) == 0;
+    }
+
+    /** Records a transaction that was not run because the request has no room left for its actions. */
+    public void skipCall() {
+        beginCall();
+        markTruncated();
     }
 
     private boolean charge(final int additional) {

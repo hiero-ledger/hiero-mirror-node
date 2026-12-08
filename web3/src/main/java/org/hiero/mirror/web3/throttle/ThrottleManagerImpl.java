@@ -10,6 +10,7 @@ import jakarta.inject.Named;
 import lombok.CustomLog;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.web3.exception.ThrottleException;
+import org.hiero.mirror.web3.viewmodel.ActionTraceRequest;
 import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
 import org.hiero.mirror.web3.viewmodel.SimulateRequest;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -29,6 +30,18 @@ final class ThrottleManagerImpl implements ThrottleManager {
     private final Bucket rateLimitBucket;
 
     private final ThrottleProperties throttleProperties;
+
+    @Override
+    public void throttle(final ActionTraceRequest request) {
+        long gas = 0L;
+        for (final var bundle : request.getBundles()) {
+            for (final var transaction : bundle.getTransactions()) {
+                applyRequestFilters(transaction);
+                gas += transaction.getGas();
+            }
+        }
+        throttle(gas);
+    }
 
     @Override
     public void throttle(ContractCallRequest request) {
@@ -58,11 +71,6 @@ final class ThrottleManagerImpl implements ThrottleManager {
         }
     }
 
-    @Override
-    public void restoreRequest() {
-        rateLimitBucket.addTokens(1);
-    }
-
     private void action(RequestProperties filter, ContractCallRequest request) {
         switch (filter.getAction()) {
             case LOG -> log.info("{}", request);
@@ -86,10 +94,7 @@ final class ThrottleManagerImpl implements ThrottleManager {
     private void throttle(long gas) {
         if (!rateLimitBucket.tryConsume(1)) {
             throw new ThrottleException(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
-        }
-        if (!gasLimitBucket.tryConsume(throttleProperties.scaleGas(gas))) {
-            // A request over the gas limit never runs, so it gives back its request token.
-            rateLimitBucket.addTokens(1);
+        } else if (!gasLimitBucket.tryConsume(throttleProperties.scaleGas(gas))) {
             throw new ThrottleException(GAS_PER_SECOND_LIMIT_EXCEEDED);
         }
     }

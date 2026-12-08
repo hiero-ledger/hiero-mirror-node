@@ -2,6 +2,7 @@
 
 package org.hiero.mirror.web3.throttle;
 
+import org.hiero.mirror.web3.viewmodel.ActionTraceRequest;
 import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
 import org.hiero.mirror.web3.viewmodel.SimulateRequest;
 
@@ -9,8 +10,11 @@ public interface ThrottleManager {
 
     void restore(long gas);
 
-    /** Returns one global requests-per-second token taken by {@link #throttle(ContractCallRequest)}. */
-    void restoreRequest();
+    /**
+     * Applies the request filters to each transaction, then throttles the request once for the gas of all of its
+     * transactions.
+     */
+    void throttle(ActionTraceRequest request);
 
     void throttle(ContractCallRequest request);
 

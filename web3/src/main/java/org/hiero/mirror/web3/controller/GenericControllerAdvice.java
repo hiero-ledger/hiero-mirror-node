@@ -14,7 +14,6 @@ import static org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR;
 import static org.springframework.http.HttpStatus.NOT_ACCEPTABLE;
 import static org.springframework.http.HttpStatus.NOT_FOUND;
 import static org.springframework.http.HttpStatus.NOT_IMPLEMENTED;
-import static org.springframework.http.HttpStatus.REQUEST_TIMEOUT;
 import static org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE;
 import static org.springframework.http.HttpStatus.TOO_MANY_REQUESTS;
 import static org.springframework.web.context.request.RequestAttributes.SCOPE_REQUEST;
@@ -162,10 +161,11 @@ class GenericControllerAdvice extends ResponseEntityExceptionHandler {
         return handleExceptionInternal(e, null, null, SERVICE_UNAVAILABLE, request);
     }
 
+    /** A trace timeout has the same status as any other timeout, and returns the actions collected before it. */
     @ExceptionHandler
     private ResponseEntity<?> traceTimeoutException(final TraceTimeoutException e, final WebRequest request) {
         request.setAttribute(WebUtils.ERROR_EXCEPTION_ATTRIBUTE, e, SCOPE_REQUEST);
-        return new ResponseEntity<>(new ActionTraceResponse().bundles(e.getActionResponses()), REQUEST_TIMEOUT);
+        return new ResponseEntity<>(new ActionTraceResponse().bundles(e.getActionResponses()), SERVICE_UNAVAILABLE);
     }
 
     /**

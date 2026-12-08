@@ -15,6 +15,15 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface TransactionRepository extends CrudRepository<Transaction, Long> {
 
+    /** Most rows one keyset page of {@link #findConsensusTimestampAtPosition} reads. */
+    int CONSENSUS_TIMESTAMP_PAGE_SIZE = 100;
+
+    /**
+     * Following child records use {@code parent + 1}, {@code parent + 2}, … Bounded so Postgres does not scan
+     * {@code parent_consensus_timestamp} (unindexed) past the parent's own records.
+     */
+    long FOLLOWING_CHILD_WINDOW_NS = 10_000L;
+
     List<Transaction> findByPayerAccountIdAndValidStartNsOrderByConsensusTimestampAsc(
             EntityId payerAccountId, long validStartNs);
 
@@ -80,36 +89,29 @@ public interface TransactionRepository extends CrudRepository<Transaction, Long>
             @Param("consensusTimestampStart") long consensusTimestampStart,
             @Param("payerAccountId") long payerAccountId);
 
-    /** Rows in one keyset page of {@link #findConsensusTimestampAtPosition}. */
-    int CONSENSUS_TIMESTAMP_PAGE_SIZE = 100;
-
     /**
-     * Consensus timestamp of the transaction at {@code position}, ordered by consensus timestamp ascending. Uses the
-     * same selection and consensus window as {@link #findByTransactionId}: top-level {@code ContractCall},
-     * {@code ContractCreate}, or {@code EthereumTransaction}. A scheduled execution may fall after
-     * {@code consensusTimestampEnd} when it is still within {@code scheduledConsensusTimestampEnd}. Child rows,
-     * non-zero nonces, duplicate results, and every other transaction type are skipped. {@code position} is
-     * zero-based. Returns {@code null} when the window has fewer transactions. Reads keyset pages, each starting after
-     * the last timestamp of the page before, until it reaches {@code position}.
+     * Consensus timestamp of the transaction at {@code position} in a block, ordered by consensus timestamp ascending.
+     * Counts the top-level {@code ContractCall}, {@code ContractCreate}, and {@code EthereumTransaction} transactions
+     * between {@code consensusTimestampStart} and {@code consensusTimestampEnd}, both inclusive, which are the block's
+     * own consensus range. Child rows, non-zero nonces, duplicate results, and every other transaction type are
+     * skipped. {@code position} is zero-based. Returns {@code null} when the block has fewer transactions. Reads
+     * keyset pages, each starting after the last timestamp of the page before, and never past {@code position}.
      */
     @Nullable
     default Long findConsensusTimestampAtPosition(
-            final long consensusTimestampStart,
-            final long consensusTimestampEnd,
-            final long scheduledConsensusTimestampEnd,
-            final int position) {
+            final long consensusTimestampStart, final long consensusTimestampEnd, final int position) {
         long after = consensusTimestampStart - 1;
         int remaining = position;
         while (true) {
-            final var page = findConsensusTimestampsAfter(
-                    after, consensusTimestampEnd, scheduledConsensusTimestampEnd, CONSENSUS_TIMESTAMP_PAGE_SIZE);
-            if (remaining < page.size()) {
-                return page.get(remaining);
-            }
-            if (page.size() < CONSENSUS_TIMESTAMP_PAGE_SIZE) {
+            final int limit = Math.min(remaining, CONSENSUS_TIMESTAMP_PAGE_SIZE - 1) + 1;
+            final var page = findConsensusTimestampsAfter(after, consensusTimestampEnd, limit);
+            if (page.size() < limit) {
                 return null;
             }
-            remaining -= page.size();
+            if (remaining < limit) {
+                return page.getLast();
+            }
+            remaining -= limit;
             after = page.getLast();
         }
     }
@@ -122,16 +124,33 @@ public interface TransactionRepository extends CrudRepository<Transaction, Long>
               and type in (7, 8, 50)
               and result <> 11
               and consensus_timestamp > :after
-              and (
-                    consensus_timestamp <= :consensusTimestampEnd
-                    or (scheduled and consensus_timestamp <= :scheduledConsensusTimestampEnd)
-                  )
+              and consensus_timestamp <= :consensusTimestampEnd
             order by consensus_timestamp
             limit :limit
             """, nativeQuery = true)
     List<Long> findConsensusTimestampsAfter(
             @Param("after") long after,
             @Param("consensusTimestampEnd") long consensusTimestampEnd,
-            @Param("scheduledConsensusTimestampEnd") long scheduledConsensusTimestampEnd,
             @Param("limit") int limit);
+
+    /**
+     * Consensus timestamp of the last record a transaction produced: its last following child, or the transaction
+     * itself when it has none. State read at this timestamp has the whole transaction applied.
+     * {@code consensusTimestampEnd} is the consensus end of the transaction's block.
+     */
+    default long findLastRecordConsensusTimestamp(final long consensusTimestamp, final long consensusTimestampEnd) {
+        return findLastRecordConsensusTimestampUpTo(
+                consensusTimestamp, Math.min(consensusTimestampEnd, consensusTimestamp + FOLLOWING_CHILD_WINDOW_NS));
+    }
+
+    @Query(value = """
+            select coalesce(max(consensus_timestamp), :consensusTimestamp)
+            from transaction
+            where consensus_timestamp > :consensusTimestamp
+              and consensus_timestamp <= :consensusTimestampEnd
+              and parent_consensus_timestamp = :consensusTimestamp
+            """, nativeQuery = true)
+    long findLastRecordConsensusTimestampUpTo(
+            @Param("consensusTimestamp") long consensusTimestamp,
+            @Param("consensusTimestampEnd") long consensusTimestampEnd);
 }

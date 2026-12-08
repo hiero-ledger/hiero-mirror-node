@@ -44,9 +44,9 @@ public class ActionTraceRequest {
     /**
      * Position of an EVM transaction inside {@link #block}, ordered by consensus timestamp. {@code 0} starts the
      * simulation at the beginning of the block, before its first EVM transaction. A positive value {@code N} reads
-     * state one nanosecond after the consensus timestamp of the Nth EVM transaction. {@code -1} and {@code null} start
-     * the simulation after every transaction in the block. It has no effect when {@link #block} is {@code latest}. The
-     * timestamp applies to the whole request. Values less than {@code -1} are rejected.
+     * state after the Nth EVM transaction and all of its child transactions. {@code -1} and {@code null} start
+     * the simulation after every transaction in the block. The timestamp applies to the whole request. Values less
+     * than {@code -1} are rejected, and so is any other value than {@code -1} when {@link #block} is {@code latest}.
      */
     @Min(-1)
     private int transactionIndex = -1;

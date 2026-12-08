@@ -563,13 +563,24 @@ paths:
         nested actions.
         Transactions share state for the whole request: later bundles keep earlier state changes. The request state
         overrides stay in place. A bundle block_override applies to the transactions of that bundle only. estimate,
-        and block_override or state_overrides on a transaction, are rejected.
+        and block, block_override or state_overrides on a transaction, are rejected. transaction_index is rejected
+        when block is latest.
         Requires Accept-Encoding gzip. An EVM revert is returned in the
-        200 trace, with error set to 'execution reverted', revert_reason set to the revert payload, and output empty.
+        200 trace, with error set to 'execution reverted', output set to the raw revert payload, and revert_reason set
+        to the decoded Solidity Error(string) message when the payload has one.
         Later transactions still run. HTTP 400 is returned for
         validation and for pre-checks that never reach the EVM, such as a missing sender; that response discards the
-        body. When the trace exceeds the server-side actions response timeout, 408 is returned with any actions
-        collected so far. The request body is limited to 263168 bytes (about 257 KiB) and 7000 JSON tokens, the same
+        body. When the trace exceeds the server-side actions response timeout, 503 is returned with any actions
+        collected so far. A trace keeps at most 10000 actions, 40 levels of nested calls, and 4194304 characters of
+        input, output, and revert_reason. These limits are shared by every transaction of the request. A trace that
+        reaches one of them is still returned with 200. Its last recorded action has error set to 'Trace truncated
+        after reaching the configured limit', and later actions, or their input and output, are omitted. Once the
+        action or character limit is used up, the remaining transactions are not run, and each returns a single
+        action that holds only that error.
+        When block is latest, the transactions read current state like /contracts/call, so state imported while the
+        request runs can be visible to a later transaction. For any other block, every transaction reads the same
+        state.
+        The request body is limited to 263168 bytes (about 257 KiB) and 7000 JSON tokens, the same
         limits as /contracts/call, so calldata and state overrides of every transaction share that budget."
       operationId: contractActionsCall
       parameters:
@@ -604,12 +615,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
-        408:
-          description: Trace execution exceeded the server-side actions response timeout
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ActionTraceResponse"
         429:
           description: Too many requests
           content:
@@ -624,6 +629,14 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        503:
+          description:
+            Trace execution exceeded the server-side actions response timeout. The body holds the actions collected
+            before the timeout.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionTraceResponse"
       tags:
         - contracts
   /api/v1/contracts/simulate:
@@ -2894,8 +2907,8 @@ components:
       type: object
       description:
         One debug_traceCallMany bundle. Transactions execute sequentially.
-        State changes persist into later bundles. The request block applies instead of the block on each transaction.
-        state_overrides is only allowed on the request, and is rejected on a bundle or a transaction. block_override
+        State changes persist into later bundles. block is only allowed on the request, and is rejected on a
+        transaction. state_overrides is only allowed on the request, and is rejected on a bundle or a transaction. block_override
         applies to every transaction of the bundle, and is rejected on a transaction.
       required:
         - transactions
@@ -2947,15 +2960,16 @@ components:
         transaction_index:
           description:
             Selects the state the simulation starts from inside block. The EVM transactions of the block are the
-            top-level ContractCall, ContractCreate, and EthereumTransaction transactions, ordered by consensus timestamp
-            ascending. A scheduled execution of those types is included, including one whose consensus timestamp is
-            after the block's consensus end but still inside the scheduled consensus window. Child rows, duplicate
-            transactions, and every other transaction type are skipped. A positive value of N reads state one nanosecond
-            after the consensus timestamp of the Nth EVM transaction, so its changes are included. 0 starts the
+            top-level ContractCall, ContractCreate, and EthereumTransaction transactions whose consensus timestamp is
+            inside the block, ordered by consensus timestamp ascending. A scheduled execution of those types counts in
+            the block it executed in. Child rows, duplicate transactions, and every other transaction type are skipped.
+            A positive value of N reads state after the Nth EVM transaction and all of its child transactions, so their
+            changes are included. 0 starts the
             simulation at the beginning of the block, before its first EVM transaction. -1, or omitting the field,
-            starts the simulation after every transaction in the block. The field has no effect when block is latest.
+            starts the simulation after every transaction in the block.
             Every bundle and transaction in the request reads that same state. A value less than -1, or greater than
-            the number of EVM transactions in the block, is rejected.
+            the number of EVM transactions in the block, is rejected. Any value other than -1 is rejected when block
+            is latest, because the latest block has no fixed position to start from.
           example: 5
           format: int32
           minimum: -1
@@ -2995,18 +3009,25 @@ components:
           type: array
           default: []
         error:
-          description: The error message for the call action
+          description:
+            The error message for the call action. 'Trace truncated after reaching the configured limit' marks the
+            last action recorded before the trace reached a size limit, and the only action of a transaction that
+            was not run because the limit was already used up.
           type: [string, "null"]
         from:
           description: The hex encoded sender address for the call action
           format: binary
           type: [string, "null"]
         gas:
-          description: The gas sent for the execution
+          description:
+            The gas sent for the execution. For the root action of a transaction this is the transaction gas limit.
+            For a nested action it is the gas given to that call.
           format: int64
           type: [integer, "null"]
         gas_used:
-          description: The gas actually used
+          description:
+            The gas actually used. For the root action of a transaction this is the gas charged for the whole
+            transaction, including the intrinsic gas. For a nested action it is the gas that call used.
           format: int64
           type: [integer, "null"]
         input:

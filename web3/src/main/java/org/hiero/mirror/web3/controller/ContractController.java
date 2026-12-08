@@ -17,7 +17,6 @@ import org.hiero.mirror.rest.model.SimulateResponse;
 import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.exception.InvalidParametersException;
-import org.hiero.mirror.web3.exception.ThrottleException;
 import org.hiero.mirror.web3.service.ContractDebugService;
 import org.hiero.mirror.web3.service.ContractExecutionService;
 import org.hiero.mirror.web3.service.ContractSimulateService;
@@ -26,6 +25,7 @@ import org.hiero.mirror.web3.throttle.ThrottleManager;
 import org.hiero.mirror.web3.viewmodel.ActionTraceBundle;
 import org.hiero.mirror.web3.viewmodel.ActionTraceRequest;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
+import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
 import org.hiero.mirror.web3.viewmodel.ContractCallResponse;
 import org.hiero.mirror.web3.viewmodel.SimulateRequest;
@@ -62,7 +62,7 @@ class ContractController {
 
         GzipEncoding.validate(acceptEncoding);
         validateActionsRequest(request);
-        throttleActions(request);
+        throttleManager.throttle(request);
         return new ActionTraceResponse()
                 .bundles(contractDebugService.processTraceCall(request, throttleManager::restore));
     }
@@ -100,30 +100,23 @@ class ContractController {
         }
     }
 
-    /**
-     * Charges each transaction with the same limits eth_call uses. A rejection returns the request tokens and the gas
-     * taken by the transactions before it.
-     */
-    private void throttleActions(final ActionTraceRequest request) {
-        int throttledCount = 0;
-        long throttledGas = 0L;
-        try {
-            for (final var bundle : request.getBundles()) {
-                for (final var transaction : bundle.getTransactions()) {
-                    throttleManager.throttle(transaction);
-                    throttledCount++;
-                    throttledGas += transaction.getGas();
-                }
+    /** Validates every bundle and its transactions. The trace service runs them as they are in the request. */
+    private void validateActionBundles(final List<ActionTraceBundle> bundles) {
+        for (final var bundle : bundles) {
+            validateBlockOverrides(bundle.getBlockOverride());
+            rejectNestedStateOverrides(bundle.getStateOverrides(), "bundle");
+            for (final var transaction : bundle.getTransactions()) {
+                validateTraceTransaction(transaction);
             }
-        } catch (final ThrottleException exception) {
-            for (int i = 0; i < throttledCount; i++) {
-                throttleManager.restoreRequest();
-            }
-            if (throttledGas > 0) {
-                throttleManager.restore(throttledGas);
-            }
-            throw exception;
         }
+    }
+
+    private void validateActionsRequest(final ActionTraceRequest request) {
+        validateTransactionIndex(request);
+        validateTraceCallMany(request.getBundles());
+        validateTransactionLimit(request.getBundles());
+        validateStateOverrides(request.getStateOverrides());
+        validateActionBundles(request.getBundles());
     }
 
     private void validateBlockOverrides(final BlockOverride blockOverride) {
@@ -162,21 +155,9 @@ class ContractController {
         }
     }
 
-    private void validateActionsRequest(final ActionTraceRequest request) {
-        validateTraceCallMany(request.getBundles());
-        validateTransactionLimit(request.getBundles());
-        validateStateOverrides(request.getStateOverrides());
-        validateActionBundles(request.getBundles());
-    }
-
-    /** Validates every bundle and its transactions. The trace service runs them as they are in the request. */
-    private void validateActionBundles(final List<ActionTraceBundle> bundles) {
-        for (final var bundle : bundles) {
-            validateBlockOverrides(bundle.getBlockOverride());
-            rejectNestedStateOverrides(bundle.getStateOverrides(), "bundle");
-            for (final var transaction : bundle.getTransactions()) {
-                validateTraceTransaction(transaction);
-            }
+    private void validateStateOverrides(final List<StateOverride> stateOverrides) {
+        if (!stateOverrides.isEmpty() && !web3Properties.isEnableStateOverrides()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "State overrides are not supported.");
         }
     }
 
@@ -192,17 +173,27 @@ class ContractController {
 
     /**
      * A trace runs every transaction in the request block, with the request state overrides and the bundle block
-     * override, so a transaction cannot set its own overrides. Estimation is not traced.
+     * override, so a transaction cannot set its own block or overrides. Estimation is not traced.
      */
     private void validateTraceTransaction(final ContractCallRequest transaction) {
         if (transaction.isEstimate()) {
             throw new InvalidParametersException("Estimate is not supported for tracing.");
+        }
+        if (!BlockType.LATEST.equals(transaction.getBlock())) {
+            throw new InvalidParametersException("block must be set on the request, not on a transaction.");
         }
         if (!transaction.getBlockOverride().isEmpty()) {
             throw new InvalidParametersException("block_override must be set on the bundle, not on a transaction.");
         }
         rejectNestedStateOverrides(transaction.getStateOverrides(), "transaction");
         validateContractMaxGasLimit(transaction);
+    }
+
+    /** {@code transaction_index} is a position inside a fixed block, which {@code latest} is not. */
+    private static void validateTransactionIndex(final ActionTraceRequest request) {
+        if (request.getTransactionIndex() != -1 && BlockType.LATEST.equals(request.getBlock())) {
+            throw new InvalidParametersException("transaction_index requires a block other than latest.");
+        }
     }
 
     /**
@@ -217,12 +208,6 @@ class ContractController {
         if (count > MAX_TRACE_TRANSACTIONS) {
             throw new InvalidParametersException(
                     "transactions field size must be between 1 and %d".formatted(MAX_TRACE_TRANSACTIONS));
-        }
-    }
-
-    private void validateStateOverrides(final List<StateOverride> stateOverrides) {
-        if (!stateOverrides.isEmpty() && !web3Properties.isEnableStateOverrides()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "State overrides are not supported.");
         }
     }
 }

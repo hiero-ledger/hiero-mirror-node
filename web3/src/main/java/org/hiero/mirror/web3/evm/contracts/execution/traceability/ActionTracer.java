@@ -2,7 +2,6 @@
 
 package org.hiero.mirror.web3.evm.contracts.execution.traceability;
 
-import static org.hiero.mirror.web3.ApiEndpointName.ACTIONS;
 import static org.hiero.mirror.web3.convert.BytesDecoder.decodeErrorString;
 import static org.hyperledger.besu.evm.frame.MessageFrame.State.CODE_EXECUTING;
 import static org.hyperledger.besu.evm.frame.MessageFrame.State.CODE_SUSPENDED;
@@ -19,11 +18,11 @@ import com.hedera.node.app.service.contract.impl.utils.OpcodeUtils;
 import jakarta.inject.Named;
 import java.util.List;
 import java.util.Optional;
-import lombok.RequiredArgsConstructor;
+import org.apache.tuweni.bytes.Bytes;
 import org.hiero.mirror.rest.model.ActionResponse;
 import org.hiero.mirror.rest.model.ActionResponse.TypeEnum;
-import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.common.ContractCallContext;
+import org.hyperledger.besu.datatypes.Address;
 import org.hyperledger.besu.datatypes.Wei;
 import org.hyperledger.besu.evm.frame.ExceptionalHaltReason;
 import org.hyperledger.besu.evm.frame.MessageFrame;
@@ -32,9 +31,9 @@ import org.hyperledger.besu.evm.operation.Operation.OperationResult;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
+/** Collects the call actions of a trace into the {@link ActionContext} of the current request. */
 @Named
 @NullMarked
-@RequiredArgsConstructor
 public class ActionTracer implements ActionSidecarContentTracer {
 
     static final ExceptionalHaltReason TIMEOUT_HALT_REASON = new ExceptionalHaltReason() {
@@ -56,8 +55,6 @@ public class ActionTracer implements ActionSidecarContentTracer {
 
     private static final String EXECUTION_REVERTED = "execution reverted";
 
-    private final Web3Properties web3Properties;
-
     @Override
     public List<ContractAction> contractActions() {
         return List.of();
@@ -68,19 +65,37 @@ public class ActionTracer implements ActionSidecarContentTracer {
         // NO-OP
     }
 
+    /**
+     * A contract creation that halts outside its init code, such as an address collision or a failed code deposit, is
+     * reported only here. Without a halt reason the frame was already finalized after its last opcode.
+     */
+    @Override
+    public void traceAccountCreationResult(final MessageFrame frame, final Optional<ExceptionalHaltReason> haltReason) {
+        if (haltReason.isPresent()) {
+            finalizeHaltedAction(frame);
+        }
+    }
+
     @Override
     public void traceContextEnter(final MessageFrame frame) {
-        haltIfDeadlineExceeded(frame);
+        final var actionContext = actionContext();
+        if (actionContext != null) {
+            haltIfDeadlineExceeded(actionContext, frame);
+        }
     }
 
     @Override
     public void traceContextReEnter(final MessageFrame frame) {
-        haltIfDeadlineExceeded(frame);
+        final var actionContext = actionContext();
+        if (actionContext != null) {
+            haltIfDeadlineExceeded(actionContext, frame);
+        }
     }
 
+    /** A frame that halts without running code, or that the executor halts from outside, is reported only here. */
     @Override
     public void traceNotExecuting(final MessageFrame child) {
-        // NO-OP
+        finalizeHaltedAction(child);
     }
 
     @Override
@@ -89,8 +104,8 @@ public class ActionTracer implements ActionSidecarContentTracer {
         if (actionContext == null) {
             return;
         }
-        haltIfDeadlineExceeded(frame);
-        addAction(actionContext, frame, topLevelCallType(frame));
+        haltIfDeadlineExceeded(actionContext, frame);
+        addAction(actionContext, frame, frame.getSenderAddress(), topLevelCallType(frame));
     }
 
     @Override
@@ -109,7 +124,7 @@ public class ActionTracer implements ActionSidecarContentTracer {
         final var state = frame.getState();
         if (state == CODE_EXECUTING) {
             if (actionContext.shouldCheckDeadline()) {
-                haltIfDeadlineExceeded(frame);
+                haltIfDeadlineExceeded(actionContext, frame);
             }
             return;
         }
@@ -129,12 +144,12 @@ public class ActionTracer implements ActionSidecarContentTracer {
         if (actionContext == null) {
             return;
         }
-        haltIfDeadlineExceeded(frame);
+        haltIfDeadlineExceeded(actionContext, frame);
         if (actionContext.isOnlyTopCall() && frame.getDepth() > 0) {
             return;
         }
         if (!actionContext.hasActionAt(frame.getDepth())) {
-            addAction(actionContext, frame, typeEnumFrom(type));
+            addAction(actionContext, frame, frame.getSenderAddress(), typeEnumFrom(type));
         }
         finalizeCurrentAction(actionContext, frame);
     }
@@ -148,14 +163,19 @@ public class ActionTracer implements ActionSidecarContentTracer {
         return ContractCallContext.get().getActionContext();
     }
 
-    /** Records the action for {@code frame}. The generated {@link ActionResponse} already has an empty calls list. */
-    private void addAction(final ActionContext actionContext, final MessageFrame frame, final TypeEnum type) {
+    /**
+     * Records the action for {@code frame} as called by {@code from}. The recipient is the address whose code runs,
+     * which for {@code DELEGATECALL} and {@code CALLCODE} is not the address whose storage the frame uses. The
+     * generated {@link ActionResponse} already has an empty calls list.
+     */
+    private void addAction(
+            final ActionContext actionContext, final MessageFrame frame, final Address from, final TypeEnum type) {
         final long gas = frame.getRemainingGas();
         final var action = new ActionResponse()
-                .from(frame.getSenderAddress().toHexString())
+                .from(from.toHexString())
                 .gas(gas)
                 .input(actionContext.hexWithinBudget(frame.getInputData()))
-                .to(frame.getRecipientAddress().toHexString())
+                .to(frame.getContractAddress().toHexString())
                 .type(type)
                 .value(tinybars(frame.getValue()));
         actionContext.addAction(action, frame.getDepth(), gas);
@@ -193,6 +213,24 @@ public class ActionTracer implements ActionSidecarContentTracer {
                 reverted && output != null ? decodeErrorString(outputData) : null);
     }
 
+    /** Closes the action of a frame the executor halted. A halted frame returns no data, whatever it held before. */
+    private void finalizeHaltedAction(final MessageFrame frame) {
+        final var actionContext = actionContext();
+        if (actionContext == null) {
+            return;
+        }
+        final int depth = frame.getDepth();
+        if ((actionContext.isOnlyTopCall() && depth > 0) || !actionContext.hasActionAt(depth)) {
+            return;
+        }
+        actionContext.finalizeAction(
+                depth,
+                haltError(actionContext, frame),
+                gasUsed(actionContext, frame),
+                actionContext.hexWithinBudget(Bytes.EMPTY),
+                null);
+    }
+
     /**
      * Gas burned by this frame, clamped to the gas recorded when the frame was entered. An exceptional halt consumes
      * the whole frame. A timeout reports only the gas used before the deadline. A revert keeps gas consumed so far.
@@ -219,10 +257,9 @@ public class ActionTracer implements ActionSidecarContentTracer {
         return null;
     }
 
-    private void haltIfDeadlineExceeded(final MessageFrame frame) {
-        final var context = ContractCallContext.get();
-        final var actionContext = context.getActionContext();
-        if (actionContext == null || !isDeadlineExceeded(context)) {
+    /** The trace stops at the {@code actions} API response timeout, counted from the start of the request. */
+    private void haltIfDeadlineExceeded(final ActionContext actionContext, final MessageFrame frame) {
+        if (!actionContext.isDeadlineExceeded()) {
             return;
         }
         actionContext.setTimedOut(true);
@@ -238,19 +275,15 @@ public class ActionTracer implements ActionSidecarContentTracer {
         }
     }
 
-    /** The trace stops at the {@code actions} API response timeout, counted from the start of the request. */
-    private boolean isDeadlineExceeded(final ContractCallContext context) {
-        final long timeoutMillis =
-                web3Properties.getApi(ACTIONS).getResponse().getTimeout().toMillis();
-        return System.currentTimeMillis() - context.getStartTime() >= timeoutMillis;
-    }
-
     private void recordNestedCall(final ActionContext actionContext, final MessageFrame frame) {
         final var child = frame.getMessageFrameStack().peek();
         if (child == null) {
             return;
         }
-        addAction(actionContext, child, callTypeFromParent(frame));
+        final var type = callTypeFromParent(frame);
+        // A DELEGATECALL frame keeps the sender of the frame that made the call, so its caller is that frame.
+        final var from = type == TypeEnum.DELEGATECALL ? frame.getRecipientAddress() : child.getSenderAddress();
+        addAction(actionContext, child, from, type);
     }
 
     /** The frame value in tinybars. A value above the long range can never be transferred, so it is capped. */

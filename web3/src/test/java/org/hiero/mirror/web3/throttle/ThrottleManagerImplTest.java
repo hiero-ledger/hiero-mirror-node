@@ -16,6 +16,8 @@ import org.hiero.mirror.web3.exception.ThrottleException;
 import org.hiero.mirror.web3.throttle.RequestFilter.FilterField;
 import org.hiero.mirror.web3.throttle.RequestFilter.FilterType;
 import org.hiero.mirror.web3.throttle.RequestProperties.ActionType;
+import org.hiero.mirror.web3.viewmodel.ActionTraceBundle;
+import org.hiero.mirror.web3.viewmodel.ActionTraceRequest;
 import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
 import org.hiero.mirror.web3.viewmodel.SimulateBlockStateCall;
@@ -84,20 +86,6 @@ final class ThrottleManagerImplTest {
     }
 
     @Test
-    void gasLimitFailureRestoresRequestToken() {
-        var request = request();
-        var small = request();
-        small.setGas(21_000L);
-        throttleManager.throttle(request);
-        assertThatThrownBy(() -> throttleManager.throttle(request))
-                .isInstanceOf(ThrottleException.class)
-                .hasMessageContaining(GAS_PER_SECOND_LIMIT_EXCEEDED);
-        assertThatThrownBy(() -> throttleManager.throttle(small))
-                .isInstanceOf(ThrottleException.class)
-                .hasMessageContaining(GAS_PER_SECOND_LIMIT_EXCEEDED);
-    }
-
-    @Test
     void requestRejectedRestoresRateAndGas() {
         requestProperties.setAction(ActionType.REJECT);
         var request = request();
@@ -105,16 +93,6 @@ final class ThrottleManagerImplTest {
                 .isInstanceOf(ThrottleException.class)
                 .hasMessageContaining("Invalid request");
         requestProperties.setAction(ActionType.LOG);
-        throttleManager.throttle(request);
-    }
-
-    @Test
-    void restoreRequest() {
-        var request = request();
-        request.setGas(21_000L);
-        throttleManager.throttle(request);
-        throttleManager.throttle(request);
-        throttleManager.restoreRequest();
         throttleManager.throttle(request);
     }
 
@@ -370,6 +348,47 @@ final class ThrottleManagerImplTest {
                 .hasMessageContaining("Invalid request");
     }
 
+    @Test
+    void traceConsumesOneRequestAndTheTotalGas() {
+        final var request = traceRequest(50_000L, 50_000L);
+        throttleManager.throttle(request);
+        assertThatThrownBy(() -> throttleManager.throttle(request))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining(GAS_PER_SECOND_LIMIT_EXCEEDED);
+    }
+
+    @Test
+    void traceCountsAsOneRequest() {
+        final var request = traceRequest(21_000L, 21_000L);
+        throttleManager.throttle(request);
+        throttleManager.throttle(request);
+        assertThatThrownBy(() -> throttleManager.throttle(request))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
+    }
+
+    @Test
+    void traceOverTheGasLimitConsumesNoGas() {
+        assertThatThrownBy(() -> throttleManager.throttle(traceRequest(GAS_PER_SECOND, 21_000L)))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining(GAS_PER_SECOND_LIMIT_EXCEEDED);
+        throttleManager.throttle(request());
+    }
+
+    @Test
+    void traceAppliesTheRequestFiltersToEachTransaction() {
+        requestFilter.setExpression("cafe");
+        requestFilter.setField(FilterField.DATA);
+        requestFilter.setType(FilterType.CONTAINS);
+        requestProperties.setAction(ActionType.REJECT);
+        final var request = traceRequest(21_000L, 21_000L);
+        request.getBundles().getLast().getTransactions().getFirst().setData("0xcafe");
+
+        assertThatThrownBy(() -> throttleManager.throttle(request))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining("Invalid request");
+    }
+
     private ContractCallRequest request() {
         var request = new ContractCallRequest();
         request.setBlock(BlockType.LATEST);
@@ -414,6 +433,21 @@ final class ThrottleManagerImplTest {
         blockStateCall.setCalls(calls);
         final var request = new SimulateRequest();
         request.setBlockStateCalls(List.of(blockStateCall));
+        return request;
+    }
+
+    /** One bundle per transaction, so the gas of every bundle is counted. */
+    private ActionTraceRequest traceRequest(final long... gas) {
+        final var bundles = new ArrayList<ActionTraceBundle>(gas.length);
+        for (final var transactionGas : gas) {
+            final var transaction = request();
+            transaction.setGas(transactionGas);
+            final var bundle = new ActionTraceBundle();
+            bundle.setTransactions(List.of(transaction));
+            bundles.add(bundle);
+        }
+        final var request = new ActionTraceRequest();
+        request.setBundles(bundles);
         return request;
     }
 }

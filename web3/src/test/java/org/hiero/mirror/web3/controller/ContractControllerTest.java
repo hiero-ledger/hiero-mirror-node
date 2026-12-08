@@ -314,7 +314,7 @@ final class ContractControllerTest {
 
         verify(contractDebugService)
                 .processTraceCall(argThat((ActionTraceRequest call) -> isSingleTrace(call, false)), any());
-        verify(throttleManager).throttle(any(ContractCallRequest.class));
+        verify(throttleManager).throttle(any(ActionTraceRequest.class));
     }
 
     @Test
@@ -336,7 +336,7 @@ final class ContractControllerTest {
 
         verify(contractDebugService)
                 .processTraceCall(argThat((ActionTraceRequest call) -> transactionCount(call) == 2), any());
-        verify(throttleManager, times(2)).throttle(any(ContractCallRequest.class));
+        verify(throttleManager).throttle(any(ActionTraceRequest.class));
     }
 
     @Test
@@ -358,7 +358,7 @@ final class ContractControllerTest {
         contractActionsCall(request).andExpect(status().isNotImplemented());
 
         verify(contractDebugService, never()).processTraceCall(any(), any());
-        verify(throttleManager, never()).throttle(any(ContractCallRequest.class));
+        verify(throttleManager, never()).throttle(any(ActionTraceRequest.class));
     }
 
     @Test
@@ -375,7 +375,7 @@ final class ContractControllerTest {
         contractActionsCall(request).andExpect(status().isNotImplemented());
 
         verify(contractDebugService, never()).processTraceCall(any(), any());
-        verify(throttleManager, never()).throttle(any(ContractCallRequest.class));
+        verify(throttleManager, never()).throttle(any(ActionTraceRequest.class));
     }
 
     @Test
@@ -400,35 +400,13 @@ final class ContractControllerTest {
         clearInvocations(throttleManager);
         final var request = traceRequest();
         transaction(request).setValue(0);
-        doThrow(new ThrottleException("")).when(throttleManager).throttle(any(ContractCallRequest.class));
+        doThrow(new ThrottleException("")).when(throttleManager).throttle(any(ActionTraceRequest.class));
 
         contractActionsCall(request).andExpect(status().isTooManyRequests());
 
         verify(contractDebugService, never()).processTraceCall(any(), any());
-        verify(throttleManager).throttle(any(ContractCallRequest.class));
-        verify(throttleManager, never()).restoreRequest();
+        verify(throttleManager).throttle(any(ActionTraceRequest.class));
         verify(throttleManager, never()).restore(anyLong());
-    }
-
-    @Test
-    void actionsCallReleasesEarlierReservationWhenALaterTransactionIsThrottled() throws Exception {
-        enableActionsApi();
-        clearInvocations(throttleManager);
-        final var request = traceRequest();
-        transaction(request).setValue(0);
-        final var second = transaction();
-        second.setValue(0);
-        second.setData("0x1079023b");
-        request.getBundles().getFirst().getTransactions().add(second);
-        doThrow(new ThrottleException(""))
-                .when(throttleManager)
-                .throttle(argThat((ContractCallRequest call) -> "0x1079023b".equals(call.getData())));
-
-        contractActionsCall(request).andExpect(status().isTooManyRequests());
-
-        verify(contractDebugService, never()).processTraceCall(any(), any());
-        verify(throttleManager).restoreRequest();
-        verify(throttleManager).restore(THROTTLE_GAS_LIMIT);
     }
 
     @Test
@@ -470,9 +448,8 @@ final class ContractControllerTest {
 
         contractActionsCall(request).andExpect(status().isBadRequest());
         verify(contractDebugService).processTraceCall(any(), any());
-        verify(throttleManager).throttle(argThat((ContractCallRequest call) -> call.getGas() == THROTTLE_GAS_LIMIT));
+        verify(throttleManager).throttle(any(ActionTraceRequest.class));
         verify(throttleManager).restore(THROTTLE_GAS_LIMIT);
-        verify(throttleManager, never()).restoreRequest();
     }
 
     @Test
@@ -492,7 +469,7 @@ final class ContractControllerTest {
     }
 
     @Test
-    void actionsCallTimeoutReturns408() throws Exception {
+    void actionsCallTimeoutReturnsServiceUnavailable() throws Exception {
         enableActionsApi();
         clearInvocations(throttleManager);
         final var request = traceRequest();
@@ -501,7 +478,7 @@ final class ContractControllerTest {
                 .willThrow(new TraceTimeoutException(List.of(TRACE_RESPONSE)));
 
         contractActionsCall(request)
-                .andExpect(status().isRequestTimeout())
+                .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.bundles[0].from").value("0x01"))
                 .andExpect(content().string(convert(traceResponse(TRACE_RESPONSES))));
     }
@@ -517,7 +494,7 @@ final class ContractControllerTest {
                 .willThrow(new TraceTimeoutException(List.of(TRACE_RESPONSE, TRACE_RESPONSE)));
 
         contractActionsCall(request)
-                .andExpect(status().isRequestTimeout())
+                .andExpect(status().isServiceUnavailable())
                 .andExpect(content().string(convert(traceResponse(List.of(TRACE_RESPONSE, TRACE_RESPONSE)))));
     }
 
@@ -799,7 +776,7 @@ final class ContractControllerTest {
                         argThat((ActionTraceRequest call) ->
                                 transactionCount(call) == 2 && call.getTransactionIndex() == 5),
                         any());
-        verify(throttleManager, times(2)).throttle(any(ContractCallRequest.class));
+        verify(throttleManager).throttle(any(ActionTraceRequest.class));
     }
 
     @Test
@@ -814,7 +791,75 @@ final class ContractControllerTest {
 
         verify(contractDebugService)
                 .processTraceCall(argThat((ActionTraceRequest call) -> call.getTransactionIndex() == -1), any());
-        verify(throttleManager).throttle(any(ContractCallRequest.class));
+        verify(throttleManager).throttle(any(ActionTraceRequest.class));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"latest,0", "latest,1", "pending,5", "safe,5", "finalized,5"})
+    void actionsCallRejectsTransactionIndexAtLatest(final String block, final int transactionIndex) throws Exception {
+        enableActionsApi();
+        clearInvocations(throttleManager);
+        final var body = """
+                {"block": "%s", "transaction_index": %d,
+                 "bundles": [{"transactions": [{"to": "0x00000000000000000000000000000000000004e4"}]}]}
+                """.formatted(block, transactionIndex);
+
+        contractActionsCall(body)
+                .andExpect(status().isBadRequest())
+                .andExpect(
+                        content().string(new StringContains("transaction_index requires a block other than latest.")));
+        verify(contractDebugService, never()).processTraceCall(any(), any());
+        verify(throttleManager, never()).throttle(any(ActionTraceRequest.class));
+    }
+
+    @Test
+    void actionsCallRejectsTransactionIndexWithoutBlock() throws Exception {
+        enableActionsApi();
+        final var body = """
+                {"transaction_index": 1,
+                 "bundles": [{"transactions": [{"to": "0x00000000000000000000000000000000000004e4"}]}]}
+                """;
+
+        contractActionsCall(body)
+                .andExpect(status().isBadRequest())
+                .andExpect(
+                        content().string(new StringContains("transaction_index requires a block other than latest.")));
+        verify(contractDebugService, never()).processTraceCall(any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"earliest", "15", "0xf"})
+    void actionsCallRejectsTransactionBlock(final String block) throws Exception {
+        enableActionsApi();
+        clearInvocations(throttleManager);
+        final var body = """
+                {"block": "15",
+                 "bundles": [{"transactions": [{"to": "0x00000000000000000000000000000000000004e4", "block": "%s"}]}]}
+                """.formatted(block);
+
+        contractActionsCall(body)
+                .andExpect(status().isBadRequest())
+                .andExpect(content()
+                        .string(new StringContains("block must be set on the request, not on a transaction.")));
+        verify(contractDebugService, never()).processTraceCall(any(), any());
+        verify(throttleManager, never()).throttle(any(ActionTraceRequest.class));
+    }
+
+    @Test
+    void actionsCallRejectsBlockOnALaterTransaction() throws Exception {
+        enableActionsApi();
+        final var request = traceRequest();
+        transaction(request).setValue(0);
+        final var second = transaction();
+        second.setValue(0);
+        second.setBlock(BlockType.EARLIEST);
+        request.getBundles().add(bundleOf(second));
+
+        contractActionsCall(request)
+                .andExpect(status().isBadRequest())
+                .andExpect(content()
+                        .string(new StringContains("block must be set on the request, not on a transaction.")));
+        verify(contractDebugService, never()).processTraceCall(any(), any());
     }
 
     @Test
@@ -894,11 +939,9 @@ final class ContractControllerTest {
         enableActionsApi();
         final var request = traceRequest();
         transaction(request).setValue(0);
-        transaction(request).setBlock(BlockType.of("16"));
         request.setBlock(BlockType.of("32"));
         final var second = transaction();
         second.setValue(0);
-        second.setBlock(BlockType.EARLIEST);
         request.getBundles().add(bundleOf(second));
         given(contractDebugService.processTraceCall(any(), any())).willReturn(TRACE_RESPONSES);
 
@@ -1044,7 +1087,7 @@ final class ContractControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string(new StringContains("transactionIndex")));
         verify(contractDebugService, never()).processTraceCall(any(), any());
-        verify(throttleManager, never()).throttle(any(ContractCallRequest.class));
+        verify(throttleManager, never()).throttle(any(ActionTraceRequest.class));
     }
 
     @ParameterizedTest
