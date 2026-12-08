@@ -21,8 +21,7 @@ public interface ClprService {
     /**
      * Returns the channel's connectors. With a {@code connectorId} and no timestamp, that connector's current state;
      * with a {@code connectorId} and a timestamp, its state as of that timestamp; without a {@code connectorId}, the
-     * connectors whose creation timestamp is within the timestamp bounds, ordered by creation timestamp. A status
-     * filters the result.
+     * connectors whose creation timestamp is within the timestamp bounds, ordered by creation timestamp.
      */
     List<ClprConnector> getConnectors(ClprConnectorsRequest request);
 }
