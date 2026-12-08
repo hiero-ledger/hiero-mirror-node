@@ -46,7 +46,7 @@ public class ClprMessageLookup {
     @UpsertColumn(coalesce = COALESCE_RANGE)
     private Range<Long> timestampRange;
 
-    public static ClprMessageLookup from(String partition, ClprMessage message) {
+    public static ClprMessageLookup from(final String partition, final ClprMessage message) {
         final long messageId = message.getMessageId();
         final long timestamp = message.getConsensusTimestamp();
         return ClprMessageLookup.builder()

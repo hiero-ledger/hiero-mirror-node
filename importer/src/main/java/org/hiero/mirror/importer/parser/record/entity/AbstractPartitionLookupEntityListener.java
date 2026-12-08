@@ -37,10 +37,10 @@ public abstract class AbstractPartitionLookupEntityListener implements EntityLis
      * @param mergeFunction Merges a lookup already in the context with a new one
      */
     protected final <T> void mergeLookup(
-            long consensusTimestamp,
-            Function<String, T> lookupFactory,
-            Function<T, Object> idExtractor,
-            BinaryOperator<T> mergeFunction) {
+            final long consensusTimestamp,
+            final Function<String, T> lookupFactory,
+            final Function<T, Object> idExtractor,
+            final BinaryOperator<T> mergeFunction) {
         // round down the seconds part of the consensus timestamp to achieve better cache hit rate
         final long seconds = Instant.ofEpochSecond(0, consensusTimestamp).getEpochSecond();
         final long fromSeconds = seconds - (seconds % FILE_CLOSE_INTERVAL_SECS);

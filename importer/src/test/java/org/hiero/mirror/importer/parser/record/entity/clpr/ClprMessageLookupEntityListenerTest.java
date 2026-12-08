@@ -32,31 +32,18 @@ class ClprMessageLookupEntityListenerTest extends ImporterIntegrationTest {
 
     private final EntityListener entityListener;
     private final EntityProperties entityProperties;
-    private final ClprMessageLookupRepository repository;
+    private List<TimePartition> partitions;
     private final RecordStreamFileListener recordStreamFileListener;
+    private final ClprMessageLookupRepository repository;
     private final TimePartitionService timePartitionService;
     private final TransactionTemplate transactionTemplate;
-
-    private List<TimePartition> partitions;
-
-    @BeforeEach
-    void setup() {
-        entityProperties.getPersist().setClpr(true);
-        partitions = timePartitionService.getTimePartitions(CLPR_MESSAGE_TABLE_NAME);
-        assertThat(partitions).hasSizeGreaterThanOrEqualTo(2);
-    }
-
-    @AfterEach
-    void teardown() {
-        entityProperties.getPersist().setClpr(true);
-    }
 
     @Test
     void disabled() {
         // given
         entityProperties.getPersist().setClpr(false);
         final var channelId = domainBuilder.bytes(32);
-        final var timestamp = partitions.get(0).getTimestampRange().lowerEndpoint() + 1;
+        final long timestamp = partitions.get(0).getTimestampRange().lowerEndpoint() + 1;
 
         // when
         completeFileAndSucceed(List.of(message(channelId, 1, timestamp)), recordFile(timestamp));
@@ -95,6 +82,35 @@ class ClprMessageLookupEntityListenerTest extends ImporterIntegrationTest {
         assertThat(repository.count()).isZero();
     }
 
+    @BeforeEach
+    void setup() {
+        entityProperties.getPersist().setClpr(true);
+        partitions = timePartitionService.getTimePartitions(CLPR_MESSAGE_TABLE_NAME);
+        assertThat(partitions).hasSizeGreaterThanOrEqualTo(2);
+    }
+
+    @Test
+    void spanExistingLookup() {
+        // given
+        final var partition = partitions.get(0);
+        final long start = partition.getTimestampRange().upperEndpoint() - 1000L;
+        final var channelId = domainBuilder.bytes(32);
+        domainBuilder
+                .clprMessageLookup()
+                .customize(l -> l.channelId(channelId)
+                        .messageIdRange(Range.closedOpen(1L, 3L))
+                        .partition(partition.getName())
+                        .timestampRange(Range.closedOpen(start - 100L, start - 50L)))
+                .persist();
+
+        // when
+        completeFileAndSucceed(
+                List.of(message(channelId, 3, start), message(channelId, 4, start + 1)), recordFile(start));
+
+        // then
+        assertThat(repository.findAll()).containsExactly(lookup(partition, channelId, 1, 4, start - 100L, start + 1));
+    }
+
     @Test
     void spanningTwoPartitions() {
         // given
@@ -126,26 +142,9 @@ class ClprMessageLookupEntityListenerTest extends ImporterIntegrationTest {
                         lookup(partition2, channelId2, 2, 3, partition2From + 1, partition2From + 2));
     }
 
-    @Test
-    void spanExistingLookup() {
-        // given
-        final var partition = partitions.get(0);
-        final long start = partition.getTimestampRange().upperEndpoint() - 1000L;
-        final var channelId = domainBuilder.bytes(32);
-        domainBuilder
-                .clprMessageLookup()
-                .customize(l -> l.channelId(channelId)
-                        .messageIdRange(Range.closedOpen(1L, 3L))
-                        .partition(partition.getName())
-                        .timestampRange(Range.closedOpen(start - 100L, start - 50L)))
-                .persist();
-
-        // when
-        completeFileAndSucceed(
-                List.of(message(channelId, 3, start), message(channelId, 4, start + 1)), recordFile(start));
-
-        // then
-        assertThat(repository.findAll()).containsExactly(lookup(partition, channelId, 1, 4, start - 100L, start + 1));
+    @AfterEach
+    void teardown() {
+        entityProperties.getPersist().setClpr(true);
     }
 
     private void completeFile(List<ClprMessage> messages, RecordFile recordFile, boolean success) {

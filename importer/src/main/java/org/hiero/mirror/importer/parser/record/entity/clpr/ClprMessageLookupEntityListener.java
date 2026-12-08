@@ -22,10 +22,10 @@ public class ClprMessageLookupEntityListener extends AbstractPartitionLookupEnti
     private final RecordParserProperties parserProperties;
 
     ClprMessageLookupEntityListener(
-            EntityProperties entityProperties,
-            ParserContext parserContext,
-            RecordParserProperties parserProperties,
-            TimePartitionService timePartitionService) {
+            final EntityProperties entityProperties,
+            final ParserContext parserContext,
+            final RecordParserProperties parserProperties,
+            final TimePartitionService timePartitionService) {
         super(parserContext, "clpr_message", timePartitionService);
         this.entityProperties = entityProperties;
         this.parserProperties = parserProperties;
@@ -33,11 +33,11 @@ public class ClprMessageLookupEntityListener extends AbstractPartitionLookupEnti
 
     @Override
     public boolean isEnabled() {
-        return parserProperties.isEnabled() && entityProperties.getPersist().isClpr() && hasTimePartitions();
+        return parserProperties.isEnabled() && entityProperties.getPersist().isClpr();
     }
 
     @Override
-    public void onClprMessage(ClprMessage clprMessage) throws ImporterException {
+    public void onClprMessage(final ClprMessage clprMessage) throws ImporterException {
         mergeLookup(
                 clprMessage.getConsensusTimestamp(),
                 partition -> ClprMessageLookup.from(partition, clprMessage),
@@ -45,7 +45,7 @@ public class ClprMessageLookupEntityListener extends AbstractPartitionLookupEnti
                 this::merge);
     }
 
-    private ClprMessageLookup merge(ClprMessageLookup cached, ClprMessageLookup newValue) {
+    private ClprMessageLookup merge(final ClprMessageLookup cached, final ClprMessageLookup newValue) {
         cached.setMessageIdRange(cached.getMessageIdRange().span(newValue.getMessageIdRange()));
         cached.setTimestampRange(cached.getTimestampRange().span(newValue.getTimestampRange()));
         return cached;
