@@ -41,6 +41,7 @@ overall pipeline.
   | 0     | `RedisPublisher`                   | Queues topic messages for async publish to Redis       |
   | 2     | `SyntheticLogListener`             | Resolves synthetic contract-log entity aliases         |
   | 3     | `SqlEntityListener`                | Stages rows into `ParserContext` for batch persistence |
+  | 4     | `ClprMessageLookupEntityListener`  | Builds `ClprMessageLookup` partition-range rows        |
   | 4     | `TopicMessageLookupEntityListener` | Builds `TopicMessageLookup` partition-range rows       |
   | Last  | `FileDataServiceImpl`              | Caches partial file data for bytecode retrieval        |
 
