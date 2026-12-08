@@ -56,6 +56,7 @@ import org.hiero.mirror.importer.parser.record.transactionhandler.ClprStateChang
 import org.hiero.mirror.importer.parser.record.transactionhandler.TransactionHandler;
 import org.hiero.mirror.importer.parser.record.transactionhandler.TransactionHandlerFactory;
 import org.hiero.mirror.importer.util.Utility;
+import org.jspecify.annotations.Nullable;
 
 @CustomLog
 @Named
@@ -133,7 +134,7 @@ public class EntityRecordItemListener implements RecordItemListener {
         insertTransferList(recordItem, approvedDebits);
         insertStakingRewardTransfers(recordItem);
 
-        // handle scheduled transaction, even on failure
+        // handle scheduled transaction, even on failure, but not when rolled back
         if (transaction.isScheduled()) {
             onScheduledTransaction(recordItem);
         }
@@ -160,7 +161,9 @@ public class EntityRecordItemListener implements RecordItemListener {
 
         contractResultService.process(recordItem, transaction);
         // No-op unless recordItem (or a hook/batch it triggered) invoked CLPR sendMessage.
-        clprStateChangeHandler.process(recordItem);
+        if (entityProperties.getPersist().isClpr()) {
+            clprStateChangeHandler.process(recordItem);
+        }
 
         var entityTransactions = recordItem.getEntityTransactions();
         if (!entityTransactions.isEmpty()) {
@@ -722,6 +725,12 @@ public class EntityRecordItemListener implements RecordItemListener {
     }
 
     private void onScheduledTransaction(RecordItem recordItem) {
+        // A rolled-back execution leaves the schedule pending, but older consensus nodes still stream its record: as
+        // REVERTED_SUCCESS, or with its own failure status right after its REVERTED_SUCCESS ScheduleSign/ScheduleCreate
+        if (isReverted(recordItem) || isRevertedScheduleTrigger(recordItem.getPrevious())) {
+            return;
+        }
+
         if (entityProperties.getPersist().isSchedules()) {
             long consensusTimestamp = recordItem.getConsensusTimestamp();
             var transactionRecord = recordItem.getTransactionRecord();
@@ -734,6 +743,19 @@ public class EntityRecordItemListener implements RecordItemListener {
             entityListener.onSchedule(schedule);
             recordItem.addEntityId(scheduleId);
         }
+    }
+
+    private static boolean isReverted(final RecordItem recordItem) {
+        return recordItem.getTransactionStatus() == ResponseCodeEnum.REVERTED_SUCCESS_VALUE;
+    }
+
+    private static boolean isRevertedScheduleTrigger(@Nullable final RecordItem previous) {
+        if (previous == null || !isReverted(previous)) {
+            return false;
+        }
+
+        final int type = previous.getTransactionType();
+        return type == TransactionType.SCHEDULESIGN.getProtoId() || type == TransactionType.SCHEDULECREATE.getProtoId();
     }
 
     private void insertAssessedCustomFees(RecordItem recordItem) {

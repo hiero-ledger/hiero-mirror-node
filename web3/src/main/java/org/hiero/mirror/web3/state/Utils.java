@@ -13,9 +13,12 @@ import com.hedera.pbj.runtime.ParseException;
 import com.hedera.pbj.runtime.io.buffer.Bytes;
 import java.time.Instant;
 import lombok.experimental.UtilityClass;
+import org.apache.commons.lang3.StringUtils;
 import org.hiero.mirror.common.domain.entity.EntityId;
+import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hyperledger.besu.datatypes.Address;
+import org.hyperledger.besu.datatypes.Hash;
 import org.jspecify.annotations.NonNull;
 
 @UtilityClass
@@ -125,6 +128,11 @@ public class Utils {
             throw new NumberFormatException("Invalid hex character: " + c);
         }
         return digit;
+    }
+
+    /** The EVM hash of a block: its record file hash truncated to 32 bytes, as {@code BLOCKHASH} returns it. */
+    public static Hash toBlockHash(final RecordFile recordFile) {
+        return Hash.fromHexString(StringUtils.substring(recordFile.getHash(), 0, 64));
     }
 
     public static FileID toFileID(final EntityId entityId) {

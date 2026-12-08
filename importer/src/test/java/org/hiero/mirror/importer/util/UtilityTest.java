@@ -147,6 +147,28 @@ public class UtilityTest {
         assertThat(Utility.toSmallint("test field", value)).isEqualTo(expected);
     }
 
+    @ParameterizedTest
+    @CsvSource({"0,0", "1000,1000", "9223372036854775807,9223372036854775807"})
+    void clampUint64WithinSignedRange(long value, long expected) {
+        assertThat(Utility.clampUint64("test field", value)).isEqualTo(expected);
+    }
+
+    @Test
+    void clampUint64ClampsAboveSignedRange(CapturedOutput capturedOutput) {
+        // -1 is uint64 max and Long.MIN_VALUE is 2^63, both of which read as negative
+        assertThat(Utility.clampUint64("test field", -1L)).isEqualTo(Long.MAX_VALUE);
+        assertThat(Utility.clampUint64("test field", Long.MIN_VALUE)).isEqualTo(Long.MAX_VALUE);
+        assertThat(capturedOutput.getAll())
+                .contains("test field 18446744073709551615 exceeds the signed bigint range")
+                .contains("test field 9223372036854775808 exceeds the signed bigint range");
+    }
+
+    @Test
+    void clampUint64DoesNotHaltWhenHaltOnErrorSet() {
+        System.setProperty(HALT_ON_ERROR_PROPERTY, "true");
+        assertThat(Utility.clampUint64("test field", -1L)).isEqualTo(Long.MAX_VALUE);
+    }
+
     @Test
     void toSmallintLogsRecoverableErrorWhenOutOfRange(CapturedOutput capturedOutput) {
         assertThat(Utility.toSmallint("test field", Integer.MAX_VALUE)).isEqualTo(Short.MAX_VALUE);

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import fs from 'fs';
+import {load} from 'js-yaml';
+import path from 'path';
 import {HederaFunctionality} from '../../gen/services/basic_types_pb.js';
 import {TransactionType} from '../../model';
 import {InvalidArgumentError} from '../../errors';
@@ -93,5 +96,19 @@ describe('transactionType constants are up to date', () => {
     expect(Object.values(HederaFunctionality).filter((v) => typeof v === 'number').length).toEqual(
       expectedHederaFunctionalityNumericCount
     );
+  });
+});
+
+describe('transactionType matches the OpenAPI spec', () => {
+  const maxProtoId = 255;
+
+  test('every known transaction type is in the TransactionTypes enum and vice versa', () => {
+    const spec = load(fs.readFileSync(path.resolve('api/v1/openapi.yml'), 'utf8'));
+    const specNames = spec.components.schemas.TransactionTypes.enum;
+    const modelNames = Array.from({length: maxProtoId + 1}, (_, protoId) => TransactionType.getName(protoId)).filter(
+      (name) => name !== 'UNKNOWN'
+    );
+
+    expect([...modelNames].sort()).toEqual([...specNames].sort());
   });
 });

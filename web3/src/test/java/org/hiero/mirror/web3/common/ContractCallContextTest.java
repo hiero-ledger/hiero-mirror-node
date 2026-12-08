@@ -55,27 +55,6 @@ class ContractCallContextTest {
     }
 
     @Test
-    void commitMovesWritesIntoTheReadCache() {
-        final var context = ContractCallContext.get();
-        final int largeStateId = 10_001;
-        context.getReadCacheState(1).put("read", "database");
-        context.getWriteCacheState(1).put("updated", "value");
-        context.getWriteCacheState(2).put("deleted", null);
-        context.getWriteCacheState(largeStateId).put("updated", "large");
-
-        context.commit();
-
-        assertThat(context.getWriteCacheState(1)).isEmpty();
-        assertThat(context.getWriteCacheState(2)).isEmpty();
-        assertThat(context.getWriteCacheState(largeStateId)).isEmpty();
-        assertThat(context.getReadCacheState(1))
-                .containsEntry("read", "database")
-                .containsEntry("updated", "value");
-        assertThat(context.getReadCacheState(2)).containsEntry("deleted", null);
-        assertThat(context.getReadCacheState(largeStateId)).containsEntry("updated", "large");
-    }
-
-    @Test
     void resetKeepsCommittedWrites() {
         final var context = ContractCallContext.get();
         context.getWriteCacheState(1).put("committed", "value");
@@ -227,6 +206,25 @@ class ContractCallContextTest {
         context.applyStateOverrides(List.of(first));
         context.applyStateOverrides(List.of(second));
         assertThat(context.getStateOverrides()).containsValue(second).doesNotContainValue(first);
+    }
+
+    @Test
+    void commitMovesWritesIntoTheReadCache() {
+        final var context = ContractCallContext.get();
+        context.getReadCacheState(1).put("read", "value");
+        context.getWriteCacheState(1).put("written", "value");
+        context.getWriteCacheState(1).put("removed", null);
+        context.getWriteCacheState(200).put("large", "value");
+
+        context.commit();
+
+        assertThat(context.getWriteCacheState(1)).isEmpty();
+        assertThat(context.getWriteCacheState(200)).isEmpty();
+        assertThat(context.getReadCacheState(1))
+                .containsEntry("read", "value")
+                .containsEntry("written", "value")
+                .containsEntry("removed", null);
+        assertThat(context.getReadCacheState(200)).containsEntry("large", "value");
     }
 
     @Test

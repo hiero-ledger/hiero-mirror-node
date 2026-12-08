@@ -50,6 +50,7 @@ import org.hiero.mirror.web3.common.TransactionHashParameter;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.ActionTracer;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.MirrorOperationActionTracer;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.OpcodeActionTracer;
+import org.hiero.mirror.web3.evm.contracts.execution.traceability.SimulateActionTracer;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.exception.EntityNotFoundException;
 import org.hiero.mirror.web3.exception.MirrorEvmTransactionException;
@@ -83,6 +84,7 @@ public class TransactionExecutionService {
     private final EvmProperties evmProperties;
     private final MirrorOperationActionTracer mirrorOperationActionTracer;
     private final OpcodeActionTracer opcodeActionTracer;
+    private final SimulateActionTracer simulateActionTracer;
     private final SystemEntity systemEntity;
     private final TransactionExecutorFactory transactionExecutorFactory;
 
@@ -371,12 +373,15 @@ public class TransactionExecutionService {
     }
 
     private ActionSidecarContentTracer[] getOperationTracers() {
-        final var ctx = ContractCallContext.get();
-        if (ctx.getOpcodeContext() != null) {
+        final var context = ContractCallContext.get();
+        if (context.getActionContext() != null) {
+            return new ActionSidecarContentTracer[] {actionTracer};
+        }
+        if (context.getOpcodeContext() != null) {
             return new ActionSidecarContentTracer[] {opcodeActionTracer};
         }
-        if (ctx.getActionContext() != null) {
-            return new ActionSidecarContentTracer[] {actionTracer};
+        if (context.getSimulateContext() != null) {
+            return new ActionSidecarContentTracer[] {mirrorOperationActionTracer, simulateActionTracer};
         }
         return new ActionSidecarContentTracer[] {mirrorOperationActionTracer};
     }

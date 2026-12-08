@@ -103,6 +103,8 @@ public class EvmProperties {
 
     private boolean sharedWritableState = false;
 
+    private boolean simulateMultipleBlocks = false;
+
     /**
      * Whether {@code /contracts/call/actions} accepts {@code debug_traceCallMany} requests: more than one bundle, or more
      * than one transaction in a bundle. When false, such requests are rejected with 501 and only a single bundle with a
