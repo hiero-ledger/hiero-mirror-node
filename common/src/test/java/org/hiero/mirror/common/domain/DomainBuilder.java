@@ -76,6 +76,7 @@ import org.hiero.mirror.common.domain.clpr.ClprEndpointManifest;
 import org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration;
 import org.hiero.mirror.common.domain.clpr.ClprMaintenance;
 import org.hiero.mirror.common.domain.clpr.ClprMessage;
+import org.hiero.mirror.common.domain.clpr.ClprMessageLookup;
 import org.hiero.mirror.common.domain.clpr.ClprServiceEndpoint;
 import org.hiero.mirror.common.domain.clpr.ClprThrottle;
 import org.hiero.mirror.common.domain.contract.Contract;
@@ -480,6 +481,17 @@ public class DomainBuilder {
                 .messageType(MESSAGE_FIELD_NUMBER)
                 .sender(bytes(20))
                 .targetApplication(bytes(20));
+        return new DomainWrapperImpl<>(builder, builder::build);
+    }
+
+    public DomainWrapper<ClprMessageLookup, ClprMessageLookup.ClprMessageLookupBuilder> clprMessageLookup() {
+        final long messageId = number();
+        final long timestamp = timestamp();
+        final var builder = ClprMessageLookup.builder()
+                .channelId(bytes(32))
+                .messageIdRange(Range.closedOpen(messageId, messageId + 1))
+                .partition(String.format("clpr_message_%d", number()))
+                .timestampRange(Range.closedOpen(timestamp, timestamp + 10));
         return new DomainWrapperImpl<>(builder, builder::build);
     }
 
