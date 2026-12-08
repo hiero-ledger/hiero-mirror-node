@@ -2609,7 +2609,7 @@ components:
           description: Whether the peer endpoint manifest was recovered
           type: boolean
         peer_throttles:
-          $ref: "#/components/schemas/ClprPeerThrottles"
+          $ref: "#/components/schemas/ClprThrottles"
           description: The throttle limits advertised by the peer ledger
         peer_verifier:
           $ref: "#/components/schemas/HexBytes"
@@ -2818,10 +2818,10 @@ components:
           $ref: "#/components/schemas/HexBytes"
           description: The service address of the ledger
         throttles:
-          $ref: "#/components/schemas/ClprPeerThrottles"
+          $ref: "#/components/schemas/ClprThrottles"
           description: The throttle limits of the ledger
-    ClprPeerThrottles:
-      description: The throttle limits advertised by the peer ledger
+    ClprThrottles:
+      description: The throttle limits of a ledger
       type: [object, "null"]
       required:
         - max_gas_per_message

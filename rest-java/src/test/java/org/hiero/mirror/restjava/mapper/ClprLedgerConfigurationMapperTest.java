@@ -7,7 +7,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.List;
 import org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration;
 import org.hiero.mirror.common.domain.clpr.ClprThrottle;
-import org.hiero.mirror.rest.model.ClprPeerThrottles;
+import org.hiero.mirror.rest.model.ClprThrottles;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -54,7 +54,7 @@ final class ClprLedgerConfigurationMapperTest {
         assertThat(actual.getProtocolVersion()).isEqualTo(1L);
         assertThat(actual.getServiceAddress()).isEqualTo("0x016e");
         assertThat(actual.getThrottles())
-                .isEqualTo(new ClprPeerThrottles()
+                .isEqualTo(new ClprThrottles()
                         .maxGasPerMessage(15_000_000L)
                         .maxLocalEndpoints(39L)
                         .maxMessagePayloadBytes(65_536L)
@@ -99,6 +99,6 @@ final class ClprLedgerConfigurationMapperTest {
         assertThat(actual.getInitialTrustAnchorId()).isNull();
         assertThat(actual.getProtocolVersion()).isEqualTo(2L);
         assertThat(actual.getServiceAddress()).isNull();
-        assertThat(actual.getThrottles()).isEqualTo(new ClprPeerThrottles());
+        assertThat(actual.getThrottles()).isEqualTo(new ClprThrottles());
     }
 }
