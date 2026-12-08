@@ -383,7 +383,7 @@ stackgres:
       pgbouncer:
         default_pool_size: "900"
         ignore_startup_parameters: extra_float_digits,options,statement_timeout
-        max_client_conn: "2000"
+        max_client_conn: "4000"
         max_prepared_statements: "512"
         pool_mode: transaction
         server_lifetime: "1200"
@@ -392,6 +392,8 @@ stackgres:
           pool_mode: session
         mirror_importer:
           pool_mode: session
+        mirror_rest:
+          max_user_client_connections: 1500
         mirror_web3:
           max_user_client_connections: 1800
           max_user_connections: 275
