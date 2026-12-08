@@ -78,7 +78,7 @@ final class ContractStateServiceImpl implements ContractStateService {
             final EntityId entityId, final byte[] slotKeyByteArray, final long blockTimestamp) {
         return contractStateRepository
                 .findStorageByBlockTimestamp(entityId.getId(), slotKeyByteArray, blockTimestamp)
-                .map(ContractStateValue::value);
+                .map(ContractStateValue::getValue);
     }
 
     /**
@@ -90,7 +90,7 @@ final class ContractStateServiceImpl implements ContractStateService {
                 cacheKey,
                 () -> contractStateRepository
                         .findStorage(contractId.getId(), key)
-                        .map(ContractStateValue::value)
+                        .map(ContractStateValue::getValue)
                         .orElse(EMPTY_VALUE)));
     }
 

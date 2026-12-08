@@ -5,6 +5,7 @@ package org.hiero.mirror.common.repository;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import org.jspecify.annotations.Nullable;
 import org.springframework.data.jdbc.core.convert.DataAccessStrategy;
 import org.springframework.data.jdbc.core.convert.DelegatingDataAccessStrategy;
 import org.springframework.data.jdbc.core.convert.Identifier;
@@ -13,6 +14,7 @@ import org.springframework.data.jdbc.core.convert.JdbcConverter;
 import org.springframework.data.relational.core.conversion.IdValueSource;
 import org.springframework.data.relational.core.dialect.Dialect;
 import org.springframework.data.relational.core.mapping.RelationalMappingContext;
+import org.springframework.data.relational.core.mapping.RelationalPersistentEntity;
 import org.springframework.data.relational.core.mapping.RelationalPersistentProperty;
 import org.springframework.data.relational.core.sql.IdentifierProcessing;
 import org.springframework.data.relational.core.sql.SqlIdentifier;
@@ -53,7 +55,7 @@ public class AssignedIdDataAccessStrategy extends DelegatingDataAccessStrategy {
 
     @Override
     public <T> Object insert(T objectToSave, Class<T> domainType, Identifier identifier, IdValueSource idValueSource) {
-        final var id = assignedId(objectToSave, domainType, idValueSource);
+        final var id = assignedId(objectToSave, assignedIdEntity(domainType, idValueSource));
         if (id == null) {
             return super.insert(objectToSave, domainType, identifier, idValueSource);
         }
@@ -65,8 +67,9 @@ public class AssignedIdDataAccessStrategy extends DelegatingDataAccessStrategy {
     @Override
     public <T> Object[] insert(
             List<InsertSubject<T>> insertSubjects, Class<T> domainType, IdValueSource idValueSource) {
+        final var entity = assignedIdEntity(domainType, idValueSource);
         final var ids = insertSubjects.stream()
-                .map(subject -> assignedId(subject.getInstance(), domainType, idValueSource))
+                .map(subject -> assignedId(subject.getInstance(), entity))
                 .toList();
         if (ids.isEmpty() || ids.stream().anyMatch(Objects::isNull)) {
             return super.insert(insertSubjects, domainType, idValueSource);
@@ -145,17 +148,17 @@ public class AssignedIdDataAccessStrategy extends DelegatingDataAccessStrategy {
         }
     }
 
-    private Object assignedId(Object instance, Class<?> domainType, IdValueSource idValueSource) {
+    private @Nullable Object assignedId(Object instance, @Nullable RelationalPersistentEntity<?> entity) {
+        return entity == null ? null : entity.getIdentifierAccessor(instance).getIdentifier();
+    }
+
+    private @Nullable RelationalPersistentEntity<?> assignedIdEntity(Class<?> domainType, IdValueSource idValueSource) {
         if (idValueSource != IdValueSource.GENERATED) {
             return null;
         }
 
         final var entity = mappingContext.getRequiredPersistentEntity(domainType);
-        if (!entity.hasIdProperty()) {
-            return null;
-        }
-
-        return entity.getIdentifierAccessor(instance).getIdentifier();
+        return entity.hasIdProperty() ? entity : null;
     }
 
     private String assignment(SqlIdentifier column) {

@@ -24,7 +24,7 @@ class ContractStateRepositoryTest extends Web3IntegrationTest {
         ContractState contractState = domainBuilder.contractState().persist();
         assertThat(contractStateRepository
                         .findStorage(contractState.getContractId(), contractState.getSlot())
-                        .map(ContractStateValue::value))
+                        .map(ContractStateValue::getValue))
                 .get()
                 .isEqualTo(contractState.getValue());
     }
@@ -44,7 +44,7 @@ class ContractStateRepositoryTest extends Web3IntegrationTest {
                                 contractStateChange.getContractId(),
                                 contractStateChange.getSlot(),
                                 contractStateChange.getConsensusTimestamp())
-                        .map(ContractStateValue::value))
+                        .map(ContractStateValue::getValue))
                 .get()
                 .isEqualTo(contractStateChange.getValueWritten());
     }
@@ -65,7 +65,7 @@ class ContractStateRepositoryTest extends Web3IntegrationTest {
                                 contractStateChange.getContractId(),
                                 contractStateChange.getSlot(),
                                 contractStateChange.getConsensusTimestamp())
-                        .map(ContractStateValue::value))
+                        .map(ContractStateValue::getValue))
                 .get()
                 .isEqualTo(contractStateChange.getValueRead());
     }
