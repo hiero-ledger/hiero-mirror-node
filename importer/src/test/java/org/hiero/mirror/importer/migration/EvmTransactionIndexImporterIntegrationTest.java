@@ -254,6 +254,67 @@ final class EvmTransactionIndexImporterIntegrationTest
     }
 
     @Test
+    void contractTriggeredScheduledCallClaimsItsOwnIndex() {
+        // given - a contract call signs the schedule via the schedule service, and the block stream parents the
+        // scheduled call to that contract call
+        final var scheduleId = recordItemBuilder.scheduleId();
+        final var root = add(recordItemBuilder.contractCall(), result(100), 0, null, false);
+        final var sign = add(scheduleSign(scheduleId), scheduleServiceResult(), 1, root, false);
+        final var scheduledCall = add(scheduled(scheduleId), resultWithLog(227547), 0, root, true);
+        final var effect = add(recordItemBuilder.cryptoTransfer(), precompileResult(15284), 2, root, false);
+        final var laterRoot = add(recordItemBuilder.contractCall(), result(100), 0, null, false);
+
+        // when
+        parse();
+
+        // then
+        assertIndex(root, 0);
+        assertIndex(sign, 0);
+        assertIndex(scheduledCall, 1);
+        assertLogIndexes(scheduledCall, 1);
+        assertIndex(effect, 1);
+        assertIndex(laterRoot, 2);
+        assertChild(sign, true);
+        assertChild(scheduledCall, false);
+        assertChild(effect, true);
+        assertChild(laterRoot, false);
+    }
+
+    @Test
+    void contractTriggeredScheduledHapiTransactionLogsClaimItsOwnIndex() {
+        // given - the block stream parents the scheduled approval to the contract call that triggered it
+        final var scheduleId = recordItemBuilder.scheduleId();
+        final var root = add(recordItemBuilder.contractCall(), result(100), 0, null, false);
+        add(scheduleSign(scheduleId), scheduleServiceResult(), 1, root, false);
+        final var approval = add(
+                recordItemBuilder.cryptoApproveAllowance().record(r -> r.setScheduleRef(scheduleId)),
+                null,
+                0,
+                root,
+                true);
+        final var laterRoot = add(recordItemBuilder.contractCall(), result(100), 0, null, false);
+
+        // when
+        parse();
+
+        // then
+        assertIndex(root, 0);
+        assertLogIndexes(approval, 1);
+        assertIndex(laterRoot, 2);
+        assertThat(jdbcOperations.queryForList(
+                        "select transaction_hash from contract_log where consensus_timestamp = ?",
+                        byte[].class,
+                        approval.getConsensusTimestamp()))
+                .isNotEmpty()
+                .allSatisfy(hash -> assertThat(hash).isEqualTo(approval.getTransactionHash()));
+        assertThat(jdbcOperations.queryForObject(
+                        "select count(*) from contract_log where consensus_timestamp = ?",
+                        Integer.class,
+                        root.getConsensusTimestamp()))
+                .isZero();
+    }
+
+    @Test
     void scheduledCallWithPresetNonceClaimsItsOwnIndex() {
         // given - scheduled by a contract with the nonce of its ScheduleCreate child and executed at expiry in a later
         // file, so its effects are parented to the scheduled call itself

@@ -62,7 +62,6 @@ import lombok.RequiredArgsConstructor;
 import org.assertj.core.api.ObjectAssert;
 import org.hiero.mirror.common.domain.clpr.ClprChannel;
 import org.hiero.mirror.common.domain.clpr.ClprConnector;
-import org.hiero.mirror.common.domain.clpr.ClprConnectorStatus;
 import org.hiero.mirror.common.domain.contract.Contract;
 import org.hiero.mirror.common.domain.contract.ContractAction;
 import org.hiero.mirror.common.domain.contract.ContractLog;
@@ -1222,7 +1221,7 @@ final class EntityRecordItemListenerContractTest extends AbstractEntityRecordIte
         assertThat(clprConnectorRepository.findAll())
                 .singleElement()
                 .returns(existingConnector.getConnectorId(), ClprConnector::getConnectorId)
-                .returns(ClprConnectorStatus.DELETED, ClprConnector::getStatus);
+                .returns(true, ClprConnector::getDeleted);
     }
 
     @Test

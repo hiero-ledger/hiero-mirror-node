@@ -161,7 +161,7 @@ class ContractCallBlockOverrideTest extends AbstractContractCallServiceTest {
     void estimateGasAcceptsEveryField(final CallType callType) {
         final var params = parameters(contract.call_getBlockCoinbase().encodeFunctionCall(), fullOverride(), callType);
 
-        final var result = ContractCallContext.run(ctx -> contractExecutionService.processCallWithGas(params, ctx));
+        final var result = contractExecutionService.processCall(params, _ -> {});
 
         assertThat(result.gasUsed()).isPositive();
         if (callType == ETH_CALL) {
@@ -172,7 +172,7 @@ class ContractCallBlockOverrideTest extends AbstractContractCallServiceTest {
 
     private BigInteger call(final RemoteFunctionCall<?> functionCall, final BlockOverride override) {
         final var params = parameters(functionCall.encodeFunctionCall(), override, ETH_CALL);
-        final var result = ContractCallContext.run(ctx -> contractExecutionService.processCall(params, ctx));
+        final var result = contractExecutionService.processCall(params, _ -> {}).result();
         return new BigInteger(1, Bytes.fromHexString(result).toArrayUnsafe());
     }
 

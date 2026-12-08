@@ -15,7 +15,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  fs.rmdirSync(path.dirname(outputFile), {force: true, recursive: true});
+  fs.rmSync(path.dirname(outputFile), {force: true, recursive: true});
 });
 
 describe('ReportFile', () => {

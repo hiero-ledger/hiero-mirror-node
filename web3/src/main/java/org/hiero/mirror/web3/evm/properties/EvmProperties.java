@@ -19,6 +19,7 @@ import com.google.common.collect.ImmutableSortedMap;
 import com.hedera.hapi.node.base.SemanticVersion;
 import com.hedera.node.app.config.ConfigProviderImpl;
 import com.hedera.node.config.VersionedConfiguration;
+import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
@@ -58,9 +59,10 @@ public class EvmProperties {
     @Min(10)
     private long entityNumBuffer = 1000L;
 
-    // Stop the gas estimate search once a successful probe is within this fraction of the initial gas used.
+    // Stop the gas estimate search once (high - low) / high is below this ratio, before the 5% safety margin is added.
+    @DecimalMax(value = "1", inclusive = false)
     @Positive
-    private double estimateGasIterationThresholdPercent = 0.02d;
+    private double estimateGasErrorRatio = 0.015d;
 
     @NotNull
     private SemanticVersion evmVersion = EVM_VERSION;
@@ -100,6 +102,8 @@ public class EvmProperties {
     private Map<String, String> properties = new HashMap<>();
 
     private boolean sharedWritableState = false;
+
+    private boolean simulateMultipleBlocks = false;
 
     // Contains the default properties merged with the user defined properties to pass to the consensus node library
     @EqualsAndHashCode.Exclude

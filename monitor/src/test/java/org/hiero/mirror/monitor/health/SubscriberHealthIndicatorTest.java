@@ -3,6 +3,7 @@
 package org.hiero.mirror.monitor.health;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import io.micrometer.core.instrument.MeterRegistry;
@@ -18,6 +19,7 @@ import org.hiero.mirror.monitor.subscribe.MirrorSubscriber;
 import org.hiero.mirror.monitor.subscribe.Scenario;
 import org.hiero.mirror.monitor.subscribe.TestScenario;
 import org.hiero.mirror.monitor.subscribe.rest.RestApiClient;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -29,6 +31,8 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.boot.health.contributor.Health;
 import org.springframework.boot.health.contributor.Status;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatusCode;
@@ -37,7 +41,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
-@ExtendWith(MockitoExtension.class)
+@ExtendWith({MockitoExtension.class, OutputCaptureExtension.class})
 @MockitoSettings(strictness = Strictness.LENIENT)
 class SubscriberHealthIndicatorTest {
 
@@ -61,6 +65,45 @@ class SubscriberHealthIndicatorTest {
 
     @InjectMocks
     private SubscriberHealthIndicator subscriberHealthIndicator;
+
+    @BeforeEach
+    void setUp() {
+        when(subscriberHealthProperties.isEnabled()).thenReturn(true);
+    }
+
+    @Test
+    void enabledDefaultsToTrue() {
+        assertThat(new SubscriberHealthProperties().isEnabled()).isTrue();
+    }
+
+    @Test
+    void disabled(CapturedOutput output) {
+        when(subscriberHealthProperties.isEnabled()).thenReturn(false);
+
+        assertThat(subscriberHealthIndicator.health().block())
+                .extracting(Health::getStatus)
+                .isEqualTo(Status.UP);
+        verifyNoInteractions(restApiClient, mirrorSubscriber, transactionGenerator);
+        assertThat(output).asString().doesNotContain("Subscriber status");
+    }
+
+    @Test
+    void logsStatus(CapturedOutput output) {
+        when(releaseHealthProperties.isFailWhenInactive()).thenReturn(true);
+        when(transactionGenerator.scenarios()).thenReturn(Flux.just(publishScenario(0.0)));
+        when(mirrorSubscriber.getSubscriptions()).thenReturn(Flux.just(subscribeScenario(1.0)));
+        when(restApiClient.getTransactionsStatusCode()).thenReturn(Mono.just(HttpStatusCode.valueOf(200)));
+
+        assertThat(subscriberHealthIndicator.health().block())
+                .extracting(Health::getStatus)
+                .isEqualTo(Status.DOWN);
+        assertThat(subscriberHealthIndicator.health().block())
+                .extracting(Health::getStatus)
+                .isEqualTo(Status.DOWN);
+        assertThat(output)
+                .asString()
+                .containsOnlyOnce("Subscriber status is DOWN due to Publishing or subscribing is inactive");
+    }
 
     @ParameterizedTest
     @CsvSource({

@@ -4,6 +4,7 @@ package org.hiero.mirror.web3.controller;
 
 import static com.hedera.hapi.node.base.ResponseCodeEnum.CONTRACT_EXECUTION_EXCEPTION;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hiero.mirror.common.converter.WeiBarTinyBarConverter.WEIBARS_TO_TINYBARS_BIGINT;
 import static org.hiero.mirror.common.util.CommonUtils.instant;
 import static org.hiero.mirror.web3.controller.GzipEncoding.MISSING_GZIP_HEADER_MESSAGE;
 import static org.hiero.mirror.web3.utils.Constants.OPCODES_URI;
@@ -299,7 +300,9 @@ class OpcodesControllerTest extends Web3IntegrationTest {
                 .gas(provider.hasEthTransaction() ? ethTransaction.getGasLimit() : contractResult.getGasLimit())
                 .value(
                         provider.hasEthTransaction()
-                                ? new BigInteger(ethTransaction.getValue()).longValue()
+                                ? new BigInteger(1, ethTransaction.getValue())
+                                        .divide(WEIBARS_TO_TINYBARS_BIGINT)
+                                        .longValueExact()
                                 : contractResult.getAmount())
                 .callData(
                         provider.hasEthTransaction()
@@ -476,9 +479,7 @@ class OpcodesControllerTest extends Web3IntegrationTest {
         mockMvc.perform(opcodesRequest("null-%d-%d".formatted(validStart.getEpochSecond(), validStart.getNano())))
                 .andExpect(status().isBadRequest())
                 .andExpect(responseBody(new GenericErrorResponse(
-                        BAD_REQUEST.getReasonPhrase(),
-                        "Unsupported ID format: 'null-%d-%d'"
-                                .formatted(validStart.getEpochSecond(), validStart.getNano()))));
+                        BAD_REQUEST.getReasonPhrase(), "Unsupported transaction ID or hash format")));
     }
 
     @ParameterizedTest
@@ -514,7 +515,7 @@ class OpcodesControllerTest extends Web3IntegrationTest {
             })
     void callInvalidTransactionIdOrHash(final String transactionIdOrHash) throws Exception {
         final var expectedMessage = StringUtils.hasText(transactionIdOrHash)
-                ? "Unsupported ID format: '%s'".formatted(transactionIdOrHash)
+                ? "Unsupported transaction ID or hash format"
                 : "Missing transaction ID or hash";
 
         mockMvc.perform(opcodesRequest(transactionIdOrHash))

@@ -74,7 +74,7 @@ class CloudStorageConfiguration {
     private AwsCredentialsProvider awsCredentialsProvider(StreamSourceProperties sourceProperties) {
         var type = sourceProperties.getType();
 
-        if (commonDownloaderProperties.isAnonymousCredentials()) {
+        if (commonDownloaderProperties.isAnonymousCredentials(sourceProperties)) {
             log.info("Setting up {} client using anonymous credentials", type);
             return AnonymousCredentialsProvider.create();
         } else if (sourceProperties.isStaticCredentials()) {
@@ -102,7 +102,7 @@ class CloudStorageConfiguration {
         return S3AsyncClient.builder()
                 .credentialsProvider(awsCredentialsProvider(sourceProperties))
                 .endpointOverride(sourceProperties.getUri())
-                .forcePathStyle(true)
+                .forcePathStyle(sourceProperties.isForcePathStyle())
                 .httpClient(httpClient)
                 .overrideConfiguration(overrideConfiguration(sourceProperties))
                 .region(Region.of(sourceProperties.getRegion()))

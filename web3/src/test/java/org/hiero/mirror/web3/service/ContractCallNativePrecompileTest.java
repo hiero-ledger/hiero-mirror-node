@@ -15,7 +15,6 @@ import org.apache.commons.codec.binary.Hex;
 import org.hiero.mirror.common.domain.entity.Entity;
 import org.hiero.mirror.common.domain.entity.EntityType;
 import org.hiero.mirror.web3.Web3IntegrationTest;
-import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.service.model.ContractExecutionParameters;
 import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hyperledger.besu.datatypes.Address;
@@ -48,7 +47,8 @@ final class ContractCallNativePrecompileTest extends Web3IntegrationTest {
 
         final var serviceParameters = serviceParametersForExecution(data, Address.ECREC);
 
-        final var result = ContractCallContext.run(ctx -> contractCallService.processCall(serviceParameters, ctx));
+        final var result =
+                contractCallService.processCall(serviceParameters, _ -> {}).result();
         assertThat(result).isEqualTo(correctResult);
 
         assertGasUsedIsPositive(gasUsedBeforeExecution);
@@ -63,7 +63,8 @@ final class ContractCallNativePrecompileTest extends Web3IntegrationTest {
 
         final var serviceParameters = serviceParametersForExecution(data, Address.SHA256);
 
-        final var result = ContractCallContext.run(ctx -> contractCallService.processCall(serviceParameters, ctx));
+        final var result =
+                contractCallService.processCall(serviceParameters, _ -> {}).result();
         assertThat(result).isEqualTo(correctResult);
 
         assertGasUsedIsPositive(gasUsedBeforeExecution);
@@ -78,7 +79,8 @@ final class ContractCallNativePrecompileTest extends Web3IntegrationTest {
 
         final var serviceParameters = serviceParametersForExecution(data, Address.RIPEMD160);
 
-        final var result = ContractCallContext.run(ctx -> contractCallService.processCall(serviceParameters, ctx));
+        final var result =
+                contractCallService.processCall(serviceParameters, _ -> {}).result();
         assertThat(result).isEqualTo(correctResult);
 
         assertGasUsedIsPositive(gasUsedBeforeExecution);
@@ -93,7 +95,8 @@ final class ContractCallNativePrecompileTest extends Web3IntegrationTest {
 
         final var serviceParameters = serviceParametersForExecution(data, Address.ID);
 
-        final var result = ContractCallContext.run(ctx -> contractCallService.processCall(serviceParameters, ctx));
+        final var result =
+                contractCallService.processCall(serviceParameters, _ -> {}).result();
         assertThat(result).isEqualTo(correctResult);
 
         assertGasUsedIsPositive(gasUsedBeforeExecution);
@@ -112,7 +115,8 @@ final class ContractCallNativePrecompileTest extends Web3IntegrationTest {
 
         final var serviceParameters = serviceParametersForExecution(HEX_PREFIX + data, Address.MODEXP);
 
-        final var result = ContractCallContext.run(ctx -> contractCallService.processCall(serviceParameters, ctx));
+        final var result =
+                contractCallService.processCall(serviceParameters, _ -> {}).result();
         assertThat(result).isEqualTo(correctResult);
 
         assertGasUsedIsPositive(gasUsedBeforeExecution);
@@ -132,7 +136,8 @@ final class ContractCallNativePrecompileTest extends Web3IntegrationTest {
 
         final var serviceParameters = serviceParametersForExecution(data, Address.ALTBN128_ADD);
 
-        final var result = ContractCallContext.run(ctx -> contractCallService.processCall(serviceParameters, ctx));
+        final var result =
+                contractCallService.processCall(serviceParameters, _ -> {}).result();
         assertThat(result).isEqualTo(correctResult);
 
         assertGasUsedIsPositive(gasUsedBeforeExecution);
@@ -152,7 +157,8 @@ final class ContractCallNativePrecompileTest extends Web3IntegrationTest {
 
         final var serviceParameters = serviceParametersForExecution(data, Address.ALTBN128_MUL);
 
-        final var result = ContractCallContext.run(ctx -> contractCallService.processCall(serviceParameters, ctx));
+        final var result =
+                contractCallService.processCall(serviceParameters, _ -> {}).result();
         assertThat(result).isEqualTo(correctResult);
 
         assertGasUsedIsPositive(gasUsedBeforeExecution);
@@ -190,7 +196,8 @@ final class ContractCallNativePrecompileTest extends Web3IntegrationTest {
         System.out.println(data);
         final var serviceParameters = serviceParametersForExecution(data, Address.ALTBN128_PAIRING);
 
-        final var result = ContractCallContext.run(ctx -> contractCallService.processCall(serviceParameters, ctx));
+        final var result =
+                contractCallService.processCall(serviceParameters, _ -> {}).result();
         assertThat(result).isEqualTo(correctResult);
 
         assertGasUsedIsPositive(gasUsedBeforeExecution);
@@ -214,7 +221,8 @@ final class ContractCallNativePrecompileTest extends Web3IntegrationTest {
 
         final var serviceParameters = serviceParametersForExecution(data, Address.BLAKE2B_F_COMPRESSION);
 
-        final var result = ContractCallContext.run(ctx -> contractCallService.processCall(serviceParameters, ctx));
+        final var result =
+                contractCallService.processCall(serviceParameters, _ -> {}).result();
         assertThat(result).isEqualTo(correctResult);
 
         assertGasUsedIsPositive(gasUsedBeforeExecution);
