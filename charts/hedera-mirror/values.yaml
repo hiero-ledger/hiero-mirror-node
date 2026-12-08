@@ -273,6 +273,7 @@ rosetta:
 stackgres:
   backup:
     enabled: false
+    priorityClassName: ""  # Defaults to stackgres.priorityClassName
   coordinator:
     config:
       autovacuum_max_workers: "2"

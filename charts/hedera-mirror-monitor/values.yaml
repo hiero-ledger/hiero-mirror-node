@@ -70,7 +70,8 @@ nameOverride: ""
 
 nodeSelector: {}
 
-podAnnotations: {}
+podAnnotations:
+  "cluster-autoscaler.kubernetes.io/safe-to-evict": "false"
 
 podSecurityContext:
   fsGroup: 1000

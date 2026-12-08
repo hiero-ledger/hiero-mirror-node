@@ -32,11 +32,11 @@ grpc:
 importer:
   podMonitor:
     enabled: true
-  priorityClassName: high
+  priorityClassName: critical
   replicas: 1
 
 monitor:
-  priorityClassName: medium
+  priorityClassName: high
   serviceMonitor:
     enabled: true
 
@@ -116,6 +116,7 @@ stackgres:
       bucket: stackgres-backup
       storageCredsSecretName: mirror-minio
       storageCredsNamespace: common
+    priorityClassName: high
   coordinator:
     instances: 2
     resources:
