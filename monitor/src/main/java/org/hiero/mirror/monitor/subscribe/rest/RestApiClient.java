@@ -12,6 +12,7 @@ import lombok.CustomLog;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.hiero.mirror.monitor.MonitorProperties;
+import org.hiero.mirror.rest.model.BlocksResponse;
 import org.hiero.mirror.rest.model.NetworkNode;
 import org.hiero.mirror.rest.model.NetworkNodesResponse;
 import org.springframework.http.HttpStatusCode;
@@ -70,6 +71,10 @@ public class RestApiClient {
                 .onErrorResume(Mono::error) // Needed for some reason to avoid onErrorDropped
                 .name("rest")
                 .subscribeOn(Schedulers.boundedElastic());
+    }
+
+    public Mono<BlocksResponse> getLatestBlock() {
+        return webClientRest.get().uri("/blocks?limit=1&order=desc").retrieve().bodyToMono(BlocksResponse.class);
     }
 
     public Flux<NetworkNode> getNodes() {

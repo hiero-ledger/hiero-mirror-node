@@ -50,7 +50,7 @@ ingress:
   enabled: true
   hosts:
     - host: ""
-      paths: ["/actuator/health/cluster"]
+      paths: ["/actuator/health/cluster", "/actuator/health/peer"]
   tls:
     enabled: false
     secretName: ""

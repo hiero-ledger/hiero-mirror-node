@@ -17,9 +17,12 @@ import org.hiero.mirror.monitor.MirrorNodeProperties.RestProperties;
 import org.hiero.mirror.monitor.MirrorNodeProperties.RestProperties.TlsMode;
 import org.hiero.mirror.monitor.MonitorProperties;
 import org.hiero.mirror.monitor.NodeProperties;
+import org.hiero.mirror.rest.model.Block;
+import org.hiero.mirror.rest.model.BlocksResponse;
 import org.hiero.mirror.rest.model.Links;
 import org.hiero.mirror.rest.model.NetworkNode;
 import org.hiero.mirror.rest.model.NetworkNodesResponse;
+import org.hiero.mirror.rest.model.TimestampRange;
 import org.hiero.mirror.rest.model.TransactionByIdResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -284,6 +287,22 @@ class RestApiClientTest {
                 .thenAwait(WAIT)
                 .expectErrorMatches(t -> t.getCause() instanceof ConnectException)
                 .verify(WAIT);
+    }
+
+    @Test
+    void getLatestBlock() {
+        final var block = new Block().number(10).timestamp(new TimestampRange().to("1700000000.123456789"));
+        final var blocksResponse = new BlocksResponse().blocks(List.of(block));
+        when(exchangeFunction.exchange(isA(ClientRequest.class))).thenReturn(response(blocksResponse));
+
+        StepVerifier.create(restApiClient.getLatestBlock())
+                .expectNext(blocksResponse)
+                .expectComplete()
+                .verify(WAIT);
+
+        final var request = ArgumentCaptor.forClass(ClientRequest.class);
+        verify(exchangeFunction).exchange(request.capture());
+        assertThat(request.getValue().url().toString()).endsWith("/api/v1/blocks?limit=1&order=desc");
     }
 
     @Test
