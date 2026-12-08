@@ -21,10 +21,10 @@ public class TopicMessageLookupEntityListener extends AbstractPartitionLookupEnt
     private final RecordParserProperties parserProperties;
 
     TopicMessageLookupEntityListener(
-            EntityProperties entityProperties,
-            ParserContext parserContext,
-            TimePartitionService timePartitionService,
-            RecordParserProperties parserProperties) {
+            final EntityProperties entityProperties,
+            final ParserContext parserContext,
+            final TimePartitionService timePartitionService,
+            final RecordParserProperties parserProperties) {
         super(parserContext, "topic_message", timePartitionService);
         this.entityProperties = entityProperties;
         this.parserProperties = parserProperties;
