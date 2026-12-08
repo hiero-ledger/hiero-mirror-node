@@ -50,10 +50,10 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 final class ClprController {
 
-    private static final Function<ClprConnector, Map<String, String>> CONNECTOR_EXTRACTOR =
-            connector -> ImmutableSortedMap.of(TIMESTAMP, connector.getCreatedTimestamp());
     private static final Function<ClprChannel, Map<String, String>> CHANNEL_EXTRACTOR =
             channel -> ImmutableSortedMap.of(TIMESTAMP, channel.getCreatedTimestamp());
+    private static final Function<ClprConnector, Map<String, String>> CONNECTOR_EXTRACTOR =
+            connector -> ImmutableSortedMap.of(TIMESTAMP, connector.getCreatedTimestamp());
 
     private final ClprChannelMapper clprChannelMapper;
     private final ClprConnectorMapper clprConnectorMapper;

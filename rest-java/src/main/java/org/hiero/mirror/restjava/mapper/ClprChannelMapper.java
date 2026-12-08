@@ -34,7 +34,7 @@ public interface ClprChannelMapper
 
     ClprChannelEndpoint map(ClprEndpoint endpoint);
 
-    /** The stored value is the proto wire number. A status that isn't known yet maps to UNRECOGNIZED instead of failing. */
+    /** The stored value is the proto wire number. A status that isn't known yet maps to UNKNOWN instead of failing. */
     default ClprChannelStatus mapStatus(Integer number) {
 
         if (number == null) {
