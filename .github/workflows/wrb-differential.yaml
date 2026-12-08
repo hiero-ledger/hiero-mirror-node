@@ -176,7 +176,11 @@ jobs:
             --block-node-tss-overlay
           # consensus node
           solo keys consensus generate --gossip-keys --tls-keys --deployment "${SOLO_DEPLOYMENT}" -i node1
-          solo consensus network deploy --deployment "${SOLO_DEPLOYMENT}" --consensus-node-version "${CONSENSUS_NODE_VERSION}"
+          cat > application.properties <<'EOF'
+          blockStream.streamWrappedRecordBlocks=true
+          EOF
+          solo consensus network deploy --deployment "${SOLO_DEPLOYMENT}" --consensus-node-version "${CONSENSUS_NODE_VERSION}" \
+            --application-properties application.properties
           solo consensus node setup --deployment "${SOLO_DEPLOYMENT}" -i node1 --consensus-node-version "${CONSENSUS_NODE_VERSION}"
 
           # Pre-seed block-node's RSA roster from genesis-network.json instead of scaling it down/up around the mirror deploy
