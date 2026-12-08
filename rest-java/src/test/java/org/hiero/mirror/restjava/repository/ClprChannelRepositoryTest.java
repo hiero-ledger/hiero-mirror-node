@@ -16,6 +16,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.data.domain.Sort.Direction;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @RequiredArgsConstructor
 final class ClprChannelRepositoryTest extends RestJavaIntegrationTest {
@@ -23,6 +25,8 @@ final class ClprChannelRepositoryTest extends RestJavaIntegrationTest {
     private static final int LIMIT = 2;
 
     private final ClprChannelRepository repository;
+    private final JdbcTemplate jdbcTemplate;
+    private final TransactionTemplate transactionTemplate;
 
     @Test
     void findByChannelIdAndTimestampBetweenCurrentOnly() {
@@ -235,5 +239,28 @@ final class ClprChannelRepositoryTest extends RestJavaIntegrationTest {
                         .status(status.getNumber())
                         .timestampRange(timestampRange))
                 .persist();
+    }
+
+    @Test
+    void asOfQueryUsesHistoryGistIndex() {
+        // when: sequential scans are disabled since the table is empty, so the plan shows how the index is used
+        final var plan = explain("""
+                select * from clpr_channel_history
+                where channel_id = ?
+                and timestamp_range && int8range(?, least(cast(? as bigint), 9223372036854775806), '[]')
+                """, domainBuilder.bytes(32), 0L, Long.MAX_VALUE);
+
+        // then
+        // the range overlap has to be part of the index condition, not just a filter on the rows the index returns
+        assertThat(plan)
+                .contains("clpr_channel_history__channel_id_timestamp_range")
+                .containsPattern("Index Cond:.*timestamp_range &&");
+    }
+
+    private String explain(String sql, Object... args) {
+        return transactionTemplate.execute(status -> {
+            jdbcTemplate.execute("set local enable_seqscan = off");
+            return String.join("\n", jdbcTemplate.queryForList("explain " + sql, String.class, args));
+        });
     }
 }

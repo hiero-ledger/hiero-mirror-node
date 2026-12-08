@@ -19,23 +19,22 @@ public interface ClprConnectorRepository extends Repository<ClprConnector, Abstr
     /**
      * Returns the connector's state as of the given bounds, from the current or the history table: the latest version
      * whose {@code timestamp_range} overlaps {@code [lowerBound, upperBound]}.
-     * With open bounds, this is the connector's current state. Overlap is expressed with explicit comparisons
-     * rather than {@code int8range(..., '[]')}, which overflows when the service passes {@code Long.MAX_VALUE} as an
-     * open upper bound.
+     * With open bounds, this is the connector's current state. Overlap uses the {@code &&} operator so the gist index
+     * on {@code (channel_id, connector_id, timestamp_range)} can be used, which wrapping the column in
+     * {@code lower()} or {@code upper()} prevents. The inclusive upper bound is capped just below
+     * {@code Long.MAX_VALUE}, since {@code int8range(..., '[]')} overflows when it canonicalizes that value.
      */
     @Query(value = """
             select * from (
                 select * from clpr_connector
                 where channel_id = :channelId
                 and connector_id = :connectorId
-                and lower(timestamp_range) <= :upperBound
-                and (upper(timestamp_range) is null or upper(timestamp_range) > :lowerBound)
+                and timestamp_range && int8range(:lowerBound, least(cast(:upperBound as bigint), 9223372036854775806), '[]')
                 union all
                 select * from clpr_connector_history
                 where channel_id = :channelId
                 and connector_id = :connectorId
-                and lower(timestamp_range) <= :upperBound
-                and (upper(timestamp_range) is null or upper(timestamp_range) > :lowerBound)
+                and timestamp_range && int8range(:lowerBound, least(cast(:upperBound as bigint), 9223372036854775806), '[]')
             ) as c
             order by c.timestamp_range desc
             limit 1
