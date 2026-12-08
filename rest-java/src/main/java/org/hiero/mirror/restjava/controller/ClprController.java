@@ -74,7 +74,7 @@ final class ClprController {
             @RequestParam(name = TIMESTAMP, required = false, defaultValue = "") @Size(max = 2)
                     TimestampParameter[] timestamps) {
         final var request = ClprChannelsRequest.builder()
-                .channelId(channelId != null ? channelId.bytes() : null)
+                .channelId(channelId)
                 .limit(limit)
                 .order(order)
                 .status(status)

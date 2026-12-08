@@ -67,7 +67,8 @@ final class ClprServiceTest {
         // given: without a timestamp the bounds are open, so this is the current state
         when(channelRepository.findByChannelIdAndTimestampBetween(CHANNEL_ID, 0L, Long.MAX_VALUE, null))
                 .thenReturn(List.of(channel(ACTIVE_VALUE)));
-        final var request = ClprChannelsRequest.builder().channelId(CHANNEL_ID).build();
+        final var request =
+                ClprChannelsRequest.builder().channelId(new ClprId(CHANNEL_ID)).build();
 
         // when / then
         assertThat(service.getChannels(request)).singleElement().satisfies(c -> {
@@ -80,7 +81,7 @@ final class ClprServiceTest {
     void getChannelsByIdWithStatus() {
         // given
         final var request = ClprChannelsRequest.builder()
-                .channelId(CHANNEL_ID)
+                .channelId(new ClprId(CHANNEL_ID))
                 .status(ClprChannelStatus.ACTIVE)
                 .build();
 
@@ -97,7 +98,7 @@ final class ClprServiceTest {
         when(channelRepository.findByChannelIdAndTimestampBetween(CHANNEL_ID, 0L, 150L, null))
                 .thenReturn(List.of(channel(PAUSED_VALUE)));
         final var request = ClprChannelsRequest.builder()
-                .channelId(CHANNEL_ID)
+                .channelId(new ClprId(CHANNEL_ID))
                 .timestamp(timestamp(param(RangeOperator.EQ, 150L)))
                 .build();
 
@@ -111,7 +112,7 @@ final class ClprServiceTest {
     void getChannelsByIdAsOfTimestampWithStatus() {
         // given
         final var request = ClprChannelsRequest.builder()
-                .channelId(CHANNEL_ID)
+                .channelId(new ClprId(CHANNEL_ID))
                 .status(ClprChannelStatus.PAUSED)
                 .timestamp(timestamp(param(RangeOperator.LTE, 150L)))
                 .build();

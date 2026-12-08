@@ -40,7 +40,7 @@ final class ClprServiceImpl implements ClprService {
         // Without a timestamp the bounds are open, so this is the channel's current state
         if (channelId != null) {
             return channelRepository.findByChannelIdAndTimestampBetween(
-                    channelId, bounds.lower(), bounds.upper(), statusNumber);
+                    channelId.bytes(), bounds.lower(), bounds.upper(), statusNumber);
         }
 
         return channelRepository.findAllByCreatedTimestampBetween(
