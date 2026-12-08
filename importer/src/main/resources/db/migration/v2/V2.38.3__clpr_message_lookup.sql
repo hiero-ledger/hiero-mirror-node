@@ -1,6 +1,12 @@
 -- Create the index first, Citus rejects creating it after parallel multi-shard DDL in the same transaction with error
 -- "The index name ... on a shard is too long and could lead to deadlocks when executed in a transaction block after a
 -- parallel query"
+--
+-- A unique key on a distributed partitioned table must include the distribution column and the partition key, and
+-- record files are never replayed, so use a plain index for reads by channel and message id
+create index if not exists clpr_message__channel_id_message_id
+    on clpr_message (channel_id, message_id);
+
 -- Partial index: only DATA messages have a non-null connector_id
 create index if not exists clpr_message__channel_id_connector_id_message_id
     on clpr_message (channel_id, connector_id, message_id)
@@ -23,8 +29,3 @@ select create_distributed_table('clpr_message_lookup', 'channel_id', colocate_wi
 
 drop index if exists clpr_message__channel_id_timestamp;
 drop index if exists clpr_message__connector_id;
-
--- A key on a distributed partitioned table must include the distribution column and the partition key. Its leading
--- columns also serve reads by channel and message id, so no separate index is needed.
-alter table if exists clpr_message
-    add primary key (channel_id, message_id, consensus_timestamp);

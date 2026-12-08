@@ -381,10 +381,11 @@ as `v2` — leaving `v1` unpartitioned would just mean no partition pruning is p
 index structure ends up identical between profiles; the only real differences are how partitions get created (`v2`
 has a Citus helper; `v1` does not) and `v2`'s additional `create_distributed_table` calls.
 
-Postgres requires a partitioned table's primary key to include the partition column, so the primary key is
-`(channel_id, message_id, consensus_timestamp)` in both profiles, with `consensus_timestamp` last. Its leading columns
-also serve reads by channel and message id, so no separate index is needed. Reads are not ordered or filtered by
-timestamp, so there are no timestamp indexes.
+Postgres requires a unique key on a partitioned table to include the partition column, so `(channel_id, message_id)`
+cannot be a primary key without `consensus_timestamp`. Record files are never replayed, so the importer already
+guarantees message ids are unique per channel and the database doesn't need to enforce it. `clpr_message` therefore
+has no primary key in either profile and uses plain indexes instead, which also avoids the cost of maintaining a
+constraint. Reads are not ordered or filtered by timestamp, so there are no timestamp indexes.
 
 #### `v1`
 
@@ -407,9 +408,11 @@ create table if not exists clpr_message
     message_data           bytea,
     running_hash           bytea                       not null,
     sender                 bytea,
-    target_application     bytea,
-    primary key (channel_id, message_id, consensus_timestamp)
+    target_application     bytea
 ) partition by range (consensus_timestamp);
+
+create index if not exists clpr_message__channel_id_message_id
+    on clpr_message (channel_id, message_id);
 
 -- Partial index: only DATA messages ever have a non-null connector_id, so Response and Control rows (the other
 -- two thirds of the table) never enter this index at all.
@@ -478,9 +481,11 @@ create table if not exists clpr_message
     message_data           bytea,
     running_hash           bytea                       not null,
     sender                 bytea,
-    target_application     bytea,
-    primary key (channel_id, message_id, consensus_timestamp)
+    target_application     bytea
 ) partition by range (consensus_timestamp);
+
+create index if not exists clpr_message__channel_id_message_id
+    on clpr_message (channel_id, message_id);
 
 -- Partial index: only DATA messages ever have a non-null connector_id, so Response and Control rows (the other
 -- two thirds of the table) never enter this index at all.
