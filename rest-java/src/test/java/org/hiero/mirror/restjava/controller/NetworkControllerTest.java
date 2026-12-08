@@ -582,10 +582,24 @@ final class NetworkControllerTest extends ControllerTest {
         }
 
         private org.hiero.hapi.support.fees.FeeSchedule simpleFeeSchedule() {
+            final var transfer = org.hiero.hapi.support.fees.ServiceFeeDefinition.newBuilder()
+                    .name(com.hedera.hapi.node.base.HederaFunctionality.CRYPTO_TRANSFER)
+                    .baseFee(1L)
+                    .build();
             return org.hiero.hapi.support.fees.FeeSchedule.newBuilder()
+                    .node(org.hiero.hapi.support.fees.NodeFee.newBuilder()
+                            .baseFee(0L)
+                            .build())
+                    .network(org.hiero.hapi.support.fees.NetworkFee.newBuilder()
+                            .multiplier(1)
+                            .build())
                     .extras(org.hiero.hapi.support.fees.ExtraFeeDefinition.newBuilder()
                             .name(org.hiero.hapi.support.fees.Extra.GAS)
                             .fee(852L)
+                            .build())
+                    .services(org.hiero.hapi.support.fees.ServiceFeeSchedule.newBuilder()
+                            .name("Crypto")
+                            .schedule(transfer)
                             .build())
                     .build();
         }

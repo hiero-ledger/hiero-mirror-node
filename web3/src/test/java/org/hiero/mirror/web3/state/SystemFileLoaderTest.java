@@ -35,9 +35,14 @@ import com.hedera.pbj.runtime.io.buffer.Bytes;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Optional;
 import org.hiero.hapi.support.fees.Extra;
 import org.hiero.hapi.support.fees.ExtraFeeDefinition;
+import org.hiero.hapi.support.fees.NetworkFee;
+import org.hiero.hapi.support.fees.NodeFee;
+import org.hiero.hapi.support.fees.ServiceFeeDefinition;
+import org.hiero.hapi.support.fees.ServiceFeeSchedule;
 import org.hiero.mirror.common.CommonProperties;
 import org.hiero.mirror.common.domain.SystemEntity;
 import org.hiero.mirror.common.domain.entity.EntityId;
@@ -62,6 +67,30 @@ class SystemFileLoaderTest {
     private static final CommonProperties commonProperties = CommonProperties.getInstance();
     private static final long NANOS_PER_HOUR = Duration.ofHours(1).toNanos();
     private static final long HOUR = 10 * NANOS_PER_HOUR;
+
+    private static final Bytes SIMPLE_FEE_SCHEDULE = simpleFeeSchedule(100_000L, false);
+    // Two CryptoTransfer entries, so FeeScheduleUtils.isValid rejects the file.
+    private static final Bytes INVALID_SIMPLE_FEE_SCHEDULE = simpleFeeSchedule(1L, true);
+    // Ordinals 130 and 131 are not in this build's enum, so both parse as UNRECOGNIZED.
+    private static final Bytes UNKNOWN_FEE_SCHEDULE = org.hiero.hapi.support.fees.FeeSchedule.PROTOBUF.toBytes(
+            org.hiero.hapi.support.fees.FeeSchedule.newBuilder()
+                    .node(NodeFee.newBuilder().baseFee(0L).build())
+                    .network(NetworkFee.newBuilder().multiplier(1).build())
+                    .extras(ExtraFeeDefinition.newBuilder()
+                            .name(Extra.GAS)
+                            .fee(852L)
+                            .build())
+                    .services(ServiceFeeSchedule.newBuilder()
+                            .name("unknown")
+                            .schedule(
+                                    new ServiceFeeDefinition(130, 1L, List.of(), false, null, false),
+                                    new ServiceFeeDefinition(131, 1L, List.of(), false, null, false))
+                            .build())
+                    .build());
+    // Current schedule is still in force, so the converted gas price is 852.
+    private static final Bytes LEGACY_FEE_CURRENT_GAS = legacyFeeSchedule(852_000L, 2_000_000_000L, 123_000L);
+    // Current schedule has expired, so the converted gas price comes from the next schedule.
+    private static final Bytes LEGACY_FEE_NEXT_GAS = legacyFeeSchedule(852_000L, 1L, 123_000L);
 
     private static final byte[] CORRUPT_DATA = "corrupt".getBytes();
     private static final FileData corruptFileData =
@@ -148,9 +177,7 @@ class SystemFileLoaderTest {
         final long beforeSwitchover = 1_700_000_000_000_000_000L;
         final var legacyFileId = fileId(systemEntity.feeScheduleFile());
         final var simpleFileId = fileId(systemEntity.simpleFeeScheduleFile());
-        stubFile(
-                legacyFileId,
-                legacyFeeSchedule(852_000L, 2_000_000_000L, 123_000L).toByteArray());
+        stubFile(legacyFileId, LEGACY_FEE_CURRENT_GAS.toByteArray());
 
         final var file = systemFileLoader.load(simpleFileId, beforeSwitchover);
 
@@ -167,7 +194,7 @@ class SystemFileLoaderTest {
         final long beforeSwitchover = 1_700_000_000_000_000_000L;
         final var legacyFileId = fileId(systemEntity.feeScheduleFile());
         final var simpleFileId = fileId(systemEntity.simpleFeeScheduleFile());
-        stubFile(legacyFileId, legacyFeeSchedule(852_000L, 1L, 123_000L).toByteArray());
+        stubFile(legacyFileId, LEGACY_FEE_NEXT_GAS.toByteArray());
 
         final var file = systemFileLoader.load(simpleFileId, beforeSwitchover);
 
@@ -177,31 +204,23 @@ class SystemFileLoaderTest {
     }
 
     @Test
-    void loadSimpleFeeScheduleAtSwitchoverUsesStoredSimpleFile() throws Exception {
+    void loadSimpleFeeScheduleAtSwitchoverUsesStoredSimpleFile() {
         final long atSwitchover = 1_777_482_002_529_719_510L;
         final var legacyFileId = fileId(systemEntity.feeScheduleFile());
         final var simpleFileId = fileId(systemEntity.simpleFeeScheduleFile());
-        final var stored = org.hiero.hapi.support.fees.FeeSchedule.PROTOBUF.toBytes(
-                org.hiero.hapi.support.fees.FeeSchedule.newBuilder()
-                        .extras(ExtraFeeDefinition.newBuilder()
-                                .name(Extra.GAS)
-                                .fee(7L)
-                                .build())
-                        .build());
         lenient()
                 .when(fileDataRepository.getFileAtTimestamp(
                         eq(toEntityId(legacyFileId).getId()), anyLong()))
                 .thenReturn(Optional.of(FileData.builder()
-                        .fileData(legacyFeeSchedule(852_000L, 2_000_000_000L, 123_000L)
-                                .toByteArray())
+                        .fileData(LEGACY_FEE_CURRENT_GAS.toByteArray())
                         .consensusTimestamp(1L)
                         .build()));
-        stubFile(simpleFileId, stored.toByteArray());
+        stubFile(simpleFileId, SIMPLE_FEE_SCHEDULE.toByteArray());
 
         final var file = systemFileLoader.load(simpleFileId, atSwitchover);
 
         assertThat(file).isNotNull().returns(simpleFileId, File::fileId);
-        assertThat(file.contents()).isEqualTo(stored);
+        assertThat(file.contents()).isEqualTo(SIMPLE_FEE_SCHEDULE);
     }
 
     @Test
@@ -328,6 +347,62 @@ class SystemFileLoaderTest {
                 .returns(expected.contents(), File::contents)
                 .returns(fileId, File::fileId);
         verify(fileDataRepository, times(1)).getFileAtTimestamp(eq(entityId), anyLong());
+    }
+
+    @Test
+    void rejectedSimpleFeeScheduleFallsBackToPreviousFile() {
+        final long hour = 1_777_485_600_000_000_000L;
+        final var fileId = fileId(systemEntity.simpleFeeScheduleFile());
+        final var entityId = toEntityId(fileId).getId();
+        when(fileDataRepository.getFileAtTimestamp(entityId, hour))
+                .thenReturn(Optional.of(FileData.builder()
+                        .consensusTimestamp(hour)
+                        .fileData(INVALID_SIMPLE_FEE_SCHEDULE.toByteArray())
+                        .build()));
+        when(fileDataRepository.getFileAtTimestamp(entityId, hour - 1))
+                .thenReturn(Optional.of(FileData.builder()
+                        .fileData(SIMPLE_FEE_SCHEDULE.toByteArray())
+                        .build()));
+
+        assertThat(systemFileLoader.load(fileId, hour + 350L).contents()).isEqualTo(SIMPLE_FEE_SCHEDULE);
+        verify(fileDataRepository).getFileAtTimestamp(entityId, hour);
+        verify(fileDataRepository).getFileAtTimestamp(entityId, hour - 1);
+    }
+
+    @Test
+    void unknownOrdinalsFallBackToPreviousFile() {
+        // Fee schedule with names ordinals 130 and 131. Both parse as UNRECOGNIZED, so validation fails.
+        final long hour = 1_777_485_600_000_000_000L;
+        final var fileId = fileId(systemEntity.simpleFeeScheduleFile());
+        final var entityId = toEntityId(fileId).getId();
+        when(fileDataRepository.getFileAtTimestamp(entityId, hour))
+                .thenReturn(Optional.of(FileData.builder()
+                        .consensusTimestamp(hour)
+                        .fileData(UNKNOWN_FEE_SCHEDULE.toByteArray())
+                        .build()));
+        when(fileDataRepository.getFileAtTimestamp(entityId, hour - 1))
+                .thenReturn(Optional.of(FileData.builder()
+                        .fileData(SIMPLE_FEE_SCHEDULE.toByteArray())
+                        .build()));
+
+        assertThat(systemFileLoader.load(fileId, hour + 350L).contents()).isEqualTo(SIMPLE_FEE_SCHEDULE);
+    }
+
+    @Test
+    void rejectedSimpleFeeScheduleFallsBackToGenesis() {
+        final long hour = 1_777_485_600_000_000_000L;
+        final var fileId = fileId(systemEntity.simpleFeeScheduleFile());
+        final var entityId = toEntityId(fileId).getId();
+        final var genesis = fileSchema.genesisSimpleFeesSchedules(configuration);
+        when(fileDataRepository.getFileAtTimestamp(eq(entityId), anyLong()))
+                .thenReturn(Optional.of(FileData.builder()
+                        .consensusTimestamp(hour)
+                        .fileData(INVALID_SIMPLE_FEE_SCHEDULE.toByteArray())
+                        .build()));
+
+        assertThat(systemFileLoader.load(fileId, hour).contents()).isEqualTo(genesis);
+        verify(fileDataRepository, times(evmProperties.getMaxFileAttempts()))
+                .getFileAtTimestamp(eq(entityId), anyLong());
     }
 
     @Test
@@ -477,22 +552,35 @@ class SystemFileLoaderTest {
                 .build());
     }
 
-    private void stubFile(FileID fileId, byte[] contents) {
-        when(fileDataRepository.getFileAtTimestamp(eq(toEntityId(fileId).getId()), anyLong()))
-                .thenReturn(Optional.of(FileData.builder()
-                        .fileData(contents)
-                        .consensusTimestamp(1L)
-                        .build()));
+    private static Bytes simpleFeeSchedule(final long gasFee, final boolean duplicateTransaction) {
+        final var transfer = ServiceFeeDefinition.newBuilder()
+                .name(HederaFunctionality.CRYPTO_TRANSFER)
+                .baseFee(1L)
+                .build();
+        final var service = ServiceFeeSchedule.newBuilder()
+                .name("Crypto")
+                .schedule(duplicateTransaction ? List.of(transfer, transfer) : List.of(transfer))
+                .build();
+        return org.hiero.hapi.support.fees.FeeSchedule.PROTOBUF.toBytes(
+                org.hiero.hapi.support.fees.FeeSchedule.newBuilder()
+                        .node(NodeFee.newBuilder().baseFee(0L).build())
+                        .network(NetworkFee.newBuilder().multiplier(1).build())
+                        .extras(ExtraFeeDefinition.newBuilder()
+                                .name(Extra.GAS)
+                                .fee(gasFee)
+                                .build())
+                        .services(service)
+                        .build());
     }
 
-    private static Bytes legacyFeeSchedule(long currentGas, long expirySeconds, long nextGas) {
+    private static Bytes legacyFeeSchedule(final long currentGas, final long expirySeconds, final long nextGas) {
         return CurrentAndNextFeeSchedule.PROTOBUF.toBytes(CurrentAndNextFeeSchedule.newBuilder()
-                .currentFeeSchedule(feeSchedule(currentGas, expirySeconds))
-                .nextFeeSchedule(feeSchedule(nextGas, expirySeconds + 1_000L))
+                .currentFeeSchedule(legacySchedule(currentGas, expirySeconds))
+                .nextFeeSchedule(legacySchedule(nextGas, expirySeconds + 1_000L))
                 .build());
     }
 
-    private static FeeSchedule feeSchedule(long gas, long expirySeconds) {
+    private static FeeSchedule legacySchedule(final long gas, final long expirySeconds) {
         return FeeSchedule.newBuilder()
                 .expiryTime(new TimestampSeconds(expirySeconds))
                 .transactionFeeSchedule(TransactionFeeSchedule.newBuilder()
@@ -502,6 +590,14 @@ class SystemFileLoaderTest {
                                 .build())
                         .build())
                 .build();
+    }
+
+    private void stubFile(FileID fileId, byte[] contents) {
+        when(fileDataRepository.getFileAtTimestamp(eq(toEntityId(fileId).getId()), anyLong()))
+                .thenReturn(Optional.of(FileData.builder()
+                        .fileData(contents)
+                        .consensusTimestamp(1L)
+                        .build()));
     }
 
     private FileID fileId(EntityId fileId) {

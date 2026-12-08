@@ -18,6 +18,7 @@ import lombok.RequiredArgsConstructor;
 import org.hiero.hapi.support.fees.FeeSchedule;
 import org.hiero.mirror.common.domain.SystemEntity;
 import org.hiero.mirror.common.domain.entity.EntityId;
+import org.hiero.mirror.common.util.SimpleFeeScheduleCodec;
 import org.hiero.mirror.restjava.RestJavaProperties;
 import org.hiero.mirror.restjava.dto.SystemFile;
 import org.hiero.mirror.restjava.exception.EntityNotFoundException;
@@ -68,7 +69,7 @@ final class FileServiceImpl implements FileService {
         }
 
         final var fileId = systemEntity.simpleFeeScheduleFile();
-        return getSystemFile(fileId, timestamp, data -> FeeSchedule.PROTOBUF.parseStrict(Bytes.wrap(data)));
+        return getSystemFile(fileId, timestamp, data -> SimpleFeeScheduleCodec.INSTANCE.parseStrict(Bytes.wrap(data)));
     }
 
     /*

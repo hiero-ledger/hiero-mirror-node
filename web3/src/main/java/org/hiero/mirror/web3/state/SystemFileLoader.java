@@ -48,6 +48,7 @@ import org.hiero.mirror.common.HederaNetwork;
 import org.hiero.mirror.common.domain.SystemEntity;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.util.DomainUtils;
+import org.hiero.mirror.common.util.SimpleFeeScheduleCodec;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.exception.InvalidFileException;
 import org.hiero.mirror.web3.repository.FileDataRepository;
@@ -240,7 +241,9 @@ public final class SystemFileLoader {
 
     /**
      * Load file data with retry logic and parsing. This method will attempt to load and parse file data, retrying with
-     * earlier versions if parsing fails.
+     * earlier versions if parsing fails. {@link SimpleFeeScheduleCodec} throws {@link ParseException} when a simple fee
+     * schedule parses but fails validation, including when two unknown transaction types collapse to the same name.
+     * The genesis schedule is the last resort.
      *
      * @param key              The FileID object representing the file
      * @param currentTimestamp The current timestamp to start loading from
@@ -259,11 +262,8 @@ public final class SystemFileLoader {
                             .filter(fileData -> ArrayUtils.isNotEmpty(fileData.getFileData()))
                             .map(fileData -> {
                                 try {
-                                    var bytes = Bytes.wrap(fileData.getFileData());
-                                    var codec = systemFile.codec;
-                                    if (codec != null) {
-                                        codec.parse(bytes.toReadableSequentialData());
-                                    }
+                                    final var bytes = Bytes.wrap(fileData.getFileData());
+                                    parseSystemFile(systemFile, bytes);
                                     return File.newBuilder()
                                             .contents(bytes)
                                             .fileId(key)
@@ -285,6 +285,13 @@ public final class SystemFileLoader {
         }
     }
 
+    private void parseSystemFile(final SystemFile systemFile, final Bytes bytes) throws ParseException {
+        final var codec = systemFile.codec;
+        if (codec != null) {
+            codec.parse(bytes.toReadableSequentialData());
+        }
+    }
+
     private Map<FileID, SystemFile> loadAll() {
         var configuration = properties.getVersionedConfiguration();
         var addressBookMock = Bytes.wrap(createMockAddressBook());
@@ -300,7 +307,7 @@ public final class SystemFileLoader {
                         load(
                                 systemEntity.simpleFeeScheduleFile(),
                                 fileSchema.genesisSimpleFeesSchedules(configuration)),
-                        FeeSchedule.PROTOBUF),
+                        SimpleFeeScheduleCodec.INSTANCE),
                 new SystemFile(
                         load(systemEntity.exchangeRateFile(), fileSchema.genesisExchangeRatesBytes(configuration)),
                         ExchangeRateSet.PROTOBUF),
