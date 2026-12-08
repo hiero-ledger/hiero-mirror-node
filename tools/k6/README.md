@@ -98,6 +98,7 @@ The following parameters can be used to configure a rest-java test:
 | DEFAULT_ACCOUNT_ID_AIRDROP_SENDER         |         | The account to be used for outstanding airdrops |
 | DEFAULT_ACCOUNT_ID_NFTS_ALLOWANCE_OWNER   |         |                                                 |
 | DEFAULT_ACCOUNT_ID_NFTS_ALLOWANCE_SPENDER |         |                                                 |
+| DEFAULT_CLPR_CHANNEL_ID                   |         | The CLPR channel id, hex encoded                |
 | DEFAULT_HOOK_ID                           |         | The hook id                                     |
 | DEFAULT_NETWORK_FEES_TRANSACTION          |         | Hex-encoded signed transaction for fee estimate |
 | DEFAULT_OWNER_ID                          |         | The owner of a hook                             |

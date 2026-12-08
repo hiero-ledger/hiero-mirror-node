@@ -6,7 +6,7 @@ import static org.hiero.mirror.restjava.common.Constants.DEFAULT_LIMIT;
 
 import lombok.Builder;
 import lombok.Value;
-import org.hiero.mirror.rest.model.ClprMessageType;
+import org.hiero.mirror.restjava.parameter.ClprId;
 import org.hiero.mirror.restjava.service.Bound;
 import org.jspecify.annotations.Nullable;
 import org.springframework.data.domain.Sort.Direction;
@@ -16,10 +16,10 @@ import org.springframework.data.domain.Sort.Direction;
 @Value
 public class ClprMessagesRequest {
 
-    private byte[] channelId;
+    private ClprId channelId;
 
     @Nullable
-    private byte[] connectorId;
+    private ClprId connectorId;
 
     @Builder.Default
     private int limit = Integer.parseInt(DEFAULT_LIMIT);
@@ -32,7 +32,4 @@ public class ClprMessagesRequest {
 
     @Builder.Default
     private Bound timestamp = Bound.EMPTY;
-
-    @Nullable
-    private ClprMessageType type;
 }

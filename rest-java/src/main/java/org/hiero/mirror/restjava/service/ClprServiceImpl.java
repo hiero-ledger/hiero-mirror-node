@@ -4,20 +4,19 @@ package org.hiero.mirror.restjava.service;
 
 import static com.hederahashgraph.api.proto.java.ClprChannelStatus.valueOf;
 
-import com.hederahashgraph.api.proto.java.ClprMessagePayload.PayloadCase;
 import jakarta.inject.Named;
 import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.clpr.ClprChannel;
 import org.hiero.mirror.common.util.DomainUtils;
-import org.hiero.mirror.rest.model.ClprMessageType;
 import org.hiero.mirror.restjava.RestJavaProperties;
 import org.hiero.mirror.restjava.common.RangeOperator;
 import org.hiero.mirror.restjava.dto.ClprChannelsRequest;
 import org.hiero.mirror.restjava.dto.ClprMessageDto;
 import org.hiero.mirror.restjava.dto.ClprMessagesRequest;
 import org.hiero.mirror.restjava.dto.ClprMessagesResult;
+import org.hiero.mirror.restjava.parameter.ClprId;
 import org.hiero.mirror.restjava.repository.ClprChannelRepository;
 import org.hiero.mirror.restjava.repository.ClprMessageRepository;
 import org.jspecify.annotations.Nullable;
@@ -52,6 +51,12 @@ final class ClprServiceImpl implements ClprService {
     public ClprMessagesResult getMessages(ClprMessagesRequest request) {
         final var timestamp = request.getTimestamp();
         final var bounds = getBounds(timestamp);
+
+        // A message id without a timestamp is a lookup by id, so the default timestamp range doesn't apply
+        if (timestamp.isEmpty() && !request.getMessageId().isEmpty()) {
+            return new ClprMessagesResult(findMessagesById(request), null);
+        }
+
         final long maxRange = properties.getMaxClprMessagesTimestampRange().toNanos();
         final boolean lowerOpen = timestamp.getLower() == null;
         final var order = request.getOrder();
@@ -97,11 +102,27 @@ final class ClprServiceImpl implements ClprService {
         return new ClprMessagesResult(messages, getDescendingResumeTimestamp(request, messages, resume));
     }
 
+    /** Looks messages up by message id alone, with no timestamp range. */
+    private List<ClprMessageDto> findMessagesById(ClprMessagesRequest request) {
+        final var channelId = request.getChannelId().bytes();
+        final var connectorId = toBytes(request.getConnectorId());
+        final var messageId = getMessageIdBounds(request.getMessageId());
+
+        return connectorId != null
+                ? messageRepository.findByChannelIdAndConnectorIdAndMessageIdBetween(
+                        channelId,
+                        connectorId,
+                        messageId.lower(),
+                        messageId.upper(),
+                        request.getOrder(),
+                        request.getLimit())
+                : messageRepository.findByChannelIdAndMessageIdBetween(
+                        channelId, messageId.lower(), messageId.upper(), request.getOrder(), request.getLimit());
+    }
+
     private List<ClprMessageDto> findMessages(ClprMessagesRequest request, TimestampBounds bounds) {
-        final var channelId = request.getChannelId();
-        final var connectorId = request.getConnectorId();
-        final var type = request.getType();
-        final var typeNumber = type != null ? getPayloadNumber(type) : null;
+        final var channelId = request.getChannelId().bytes();
+        final var connectorId = toBytes(request.getConnectorId());
 
         final var messageId = getMessageIdBounds(request.getMessageId());
 
@@ -113,7 +134,6 @@ final class ClprServiceImpl implements ClprService {
                         bounds.upper(),
                         messageId.lower(),
                         messageId.upper(),
-                        typeNumber,
                         request.getOrder(),
                         request.getLimit())
                 : messageRepository.findByChannelIdAndTimestampBetween(
@@ -122,7 +142,6 @@ final class ClprServiceImpl implements ClprService {
                         bounds.upper(),
                         messageId.lower(),
                         messageId.upper(),
-                        typeNumber,
                         request.getOrder(),
                         request.getLimit());
     }
@@ -145,22 +164,25 @@ final class ClprServiceImpl implements ClprService {
     }
 
     /**
-     * Messages of one bundle share a timestamp, so the message id is the tie breaker a next link continues from. Only
-     * ranges are supported, and since ids increase with the timestamp the range narrows the page like a timestamp does.
+     * Messages of one bundle share a timestamp, so the message id is the tie breaker a next link continues from. An
+     * equal id is the range of just that id, and since ids increase with the timestamp a range narrows the page like
+     * a timestamp does. Not equal isn't supported.
      */
     private TimestampBounds getMessageIdBounds(Bound messageId) {
-        messageId.verifyUnsupported(RangeOperator.EQ);
         messageId.verifyUnsupported(RangeOperator.NE);
+        messageId.verifyEqualOrRange();
         messageId.verifySingleOccurrence();
 
         final long lowerBound = messageId.getAdjustedLowerRangeValue();
-        final long upperBound = messageId.adjustUpperBound();
+        final long upperBound =
+                messageId.getCardinality(RangeOperator.EQ) > 0 ? lowerBound : messageId.adjustUpperBound();
         if (lowerBound > upperBound) {
             throw new IllegalArgumentException("Invalid range provided for message.id");
         }
 
         return new TimestampBounds(lowerBound, upperBound);
     }
+
     /** Validates the timestamp and returns its inclusive bounds. */
     private TimestampBounds getBounds(Bound timestamp) {
         timestamp.verifyUnsupported(RangeOperator.NE);
@@ -175,18 +197,12 @@ final class ClprServiceImpl implements ClprService {
         return new TimestampBounds(lowerBound, upperBound);
     }
 
-    /** The stored message type is the payload's proto oneof field number. */
-    private static int getPayloadNumber(ClprMessageType type) {
-        return switch (type) {
-            case CONTROL -> PayloadCase.CONTROL.getNumber();
-            case DATA -> PayloadCase.MESSAGE.getNumber();
-            case RESPONSE -> PayloadCase.MESSAGE_REPLY.getNumber();
-            case UNKNOWN -> throw new IllegalArgumentException("Unsupported message type " + type);
-        };
+    private Optional<Long> getStartTimestamp(ClprMessagesRequest request) {
+        return messageRepository.findStartTimestamp(request.getChannelId().bytes(), toBytes(request.getConnectorId()));
     }
 
-    private Optional<Long> getStartTimestamp(ClprMessagesRequest request) {
-        return messageRepository.findStartTimestamp(request.getChannelId(), request.getConnectorId());
+    private static byte @Nullable [] toBytes(@Nullable ClprId id) {
+        return id != null ? id.bytes() : null;
     }
 
     private record TimestampBounds(long lower, long upper) {}

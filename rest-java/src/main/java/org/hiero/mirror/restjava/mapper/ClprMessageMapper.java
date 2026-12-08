@@ -5,6 +5,7 @@ package org.hiero.mirror.restjava.mapper;
 import static org.hiero.mirror.restjava.mapper.CommonMapper.QUALIFIER_TIMESTAMP;
 
 import com.hederahashgraph.api.proto.java.ClprMessagePayload.PayloadCase;
+import java.util.Objects;
 import org.hiero.mirror.rest.model.ClprMessage;
 import org.hiero.mirror.rest.model.ClprMessageReplyStatus;
 import org.hiero.mirror.rest.model.ClprMessageType;
@@ -14,8 +15,8 @@ import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 
 /**
- * Maps messages to the API model. The control message payload isn't exposed, and the connector, sender, target
- * application and reply fields are null for the message types that don't have them.
+ * Maps messages to the API model. The control message payload isn't exposed, and the connector,
+ * sender, target application and reply fields are null for the message types that don't have them.
  */
 @Mapper(config = MapperConfiguration.class, uses = BytesMapper.class)
 public interface ClprMessageMapper extends CollectionMapper<ClprMessageDto, ClprMessage> {
@@ -41,14 +42,15 @@ public interface ClprMessageMapper extends CollectionMapper<ClprMessageDto, Clpr
             return null;
         }
 
-        return switch (String.valueOf(com.hederahashgraph.api.proto.java.ClprMessageReplyStatus.forNumber(number))) {
+        return switch (Objects.toString(
+                com.hederahashgraph.api.proto.java.ClprMessageReplyStatus.forNumber(number), null)) {
             case "SUCCESS" -> ClprMessageReplyStatus.SUCCESS;
             case "APPLICATION_ERROR" -> ClprMessageReplyStatus.APPLICATION_ERROR;
             case "CONNECTOR_NOT_FOUND" -> ClprMessageReplyStatus.CONNECTOR_NOT_FOUND;
             case "CONNECTOR_UNDERFUNDED" -> ClprMessageReplyStatus.CONNECTOR_UNDERFUNDED;
             case "REDACTED" -> ClprMessageReplyStatus.REDACTED;
             case "CHANNEL_CLOSED" -> ClprMessageReplyStatus.CHANNEL_CLOSED;
-            default -> ClprMessageReplyStatus.UNKNOWN;
+            case null, default -> ClprMessageReplyStatus.UNKNOWN;
         };
     }
 }

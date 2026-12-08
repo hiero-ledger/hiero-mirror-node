@@ -10,7 +10,6 @@ import static org.hiero.mirror.restjava.common.Constants.MAX_LIMIT;
 import static org.hiero.mirror.restjava.common.Constants.MESSAGE_ID;
 import static org.hiero.mirror.restjava.common.Constants.STATUS;
 import static org.hiero.mirror.restjava.common.Constants.TIMESTAMP;
-import static org.hiero.mirror.restjava.common.Constants.TYPE;
 
 import com.google.common.collect.ImmutableSortedMap;
 import jakarta.validation.constraints.Max;
@@ -25,7 +24,6 @@ import org.hiero.mirror.rest.model.ClprChannel;
 import org.hiero.mirror.rest.model.ClprChannelStatus;
 import org.hiero.mirror.rest.model.ClprChannelsResponse;
 import org.hiero.mirror.rest.model.ClprMessage;
-import org.hiero.mirror.rest.model.ClprMessageType;
 import org.hiero.mirror.rest.model.ClprMessagesResponse;
 import org.hiero.mirror.rest.model.Links;
 import org.hiero.mirror.restjava.common.LinkFactory;
@@ -105,16 +103,14 @@ final class ClprController {
                     NumberRangeParameter[] messageIds,
             @RequestParam(defaultValue = "desc") Direction order,
             @RequestParam(name = TIMESTAMP, required = false, defaultValue = "") @Size(max = 2)
-                    TimestampParameter[] timestamps,
-            @RequestParam(name = TYPE, required = false) @Nullable ClprMessageType type) {
+                    TimestampParameter[] timestamps) {
         final var request = ClprMessagesRequest.builder()
-                .channelId(channelId.bytes())
-                .connectorId(connectorId != null ? connectorId.bytes() : null)
+                .channelId(channelId)
+                .connectorId(connectorId)
                 .limit(limit)
                 .messageId(new Bound(messageIds, false, MESSAGE_ID, null))
                 .order(order)
                 .timestamp(getTimestampBound(false, timestamps))
-                .type(type)
                 .build();
 
         final var result = clprService.getMessages(request);

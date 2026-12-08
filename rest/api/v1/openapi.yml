@@ -510,10 +510,9 @@ paths:
         - $ref: "#/components/parameters/clprChannelIdPathParam"
         - $ref: "#/components/parameters/clprConnectorIdQueryParam"
         - $ref: "#/components/parameters/clprMessageIdQueryParam"
-        - $ref: "#/components/parameters/clprMessageTypeQueryParam"
         - $ref: "#/components/parameters/limitQueryParam"
         - $ref: "#/components/parameters/orderQueryParamDesc"
-        - $ref: "#/components/parameters/clprMessageTimestampQueryParam"
+        - $ref: "#/components/parameters/timestampQueryParam"
       responses:
         200:
           description: OK
@@ -2841,7 +2840,7 @@ components:
           items:
             $ref: "#/components/schemas/ClprMessage"
     ClprMessageType:
-      description: The message type. UNKNOWN is a type this version doesn't recognize and can't be used to filter
+      description: The message type. UNKNOWN is a type this version doesn't recognize
       enum: [DATA, RESPONSE, CONTROL, UNKNOWN]
       example: DATA
       type: string
@@ -5658,7 +5657,7 @@ components:
           value: 0x4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c
     clprMessageIdQueryParam:
       name: message.id
-      description: The message id with a comparison operator. Messages sent in one bundle share a timestamp, so it's used with `timestamp` to continue from a specific message, and `links.next` sets both.
+      description: The message id with a comparison operator. Messages sent in one bundle share a timestamp, so it can be used with `timestamp` to continue from a specific message, and `links.next` sets both. It can also be used without `timestamp`, in which case the default timestamp range doesn't apply. `eq` looks up a single message, and `ne` isn't supported.
       in: query
       explode: true
       examples:
@@ -5672,41 +5671,7 @@ components:
         type: array
         items:
           type: string
-          pattern: ^(gt|gte|lt|lte):\d{1,19}$
-    clprMessageTimestampQueryParam:
-      description: The consensus timestamp as a Unix timestamp in seconds.nanoseconds format with an optional comparison operator. A range wider than the configured maximum (30 days by default) is truncated, to its newest part when descending or its oldest part when ascending, and `links.next` continues from where it was truncated.
-      name: timestamp
-      in: query
-      explode: true
-      examples:
-        gteOperator:
-          summary: Example of timestamp greater than or equals operator
-          value: gte:1234567890.000000500
-        ltOperator:
-          summary: Example of timestamp less than operator
-          value: lt:1234567890.000000600
-        range:
-          summary: Example of a bounded timestamp range
-          value: [gte:1234567890.000000000, lt:1234567990.000000000]
-      schema:
-        type: array
-        items:
-          type: string
-          pattern: ^((eq|gt|gte|lt|lte):)?\d{1,10}(\.\d{1,9})?$
-    clprMessageTypeQueryParam:
-      name: type
-      description: Filter by message type.
-      in: query
-      schema:
-        type: string
-        pattern: ^(DATA|RESPONSE|CONTROL)$
-      examples:
-        noValue:
-          summary: --
-          value: ""
-        data:
-          summary: Example of a message type
-          value: DATA
+          pattern: ^((eq|gt|gte|lt|lte):)?\d{1,19}$
     limitQueryParam:
       name: limit
       in: query

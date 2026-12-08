@@ -356,67 +356,19 @@ final class ClprControllerTest extends ControllerTest {
         }
 
         @Test
-        void orderTypeAndTimestamp() {
+        void orderAndTimestamp() {
             // given
             channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
             persistMessage(channelId, 100L, PayloadCase.MESSAGE.getNumber());
             final var data = persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
-            persistMessage(channelId, 300L, PayloadCase.MESSAGE_REPLY.getNumber());
+            final var response = persistResponse(channelId, 300L);
             persistMessage(channelId, 400L, PayloadCase.MESSAGE.getNumber());
 
             // when
-            final var actual = get("timestamp=gt:0.000000100&timestamp=lt:0.000000400&type=data");
+            final var actual = get("timestamp=gt:0.000000100&timestamp=lt:0.000000400");
 
             // then
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(data)));
-        }
-
-        @Test
-        void typeResponseHasNoConnectorOrSender() {
-            // given
-            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
-            persistMessage(channelId, 100L, PayloadCase.MESSAGE.getNumber());
-            final var response = persistResponse(channelId, 200L);
-            persistControl(channelId, 300L);
-
-            // when
-            final var actual = get("timestamp=gte:0&timestamp=lte:1&type=response");
-
-            // then
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(response)));
-            assertThat(actual.getBody().getMessages()).singleElement().satisfies(message -> {
-                assertThat(message.getType().getValue()).isEqualTo("RESPONSE");
-                assertThat(message.getConnectorId()).isNull();
-                assertThat(message.getMessageData()).isNull();
-                assertThat(message.getReplyStatus().getValue()).isEqualTo("SUCCESS");
-                assertThat(message.getReplyToMessageId()).isEqualTo(7L);
-                assertThat(message.getSender()).isNull();
-                assertThat(message.getTargetApplication()).isNull();
-            });
-        }
-
-        @Test
-        void typeControlHasNoConnectorSenderOrReply() {
-            // given
-            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
-            persistMessage(channelId, 100L, PayloadCase.MESSAGE.getNumber());
-            persistResponse(channelId, 200L);
-            final var control = persistControl(channelId, 300L);
-
-            // when
-            final var actual = get("timestamp=gte:0&timestamp=lte:1&type=control");
-
-            // then
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(control)));
-            assertThat(actual.getBody().getMessages()).singleElement().satisfies(message -> {
-                assertThat(message.getType().getValue()).isEqualTo("CONTROL");
-                assertThat(message.getConnectorId()).isNull();
-                assertThat(message.getMessageData()).isNull();
-                assertThat(message.getReplyStatus()).isNull();
-                assertThat(message.getReplyToMessageId()).isNull();
-                assertThat(message.getSender()).isNull();
-                assertThat(message.getTargetApplication()).isNull();
-            });
+            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(response, data)));
         }
 
         @Test
@@ -435,6 +387,22 @@ final class ClprControllerTest extends ControllerTest {
                     .isEqualTo(messageMapper.map(asData(data, response, control)))
                     .extracting(m -> m.getType().getValue())
                     .containsExactly("DATA", "RESPONSE", "CONTROL");
+            assertThat(actual.getBody().getMessages().get(1)).satisfies(message -> {
+                assertThat(message.getConnectorId()).isNull();
+                assertThat(message.getMessageData()).isNull();
+                assertThat(message.getReplyStatus().getValue()).isEqualTo("SUCCESS");
+                assertThat(message.getReplyToMessageId()).isEqualTo(7L);
+                assertThat(message.getSender()).isNull();
+                assertThat(message.getTargetApplication()).isNull();
+            });
+            assertThat(actual.getBody().getMessages().get(2)).satisfies(message -> {
+                assertThat(message.getConnectorId()).isNull();
+                assertThat(message.getMessageData()).isNull();
+                assertThat(message.getReplyStatus()).isNull();
+                assertThat(message.getReplyToMessageId()).isNull();
+                assertThat(message.getSender()).isNull();
+                assertThat(message.getTargetApplication()).isNull();
+            });
         }
 
         @Test
@@ -544,6 +512,44 @@ final class ClprControllerTest extends ControllerTest {
         }
 
         @Test
+        void messageIdWithoutTimestampIgnoresDefaultRange() {
+            // given: the messages are older than the default range
+            final long now = DomainUtils.now();
+            channelId = persistChannel(now - Duration.ofDays(100).toNanos(), ClprChannelStatus.ACTIVE)
+                    .getChannelId();
+            persistMessage(channelId, now - Duration.ofDays(90).toNanos(), PayloadCase.MESSAGE.getNumber());
+            final var second =
+                    persistMessage(channelId, now - Duration.ofDays(80).toNanos(), PayloadCase.MESSAGE.getNumber());
+            final var third =
+                    persistMessage(channelId, now - Duration.ofDays(70).toNanos(), PayloadCase.MESSAGE.getNumber());
+
+            // when
+            final var actual = get("message.id=gte:%d".formatted(second.getMessageId()));
+
+            // then: there's no truncation, so nothing links on to an older range
+            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(third, second)));
+            assertThat(actual.getBody().getLinks().getNext()).isNull();
+        }
+
+        @Test
+        void messageIdEqual() {
+            // given: the messages are older than the default range
+            final long now = DomainUtils.now();
+            channelId = persistChannel(now - Duration.ofDays(100).toNanos(), ClprChannelStatus.ACTIVE)
+                    .getChannelId();
+            persistMessage(channelId, now - Duration.ofDays(90).toNanos(), PayloadCase.MESSAGE.getNumber());
+            final var second =
+                    persistMessage(channelId, now - Duration.ofDays(80).toNanos(), PayloadCase.MESSAGE.getNumber());
+            persistMessage(channelId, now - Duration.ofDays(70).toNanos(), PayloadCase.MESSAGE.getNumber());
+
+            // when
+            final var actual = get("message.id=eq:%d".formatted(second.getMessageId()));
+
+            // then
+            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(second)));
+        }
+
+        @Test
         void messageIdFilter() {
             // given
             channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
@@ -557,16 +563,6 @@ final class ClprControllerTest extends ControllerTest {
 
             // then
             assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(second)));
-        }
-
-        private ResponseEntity<ClprMessagesResponse> follow(ResponseEntity<ClprMessagesResponse> page) {
-            final var next = page.getBody().getLinks().getNext();
-            assertThat(next).isNotNull();
-            return restClient
-                    .get()
-                    .uri(next.replace("/api/v1/clpr/channels", ""))
-                    .retrieve()
-                    .toEntity(ClprMessagesResponse.class);
         }
 
         @Test
@@ -847,13 +843,10 @@ final class ClprControllerTest extends ControllerTest {
                     "timestamp=gte:0&timestamp=lte:1&limit=0",
                     "timestamp=gte:0&timestamp=lte:1&limit=101",
                     "timestamp=gte:0&timestamp=lte:1&order=up",
-                    "timestamp=gte:0&timestamp=lte:1&type=unknown",
-                    "timestamp=gte:0&timestamp=lte:1&type=ne:DATA",
-                    "timestamp=gte:0&timestamp=lte:1&message.id=5",
-                    "timestamp=gte:0&timestamp=lte:1&message.id=eq:5",
+                    "timestamp=gte:0&timestamp=lte:1&message.id=ne:5",
+                    "timestamp=gte:0&timestamp=lte:1&message.id=eq:5&message.id=gt:1",
                     "timestamp=gte:0&timestamp=lte:1&message.id=gt:-1",
                     "timestamp=gte:0&timestamp=lte:1&message.id=gte:5&message.id=lt:5",
-                    "timestamp=gte:0&timestamp=lte:1&type=eq:DATA",
                     "timestamp=gte:0&timestamp=lte:1&connector.id=eq:0x"
                             + "abababababababababababababababababababababababababababababababab",
                     "timestamp=ne:1",
@@ -892,6 +885,16 @@ final class ClprControllerTest extends ControllerTest {
             return restClient
                     .get()
                     .uri("/{id}/messages?" + query, hex(channelId))
+                    .retrieve()
+                    .toEntity(ClprMessagesResponse.class);
+        }
+
+        private ResponseEntity<ClprMessagesResponse> follow(ResponseEntity<ClprMessagesResponse> page) {
+            final var next = page.getBody().getLinks().getNext();
+            assertThat(next).isNotNull();
+            return restClient
+                    .get()
+                    .uri(next.replace("/api/v1/clpr/channels", ""))
                     .retrieve()
                     .toEntity(ClprMessagesResponse.class);
         }
