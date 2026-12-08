@@ -1119,6 +1119,13 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
         }
 
         if (Objects.equals(previous.getTimestampLower(), current.getTimestampLower())) {
+            Utility.handleRecoverableError(
+                    "Duplicate token airdrop in the transaction record at consensus timestamp {} for sender {}, receiver {}, token {}, serial {}",
+                    current.getTimestampLower(),
+                    current.getSenderAccountId(),
+                    current.getReceiverAccountId(),
+                    current.getTokenId(),
+                    current.getSerialNumber());
             previous.setAmount(current.getAmount());
             if (current.getState() != null) {
                 previous.setState(current.getState());

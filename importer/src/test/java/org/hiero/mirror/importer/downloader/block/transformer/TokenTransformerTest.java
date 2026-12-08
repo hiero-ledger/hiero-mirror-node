@@ -5,32 +5,23 @@ package org.hiero.mirror.importer.downloader.block.transformer;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_TOKENS_VALUE;
 import static org.assertj.core.api.Assertions.assertThat;
 
-import com.google.protobuf.ByteString;
 import com.hedera.hapi.block.stream.output.protoc.MapChangeKey;
 import com.hedera.hapi.block.stream.output.protoc.MapChangeValue;
 import com.hedera.hapi.block.stream.output.protoc.MapUpdateChange;
 import com.hedera.hapi.block.stream.output.protoc.StateChange;
 import com.hedera.hapi.block.stream.output.protoc.StateChanges;
 import com.hedera.hapi.block.stream.output.protoc.StateIdentifier;
-import com.hederahashgraph.api.proto.java.Account;
-import com.hederahashgraph.api.proto.java.AccountID;
-import com.hederahashgraph.api.proto.java.NftID;
-import com.hederahashgraph.api.proto.java.NftTransfer;
 import com.hederahashgraph.api.proto.java.PendingAirdropId;
-import com.hederahashgraph.api.proto.java.PendingAirdropRecord;
-import com.hederahashgraph.api.proto.java.PendingAirdropValue;
 import com.hederahashgraph.api.proto.java.ResponseCodeEnum;
 import com.hederahashgraph.api.proto.java.Timestamp;
 import com.hederahashgraph.api.proto.java.Token;
 import com.hederahashgraph.api.proto.java.TokenID;
-import com.hederahashgraph.api.proto.java.TokenTransferList;
 import com.hederahashgraph.api.proto.java.TokenType;
 import com.hederahashgraph.api.proto.java.TransactionReceipt;
 import com.hederahashgraph.api.proto.java.TransactionRecord.Builder;
 import java.util.HashSet;
 import java.util.List;
 import org.hiero.mirror.common.domain.transaction.RecordItem;
-import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.importer.parser.domain.BlockTransactionBuilder;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -109,71 +100,6 @@ class TokenTransformerTest extends AbstractTransformerTest {
 
         // then
         assertThat(amountAbsent).hasSize(1);
-        assertRecordFile(recordFile, blockFile, items -> assertThat(items).containsExactly(expectedRecordItem));
-    }
-
-    @Test
-    void tokenAirdropAliasReceivers() {
-        // given
-        final var sender = recordItemBuilder.accountId();
-        final var tokenId = recordItemBuilder.tokenId();
-        final var nftTokenId = recordItemBuilder.tokenId();
-        final var receiver1 = recordItemBuilder.accountId();
-        final var receiver2 = recordItemBuilder.accountId();
-        final var immediateReceiver = recordItemBuilder.accountId();
-        final var alias1 = alias();
-        final var completedAlias = alias();
-        final var aliasAccount1 = aliasAccount(receiver1, alias1);
-        final var aliasAccount2 = aliasAccount(receiver2, DomainUtils.fromBytes(DomainUtils.toEvmAddress(receiver2)));
-        final var completedAliasAccount = aliasAccount(immediateReceiver, completedAlias);
-        final var fungiblePending1 = pendingFungible(sender, receiver1, tokenId, 1L);
-        final var fungiblePending2 = pendingFungible(sender, receiver2, tokenId, 1L);
-        final var nftPending = PendingAirdropRecord.newBuilder()
-                .setPendingAirdropId(PendingAirdropId.newBuilder()
-                        .setSenderId(sender)
-                        .setReceiverId(receiver1)
-                        .setNonFungibleToken(
-                                NftID.newBuilder().setTokenID(nftTokenId).setSerialNumber(1L)))
-                .build();
-        final var expectedRecordItem = recordItemBuilder
-                .tokenAirdrop()
-                .transactionBody(b -> b.clearTokenTransfers()
-                        .addTokenTransfers(TokenTransferList.newBuilder()
-                                .setToken(tokenId)
-                                .addTransfers(recordItemBuilder.accountAmount(sender, -3))
-                                .addTransfers(recordItemBuilder.accountAmount(aliasAccount1, 1))
-                                .addTransfers(recordItemBuilder.accountAmount(aliasAccount2, 1))
-                                .addTransfers(recordItemBuilder.accountAmount(completedAliasAccount, 1)))
-                        .addTokenTransfers(TokenTransferList.newBuilder()
-                                .setToken(nftTokenId)
-                                .addNftTransfers(NftTransfer.newBuilder()
-                                        .setSenderAccountID(sender)
-                                        .setReceiverAccountID(aliasAccount1)
-                                        .setSerialNumber(1L))))
-                .record(r -> r.clearTokenTransferLists()
-                        .clearNewPendingAirdrops()
-                        .addTokenTransferLists(TokenTransferList.newBuilder()
-                                .setToken(tokenId)
-                                .addTransfers(recordItemBuilder.accountAmount(sender, -1))
-                                .addTransfers(recordItemBuilder.accountAmount(immediateReceiver, 1)))
-                        .addNewPendingAirdrops(fungiblePending1)
-                        .addNewPendingAirdrops(fungiblePending2)
-                        .addNewPendingAirdrops(nftPending))
-                .customize(this::finalize)
-                .build();
-        final var blockTransaction = blockTransactionBuilder
-                .tokenAirdrop(expectedRecordItem)
-                .stateChanges(stateChanges -> stateChanges.add(StateChanges.newBuilder()
-                        .addStateChanges(accountAliasChange(receiver1, alias1))
-                        .addStateChanges(accountAliasChange(immediateReceiver, completedAlias))
-                        .build()))
-                .build();
-        final var blockFile = blockFileBuilder.items(List.of(blockTransaction)).build();
-
-        // when
-        final var recordFile = blockFileTransformer.transform(blockFile);
-
-        // then
         assertRecordFile(recordFile, blockFile, items -> assertThat(items).containsExactly(expectedRecordItem));
     }
 
@@ -292,41 +218,6 @@ class TokenTransformerTest extends AbstractTransformerTest {
                 .receipt(r -> r.setNewTotalSupply(newTotalSupply))
                 .recordItem(r -> r.transactionIndex(transactionIndex))
                 .customize(this::finalize)
-                .build();
-    }
-
-    private static ByteString alias() {
-        final var bytes = recordItemBuilder.bytes(20).toByteArray();
-        bytes[0] = 0x11;
-        return ByteString.copyFrom(bytes);
-    }
-
-    private static AccountID aliasAccount(final AccountID accountId, final ByteString alias) {
-        return AccountID.newBuilder()
-                .setShardNum(accountId.getShardNum())
-                .setRealmNum(accountId.getRealmNum())
-                .setAlias(alias)
-                .build();
-    }
-
-    private static StateChange accountAliasChange(final AccountID accountId, final ByteString alias) {
-        return StateChange.newBuilder()
-                .setStateId(StateIdentifier.STATE_ID_ACCOUNTS_VALUE)
-                .setMapUpdate(MapUpdateChange.newBuilder()
-                        .setKey(MapChangeKey.newBuilder().setAccountIdKey(accountId))
-                        .setValue(MapChangeValue.newBuilder()
-                                .setAccountValue(Account.newBuilder().setAlias(alias))))
-                .build();
-    }
-
-    private static PendingAirdropRecord pendingFungible(
-            final AccountID sender, final AccountID receiver, final TokenID tokenId, final long amount) {
-        return PendingAirdropRecord.newBuilder()
-                .setPendingAirdropId(PendingAirdropId.newBuilder()
-                        .setSenderId(sender)
-                        .setReceiverId(receiver)
-                        .setFungibleTokenType(tokenId))
-                .setPendingAirdropValue(PendingAirdropValue.newBuilder().setAmount(amount))
                 .build();
     }
 

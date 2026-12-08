@@ -57,7 +57,6 @@ public final class StateChangeContext {
 
     private final Map<AccountID, ByteString> accountAliases = new HashMap<>();
     private final Map<AccountID, Long> accountEthereumNonces = new HashMap<>();
-    private final Map<ByteString, AccountID> accountIdsByAlias = new HashMap<>();
     private final Map<ContractID, ByteString> contractBytecodes = new HashMap<>();
     private final Map<ByteString, ContractID> contractIds = new HashMap<>();
     // A null value means the value written is absent from a partial state change
@@ -153,10 +152,6 @@ public final class StateChangeContext {
 
     public @Nullable ByteString getAccountAlias(final AccountID id) {
         return accountAliases.get(id);
-    }
-
-    public @Nullable AccountID getAccountId(final ByteString alias) {
-        return accountIdsByAlias.get(alias);
     }
 
     public @Nullable Long getAccountEthereumNonce(final AccountID id) {
@@ -363,7 +358,6 @@ public final class StateChangeContext {
         }
 
         accountAliases.putIfAbsent(accountId, alias);
-        accountIdsByAlias.putIfAbsent(alias, accountId);
         if (account.getSmartContract()) {
             contractIds.put(
                     alias,

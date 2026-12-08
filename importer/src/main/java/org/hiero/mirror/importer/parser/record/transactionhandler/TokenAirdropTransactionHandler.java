@@ -12,16 +12,13 @@ import org.hiero.mirror.common.domain.token.TokenAirdropStateEnum;
 import org.hiero.mirror.common.domain.transaction.RecordItem;
 import org.hiero.mirror.common.domain.transaction.Transaction;
 import org.hiero.mirror.common.domain.transaction.TransactionType;
-import org.hiero.mirror.importer.domain.EntityIdService;
 import org.hiero.mirror.importer.parser.record.entity.EntityListener;
 import org.hiero.mirror.importer.parser.record.entity.EntityProperties;
-import org.hiero.mirror.importer.util.Utility;
 
 @Named
 @RequiredArgsConstructor
 class TokenAirdropTransactionHandler extends AbstractTransactionHandler {
 
-    private final EntityIdService entityIdService;
     private final EntityListener entityListener;
     private final EntityProperties entityProperties;
 
@@ -34,15 +31,8 @@ class TokenAirdropTransactionHandler extends AbstractTransactionHandler {
         var pendingAirdrops = recordItem.getTransactionRecord().getNewPendingAirdropsList();
         for (var pendingAirdrop : pendingAirdrops) {
             var pendingAirdropId = pendingAirdrop.getPendingAirdropId();
-            var receiver =
-                    entityIdService.lookup(pendingAirdropId.getReceiverId()).orElse(EntityId.EMPTY);
-            var sender = entityIdService.lookup(pendingAirdropId.getSenderId()).orElse(EntityId.EMPTY);
-            if (EntityId.isEmpty(receiver) || EntityId.isEmpty(sender)) {
-                Utility.handleRecoverableError(
-                        "Invalid token airdrop entity id at {}", recordItem.getConsensusTimestamp());
-                continue;
-            }
-
+            var receiver = EntityId.of(pendingAirdropId.getReceiverId());
+            var sender = EntityId.of(pendingAirdropId.getSenderId());
             recordItem.addEntityId(receiver);
             recordItem.addEntityId(sender);
 
