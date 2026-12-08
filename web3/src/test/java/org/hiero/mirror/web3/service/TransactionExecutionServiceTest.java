@@ -45,6 +45,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import org.hiero.mirror.common.CommonProperties;
 import org.hiero.mirror.common.domain.DomainBuilder;
@@ -81,6 +82,7 @@ import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hiero.mirror.web3.web3j.generated.NestedCalls;
 import org.hyperledger.besu.datatypes.Address;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -215,73 +217,27 @@ class TransactionExecutionServiceTest {
                 }));
     }
 
-    @Test
-    void testExecuteUsesActionTracerWhenActionContextPresent() {
-        // Given
-        ContractCallContext.get().setActionContext(new ActionContext());
-
-        var singleTransactionRecord = mock(SingleTransactionRecord.class);
-        var transactionRecord = mock(TransactionRecord.class);
-        var transactionReceipt = mock(TransactionReceipt.class);
-
-        when(transactionReceipt.status()).thenReturn(SUCCESS);
-        when(transactionRecord.receiptOrThrow()).thenReturn(transactionReceipt);
-        when(singleTransactionRecord.transactionRecord()).thenReturn(transactionRecord);
-
-        var contractFunctionResult = mock(ContractFunctionResult.class);
-        when(contractFunctionResult.gasUsed()).thenReturn(DEFAULT_GAS);
-        when(transactionRecord.contractCallResultOrThrow()).thenReturn(contractFunctionResult);
-
+    // An action trace runs with the action tracer, and gets a failed result back instead of an exception.
+    @ParameterizedTest
+    @MethodSource("tracers")
+    void testExecuteUsesTheTracerOfTheRequest(
+            final @Nullable ActionContext actionContext,
+            final ResponseCodeEnum status,
+            final Function<TransactionExecutionServiceTest, ActionSidecarContentTracer> tracer) {
+        ContractCallContext.get().setActionContext(actionContext);
         when(transactionExecutor.execute(
                         any(TransactionBody.class), any(Instant.class), any(ActionSidecarContentTracer[].class)))
-                .thenReturn(List.of(singleTransactionRecord));
-        when(transactionRecord.receipt()).thenReturn(transactionReceipt);
+                .thenReturn(List.of(callRecord(status)));
 
-        var callServiceParameters = buildServiceParams(false, HEX_PREFIX, Address.ZERO);
+        final var result =
+                transactionExecutionService.execute(buildServiceParams(false, HEX_PREFIX, Address.ZERO), DEFAULT_GAS);
 
-        // When
-        var result = transactionExecutionService.execute(callServiceParameters, DEFAULT_GAS);
-
-        // Then
         assertThat(result).isNotNull();
+        assertThat(result.responseCodeEnum()).isEqualTo(status);
         assertThat(result.gasUsed()).isEqualTo(DEFAULT_GAS);
         verify(transactionExecutor)
                 .execute(any(TransactionBody.class), any(Instant.class), eq(new ActionSidecarContentTracer[] {
-                    actionTracer
-                }));
-    }
-
-    @Test
-    void testExecuteUsesMirrorOperationTracerByDefault() {
-        // Given
-        var singleTransactionRecord = mock(SingleTransactionRecord.class);
-        var transactionRecord = mock(TransactionRecord.class);
-        var transactionReceipt = mock(TransactionReceipt.class);
-
-        when(transactionReceipt.status()).thenReturn(SUCCESS);
-        when(transactionRecord.receiptOrThrow()).thenReturn(transactionReceipt);
-        when(singleTransactionRecord.transactionRecord()).thenReturn(transactionRecord);
-
-        var contractFunctionResult = mock(ContractFunctionResult.class);
-        when(contractFunctionResult.gasUsed()).thenReturn(DEFAULT_GAS);
-        when(transactionRecord.contractCallResultOrThrow()).thenReturn(contractFunctionResult);
-
-        when(transactionExecutor.execute(
-                        any(TransactionBody.class), any(Instant.class), any(ActionSidecarContentTracer[].class)))
-                .thenReturn(List.of(singleTransactionRecord));
-        when(transactionRecord.receipt()).thenReturn(transactionReceipt);
-
-        var callServiceParameters = buildServiceParams(false, HEX_PREFIX, Address.ZERO);
-
-        // When
-        var result = transactionExecutionService.execute(callServiceParameters, DEFAULT_GAS);
-
-        // Then
-        assertThat(result).isNotNull();
-        assertThat(result.gasUsed()).isEqualTo(DEFAULT_GAS);
-        verify(transactionExecutor)
-                .execute(any(TransactionBody.class), any(Instant.class), eq(new ActionSidecarContentTracer[] {
-                    mirrorOperationActionTracer
+                    tracer.apply(this)
                 }));
     }
 
@@ -585,30 +541,6 @@ class TransactionExecutionServiceTest {
         assertThat(capturedOutput.getOut()).doesNotContain("childTransactionErrors");
     }
 
-    @Test
-    void executeReturnsFailedResultWhenCollectingActionTrace() {
-        var singleTransactionRecord = mock(SingleTransactionRecord.class);
-        var transactionRecord = mock(TransactionRecord.class);
-        var transactionReceipt = mock(TransactionReceipt.class);
-        var contractFunctionResult = mock(ContractFunctionResult.class);
-
-        when(transactionReceipt.status()).thenReturn(ResponseCodeEnum.CONTRACT_REVERT_EXECUTED);
-        when(transactionRecord.receiptOrThrow()).thenReturn(transactionReceipt);
-        when(transactionRecord.contractCallResult()).thenReturn(contractFunctionResult);
-        when(singleTransactionRecord.transactionRecord()).thenReturn(transactionRecord);
-        when(transactionExecutor.execute(
-                        any(TransactionBody.class), any(Instant.class), any(ActionSidecarContentTracer[].class)))
-                .thenReturn(List.of(singleTransactionRecord));
-
-        ContractCallContext.get().setActionContext(new ActionContext());
-
-        var result =
-                transactionExecutionService.execute(buildServiceParams(false, HEX_PREFIX, Address.ZERO), DEFAULT_GAS);
-
-        assertThat(result).isNotNull();
-        assertThat(result.responseCodeEnum()).isEqualTo(ResponseCodeEnum.CONTRACT_REVERT_EXECUTED);
-    }
-
     @SuppressWarnings("unused")
     @Test
     void testExecuteContractCallFailureOnPreChecks() {
@@ -787,6 +719,35 @@ class TransactionExecutionServiceTest {
                 .sender(senderAddress)
                 .value(0)
                 .build();
+    }
+
+    /** A record of a contract call with {@code status} that used {@link #DEFAULT_GAS}. */
+    private static SingleTransactionRecord callRecord(final ResponseCodeEnum status) {
+        final var transactionRecord = TransactionRecord.newBuilder()
+                .receipt(TransactionReceipt.newBuilder().status(status).build())
+                .contractCallResult(
+                        ContractFunctionResult.newBuilder().gasUsed(DEFAULT_GAS).build())
+                .build();
+        return new SingleTransactionRecord(
+                Transaction.newBuilder().build(),
+                transactionRecord,
+                List.of(),
+                new SingleTransactionRecord.TransactionOutputs(null));
+    }
+
+    private static Stream<Arguments> tracers() {
+        final Function<TransactionExecutionServiceTest, ActionSidecarContentTracer> actionTracer =
+                test -> test.actionTracer;
+        final Function<TransactionExecutionServiceTest, ActionSidecarContentTracer> defaultTracer =
+                test -> test.mirrorOperationActionTracer;
+        return Stream.of(
+                Arguments.argumentSet("action trace", new ActionContext(), SUCCESS, actionTracer),
+                Arguments.argumentSet(
+                        "failed action trace",
+                        new ActionContext(),
+                        ResponseCodeEnum.CONTRACT_REVERT_EXECUTED,
+                        actionTracer),
+                Arguments.argumentSet("no trace", null, SUCCESS, defaultTracer));
     }
 
     @Nested

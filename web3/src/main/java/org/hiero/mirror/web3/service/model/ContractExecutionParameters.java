@@ -39,45 +39,28 @@ public class ContractExecutionParameters implements CallServiceParameters {
 
     public static ContractExecutionParameters from(
             final ContractCallRequest request, final BlockType block, final CallType callType) {
-        return builderOf(request, block, callType)
+        // An empty "to" is a contract create, sent to the zero address.
+        final var to = request.getTo();
+        final var receiver = to == null || to.isEmpty() ? Address.ZERO : Address.fromHexString(to);
+        final var sender = request.getFrom() != null ? Address.fromHexString(request.getFrom()) : Address.ZERO;
+        return ContractExecutionParameters.builder()
+                .block(block)
                 .blockOverride(request.getBlockOverride())
+                .callData(hexToBytes(request.getData()))
+                .callType(callType)
+                .gas(request.getGas())
+                .gasPrice(request.getGasPrice())
                 .isEstimate(callType == CallType.ETH_ESTIMATE_GAS)
+                .isStatic(false)
+                .receiver(receiver)
+                .sender(sender)
                 .stateOverrides(request.getStateOverrides())
-                .build();
-    }
-
-    /**
-     * Converts one transaction of an already validated trace request. {@code block} and {@code blockOverride} are
-     * separate because a trace runs every transaction in the request block with the block override of its bundle.
-     */
-    public static ContractExecutionParameters ofTrace(
-            final ContractCallRequest request, final BlockType block, final BlockOverride blockOverride) {
-        return builderOf(request, block, CallType.ETH_DEBUG_TRACE_CALL)
-                .blockOverride(blockOverride)
+                .value(request.getValue())
                 .build();
     }
 
     @Override
     public byte[] getEthereumData() {
         throw new UnsupportedOperationException("getEthereumData");
-    }
-
-    /**
-     * The fields every call takes from the request. A missing {@code from} is the zero address, an empty {@code to} is
-     * a contract create sent to the zero address, and missing {@code data} is empty call data.
-     */
-    private static ContractExecutionParametersBuilder builderOf(
-            final ContractCallRequest request, final BlockType block, final CallType callType) {
-        final var from = request.getFrom();
-        final var to = request.getTo();
-        return builder()
-                .block(block)
-                .callData(hexToBytes(request.getData()))
-                .callType(callType)
-                .gas(request.getGas())
-                .gasPrice(request.getGasPrice())
-                .receiver(to == null || to.isEmpty() ? Address.ZERO : Address.fromHexString(to))
-                .sender(from == null ? Address.ZERO : Address.fromHexString(from))
-                .value(request.getValue());
     }
 }

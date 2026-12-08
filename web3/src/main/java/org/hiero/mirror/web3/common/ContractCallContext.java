@@ -218,16 +218,11 @@ public class ContractCallContext {
     /**
      * Returns the set timestamp or the consensus end timestamp from the set record file only if we are in a historical
      * context. For opcode replay, returns the pre-transaction {@link #timestamp} so entity state is read as-of before
-     * the replayed transaction. An action trace returns {@link #timestamp} when one is set. {@code transaction_index}
-     * {@code 0} starts at the beginning of the block. {@code transaction_index} {@code -1} starts after every
-     * transaction in the block. The same timestamp applies to every bundle. A historical action trace with no
-     * timestamp reads the record file's consensus end.
+     * the replayed transaction. An action trace returns the {@link #timestamp} resolved from its
+     * {@code transaction_index} when one is set.
      */
     public Optional<Long> getTimestamp() {
-        if (opcodeContext != null) {
-            return timestamp;
-        }
-        if (ApiEndpointName.ACTIONS.equals(getApi()) && timestamp.isPresent()) {
+        if (opcodeContext != null || (ApiEndpointName.ACTIONS.equals(getApi()) && timestamp.isPresent())) {
             return timestamp;
         }
         if (useHistorical()) {

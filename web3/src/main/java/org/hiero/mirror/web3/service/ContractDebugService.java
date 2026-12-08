@@ -3,6 +3,7 @@
 package org.hiero.mirror.web3.service;
 
 import static org.hiero.mirror.web3.ApiEndpointName.ACTIONS;
+import static org.hiero.mirror.web3.service.model.CallServiceParameters.CallType.ETH_DEBUG_TRACE_CALL;
 
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.inject.Named;
@@ -27,7 +28,6 @@ import org.hiero.mirror.web3.repository.ContractActionRepository;
 import org.hiero.mirror.web3.repository.TransactionRepository;
 import org.hiero.mirror.web3.service.model.CallServiceParameters;
 import org.hiero.mirror.web3.service.model.ContractDebugParameters;
-import org.hiero.mirror.web3.service.model.ContractExecutionParameters;
 import org.hiero.mirror.web3.service.model.EvmTransactionResult;
 import org.hiero.mirror.web3.throttle.ThrottleProperties;
 import org.hiero.mirror.web3.utils.Suppliers;
@@ -39,11 +39,10 @@ import org.springframework.validation.annotation.Validated;
 @CustomLog
 @Named
 @Validated
-public class ContractDebugService extends ContractCallService {
+public class ContractDebugService extends ContractMultiCallService {
 
     private final ContractActionRepository contractActionRepository;
     private final TransactionRepository transactionRepository;
-    private final Web3Properties web3Properties;
 
     public ContractDebugService(
             ContractActionRepository contractActionRepository,
@@ -54,10 +53,15 @@ public class ContractDebugService extends ContractCallService {
             ThrottleProperties throttleProperties,
             TransactionExecutionService transactionExecutionService,
             Web3Properties web3Properties) {
-        super(meterRegistry, recordFileService, evmProperties, throttleProperties, transactionExecutionService);
+        super(
+                meterRegistry,
+                recordFileService,
+                evmProperties,
+                throttleProperties,
+                transactionExecutionService,
+                web3Properties);
         this.contractActionRepository = contractActionRepository;
         this.transactionRepository = transactionRepository;
-        this.web3Properties = web3Properties;
     }
 
     public OpcodesProcessingResult processOpcodeCall(
@@ -74,22 +78,20 @@ public class ContractDebugService extends ContractCallService {
     }
 
     /**
-     * Runs the trace in a new {@link ContractCallContext}. Once it finishes, successfully or not, {@code restoreGas}
-     * receives the {@link ContractCallContext#getRefundableGas() refundable gas} of the whole trace: the unused gas of
-     * each transaction that ran, plus the whole gas limit of each transaction that did not. The caller uses it to
-     * restore the throttle gas the trace did not use.
-     *
-     * @param request    the trace to run, already validated by the controller
-     * @param restoreGas receives the refundable gas of the trace
+     * Runs the transactions of every bundle of an already validated trace in request order, all of them in the request
+     * block. A timeout returns the actions collected so far.
      */
     public List<ActionResponse> processTraceCall(final ActionTraceRequest request, final LongConsumer restoreGas) {
-        return ContractCallContext.run(context -> {
-            try {
-                return traceTransactions(request, context);
-            } finally {
-                restoreGas.accept(context.getRefundableGas());
+        int transactionCount = 0;
+        long gas = 0L;
+        for (final var bundle : request.getBundles()) {
+            for (final var transaction : bundle.getTransactions()) {
+                transactionCount++;
+                gas += transaction.getGas();
             }
-        });
+        }
+        final boolean traceMany = transactionCount > 1;
+        return runInContext(ACTIONS, gas, restoreGas, context -> traceTransactions(request, traceMany, context));
     }
 
     @Override
@@ -110,33 +112,10 @@ public class ContractDebugService extends ContractCallService {
     }
 
     /**
-     * Runs one transaction against the trace's record-file supplier, with the block override of its bundle. The
-     * transaction executor writes a successful transaction's state changes into the request write cache of
-     * {@code context}. It rolls back the state changes of a failed or reverted transaction, but keeps its fee charge,
-     * as a consensus node does. Committing those writes makes them the state the next transaction starts from.
-     */
-    private void executeTransaction(
-            final ContractCallContext context,
-            final ActionContext actionContext,
-            final ContractExecutionParameters transaction) {
-        actionContext.beginCall();
-        updateGasLimitMetric(transaction);
-        context.setBlockOverride(transaction.getBlockOverride());
-        context.setCallServiceParameters(transaction);
-        final var result = doProcessCall(transaction, transaction.getGas(), false);
-        context.commit();
-        if (actionContext.isTimedOut()) {
-            throw new TraceTimeoutException(actionContext.getActions());
-        }
-        actionContext.endCall(transaction.getGas(), result.gasUsed());
-    }
-
-    /**
-     * State timestamp for the whole trace. {@code transaction_index} {@code -1} reads the end of the block. {@code 0}
-     * reads the start of the block, one nanosecond before its first transaction. A
-     * positive {@code N} reads one nanosecond after the last record of the Nth top-level {@code ContractCall},
-     * {@code ContractCreate}, or {@code EthereumTransaction} of the block, ordered by consensus timestamp, so that
-     * transaction and all of its child records are applied.
+     * State timestamp for the whole trace. {@code transaction_index} {@code -1} reads the end of the block and
+     * {@code 0} its start, one nanosecond before its first transaction. A positive {@code N} reads one nanosecond after
+     * the last record of the Nth top-level {@code ContractCall}, {@code ContractCreate}, or
+     * {@code EthereumTransaction} of the block, so that transaction and all of its child records are applied.
      */
     private long resolveStateTimestamp(final RecordFile recordFile, final ActionTraceRequest request) {
         final int transactionIndex = request.getTransactionIndex();
@@ -157,45 +136,17 @@ public class ContractDebugService extends ContractCallService {
         return transactionRepository.findLastRecordConsensusTimestamp(transactionTimestamp, consensusEnd) + 1;
     }
 
-    /**
-     * Runs the transactions of every bundle in request order in {@code context}, which must be the bound
-     * {@link ContractCallContext}. Every transaction runs in the request block, with the block override of its bundle.
-     * Each transaction sees the state changes of the successful transactions before it, while a failed or reverted
-     * transaction's changes are rolled back, except for its fee charge. A timeout returns the actions collected so far.
-     * Afterwards {@code context} holds the {@link ContractCallContext#getRefundableGas() refundable gas} of the whole
-     * trace.
-     */
     private List<ActionResponse> traceTransactions(
-            final ActionTraceRequest request, final ContractCallContext context) {
+            final ActionTraceRequest request, final boolean traceMany, final ContractCallContext context) {
+        if (traceMany) {
+            requireRequestScopedState("trace more than one transaction");
+        }
+
         final var block = request.getBlock();
-        final var bundles = request.getBundles();
-        // The reserved gas of the transactions that have not run yet. None of it has been used, so all of it is
-        // refundable. Each transaction takes its gas limit out of it before it runs.
-        int transactionCount = 0;
-        long unstartedGas = 0L;
-        for (final var bundle : bundles) {
-            for (final var transaction : bundle.getTransactions()) {
-                transactionCount++;
-                unstartedGas += transaction.getGas();
-            }
-        }
-        // The gas the transactions that ran did not use. Gas they consumed is never refunded.
-        long unusedGas = 0L;
-        // Until the first transaction starts, a failure leaves all of the reserved gas refundable.
-        context.setRefundableGas(unstartedGas);
-
-        if (transactionCount > 1 && evmProperties.isSharedWritableState()) {
-            // Otherwise the writes one transaction leaves for the next flush into a cache other requests read.
-            throw new IllegalStateException(
-                    "hiero.mirror.web3.evm.sharedWritableState must be disabled to trace more than one transaction.");
-        }
-
         // One record-file supplier for the whole trace, so every transaction runs in the same block.
-        context.setApi(ACTIONS);
         context.setBlockSupplier(Suppliers.memoize(
                 () -> recordFileService.findByBlockType(block).orElseThrow(BlockNumberNotFoundException::new)));
         context.applyStateOverrides(request.getStateOverrides());
-        // The trace stops at the actions response timeout, counted from the start of the request.
         final long timeoutMillis =
                 web3Properties.getApi(ACTIONS).getResponse().getTimeout().toMillis();
         final var actionContext = new ActionContext(context.getStartTime() + timeoutMillis);
@@ -203,34 +154,22 @@ public class ContractDebugService extends ContractCallService {
         context.setActionContext(actionContext);
 
         try {
-            // A trace at latest reads current state like eth_call and /simulate do. A trace of an earlier block reads
-            // one pinned state for every transaction.
             if (!BlockType.LATEST.equals(block)) {
                 context.setTimestamp(Optional.of(resolveStateTimestamp(context.getRecordFile(), request)));
             }
-            for (final var bundle : bundles) {
-                final var blockOverride = bundle.getBlockOverride();
-                for (final var transaction : bundle.getTransactions()) {
-                    if (actionContext.isExhausted()) {
-                        // Nothing more can be recorded, so the transaction is not run and keeps its gas refundable.
-                        actionContext.skipCall();
-                        continue;
-                    }
-                    final long gasLimit = transaction.getGas();
-                    unstartedGas -= gasLimit;
-                    // The execution replaces this with the gas it did not use, so a transaction that fails before the
-                    // EVM runs keeps its whole gas limit refundable.
-                    context.setRefundableGas(gasLimit);
-                    try {
-                        executeTransaction(
-                                context,
-                                actionContext,
-                                ContractExecutionParameters.ofTrace(transaction, block, blockOverride));
-                    } finally {
-                        unusedGas += context.getRefundableGas();
-                    }
+            forEachCall(context, block, ETH_DEBUG_TRACE_CALL, request.getBundles(), _ -> transaction -> {
+                if (actionContext.isExhausted()) {
+                    // Nothing more can be recorded, so the transaction is not run and keeps its gas refundable.
+                    actionContext.skipCall();
+                    return;
                 }
-            }
+                actionContext.beginCall();
+                final var result = executeAndCommit(context, transaction);
+                if (actionContext.isTimedOut()) {
+                    throw new TraceTimeoutException(actionContext.getActions());
+                }
+                actionContext.endCall(transaction.getGas(), result.gasUsed());
+            });
             return actionContext.getActions();
         } catch (final QueryTimeoutException _) {
             throw new TraceTimeoutException(actionContext.getActions());
@@ -239,8 +178,6 @@ public class ContractDebugService extends ContractCallService {
                 throw new TraceTimeoutException(actionContext.getActions());
             }
             throw exception;
-        } finally {
-            context.setRefundableGas(unusedGas + unstartedGas);
         }
     }
 }

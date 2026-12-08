@@ -2,6 +2,8 @@
 
 package org.hiero.mirror.web3.viewmodel;
 
+import static org.hiero.mirror.web3.viewmodel.ContractCallRequest.STATE_OVERRIDES_MAX_SIZE;
+
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
@@ -38,7 +40,7 @@ public class ActionTraceRequest {
     private boolean onlyTopCall;
 
     @NotNull
-    @Size(max = 10)
+    @Size(max = STATE_OVERRIDES_MAX_SIZE)
     private List<@NotNull @Valid StateOverride> stateOverrides = new ArrayList<>();
 
     /**

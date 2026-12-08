@@ -7,10 +7,12 @@ import static org.hiero.mirror.web3.config.ThrottleConfiguration.RATE_LIMIT_BUCK
 
 import io.github.bucket4j.Bucket;
 import jakarta.inject.Named;
+import java.util.List;
 import lombok.CustomLog;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.web3.exception.ThrottleException;
 import org.hiero.mirror.web3.viewmodel.ActionTraceRequest;
+import org.hiero.mirror.web3.viewmodel.CallBundle;
 import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
 import org.hiero.mirror.web3.viewmodel.SimulateRequest;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -33,14 +35,7 @@ final class ThrottleManagerImpl implements ThrottleManager {
 
     @Override
     public void throttle(final ActionTraceRequest request) {
-        long gas = 0L;
-        for (final var bundle : request.getBundles()) {
-            for (final var transaction : bundle.getTransactions()) {
-                applyRequestFilters(transaction);
-                gas += transaction.getGas();
-            }
-        }
-        throttle(gas);
+        throttle(request.getBundles());
     }
 
     @Override
@@ -52,15 +47,7 @@ final class ThrottleManagerImpl implements ThrottleManager {
 
     @Override
     public long throttle(SimulateRequest request) {
-        long gas = 0L;
-        for (final var blockStateCall : request.getBlockStateCalls()) {
-            for (final var call : blockStateCall.getCalls()) {
-                applyRequestFilters(call);
-                gas += call.getGas();
-            }
-        }
-        throttle(gas);
-        return gas;
+        return throttle(request.getBlockStateCalls());
     }
 
     @Override
@@ -89,6 +76,19 @@ final class ThrottleManagerImpl implements ThrottleManager {
                 action(requestFilter, request);
             }
         }
+    }
+
+    /** Applies the request filters to each call, then throttles once for the gas of all calls, which it returns. */
+    private long throttle(final List<? extends CallBundle> bundles) {
+        long gas = 0L;
+        for (final var bundle : bundles) {
+            for (final var call : bundle.getCalls()) {
+                applyRequestFilters(call);
+                gas += call.getGas();
+            }
+        }
+        throttle(gas);
+        return gas;
     }
 
     private void throttle(long gas) {

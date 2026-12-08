@@ -21,11 +21,16 @@ import org.hiero.mirror.web3.service.model.ContractExecutionParameters;
 import org.hiero.mirror.web3.service.model.OpcodeRequest;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.BlockType;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 @ExtendWith(ContextExtension.class)
 class ContractCallContextTest {
+
+    private static final long CONSENSUS_END = 1_786_518_658_483_854_104L;
 
     @Test
     void testGet() {
@@ -100,20 +105,26 @@ class ContractCallContextTest {
         assertThat(context.getTimestampForSystemFiles()).isEmpty();
     }
 
-    @Test
-    void testGetTimestampForActionsReturnsSetTimestamp() {
-        var context = ContractCallContext.get();
-        var timestamp = 123L;
+    // An action trace reads the timestamp it set, even at latest. Without one, a historical block falls back to the
+    // consensus end of its record file.
+    @ParameterizedTest
+    @CsvSource({"latest, 123, 123", "39156482, , " + CONSENSUS_END})
+    void testGetTimestampForActions(final String block, final @Nullable Long timestamp, final long expected) {
+        final var context = ContractCallContext.get();
         context.setApi(ApiEndpointName.ACTIONS);
-        context.setTimestamp(Optional.of(timestamp));
+        context.setTimestamp(Optional.ofNullable(timestamp));
         context.setCallServiceParameters(ContractExecutionParameters.builder()
-                .block(BlockType.LATEST)
+                .block(BlockType.of(block))
                 .callData(new byte[0])
                 .gasPrice(0L)
                 .build());
+        context.setBlockSupplier(() -> RecordFile.builder()
+                .consensusEnd(CONSENSUS_END)
+                .index(39156482L)
+                .build());
 
-        assertThat(context.getTimestamp()).isEqualTo(Optional.of(timestamp));
-        assertThat(context.getTimestampForSystemFiles()).isEqualTo(Optional.of(timestamp + 1));
+        assertThat(context.getTimestamp()).isEqualTo(Optional.of(expected));
+        assertThat(context.getTimestampForSystemFiles()).isEqualTo(Optional.of(expected + 1));
     }
 
     @Test
@@ -154,23 +165,6 @@ class ContractCallContextTest {
 
         assertThat(context.getTimestamp()).isEqualTo(Optional.of(timestamp));
         assertThat(context.getTimestampForSystemFiles()).isEqualTo(Optional.of(timestamp + 1));
-    }
-
-    @Test
-    void testGetTimestampForHistoricalActionsFallsBackToRecordFile() {
-        var context = ContractCallContext.get();
-        var consensusEnd = 1_786_518_658_483_854_104L;
-        context.setApi(ApiEndpointName.ACTIONS);
-        context.setCallServiceParameters(ContractExecutionParameters.builder()
-                .block(BlockType.of("39156482"))
-                .callData(new byte[0])
-                .gasPrice(0L)
-                .build());
-        context.setBlockSupplier(() ->
-                RecordFile.builder().consensusEnd(consensusEnd).index(39156482L).build());
-
-        assertThat(context.getTimestamp()).isEqualTo(Optional.of(consensusEnd));
-        assertThat(context.getTimestampForSystemFiles()).isEqualTo(Optional.of(consensusEnd + 1));
     }
 
     @Test

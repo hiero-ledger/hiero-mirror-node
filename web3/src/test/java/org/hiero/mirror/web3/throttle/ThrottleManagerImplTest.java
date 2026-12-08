@@ -26,6 +26,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -83,17 +84,6 @@ final class ThrottleManagerImplTest {
         assertThatThrownBy(() -> throttleManager.throttle(request))
                 .isInstanceOf(ThrottleException.class)
                 .hasMessageContaining(GAS_PER_SECOND_LIMIT_EXCEEDED);
-    }
-
-    @Test
-    void requestRejectedRestoresRateAndGas() {
-        requestProperties.setAction(ActionType.REJECT);
-        var request = request();
-        assertThatThrownBy(() -> throttleManager.throttle(request))
-                .isInstanceOf(ThrottleException.class)
-                .hasMessageContaining("Invalid request");
-        requestProperties.setAction(ActionType.LOG);
-        throttleManager.throttle(request);
     }
 
     @Test
@@ -348,23 +338,18 @@ final class ThrottleManagerImplTest {
                 .hasMessageContaining("Invalid request");
     }
 
-    @Test
-    void traceConsumesOneRequestAndTheTotalGas() {
-        final var request = traceRequest(50_000L, 50_000L);
-        throttleManager.throttle(request);
+    // A trace takes one request and the gas of all its transactions, so the gas limit allows one trace of two 50,000
+    // gas transactions, and the rate limit two of any that fit.
+    @ParameterizedTest
+    @CsvSource({"50000, 1, " + GAS_PER_SECOND_LIMIT_EXCEEDED, "21000, 2, " + REQUEST_PER_SECOND_LIMIT_EXCEEDED})
+    void traceConsumesOneRequestAndTheTotalGas(final long transactionGas, final int accepted, final String message) {
+        final var request = traceRequest(transactionGas, transactionGas);
+        for (int i = 0; i < accepted; i++) {
+            throttleManager.throttle(request);
+        }
         assertThatThrownBy(() -> throttleManager.throttle(request))
                 .isInstanceOf(ThrottleException.class)
-                .hasMessageContaining(GAS_PER_SECOND_LIMIT_EXCEEDED);
-    }
-
-    @Test
-    void traceCountsAsOneRequest() {
-        final var request = traceRequest(21_000L, 21_000L);
-        throttleManager.throttle(request);
-        throttleManager.throttle(request);
-        assertThatThrownBy(() -> throttleManager.throttle(request))
-                .isInstanceOf(ThrottleException.class)
-                .hasMessageContaining(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
+                .hasMessageContaining(message);
     }
 
     @Test

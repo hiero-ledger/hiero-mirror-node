@@ -41,15 +41,13 @@ public class ActionContext {
     /** The fewest characters a recorded action retains: an empty {@code 0x} input. */
     private static final int MIN_ACTION_CHARS = 2;
 
-    /**
-     * One top-level {@link ActionResponse} per request body. Nested frames are attached under each body's
-     * {@code calls} list.
-     */
-    private final List<ActionResponse> actionResponses = new ArrayList<>();
+    /** One top-level action per transaction, in request order. Nested calls hang off each one's {@code calls}. */
+    @Getter
+    private final List<ActionResponse> actions = new ArrayList<>();
 
     /**
-     * The most recent action at each call depth for the current request body. Index {@code d} is the current frame at
-     * that depth, and index {@code d - 1} is its parent. The current body's root is index {@code 0}.
+     * The most recent action at each call depth of the current transaction. Index {@code 0} is its root, and index
+     * {@code d - 1} is the parent of index {@code d}.
      */
     private final @Nullable ActionResponse[] currentByDepth = new ActionResponse[MAX_DEPTH];
 
@@ -58,26 +56,25 @@ public class ActionContext {
 
     private int executedOpcodes;
 
-    /** The gas of the action at the same index of {@link #currentByDepth}, kept as a number for the gas used. */
-    private final long[] gasByDepth = new long[MAX_DEPTH];
-
+    /** The last action recorded for the current transaction, which carries the marker if the trace is truncated. */
     private @Nullable ActionResponse lastAction;
 
-    /**
-     * Include only the root message frame in the response.
-     */
+    /** Include only the root action of each transaction in the response. */
     @Getter
     @Setter
     private boolean onlyTopCall;
 
+    /** Characters of {@code input}, {@code output}, and {@code revertReason} kept so far by the whole request. */
     private int retainedBytes;
 
     @Getter
     @Setter
     private boolean timedOut;
 
+    /** Actions kept so far by the whole request. */
     private int totalActionCount;
 
+    /** Whether the current transaction dropped an action or a payload. {@link #beginCall()} resets it. */
     @Getter
     private boolean truncated;
 
@@ -92,47 +89,38 @@ public class ActionContext {
     }
 
     /**
-     * Records a new action with {@code gas} at the given call depth. Depth {@code 0} actions are roots; deeper actions
-     * are appended to the parent action's {@code calls} list. Actions beyond {@link #MAX_ACTIONS} or at depth &gt;=
-     * {@link #MAX_DEPTH} are dropped and a truncation marker is recorded. A dropped action also clears the current
-     * action at its depth, so finalizing its frame changes nothing.
+     * Records a new action at the given call depth. A depth {@code 0} action is the root of its transaction. A deeper
+     * action is appended to the {@code calls} of the current action one level up. An action is dropped, and the trace
+     * marked truncated, when it does not fit a limit, has no parent, or follows an earlier truncation.
      */
-    public void addAction(final ActionResponse actionResponse, final int depth, final long gas) {
-        final int inputLength = textLength(actionResponse.getInput());
-        final var retained = depth >= 0 && depth < MAX_DEPTH;
-        final var parent = retained && depth > 0 ? currentByDepth[depth - 1] : null;
-        if (truncated
-                || totalActionCount >= MAX_ACTIONS
-                || !retained
-                || (depth > 0 && parent == null)
-                || (long) retainedBytes + inputLength > MAX_RETAINED_BYTES) {
-            // The dropped frame must not be finalized into the previous action recorded at its depth.
-            if (retained) {
-                currentByDepth[depth] = null;
-            }
+    public void addAction(final ActionResponse action, final int depth) {
+        if (depth >= MAX_DEPTH) {
             markTruncated();
             return;
         }
-        if (parent != null) {
-            parent.addCallsItem(actionResponse);
+        final var parent = depth == 0 ? null : currentByDepth[depth - 1];
+        final int inputLength = textLength(action.getInput());
+        if (truncated || totalActionCount >= MAX_ACTIONS || (depth > 0 && parent == null) || !fits(inputLength)) {
+            // The frame of a dropped action must not be finalized into the previous action recorded at its depth.
+            currentByDepth[depth] = null;
+            markTruncated();
+            return;
         }
 
+        if (parent == null) {
+            actions.add(action);
+        } else {
+            parent.addCallsItem(action);
+        }
+        currentByDepth[depth] = action;
+        lastAction = action;
         retainedBytes += inputLength;
         totalActionCount++;
-        lastAction = actionResponse;
-        if (depth == 0) {
-            actionResponses.add(actionResponse);
-        }
-        currentByDepth[depth] = actionResponse;
-        gasByDepth[depth] = gas;
     }
 
     /**
-     * Starts a new request body. Resets the current call-tree index and truncation flag so the next depth-0 action can
-     * be recorded. Previously completed bodies, including a truncation error already written on the previous
-     * transaction, are kept. {@link #totalActionCount}, {@link #retainedBytes}, and {@link #executedOpcodes} stay
-     * cumulative so later transactions share one action ceiling, one byte budget, and the deadline check does not skip
-     * a window.
+     * Starts the next transaction. Its actions form a new tree, and it can be truncated on its own. The action count
+     * and the retained characters carry over, because their limits apply to the whole request.
      */
     public void beginCall() {
         Arrays.fill(currentByDepth, null);
@@ -152,8 +140,8 @@ public class ActionContext {
     }
 
     /**
-     * Updates the current action at {@code depth} with the finalized frame result. A later sibling at the same depth
-     * replaces it as the current action.
+     * Writes the result of a finished frame on the current action at {@code depth}. The output and revert reason are
+     * left out when they do not fit the character limit, and a truncation marker on the action is kept.
      */
     public void finalizeAction(
             final int depth,
@@ -165,40 +153,25 @@ public class ActionContext {
         if (action == null) {
             return;
         }
-        if (!charge(textLength(output) + textLength(revertReason))) {
-            action.gasUsed(gasUsed);
-            return;
+        action.gasUsed(gasUsed);
+        if (charge(textLength(output) + textLength(revertReason))) {
+            action.output(output).revertReason(revertReason);
         }
-        if (TRUNCATED_ERROR.equals(action.getError())) {
-            action.gasUsed(gasUsed).output(output).revertReason(revertReason);
-            return;
+        if (!TRUNCATED_ERROR.equals(action.getError())) {
+            action.error(error);
         }
-        action.error(error).gasUsed(gasUsed).output(output).revertReason(revertReason);
     }
 
-    /**
-     * Top-level action for each request body. Nested frames are already attached under each body's {@code calls} list.
-     */
-    public List<ActionResponse> getActions() {
-        return actionResponses;
-    }
-
-    /**
-     * Returns the current (last) action at {@code depth}, or {@code null} if none has been recorded.
-     */
+    /** Returns the current action at {@code depth}, or {@code null} if none has been recorded. */
     public @Nullable ActionResponse getCurrentAction(final int depth) {
-        if (depth < 0 || depth >= MAX_DEPTH) {
-            return null;
-        }
-        return currentByDepth[depth];
+        return depth >= 0 && depth < MAX_DEPTH ? currentByDepth[depth] : null;
     }
 
-    /** Returns the gas of the current action at {@code depth}, or {@code 0} if none has been recorded. */
+    /** Returns the gas of the current action at {@code depth}, or {@code 0} if it has none. */
     public long getCurrentGas(final int depth) {
-        if (depth < 0 || depth >= MAX_DEPTH) {
-            return 0L;
-        }
-        return gasByDepth[depth];
+        final var action = getCurrentAction(depth);
+        final var gas = action == null ? null : action.getGas();
+        return gas == null ? 0L : gas;
     }
 
     public boolean hasActionAt(final int depth) {
@@ -206,15 +179,15 @@ public class ActionContext {
     }
 
     /**
-     * Hex-encodes {@code bytes} when {@code 0x} plus the hex digits fit in the remaining retained-byte budget.
-     * Otherwise marks the trace truncated and returns null without allocating the hex string.
+     * Hex-encodes {@code bytes} when the result fits the remaining character budget. Otherwise marks the trace
+     * truncated and returns null without allocating the hex string.
      */
     public @Nullable String hexWithinBudget(final @Nullable Bytes bytes) {
         if (bytes == null) {
             return null;
         }
-        final long encoded = 2L * bytes.size() + 2L;
-        if (encoded > Integer.MAX_VALUE || (long) retainedBytes + encoded > MAX_RETAINED_BYTES) {
+        // The 0x prefix plus two hex digits for each byte.
+        if (!fits(2L + 2L * bytes.size())) {
             markTruncated();
             return null;
         }
@@ -230,12 +203,10 @@ public class ActionContext {
      * running the transactions that follow could record nothing.
      */
     public boolean isExhausted() {
-        return totalActionCount >= MAX_ACTIONS || retainedBytes + MIN_ACTION_CHARS > MAX_RETAINED_BYTES;
+        return totalActionCount >= MAX_ACTIONS || !fits(MIN_ACTION_CHARS);
     }
 
-    /**
-     * {@code true} every {@link #DEADLINE_CHECK_INTERVAL} opcodes so the tracer can halt a tight loop.
-     */
+    /** {@code true} every {@link #DEADLINE_CHECK_INTERVAL} opcodes so the tracer can halt a tight loop. */
     public boolean shouldCheckDeadline() {
         return (++executedOpcodes & (DEADLINE_CHECK_INTERVAL - 1)) == 0;
     }
@@ -246,33 +217,34 @@ public class ActionContext {
         markTruncated();
     }
 
-    private boolean charge(final int additional) {
-        if (additional <= 0) {
-            return true;
-        }
-        if ((long) retainedBytes + additional > MAX_RETAINED_BYTES) {
+    /** Takes {@code chars} from the character budget, or marks the trace truncated when they do not fit. */
+    private boolean charge(final int chars) {
+        if (!fits(chars)) {
             markTruncated();
             return false;
         }
-        retainedBytes += additional;
+        retainedBytes += chars;
         return true;
     }
 
+    private boolean fits(final long chars) {
+        return retainedBytes + chars <= MAX_RETAINED_BYTES;
+    }
+
+    /** Puts the truncation marker on the last action of the transaction, or on a new root when it has none yet. */
     private void markTruncated() {
         if (truncated) {
             return;
         }
         truncated = true;
-        if (lastAction != null) {
-            lastAction.error(TRUNCATED_ERROR);
-            return;
+        var marked = lastAction;
+        if (marked == null) {
+            marked = new ActionResponse();
+            actions.add(marked);
+            currentByDepth[0] = marked;
+            lastAction = marked;
         }
-        // This transaction has no action yet. Do not rewrite the previous transaction's last action.
-        final var marker = new ActionResponse().error(TRUNCATED_ERROR);
-        actionResponses.add(marker);
-        lastAction = marker;
-        currentByDepth[0] = marker;
-        gasByDepth[0] = 0L;
+        marked.error(TRUNCATED_ERROR);
     }
 
     private static int textLength(final @Nullable String value) {

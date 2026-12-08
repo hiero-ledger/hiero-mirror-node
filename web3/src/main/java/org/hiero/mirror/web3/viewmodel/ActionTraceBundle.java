@@ -4,6 +4,7 @@ package org.hiero.mirror.web3.viewmodel;
 
 import static org.hiero.mirror.web3.viewmodel.ActionTraceRequest.MAX_TRACE_TRANSACTIONS;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -17,7 +18,7 @@ import org.jspecify.annotations.NullMarked;
  */
 @Data
 @NullMarked
-public class ActionTraceBundle {
+public class ActionTraceBundle implements CallBundle {
 
     /** EVM block context for every transaction of this bundle. {@link BlockOverride#EMPTY} keeps the request block. */
     @NotNull
@@ -31,4 +32,10 @@ public class ActionTraceBundle {
     @Size(min = 1, max = MAX_TRACE_TRANSACTIONS)
     @Valid
     private List<@NotNull @Valid ContractCallRequest> transactions = List.of();
+
+    @JsonIgnore
+    @Override
+    public List<ContractCallRequest> getCalls() {
+        return transactions;
+    }
 }

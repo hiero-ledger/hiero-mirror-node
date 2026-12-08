@@ -22,7 +22,6 @@ import org.hiero.mirror.web3.service.ContractExecutionService;
 import org.hiero.mirror.web3.service.ContractSimulateService;
 import org.hiero.mirror.web3.service.model.ContractExecutionParameters;
 import org.hiero.mirror.web3.throttle.ThrottleManager;
-import org.hiero.mirror.web3.viewmodel.ActionTraceBundle;
 import org.hiero.mirror.web3.viewmodel.ActionTraceRequest;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.BlockType;
@@ -100,8 +99,30 @@ class ContractController {
         }
     }
 
-    /** Validates every bundle and its transactions. The trace service runs them as they are in the request. */
-    private void validateActionBundles(final List<ActionTraceBundle> bundles) {
+    /**
+     * {@code transaction_index} is a position inside a fixed block, which {@code latest} is not. More than one
+     * transaction is a {@code debug_traceCallMany} request, and {@link ActionTraceRequest#MAX_TRACE_TRANSACTIONS} limits
+     * the transactions of all bundles together. The trace service runs the transactions as they are in the request.
+     */
+    private void validateActionsRequest(final ActionTraceRequest request) {
+        if (request.getTransactionIndex() != -1 && BlockType.LATEST.equals(request.getBlock())) {
+            throw new InvalidParametersException("transaction_index requires a block other than latest.");
+        }
+
+        final var bundles = request.getBundles();
+        int transactionCount = 0;
+        for (final var bundle : bundles) {
+            transactionCount += bundle.getTransactions().size();
+        }
+        if (transactionCount > 1 && !evmProperties.isTraceMultipleTransactions()) {
+            throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, "debug_traceCallMany is not supported.");
+        }
+        if (transactionCount > MAX_TRACE_TRANSACTIONS) {
+            throw new InvalidParametersException(
+                    "transactions field size must be between 1 and %d".formatted(MAX_TRACE_TRANSACTIONS));
+        }
+
+        validateStateOverrides(request.getStateOverrides());
         for (final var bundle : bundles) {
             validateBlockOverrides(bundle.getBlockOverride());
             rejectNestedStateOverrides(bundle.getStateOverrides(), "bundle");
@@ -109,14 +130,6 @@ class ContractController {
                 validateTraceTransaction(transaction);
             }
         }
-    }
-
-    private void validateActionsRequest(final ActionTraceRequest request) {
-        validateTransactionIndex(request);
-        validateTraceCallMany(request.getBundles());
-        validateTransactionLimit(request.getBundles());
-        validateStateOverrides(request.getStateOverrides());
-        validateActionBundles(request.getBundles());
     }
 
     private void validateBlockOverrides(final BlockOverride blockOverride) {
@@ -161,16 +174,6 @@ class ContractController {
         }
     }
 
-    /** More than one bundle, or more than one transaction in a bundle, is a {@code debug_traceCallMany} request. */
-    private void validateTraceCallMany(final List<ActionTraceBundle> bundles) {
-        if (evmProperties.isTraceMultipleTransactions()) {
-            return;
-        }
-        if (bundles.size() > 1 || bundles.getFirst().getTransactions().size() > 1) {
-            throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, "debug_traceCallMany is not supported.");
-        }
-    }
-
     /**
      * A trace runs every transaction in the request block, with the request state overrides and the bundle block
      * override, so a transaction cannot set its own block or overrides. Estimation is not traced.
@@ -187,27 +190,5 @@ class ContractController {
         }
         rejectNestedStateOverrides(transaction.getStateOverrides(), "transaction");
         validateContractMaxGasLimit(transaction);
-    }
-
-    /** {@code transaction_index} is a position inside a fixed block, which {@code latest} is not. */
-    private static void validateTransactionIndex(final ActionTraceRequest request) {
-        if (request.getTransactionIndex() != -1 && BlockType.LATEST.equals(request.getBlock())) {
-            throw new InvalidParametersException("transaction_index requires a block other than latest.");
-        }
-    }
-
-    /**
-     * Each bundle is limited to {@link ActionTraceRequest#MAX_TRACE_TRANSACTIONS} transactions on the request itself.
-     * The same limit applies to the transactions of all bundles together.
-     */
-    private static void validateTransactionLimit(final List<ActionTraceBundle> bundles) {
-        int count = 0;
-        for (final var bundle : bundles) {
-            count += bundle.getTransactions().size();
-        }
-        if (count > MAX_TRACE_TRANSACTIONS) {
-            throw new InvalidParametersException(
-                    "transactions field size must be between 1 and %d".formatted(MAX_TRACE_TRANSACTIONS));
-        }
     }
 }
