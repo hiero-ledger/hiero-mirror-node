@@ -1,7 +1,6 @@
--- Create the index first, Citus rejects creating it after parallel multi-shard DDL in the same transaction with error
--- "The index name ... on a shard is too long and could lead to deadlocks when executed in a transaction block after a
--- parallel query"
---
+-- use sequential, avoid error "The index name ... on a shard is too long and could lead to deadlocks when executed ..."
+set local citus.multi_shard_modify_mode to 'sequential';
+
 -- A unique key on a distributed partitioned table must include the distribution column and the partition key, and
 -- record files are never replayed, so use a plain index for reads by channel and message id
 create index if not exists clpr_message__channel_id_message_id
