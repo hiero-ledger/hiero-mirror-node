@@ -140,7 +140,12 @@ public final class CommonConfiguration extends AbstractJdbcConfiguration {
         final var jdbcOperations = internalJdbcOperations();
         final var typeFactory =
                 new DefaultJdbcTypeFactory(jdbcOperations.getJdbcOperations(), JdbcDialect.getArraySupport(dialect));
-        final var converter = new NativeEnumJdbcConverter(mappingContext, relationResolver, conversions, typeFactory);
+        // AddressBookEntry.serviceEndpoints is loaded once per address book by AddressBookEntryEndpointCallback instead
+        final var converter = new NativeEnumJdbcConverter(
+                mappingContext,
+                AddressBookEntryEndpointCallback.relationResolver(relationResolver),
+                conversions,
+                typeFactory);
         if (jdbcOperations.getJdbcOperations() instanceof JdbcTemplate jdbcTemplate) {
             converter.setExceptionTranslator(jdbcTemplate.getExceptionTranslator());
         }
@@ -154,16 +159,18 @@ public final class CommonConfiguration extends AbstractJdbcConfiguration {
         return new IdGeneratingEntityCallback(mappingContext, dialect, internalJdbcOperations());
     }
 
-    // Restores JPA parity for AddressBookEntry.serviceEndpoints, which @MappedCollection cannot scope to node_id.
+    // Loads AddressBookEntry.serviceEndpoints once per address book, since @MappedCollection cannot scope them to
+    // node_id
     @Bean
-    AddressBookEntryEndpointCallback addressBookEntryEndpointCallback() {
-        return new AddressBookEntryEndpointCallback();
+    AddressBookEntryEndpointCallback addressBookEntryEndpointCallback(DataAccessStrategy dataAccessStrategy) {
+        return new AddressBookEntryEndpointCallback(dataAccessStrategy);
     }
 
-    // Applies the same scoping when an AddressBookEntry is loaded on its own rather than within its AddressBook.
+    // Loads the endpoints of an AddressBookEntry loaded on its own rather than within its AddressBook
     @Bean
-    AddressBookEntryEndpointCallback.EntryCallback addressBookEntryEndpointEntryCallback() {
-        return new AddressBookEntryEndpointCallback.EntryCallback();
+    AddressBookEntryEndpointCallback.EntryCallback addressBookEntryEndpointEntryCallback(
+            DataAccessStrategy dataAccessStrategy) {
+        return new AddressBookEntryEndpointCallback.EntryCallback(dataAccessStrategy);
     }
 
     // Wrapped so inserts always provide the assigned id, even a primitive zero that Spring Data JDBC would otherwise

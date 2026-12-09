@@ -254,21 +254,7 @@ public class DomainBuilder {
             serviceEndpoints.add(endpoint);
         }
 
-        // Spring Data JDBC persists the endpoint key columns as they are, so give every endpoint the consensus
-        // timestamp
-        // and node id of the built entry, which a customization may have changed after the endpoints were generated
-        return new DomainWrapperImpl<>(builder, () -> {
-            final var entry = builder.build();
-            final var entryEndpoints = new HashSet<AddressBookServiceEndpoint>();
-            for (final var endpoint : entry.getServiceEndpoints()) {
-                entryEndpoints.add(endpoint.toBuilder()
-                        .consensusTimestamp(entry.getConsensusTimestamp())
-                        .nodeId(entry.getNodeId())
-                        .build());
-            }
-            entry.setServiceEndpoints(entryEndpoints);
-            return entry;
-        });
+        return new DomainWrapperImpl<>(builder, builder::build);
     }
 
     public DomainWrapper<AddressBookServiceEndpoint, AddressBookServiceEndpoint.AddressBookServiceEndpointBuilder>

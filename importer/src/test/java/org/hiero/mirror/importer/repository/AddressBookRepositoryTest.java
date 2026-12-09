@@ -64,6 +64,36 @@ class AddressBookRepositoryTest extends ImporterIntegrationTest {
     }
 
     @Test
+    void serviceEndpointsGetKeysOfTheirEntry() {
+        // given — the endpoints keep the keys the entry was built with, while the entry itself gets new ones
+        final var addressBook = domainBuilder.addressBook().get();
+        final var timestamp = addressBook.getStartConsensusTimestamp();
+        final long nodeId = 5L;
+        final var entry = domainBuilder
+                .addressBookEntry(2)
+                .customize(e -> e.consensusTimestamp(timestamp).nodeId(nodeId))
+                .get();
+        assertThat(entry.getServiceEndpoints())
+                .hasSize(2)
+                .noneMatch(e -> e.getConsensusTimestamp() == timestamp || e.getNodeId() == nodeId);
+        addressBook.getEntries().add(entry);
+
+        // when
+        addressBookRepository.save(addressBook);
+
+        // then — like the JPA join columns, saving writes the endpoints under the keys of their entry
+        assertThat(jdbcOperations.queryForList(
+                        "select consensus_timestamp, node_id from address_book_service_endpoint"))
+                .hasSize(2)
+                .allSatisfy(row -> assertThat(row)
+                        .containsEntry("consensus_timestamp", timestamp)
+                        .containsEntry("node_id", nodeId));
+        assertThat(addressBookRepository.findById(timestamp).orElseThrow().getEntries())
+                .singleElement()
+                .satisfies(e -> assertThat(e.getServiceEndpoints()).isEqualTo(entry.getServiceEndpoints()));
+    }
+
+    @Test
     void serviceEndpointsPersistRealNodeIdNotListIndex() {
         // given — an entry whose node_id (99) is far larger than any position a list index would produce for its
         // three endpoints (0, 1, 2). If serviceEndpoints were a keyed List, Spring Data JDBC would write the list

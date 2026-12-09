@@ -16,6 +16,7 @@ import org.springframework.data.annotation.AccessType;
 import org.springframework.data.annotation.Transient;
 import org.springframework.data.domain.Persistable;
 import org.springframework.data.relational.core.mapping.Embedded;
+import org.springframework.data.relational.core.mapping.InsertOnlyProperty;
 import org.springframework.data.relational.core.mapping.Table;
 
 @AllArgsConstructor(access = AccessLevel.PRIVATE) // For Builder
@@ -31,10 +32,13 @@ public class EntityTransaction implements Persistable<Id> {
     @Transient
     private Long entityId;
 
+    @InsertOnlyProperty
     private EntityId payerAccountId;
 
+    @InsertOnlyProperty
     private Integer result;
 
+    @InsertOnlyProperty
     private Integer type;
 
     public void setId(Id id) {

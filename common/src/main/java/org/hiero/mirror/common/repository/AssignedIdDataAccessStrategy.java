@@ -80,7 +80,7 @@ public class AssignedIdDataAccessStrategy extends DelegatingDataAccessStrategy {
     }
 
     // TODO: retest whether this override is still needed after upgrading spring-data-relational
-    // (https://github.com/spring-projects/spring-data-relational/issues/2313). As of 4.2.0, super.update() still emits
+    // (https://github.com/spring-projects/spring-data-relational/issues/2338). As of 4.2.0, super.update() still emits
     // the embedded id columns in the UPDATE SET clause, which Citus rejects for the distribution column ("modifying the
     // partition value of rows is not allowed"). To verify: delegate to super.update() and run
     // TokenAccountRepositoryTest.saveUpdatesExisting on the v2 profile with --rerun, since the build cache doesn't key
@@ -101,13 +101,11 @@ public class AssignedIdDataAccessStrategy extends DelegatingDataAccessStrategy {
             if (entity.isIdProperty(property) || !property.isWritable() || property.isInsertOnly()) {
                 continue;
             }
-            // Fail instead of silently not writing the columns of a non-id embedded value
-            if (property.isEmbedded()) {
-                throw new UnsupportedOperationException(
-                        "Unable to update embedded property %s of %s".formatted(property.getName(), domainType));
-            }
-            if (property.isEntity()) {
-                continue;
+            // Fail instead of silently not writing the columns of a non-id embedded value, or of a property mapped as a
+            // related entity, such as a complex type without a write converter
+            if (property.isEmbedded() || property.isEntity()) {
+                throw new UnsupportedOperationException("Unable to update %s property %s of %s"
+                        .formatted(property.isEmbedded() ? "embedded" : "entity", property.getName(), domainType));
             }
             final var column = property.getColumnName();
             addParameter(parameters, column, property, accessor.getProperty(property));

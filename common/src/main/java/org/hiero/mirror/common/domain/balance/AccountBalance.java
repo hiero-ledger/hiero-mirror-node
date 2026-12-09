@@ -31,6 +31,7 @@ public class AccountBalance implements Persistable<AccountBalance.Id>, StreamIte
     @Builder.Default
     @EqualsAndHashCode.Exclude
     @JsonIgnore
+    // Not mapped: AccountBalanceFileParser saves token balances separately
     @Transient
     private List<TokenBalance> tokenBalances = new ArrayList<>();
 

@@ -76,14 +76,14 @@ public class CompositeBatchPersister implements BatchPersister {
         }
     }
 
-    // Finds which parent class has the Table annotation to get an accurate table name
+    // Finds which parent class has the Table annotation to get an accurate table name. Table is @Inherited, unlike the
+    // JPA Entity annotation, so only a class that declares it itself counts.
     private Class<?> getEntityClass(Class<?> domainClass) {
         if (domainClass == null || domainClass == Object.class) {
             throw new IllegalStateException("Unable to find Table annotation");
         }
 
-        var table = AnnotationUtils.getAnnotation(domainClass, Table.class);
-        if (table != null) {
+        if (AnnotationUtils.isAnnotationDeclaredLocally(Table.class, domainClass)) {
             return domainClass;
         }
 

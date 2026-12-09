@@ -22,6 +22,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -173,10 +174,13 @@ public class AddressBookServiceImpl implements AddressBookService {
                     nodeStakes.size());
         }
 
-        for (final var e : addressBook.getEntries()) {
-            if (StringUtils.isNotBlank(importerProperties.getNodePublicKey())) {
-                e.setPublicKey(importerProperties.getNodePublicKey());
-            }
+        for (final var entry : addressBook.getEntries()) {
+            // Copy instead of changing the entry in place, since publicKey is part of its hash code in the set
+            final var e = StringUtils.isNotBlank(importerProperties.getNodePublicKey())
+                    ? entry.toBuilder()
+                            .publicKey(importerProperties.getNodePublicKey())
+                            .build()
+                    : entry;
             var nodeStake = nodeStakes.get(e.getNodeId());
             nodes.add(new ConsensusNodeWrapper(e, nodeStake, nodeCount, totalStake));
         }
@@ -223,7 +227,7 @@ public class AddressBookServiceImpl implements AddressBookService {
                 Collection<AddressBookEntry> addressBookEntryCollection =
                         retrieveNodeAddressesFromAddressBook(nodeAddressBook, startConsensusTimestamp);
 
-                addressBookBuilder.entries(new HashSet<>(addressBookEntryCollection));
+                addressBookBuilder.entries(new LinkedHashSet<>(addressBookEntryCollection));
             }
         } catch (Exception e) {
             log.warn("Unable to parse address book: {}", e.getMessage());

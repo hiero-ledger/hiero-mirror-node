@@ -1226,6 +1226,26 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
     }
 
     @Test
+    void getNodesWithNodePublicKey() {
+        // Every node has its own public key, so the configured key must replace all but one of them
+        final var entries = addressBookService.getCurrent().getEntries();
+        assertThat(entries).extracting(AddressBookEntry::getPublicKey).doesNotHaveDuplicates();
+        final var publicKey = entries.iterator().next().getPublicKey();
+        final var expected =
+                AddressBookEntry.builder().publicKey(publicKey).build().getPublicKeyObject();
+        importerProperties.setNodePublicKey(publicKey);
+
+        try {
+            assertThat(addressBookService.getNodes())
+                    .hasSize(TEST_INITIAL_ADDRESS_BOOK_NODE_COUNT)
+                    .extracting(ConsensusNode::getPublicKey)
+                    .containsOnly(expected);
+        } finally {
+            importerProperties.setNodePublicKey(null);
+        }
+    }
+
+    @Test
     void refresh() {
         long timestamp = domainBuilder.timestamp();
         domainBuilder

@@ -2,7 +2,7 @@
 
 package org.hiero.mirror.common.domain.addressbook;
 
-import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Set;
 import lombok.AccessLevel;
 import lombok.AllArgsConstructor;
@@ -33,7 +33,7 @@ public class AddressBook {
     @EqualsAndHashCode.Exclude
     @Builder.Default
     @MappedCollection(idColumn = "consensus_timestamp")
-    private Set<AddressBookEntry> entries = new HashSet<>();
+    private Set<AddressBookEntry> entries = new LinkedHashSet<>();
 
     @ToString.Exclude
     private byte[] fileData;

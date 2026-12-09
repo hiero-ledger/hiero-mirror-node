@@ -43,12 +43,36 @@ public class MergingJdbcRepository<T, ID> extends SimpleJdbcRepository<T, ID> {
                 : entityOperations.insert(instance);
     }
 
+    /**
+     * Saves the entities in their input order like save(), but inserts each run of consecutive new entities with one
+     * batched insertAll() instead of one insert per entity.
+     */
     @Transactional
     @Override
     public <S extends T> List<S> saveAll(Iterable<S> entities) {
-        var result = new ArrayList<S>();
-        entities.forEach(instance -> result.add(save(instance)));
+        final var result = new ArrayList<S>();
+        final var newEntities = new ArrayList<S>();
+        for (final var instance : entities) {
+            if (isNew(instance)) {
+                newEntities.add(instance);
+                continue;
+            }
+
+            insertAll(newEntities, result);
+            result.add(save(instance));
+        }
+
+        insertAll(newEntities, result);
         return result;
+    }
+
+    private <S extends T> void insertAll(List<S> newEntities, List<S> result) {
+        if (newEntities.isEmpty()) {
+            return;
+        }
+
+        entityOperations.insertAll(newEntities).forEach(result::add);
+        newEntities.clear();
     }
 
     private boolean isNew(T instance) {
