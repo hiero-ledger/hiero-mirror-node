@@ -44,6 +44,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.core.io.ClassPathResource;
 
 @RequiredArgsConstructor
@@ -416,7 +417,7 @@ final class FeeEstimationServiceTest extends RestJavaIntegrationTest {
     void estimatesFeesForAllKnownTransactionTypes() {
         for (final var type : TransactionType.values()) {
             final var supplier = recordItemBuilder.lookup(type);
-            if (type == TransactionType.UNKNOWN || type.name().startsWith("CLPR") || supplier == null) {
+            if (type == TransactionType.UNKNOWN || supplier == null) {
                 continue;
             }
             final var txn = toPbj(supplier.get().build().getTransaction());
@@ -444,6 +445,42 @@ final class FeeEstimationServiceTest extends RestJavaIntegrationTest {
                 assertLimitOrUnknownType(e);
             }
         }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(
+            value = TransactionType.class,
+            names = {
+                "CLPRCREATECHANNEL",
+                "CLPRCREATECONNECTOR",
+                "CLPRDELETECHANNEL",
+                "CLPRDELETECONNECTOR",
+                "CLPREVICTPEERENDPOINT",
+                "CLPRSUBMITBUNDLE",
+                "CLPRUPDATELEDGERCONFIGURATION"
+            })
+    void estimatesFeesForClprTransactionTypes(final TransactionType type) {
+        final var txn = toPbj(recordItemBuilder.lookup(type).get().build().getTransaction());
+
+        for (final var mode : FeeEstimateMode.values()) {
+            assertThat(service.estimateFees(txn, mode, 0).totalTinycents())
+                    .as("%s fee for %s", mode, type)
+                    .isPositive();
+        }
+    }
+
+    @Test
+    void clprMaintenanceHasNoFee() {
+        // System-initiated and never charged, so the fee schedule intentionally has no entry for it.
+        final var txn = toPbj(recordItemBuilder
+                .lookup(TransactionType.CLPRMAINTENANCE)
+                .get()
+                .build()
+                .getTransaction());
+
+        assertThatThrownBy(() -> service.estimateFees(txn, FeeEstimateMode.INTRINSIC, 0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Unknown transaction type");
     }
 
     @Test

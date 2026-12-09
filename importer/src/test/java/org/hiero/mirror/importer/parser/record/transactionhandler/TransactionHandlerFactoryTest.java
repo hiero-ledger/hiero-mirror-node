@@ -17,7 +17,10 @@ class TransactionHandlerFactoryTest extends ImporterIntegrationTest {
 
     // Their state is applied generically by ClprStateChangeHandler, so no dedicated handler is registered
     private static final Set<TransactionType> DEFAULT_HANDLED_TYPES =
-            EnumSet.of(TransactionType.CLPRSUBMITBUNDLE, TransactionType.CLPRUPDATELEDGERCONFIGURATION);
+            EnumSet.of(
+                    TransactionType.CLPREVICTPEERENDPOINT,
+                    TransactionType.CLPRSUBMITBUNDLE,
+                    TransactionType.CLPRUPDATELEDGERCONFIGURATION);
 
     private final TransactionHandlerFactory transactionHandlerFactory;
 

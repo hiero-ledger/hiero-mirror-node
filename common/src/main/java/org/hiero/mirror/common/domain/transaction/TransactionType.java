@@ -79,6 +79,7 @@ public enum TransactionType {
     CLPRCREATECONNECTOR(88, EntityOperation.NONE),
     CLPRDELETECONNECTOR(89, EntityOperation.NONE),
     CLPRMAINTENANCE(92, EntityOperation.NONE),
+    CLPREVICTPEERENDPOINT(93, EntityOperation.NONE),
     CLPRCREATECHANNEL(94, EntityOperation.NONE);
 
     private static final Map<Integer, TransactionType> idMap =
