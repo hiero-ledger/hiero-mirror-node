@@ -10,7 +10,7 @@ const urlTag = '/clpr/channels/{channelId}/messages';
 // Unlike isValidListResponse, an empty list is valid since a channel may not have any messages yet
 const isValidMessagesResponse = (response) => isSuccess(response) && Array.isArray(JSON.parse(response.body)[messages]);
 
-// The timestamp defaults to the maximum range ending now
+// The newest messages of the channel
 const getUrl = (testParameters) =>
   `/clpr/channels/${testParameters['DEFAULT_CLPR_CHANNEL_ID']}/messages?limit=${testParameters['DEFAULT_LIMIT']}&order=desc`;
 

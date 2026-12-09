@@ -10,7 +10,6 @@ import com.hederahashgraph.api.proto.java.ClprChannelStatus;
 import com.hederahashgraph.api.proto.java.ClprMessagePayload.PayloadCase;
 import com.hederahashgraph.api.proto.java.ClprMessageReplyStatus;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
@@ -280,8 +279,6 @@ final class ClprControllerTest extends ControllerTest {
     @Nested
     final class MessagesEndpointTest extends EndpointTest {
 
-        private static final String RANGE = "timestamp=gte:0&timestamp=lte:1";
-
         private byte[] channelId;
 
         @Override
@@ -293,7 +290,7 @@ final class ClprControllerTest extends ControllerTest {
         protected RequestHeadersSpec<?> defaultRequest(RequestHeadersUriSpec<?> uriSpec) {
             channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
             persistMessage(channelId, 100L, PayloadCase.MESSAGE.getNumber());
-            return uriSpec.uri("/{id}/messages?timestamp=gte:0&timestamp=lte:1", hex(channelId));
+            return uriSpec.uri("/{id}/messages", hex(channelId));
         }
 
         @Test
@@ -305,7 +302,7 @@ final class ClprControllerTest extends ControllerTest {
             persistMessage(domainBuilder.bytes(32), 150L, PayloadCase.MESSAGE.getNumber()); // another channel
 
             // when
-            final var actual = get("timestamp=gte:0&timestamp=lte:1");
+            final var actual = get("");
 
             // then
             assertThat(actual.getBody()).isNotNull().satisfies(response -> {
@@ -321,13 +318,26 @@ final class ClprControllerTest extends ControllerTest {
             channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
 
             // when
-            final var actual = get("timestamp=gte:0&timestamp=lte:1");
+            final var actual = get("");
 
             // then
             assertThat(actual.getBody()).isNotNull().satisfies(response -> {
                 assertThat(response.getMessages()).isEmpty();
                 assertThat(response.getLinks().getNext()).isNull();
             });
+        }
+
+        @Test
+        void unknownChannel() {
+            // given
+            channelId = domainBuilder.bytes(32);
+
+            // when
+            final var actual = get("");
+
+            // then
+            assertThat(actual.getBody().getMessages()).isEmpty();
+            assertThat(actual.getBody().getLinks().getNext()).isNull();
         }
 
         @Test
@@ -347,7 +357,7 @@ final class ClprControllerTest extends ControllerTest {
             persistMessage(channelId, 200L, 2L, PayloadCase.MESSAGE.getNumber());
 
             // when
-            final var actual = get("timestamp=gte:0&timestamp=lte:1&order=asc");
+            final var actual = get("order=asc");
 
             // then
             assertThat(actual.getBody().getMessages())
@@ -356,19 +366,15 @@ final class ClprControllerTest extends ControllerTest {
         }
 
         @Test
-        void orderAndTimestamp() {
+        void order() {
             // given
             channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
-            persistMessage(channelId, 100L, PayloadCase.MESSAGE.getNumber());
             final var data = persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
             final var response = persistResponse(channelId, 300L);
-            persistMessage(channelId, 400L, PayloadCase.MESSAGE.getNumber());
 
-            // when
-            final var actual = get("timestamp=gt:0.000000100&timestamp=lt:0.000000400");
-
-            // then
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(response, data)));
+            // when / then
+            assertThat(get("").getBody().getMessages()).isEqualTo(messageMapper.map(asData(response, data)));
+            assertThat(get("order=asc").getBody().getMessages()).isEqualTo(messageMapper.map(asData(data, response)));
         }
 
         @Test
@@ -380,7 +386,7 @@ final class ClprControllerTest extends ControllerTest {
             final var control = persistControl(channelId, 300L);
 
             // when
-            final var actual = get("timestamp=gte:0&timestamp=lte:1&order=asc");
+            final var actual = get("order=asc");
 
             // then
             assertThat(actual.getBody().getMessages())
@@ -406,6 +412,20 @@ final class ClprControllerTest extends ControllerTest {
         }
 
         @Test
+        void byConnectorId() {
+            // given
+            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
+            final var message = persistMessage(channelId, 100L, PayloadCase.MESSAGE.getNumber());
+            persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
+
+            // when
+            final var actual = get("connector.id=" + hex(message.getConnectorId()));
+
+            // then
+            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(message)));
+        }
+
+        @Test
         void byConnectorIdExcludesResponseAndControl() {
             // given
             channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
@@ -414,139 +434,29 @@ final class ClprControllerTest extends ControllerTest {
             persistControl(channelId, 300L);
 
             // when
-            final var actual = get("timestamp=gte:0&timestamp=lte:1&connector.id=" + hex(data.getConnectorId()));
+            final var actual = get("connector.id=" + hex(data.getConnectorId()));
 
             // then
             assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(data)));
         }
 
         @Test
-        void timestampEqIsExactMatch() {
-            // given
-            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
-            persistMessage(channelId, 100L, PayloadCase.MESSAGE.getNumber());
-            final var exact = persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
-            persistMessage(channelId, 300L, PayloadCase.MESSAGE.getNumber());
-
-            // when
-            final var actual = get("timestamp=eq:0.000000200");
-
-            // then
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(exact)));
-        }
-
-        @Test
-        void messagesSharingTimestampArePagedByMessageId() {
-            // given: three messages of one bundle share a timestamp
-            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
-            final var first = persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
-            final var second = persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
-            final var third = persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
-
-            // when
-            final var page1 = get("timestamp=gte:0&timestamp=lte:1&limit=1");
-
-            // then: the next link continues from the last message, and no message is skipped or repeated
-            assertThat(page1.getBody().getMessages()).isEqualTo(messageMapper.map(asData(third)));
-            assertThat(page1.getBody().getLinks().getNext())
-                    .endsWith("/messages?timestamp=gte:0&timestamp=lte:0.000000200&limit=1&message.id=lt:"
-                            + third.getMessageId());
-            final var page2 = follow(page1);
-            assertThat(page2.getBody().getMessages()).isEqualTo(messageMapper.map(asData(second)));
-            final var page3 = follow(page2);
-            assertThat(page3.getBody().getMessages()).isEqualTo(messageMapper.map(asData(first)));
-            assertThat(follow(page3).getBody().getMessages()).isEmpty();
-        }
-
-        @Test
-        void messagesSharingTimestampArePagedAscending() {
-            // given
-            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
-            final var first = persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
-            final var second = persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
-
-            // when
-            final var page1 = get("timestamp=gte:0&timestamp=lte:1&limit=1&order=asc");
-
-            // then
-            assertThat(page1.getBody().getMessages()).isEqualTo(messageMapper.map(asData(first)));
-            assertThat(page1.getBody().getLinks().getNext())
-                    .contains("timestamp=gte:0.000000200")
-                    .contains("message.id=gt:" + first.getMessageId());
-            assertThat(follow(page1).getBody().getMessages()).isEqualTo(messageMapper.map(asData(second)));
-        }
-
-        @Test
-        void singleTimestampRangeLinksOnByMessageId() {
-            // given
-            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
-            final var first = persistMessage(channelId, 100_000_000_000L, PayloadCase.MESSAGE.getNumber());
-            final var second = persistMessage(channelId, 100_000_000_000L, PayloadCase.MESSAGE.getNumber());
-
-            // when
-            final var page1 = get("timestamp=gte:100.000000000&timestamp=lte:100.000000000&limit=1");
-
-            // then: the link keeps the range and adds the message id, instead of an empty exclusive timestamp range
-            assertThat(page1.getBody().getMessages()).isEqualTo(messageMapper.map(asData(second)));
-            assertThat(page1.getBody().getLinks().getNext())
-                    .endsWith("/messages?timestamp=gte:100.000000000&timestamp=lte:100.000000000&limit=1&message.id=lt:"
-                            + second.getMessageId());
-            assertThat(follow(page1).getBody().getMessages()).isEqualTo(messageMapper.map(asData(first)));
-        }
-
-        @Test
-        void timestampEqualLinksOnByMessageId() {
-            // given
-            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
-            final var first = persistMessage(channelId, 100_000_000_000L, PayloadCase.MESSAGE.getNumber());
-            final var second = persistMessage(channelId, 100_000_000_000L, PayloadCase.MESSAGE.getNumber());
-
-            // when
-            final var page1 = get("timestamp=eq:100.000000000&limit=1");
-
-            // then
-            assertThat(page1.getBody().getMessages()).isEqualTo(messageMapper.map(asData(second)));
-            assertThat(page1.getBody().getLinks().getNext())
-                    .endsWith("/messages?timestamp=eq:100.000000000&limit=1&message.id=lt:" + second.getMessageId());
-            assertThat(follow(page1).getBody().getMessages()).isEqualTo(messageMapper.map(asData(first)));
-        }
-
-        @Test
-        void messageIdWithoutTimestampIgnoresDefaultRange() {
-            // given: the messages are older than the default range
+        void oldMessagesAreReturnedWithoutAnyTimestampRange() {
+            // given: the messages are far older than any default range
             final long now = DomainUtils.now();
-            channelId = persistChannel(now - Duration.ofDays(100).toNanos(), ClprChannelStatus.ACTIVE)
+            channelId = persistChannel(now - Duration.ofDays(400).toNanos(), ClprChannelStatus.ACTIVE)
                     .getChannelId();
-            persistMessage(channelId, now - Duration.ofDays(90).toNanos(), PayloadCase.MESSAGE.getNumber());
+            final var first =
+                    persistMessage(channelId, now - Duration.ofDays(390).toNanos(), PayloadCase.MESSAGE.getNumber());
             final var second =
-                    persistMessage(channelId, now - Duration.ofDays(80).toNanos(), PayloadCase.MESSAGE.getNumber());
-            final var third =
-                    persistMessage(channelId, now - Duration.ofDays(70).toNanos(), PayloadCase.MESSAGE.getNumber());
+                    persistMessage(channelId, now - Duration.ofDays(380).toNanos(), PayloadCase.MESSAGE.getNumber());
 
             // when
-            final var actual = get("message.id=gte:%d".formatted(second.getMessageId()));
+            final var actual = get("");
 
-            // then: there's no truncation, so nothing links on to an older range
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(third, second)));
+            // then
+            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(second, first)));
             assertThat(actual.getBody().getLinks().getNext()).isNull();
-        }
-
-        @Test
-        void messageIdEqual() {
-            // given: the messages are older than the default range
-            final long now = DomainUtils.now();
-            channelId = persistChannel(now - Duration.ofDays(100).toNanos(), ClprChannelStatus.ACTIVE)
-                    .getChannelId();
-            persistMessage(channelId, now - Duration.ofDays(90).toNanos(), PayloadCase.MESSAGE.getNumber());
-            final var second =
-                    persistMessage(channelId, now - Duration.ofDays(80).toNanos(), PayloadCase.MESSAGE.getNumber());
-            persistMessage(channelId, now - Duration.ofDays(70).toNanos(), PayloadCase.MESSAGE.getNumber());
-
-            // when
-            final var actual = get("message.id=eq:%d".formatted(second.getMessageId()));
-
-            // then
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(second)));
         }
 
         @Test
@@ -554,264 +464,45 @@ final class ClprControllerTest extends ControllerTest {
             // given
             channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
             persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
-            final var second = persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
-            persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
+            final var second = persistMessage(channelId, 300L, PayloadCase.MESSAGE.getNumber());
+            final var third = persistMessage(channelId, 400L, PayloadCase.MESSAGE.getNumber());
+            persistMessage(channelId, 500L, PayloadCase.MESSAGE.getNumber());
 
             // when
-            final var actual = get("timestamp=gte:0&timestamp=lte:1&message.id=gte:%d&message.id=lte:%d"
-                    .formatted(second.getMessageId(), second.getMessageId()));
+            final var actual =
+                    get("message.id=gte:%d&message.id=lte:%d".formatted(second.getMessageId(), third.getMessageId()));
+
+            // then
+            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(third, second)));
+        }
+
+        @Test
+        void messageIdEqual() {
+            // given
+            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
+            persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
+            final var second = persistMessage(channelId, 300L, PayloadCase.MESSAGE.getNumber());
+            persistMessage(channelId, 400L, PayloadCase.MESSAGE.getNumber());
+
+            // when
+            final var actual = get("message.id=eq:%d".formatted(second.getMessageId()));
 
             // then
             assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(second)));
-        }
-
-        @Test
-        void explicitRangeOverMaximumIsTruncatedAndLinksOnToOlderMessages() {
-            // given: a 60 day range, with one message in its newest 30 days and one before
-            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
-            final var older = persistMessage(channelId, 1_000_000_000L, PayloadCase.MESSAGE.getNumber());
-            final var newer = persistMessage(channelId, 4_000_000_000_000_000L, PayloadCase.MESSAGE.getNumber());
-
-            // when
-            final var actual = get("timestamp=gte:0&timestamp=lte:5184000");
-
-            // then: only the newest 30 days are returned, and the short page still links on
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(newer)));
-            assertThat(actual.getBody().getLinks().getNext())
-                    .endsWith("/messages?timestamp=gte:0&timestamp=lt:2592000.000000000");
-
-            // and the link returns the older message, which has nothing further
-            final var next = restClient
-                    .get()
-                    .uri(actual.getBody().getLinks().getNext().replace("/api/v1/clpr/channels", ""))
-                    .retrieve()
-                    .toEntity(ClprMessagesResponse.class);
-            assertThat(next.getBody().getMessages()).isEqualTo(messageMapper.map(asData(older)));
-            assertThat(next.getBody().getLinks().getNext()).isNull();
-        }
-
-        @Test
-        void explicitAscendingRangeOverMaximumIsTruncatedAndLinksOnToNewerMessages() {
-            // given
-            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
-            final var older = persistMessage(channelId, 1_000_000_000L, PayloadCase.MESSAGE.getNumber());
-            final var newer = persistMessage(channelId, 4_000_000_000_000_000L, PayloadCase.MESSAGE.getNumber());
-
-            // when
-            final var actual = get("timestamp=gte:0&timestamp=lte:5184000&order=asc");
-
-            // then
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(older)));
-            assertThat(actual.getBody().getLinks().getNext())
-                    .endsWith("/messages?timestamp=lte:5184000&timestamp=gt:2592000.000000000&order=asc");
-
-            // and the link returns the newer message, which has nothing further
-            final var next = restClient
-                    .get()
-                    .uri(actual.getBody().getLinks().getNext().replace("/api/v1/clpr/channels", ""))
-                    .retrieve()
-                    .toEntity(ClprMessagesResponse.class);
-            assertThat(next.getBody().getMessages()).isEqualTo(messageMapper.map(asData(newer)));
-            assertThat(next.getBody().getLinks().getNext()).isNull();
-        }
-
-        @Test
-        void defaultDescendingReturnsLatestWindowAndLinksOnToOlderMessages() {
-            // given: the channel is older than the default window, and one message is before it
-            final long created = DomainUtils.now() - Duration.ofDays(45).toNanos();
-            channelId = persistChannel(created, ClprChannelStatus.ACTIVE).getChannelId();
-            persistMessage(
-                    channelId, created + 1_000_000_000L, PayloadCase.MESSAGE.getNumber()); // before the default window
-            final var recent =
-                    persistMessage(channelId, DomainUtils.now() - 1_000_000_000L, PayloadCase.MESSAGE.getNumber());
-
-            // when
-            final var actual = get("");
-
-            // then: the short page still links on, to messages older than the window
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(recent)));
-            assertThat(actual.getBody().getLinks().getNext())
-                    .startsWith("/api/v1/clpr/channels/" + hex(channelId) + "/messages?timestamp=lt:");
-            assertThat(actual.getHeaders().containsHeader(HttpHeaders.LINK)).isTrue();
-
-            // and the link returns the older message, which has nothing further
-            final var next = restClient
-                    .get()
-                    .uri(actual.getBody().getLinks().getNext().replace("/api/v1/clpr/channels", ""))
-                    .retrieve()
-                    .toEntity(ClprMessagesResponse.class);
-            assertThat(next.getBody().getMessages()).hasSize(1);
-            assertThat(next.getBody().getLinks().getNext()).isNull();
-        }
-
-        @Test
-        void defaultDescendingQuietPeriodLongerThanWindowStillLinksToOlderMessages() {
-            // given: a channel 100 days old whose only message is 75 days old, so the latest windows are empty
-            final long now = DomainUtils.now();
-            channelId = persistChannel(now - Duration.ofDays(100).toNanos(), ClprChannelStatus.ACTIVE)
-                    .getChannelId();
-            final var message =
-                    persistMessage(channelId, now - Duration.ofDays(75).toNanos(), PayloadCase.MESSAGE.getNumber());
-
-            // when
-            final var first = get("");
-
-            // then: the empty first page still links on, so the client doesn't conclude there's no data
-            assertThat(first.getBody().getMessages()).isEmpty();
-            assertThat(first.getBody().getLinks().getNext())
-                    .startsWith("/api/v1/clpr/channels/" + hex(channelId) + "/messages?timestamp=lt:");
-
-            // and following the links reaches the message and then ends at the start of the history
-            final var found = new ArrayList<>(first.getBody().getMessages());
-            String next = first.getBody().getLinks().getNext();
-            int pages = 1;
-            while (next != null) {
-                assertThat(++pages).isLessThanOrEqualTo(6);
-                final var page = restClient
-                        .get()
-                        .uri(next.replace("/api/v1/clpr/channels", ""))
-                        .retrieve()
-                        .toEntity(ClprMessagesResponse.class);
-                found.addAll(page.getBody().getMessages());
-                next = page.getBody().getLinks().getNext();
-            }
-
-            assertThat(found).isEqualTo(messageMapper.map(asData(message)));
-        }
-
-        @Test
-        void defaultDescendingWithChannelInsideWindowHasNoNextLink() {
-            // given: the channel was created within the default window
-            final long created = DomainUtils.now() - 2_000_000_000L;
-            channelId = persistChannel(created, ClprChannelStatus.ACTIVE).getChannelId();
-            final var message = persistMessage(channelId, created + 1_000_000_000L, PayloadCase.MESSAGE.getNumber());
-
-            // when
-            final var actual = get("");
-
-            // then
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(message)));
-            assertThat(actual.getBody().getLinks().getNext()).isNull();
-            assertThat(actual.getHeaders().containsHeader(HttpHeaders.LINK)).isFalse();
-        }
-
-        @Test
-        void defaultAscendingStartsAtChannelCreationAndLinksOnToNewerMessages() {
-            // given: the channel is older than the maximum range, with one message at its start and one now
-            final long created = DomainUtils.now() - Duration.ofDays(45).toNanos();
-            channelId = persistChannel(created, ClprChannelStatus.ACTIVE).getChannelId();
-            final var oldest = persistMessage(channelId, created + 1_000_000_000L, PayloadCase.MESSAGE.getNumber());
-            final var recent =
-                    persistMessage(channelId, DomainUtils.now() - 1_000_000_000L, PayloadCase.MESSAGE.getNumber());
-
-            // when
-            final var actual = get("order=asc");
-
-            // then: the first window is the oldest, and the short page still links on to newer messages
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(oldest)));
-            assertThat(actual.getBody().getLinks().getNext())
-                    .startsWith("/api/v1/clpr/channels/" + hex(channelId) + "/messages?order=asc&timestamp=gt:");
-
-            // and the link returns the newer message, which has nothing further
-            final var next = restClient
-                    .get()
-                    .uri(actual.getBody().getLinks().getNext().replace("/api/v1/clpr/channels", ""))
-                    .retrieve()
-                    .toEntity(ClprMessagesResponse.class);
-            assertThat(next.getBody().getMessages()).isEqualTo(messageMapper.map(asData(recent)));
-            assertThat(next.getBody().getLinks().getNext()).isNull();
-        }
-
-        @Test
-        void defaultAscendingWithChannelInsideWindowHasNoNextLink() {
-            // given: the channel was created within the maximum range
-            final long created = DomainUtils.now() - 3_000_000_000L;
-            channelId = persistChannel(created, ClprChannelStatus.ACTIVE).getChannelId();
-            final var first = persistMessage(channelId, created + 1_000_000_000L, PayloadCase.MESSAGE.getNumber());
-            final var second = persistMessage(channelId, created + 2_000_000_000L, PayloadCase.MESSAGE.getNumber());
-
-            // when
-            final var actual = get("order=asc");
-
-            // then
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(first, second)));
             assertThat(actual.getBody().getLinks().getNext()).isNull();
         }
 
         @Test
-        void defaultWithFullPageLinksFromLastMessage() {
+        void messageIdEqualOfUnknownMessage() {
             // given
             channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
-            final long now = DomainUtils.now();
-            persistMessage(channelId, now - 3_000_000_000L, PayloadCase.MESSAGE.getNumber());
-            final var message2 = persistMessage(channelId, now - 2_000_000_000L, PayloadCase.MESSAGE.getNumber());
-            final var message3 = persistMessage(channelId, now - 1_000_000_000L, PayloadCase.MESSAGE.getNumber());
-
-            // when
-            final var actual = get("limit=2");
-
-            // then
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(message3, message2)));
-            assertThat(actual.getBody().getLinks().getNext())
-                    .isEqualTo("/api/v1/clpr/channels/" + hex(channelId) + "/messages?limit=2&timestamp=lte:"
-                            + DomainUtils.toTimestamp(message2.getConsensusTimestamp()) + "&message.id=lt:"
-                            + message2.getMessageId());
-        }
-
-        @Test
-        void defaultUnknownChannel() {
-            // given
-            channelId = domainBuilder.bytes(32);
-
-            // when
-            final var actual = get("");
-
-            // then
-            assertThat(actual.getBody().getMessages()).isEmpty();
-            assertThat(actual.getBody().getLinks().getNext()).isNull();
-        }
-
-        @Test
-        void timestampRangeOfExactlyMaximumSucceeds() {
-            // given: 30 days is 2592000 seconds, so the range is [0.000000100, 2592000.000000100]
-            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
-            final var first = persistMessage(channelId, 100L, PayloadCase.MESSAGE.getNumber());
-            final var last = persistMessage(channelId, 2_592_000_000_000_100L, PayloadCase.MESSAGE.getNumber());
-
-            // when
-            final var actual = get("timestamp=gte:0.000000100&timestamp=lte:2592000.000000100&order=asc");
-
-            // then
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(first, last)));
-        }
-
-        @Test
-        void timestampRangeOfExactlyMaximumWithConnectorId() {
-            // given
-            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
-            final var first = persistMessage(channelId, 100L, PayloadCase.MESSAGE.getNumber());
-            persistMessage(channelId, 2_592_000_000_000_100L, PayloadCase.MESSAGE.getNumber()); // another connector
-
-            // when
-            final var actual = get("timestamp=gte:0.000000100&timestamp=lte:2592000.000000100&connector.id="
-                    + hex(first.getConnectorId()));
-
-            // then
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(first)));
-        }
-
-        @Test
-        void byConnectorId() {
-            // given
-            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
-            final var message = persistMessage(channelId, 100L, PayloadCase.MESSAGE.getNumber());
             persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
 
             // when
-            final var actual = get("timestamp=gte:0&timestamp=lte:1&connector.id=" + hex(message.getConnectorId()));
+            final var actual = get("message.id=eq:999");
 
             // then
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(message)));
+            assertThat(actual.getBody().getMessages()).isEmpty();
         }
 
         @Test
@@ -823,37 +514,72 @@ final class ClprControllerTest extends ControllerTest {
             final var message3 = persistMessage(channelId, 300L, PayloadCase.MESSAGE.getNumber());
 
             // when
-            final var actual = get("timestamp=gte:0&timestamp=lte:1&limit=2");
+            final var actual = get("limit=2");
 
             // then
             assertThat(actual.getBody()).isNotNull().satisfies(response -> {
                 assertThat(response.getMessages()).isEqualTo(messageMapper.map(asData(message3, message2)));
                 assertThat(response.getLinks().getNext()).startsWith("/api/v1/clpr/channels/");
                 assertThat(response.getLinks().getNext())
-                        .endsWith("/messages?timestamp=gte:0&timestamp=lte:0.000000200&limit=2&message.id=lt:"
-                                + message2.getMessageId());
+                        .endsWith("/messages?limit=2&message.id=lt:" + message2.getMessageId());
             });
             assertThat(actual.getHeaders().containsHeader(HttpHeaders.LINK)).isTrue();
+        }
+
+        @Test
+        void pagesThroughAllMessagesDescending() {
+            // given: messages of one bundle share a timestamp
+            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
+            final var first = persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
+            final var second = persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
+            final var third = persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
+
+            // when
+            final var page1 = get("limit=1");
+
+            // then: the next link continues from the last message, and no message is skipped or repeated
+            assertThat(page1.getBody().getMessages()).isEqualTo(messageMapper.map(asData(third)));
+            final var page2 = follow(page1);
+            assertThat(page2.getBody().getMessages()).isEqualTo(messageMapper.map(asData(second)));
+            final var page3 = follow(page2);
+            assertThat(page3.getBody().getMessages()).isEqualTo(messageMapper.map(asData(first)));
+            assertThat(page3.getBody().getLinks().getNext()).endsWith("message.id=lt:" + first.getMessageId());
+            assertThat(follow(page3).getBody().getMessages()).isEmpty();
+        }
+
+        @Test
+        void pagesThroughAllMessagesAscending() {
+            // given
+            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
+            final var first = persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
+            final var second = persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
+
+            // when
+            final var page1 = get("limit=1&order=asc");
+
+            // then
+            assertThat(page1.getBody().getMessages()).isEqualTo(messageMapper.map(asData(first)));
+            assertThat(page1.getBody().getLinks().getNext())
+                    .contains("order=asc")
+                    .contains("message.id=gt:" + first.getMessageId());
+            assertThat(follow(page1).getBody().getMessages()).isEqualTo(messageMapper.map(asData(second)));
         }
 
         @ParameterizedTest
         @ValueSource(
                 strings = {
-                    "timestamp=gte:0&timestamp=lte:1&connector.id=0x1234",
-                    "timestamp=gte:0&timestamp=lte:1&limit=0",
-                    "timestamp=gte:0&timestamp=lte:1&limit=101",
-                    "timestamp=gte:0&timestamp=lte:1&order=up",
-                    "timestamp=gte:0&timestamp=lte:1&message.id=ne:5",
-                    "timestamp=gte:0&timestamp=lte:1&message.id=eq:5&message.id=gt:1",
-                    "timestamp=gte:0&timestamp=lte:1&message.id=gt:-1",
-                    "timestamp=gte:0&timestamp=lte:1&message.id=gte:5&message.id=lt:5",
-                    "timestamp=gte:0&timestamp=lte:1&connector.id=eq:0x"
-                            + "abababababababababababababababababababababababababababababababab",
-                    "timestamp=ne:1",
-                    "timestamp=abc",
-                    "timestamp=gt:1&timestamp=gt:2",
-                    "timestamp=gte:2&timestamp=lte:1",
-                    "timestamp=1&timestamp=2&timestamp=3",
+                    "connector.id=0x1234",
+                    "limit=0",
+                    "limit=101",
+                    "order=up",
+                    "message.id=ne:5",
+                    "message.id=eq:5&message.id=gt:1",
+                    "message.id=gt:-1",
+                    "message.id=gte:5&message.id=lt:5",
+                    "message.id=gt:1&message.id=gte:2",
+                    "message.id=abc",
+                    "message.id=1&message.id=2&message.id=3",
+                    "connector.id=eq:0xabababababababababababababababababababababababababababababababab",
                 })
         void invalidParameters(String query) {
             // when
@@ -871,11 +597,8 @@ final class ClprControllerTest extends ControllerTest {
         @ValueSource(strings = {"0x1234", "eq:0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809"})
         void invalidChannelId(String id) {
             // when
-            final var callable = (ThrowingCallable) () -> restClient
-                    .get()
-                    .uri("/{id}/messages?timestamp=gte:0&timestamp=lte:1", id)
-                    .retrieve()
-                    .toBodilessEntity();
+            final var callable = (ThrowingCallable)
+                    () -> restClient.get().uri("/{id}/messages", id).retrieve().toBodilessEntity();
 
             // then
             assertThatThrownBy(callable).isInstanceOf(HttpClientErrorException.BadRequest.class);

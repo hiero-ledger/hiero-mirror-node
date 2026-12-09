@@ -498,11 +498,9 @@ paths:
     get:
       summary: List CLPR messages on a channel
       description: >-
-        Returns the messages (Data, Response and Control) of a channel's outbound queue, ordered by consensus `timestamp` and
-        then by `message_id`, since the messages of one bundle share a timestamp.
-        `timestamp` defaults to the configured maximum range, and a wider range is truncated, so `links.next` crawls on
-        to where the history starts, the channel's creation or the connector's, when descending and up to now when
-        ascending, even across ranges with no messages.
+        Returns the messages (Data, Response and Control) of a channel's outbound queue, ordered by consensus timestamp
+        and then by `message_id`. Message ids are assigned in sequence per channel, so `message.id` is used to page
+        through the messages, and `links.next` continues from the last message id returned.
         `connector.id` only matches Data messages since Response and Control messages have no connector.
         `acknowledged` is true when the peer ledger has acknowledged the message.
       operationId: getClprMessages
@@ -512,7 +510,6 @@ paths:
         - $ref: "#/components/parameters/clprMessageIdQueryParam"
         - $ref: "#/components/parameters/limitQueryParam"
         - $ref: "#/components/parameters/orderQueryParamDesc"
-        - $ref: "#/components/parameters/timestampQueryParam"
       responses:
         200:
           description: OK
@@ -5657,7 +5654,7 @@ components:
           value: 0x4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c
     clprMessageIdQueryParam:
       name: message.id
-      description: The message id with a comparison operator. Messages sent in one bundle share a timestamp, so it can be used with `timestamp` to continue from a specific message, and `links.next` sets both. It can also be used without `timestamp`, in which case the default timestamp range doesn't apply. `eq` looks up a single message, and `ne` isn't supported.
+      description: The message id with a comparison operator. Message ids are assigned in sequence per channel, so it can be used to continue from a specific message, and `links.next` sets it. `eq` looks up a single message, and `ne` isn't supported.
       in: query
       explode: true
       examples:

@@ -29,7 +29,4 @@ public class ClprMessagesRequest {
 
     @Builder.Default
     private Direction order = Direction.DESC;
-
-    @Builder.Default
-    private Bound timestamp = Bound.EMPTY;
 }

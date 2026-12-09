@@ -15,11 +15,9 @@ import com.google.common.collect.ImmutableSortedMap;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
-import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import lombok.RequiredArgsConstructor;
-import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.rest.model.ClprChannel;
 import org.hiero.mirror.rest.model.ClprChannelStatus;
 import org.hiero.mirror.rest.model.ClprChannelsResponse;
@@ -57,8 +55,7 @@ final class ClprController {
     private static final Function<ClprChannel, Map<String, String>> EXTRACTOR =
             channel -> ImmutableSortedMap.of(TIMESTAMP, channel.getCreatedTimestamp());
     private static final Function<ClprMessage, Map<String, String>> MESSAGE_EXTRACTOR =
-            message -> ImmutableSortedMap.of(
-                    MESSAGE_ID, String.valueOf(message.getMessageId()), TIMESTAMP, message.getTimestamp());
+            message -> ImmutableSortedMap.of(MESSAGE_ID, String.valueOf(message.getMessageId()));
 
     private final ClprChannelMapper clprChannelMapper;
     private final ClprMessageMapper clprMessageMapper;
@@ -101,31 +98,19 @@ final class ClprController {
             @RequestParam(defaultValue = DEFAULT_LIMIT) @Positive @Max(MAX_LIMIT) int limit,
             @RequestParam(name = MESSAGE_ID, required = false, defaultValue = "") @Size(max = 2)
                     NumberRangeParameter[] messageIds,
-            @RequestParam(defaultValue = "desc") Direction order,
-            @RequestParam(name = TIMESTAMP, required = false, defaultValue = "") @Size(max = 2)
-                    TimestampParameter[] timestamps) {
+            @RequestParam(defaultValue = "desc") Direction order) {
         final var request = ClprMessagesRequest.builder()
                 .channelId(channelId)
                 .connectorId(connectorId)
                 .limit(limit)
                 .messageId(new Bound(messageIds, false, MESSAGE_ID, null))
                 .order(order)
-                .timestamp(getTimestampBound(false, timestamps))
                 .build();
 
-        final var result = clprService.getMessages(request);
-        final var messages = clprMessageMapper.map(result.messages());
-        final var page = PageRequest.of(0, limit, Sort.by(order, TIMESTAMP, MESSAGE_ID));
-        final var resumeTimestamp = result.resumeTimestamp();
-
-        // A full page links on from its last message. A short page of a default window may still have messages past
-        // the window, so link on from the window's edge, which the link factory builds from a single boundary value.
-        final var links = messages.size() < limit && resumeTimestamp != null
-                ? linkFactory.create(
-                        List.of(resumeTimestamp),
-                        PageRequest.of(0, 1, Sort.by(order, TIMESTAMP)),
-                        timestamp -> ImmutableSortedMap.of(TIMESTAMP, DomainUtils.toTimestamp(timestamp)))
-                : linkFactory.create(messages, page, MESSAGE_EXTRACTOR);
+        final var messages = clprMessageMapper.map(clprService.getMessages(request));
+        // Message ids are assigned in sequence per channel, so the next page continues from the last message id
+        final var page = PageRequest.of(0, limit, Sort.by(order, MESSAGE_ID));
+        final var links = linkFactory.create(messages, page, MESSAGE_EXTRACTOR);
 
         final var response = new ClprMessagesResponse();
         response.setLinks(links);

@@ -5,7 +5,6 @@ package org.hiero.mirror.restjava;
 import jakarta.annotation.PostConstruct;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
-import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -13,7 +12,6 @@ import java.util.TreeMap;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.Data;
-import org.hibernate.validator.constraints.time.DurationMin;
 import org.hiero.mirror.common.HederaNetwork;
 import org.hiero.mirror.common.validator.DataSizeMax;
 import org.hiero.mirror.common.validator.DataSizeMin;
@@ -27,10 +25,6 @@ import org.springframework.validation.annotation.Validated;
 @Validated
 @ConfigurationProperties("hiero.mirror.rest-java")
 public class RestJavaProperties {
-
-    @DurationMin(seconds = 1)
-    @NotNull
-    private Duration maxClprMessagesTimestampRange = Duration.ofDays(30);
 
     @DataSizeMax(Integer.MAX_VALUE)
     @DataSizeMin(1L)
