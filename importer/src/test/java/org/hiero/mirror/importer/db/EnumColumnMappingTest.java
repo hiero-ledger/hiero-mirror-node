@@ -20,7 +20,7 @@ import org.springframework.data.jdbc.core.mapping.JdbcMappingContext;
 import org.springframework.data.relational.core.mapping.RelationalPersistentEntity;
 
 /**
- * Guards the hand-maintained list of enums in OrdinalEnumJdbcConverters against the schema: an enum in an integer
+ * Guards the hand-maintained list of enums in OrdinalEnums against the schema: an enum in an integer
  * column must be in the list to be written and read as its ordinal, like the previous {@code @Enumerated(ORDINAL)}
  * mapping, and any other enum column is a native PostgreSQL enum.
  */

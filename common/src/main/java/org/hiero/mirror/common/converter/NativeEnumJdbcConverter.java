@@ -14,7 +14,7 @@ import org.springframework.data.relational.core.mapping.RelationalPersistentProp
 /**
  * Binds enum properties with the SQL type of their column. Spring Data JDBC resolves an enum property to VARCHAR and
  * skips writing converters for null values, which PostgreSQL rejects against both native enum and smallint columns.
- * Enums listed in {@link OrdinalEnumJdbcConverters} are stored as their ordinal and bind as SMALLINT; every other enum is
+ * Enums listed in {@code OrdinalEnums} are stored as their ordinal and bind as SMALLINT; every other enum is
  * a native PostgreSQL enum and binds its name as OTHER, so no per-enum writing converter and no connection-level
  * {@code stringtype=unspecified} is needed.
  */
@@ -35,6 +35,6 @@ public class NativeEnumJdbcConverter extends MappingJdbcConverter {
             return super.getTargetSqlType(property);
         }
 
-        return OrdinalEnumJdbcConverters.TYPES.containsKey(type) ? JDBCType.SMALLINT : JDBCType.OTHER;
+        return OrdinalEnums.TYPES.containsKey(type) ? JDBCType.SMALLINT : JDBCType.OTHER;
     }
 }

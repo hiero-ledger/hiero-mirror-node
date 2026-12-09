@@ -10,9 +10,9 @@ import org.junit.jupiter.api.Test;
 import org.postgresql.util.PGobject;
 import org.springframework.core.convert.TypeDescriptor;
 
-final class JsonbJdbcConvertersTest {
+final class JsonbToObjectConverterTest {
 
-    private final JsonbJdbcConverters.JsonbToObject jsonbToObject = new JsonbJdbcConverters.JsonbToObject();
+    private final JsonbToObjectConverter converter = new JsonbToObjectConverter();
 
     // Like the Hibernate JSON mapping: the list is read as is, null elements included, and can be appended to
     @Test
@@ -21,7 +21,7 @@ final class JsonbJdbcConvertersTest {
         jsonb.setType("jsonb");
         jsonb.setValue("[null]");
 
-        final var holder = (FixedFeesHolder) jsonbToObject.convert(
+        final var holder = (FixedFeesHolder) converter.convert(
                 jsonb, TypeDescriptor.valueOf(PGobject.class), TypeDescriptor.valueOf(FixedFeesHolder.class));
 
         assertThat(holder).isNotNull();

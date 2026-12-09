@@ -6,14 +6,19 @@ import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import java.util.List;
 import javax.sql.DataSource;
+import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.config.AddressBookEntryEndpointCallback;
 import org.hiero.mirror.common.config.CommonRuntimeHints;
-import org.hiero.mirror.common.converter.ByteArrayArrayJdbcConverters;
+import org.hiero.mirror.common.converter.ByteArrayArrayToJdbcValueConverter;
+import org.hiero.mirror.common.converter.ByteArrayArrayToMaxCustomFeesHolderConverter;
 import org.hiero.mirror.common.converter.EntityIdToLongConverter;
-import org.hiero.mirror.common.converter.JsonbJdbcConverters;
+import org.hiero.mirror.common.converter.IntegerToOrdinalEnumConverter;
+import org.hiero.mirror.common.converter.JsonbToObjectConverter;
 import org.hiero.mirror.common.converter.LongToEntityIdConverter;
+import org.hiero.mirror.common.converter.MaxCustomFeesHolderToJdbcValueConverter;
 import org.hiero.mirror.common.converter.NativeEnumJdbcConverter;
-import org.hiero.mirror.common.converter.OrdinalEnumJdbcConverters;
+import org.hiero.mirror.common.converter.ObjectToJsonbConverter;
+import org.hiero.mirror.common.converter.OrdinalEnumToIntegerConverter;
 import org.hiero.mirror.common.converter.PGobjectToRangeReadingConverter;
 import org.hiero.mirror.common.converter.RangeToPGobjectWritingConverter;
 import org.hiero.mirror.common.domain.SystemEntity;
@@ -51,13 +56,10 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 @ConfigurationPropertiesScan("org.hiero.mirror")
 @EnableConfigurationProperties(CommonProperties.class)
 @ImportRuntimeHints(CommonRuntimeHints.class)
+@RequiredArgsConstructor
 public final class CommonConfiguration extends AbstractJdbcConfiguration {
 
     private final ObjectProvider<DataSource> dataSourceProvider;
-
-    public CommonConfiguration(ObjectProvider<DataSource> dataSourceProvider) {
-        this.dataSourceProvider = dataSourceProvider;
-    }
 
     @Bean
     SystemEntity systemEntity(CommonProperties commonProperties) {
@@ -189,15 +191,15 @@ public final class CommonConfiguration extends AbstractJdbcConfiguration {
     @Override
     protected List<?> userConverters() {
         return List.of(
-                new ByteArrayArrayJdbcConverters.ByteArrayArrayToJdbcValue(),
-                new ByteArrayArrayJdbcConverters.ByteArrayArrayToMaxCustomFeesHolder(),
-                new ByteArrayArrayJdbcConverters.MaxCustomFeesHolderToJdbcValue(),
+                new ByteArrayArrayToJdbcValueConverter(),
+                new ByteArrayArrayToMaxCustomFeesHolderConverter(),
                 new EntityIdToLongConverter(),
-                new JsonbJdbcConverters.JsonbToObject(),
-                new JsonbJdbcConverters.ObjectToJsonb(),
+                new IntegerToOrdinalEnumConverter(),
+                new JsonbToObjectConverter(),
                 new LongToEntityIdConverter(),
-                new OrdinalEnumJdbcConverters.EnumToInteger(),
-                new OrdinalEnumJdbcConverters.IntegerToEnum(),
+                new MaxCustomFeesHolderToJdbcValueConverter(),
+                new ObjectToJsonbConverter(),
+                new OrdinalEnumToIntegerConverter(),
                 new PGobjectToRangeReadingConverter(),
                 new RangeToPGobjectWritingConverter());
     }

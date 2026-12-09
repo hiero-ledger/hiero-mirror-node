@@ -12,6 +12,8 @@ import org.springframework.data.convert.WritingConverter;
 @WritingConverter
 public class RangeToPGobjectWritingConverter implements Converter<Range<Long>, PGobject> {
 
+    private static final String INT8RANGE = "int8range";
+
     @Override
     @SneakyThrows
     public PGobject convert(Range<Long> source) {
@@ -20,7 +22,7 @@ public class RangeToPGobjectWritingConverter implements Converter<Range<Long>, P
         }
 
         PGobject pgObject = new PGobject();
-        pgObject.setType("int8range");
+        pgObject.setType(INT8RANGE);
         pgObject.setValue(RangeUtils.rangeToString(source));
         return pgObject;
     }
