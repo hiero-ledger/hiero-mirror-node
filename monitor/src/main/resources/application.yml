@@ -69,7 +69,7 @@ spring:
   task:
     scheduling:
       pool:
-        size: 4
+        size: 5
 ---
 management:
   endpoint:
