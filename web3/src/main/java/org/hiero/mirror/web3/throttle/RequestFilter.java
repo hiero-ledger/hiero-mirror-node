@@ -5,6 +5,7 @@ package org.hiero.mirror.web3.throttle;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import java.nio.CharBuffer;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -20,6 +21,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
+import org.jspecify.annotations.Nullable;
 import org.springframework.validation.annotation.Validated;
 
 @Data
@@ -92,7 +94,20 @@ final class RequestFilter implements Predicate<ContractCallRequest> {
         return stripHexPrefix(StringUtils.strip(value));
     }
 
-    // Prefixed and unprefixed hex execute identically, and null and empty both mean no value.
+    // A view past the prefix, so a large value such as calldata is not copied for every rule. Prefixed and unprefixed
+    // hex execute identically, and null and empty both mean no value.
+    private static CharSequence hexValue(@Nullable String value) {
+        if (value == null) {
+            return "";
+        }
+
+        if (!Strings.CI.startsWith(value, HEX_PREFIX)) {
+            return value;
+        }
+
+        return CharBuffer.wrap(value, HEX_PREFIX.length(), value.length());
+    }
+
     private static String stripHexPrefix(String value) {
         return Strings.CI.removeStart(StringUtils.defaultString(value), HEX_PREFIX);
     }
@@ -121,14 +136,14 @@ final class RequestFilter implements Predicate<ContractCallRequest> {
     @RequiredArgsConstructor
     enum FilterField {
         BLOCK(request -> String.valueOf(request.getBlock()), RequestFilter::canonicalBlock),
-        DATA(request -> stripHexPrefix(request.getData()), RequestFilter::canonicalHexExpression),
+        DATA(request -> hexValue(request.getData()), RequestFilter::canonicalHexExpression),
         ESTIMATE(request -> String.valueOf(request.isEstimate()), UnaryOperator.identity()),
-        FROM(request -> stripHexPrefix(request.getFrom()), RequestFilter::canonicalHexExpression),
+        FROM(request -> hexValue(request.getFrom()), RequestFilter::canonicalHexExpression),
         GAS(request -> String.valueOf(request.getGas()), UnaryOperator.identity()),
-        TO(request -> stripHexPrefix(request.getTo()), RequestFilter::canonicalHexExpression),
+        TO(request -> hexValue(request.getTo()), RequestFilter::canonicalHexExpression),
         VALUE(request -> String.valueOf(request.getValue()), UnaryOperator.identity());
 
-        private final Function<ContractCallRequest, String> extractor;
+        private final Function<ContractCallRequest, CharSequence> extractor;
         private final UnaryOperator<String> expressionNormalizer;
     }
 
@@ -136,8 +151,8 @@ final class RequestFilter implements Predicate<ContractCallRequest> {
     @RequiredArgsConstructor
     enum FilterType {
         CONTAINS(Strings.CI::contains),
-        EQUALS(String::equalsIgnoreCase);
+        EQUALS(Strings.CI::equals);
 
-        private final BiPredicate<String, String> predicate;
+        private final BiPredicate<CharSequence, CharSequence> predicate;
     }
 }
