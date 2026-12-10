@@ -4,6 +4,7 @@ package org.hiero.mirror.web3.throttle;
 
 import io.github.bucket4j.Bandwidth;
 import io.github.bucket4j.Bucket;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
@@ -29,6 +30,7 @@ final class RequestProperties implements Predicate<ContractCallRequest> {
     private ActionType action = ActionType.LOG;
 
     @NotNull
+    @Valid
     private List<RequestFilter> filters = List.of();
 
     // Ignored for REJECT.

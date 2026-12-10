@@ -155,12 +155,92 @@ final class RequestFilterTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"0x", "0X"})
-    void prefixOnlyHexExpressionIsNotNormalizable(String expression) {
+    @ValueSource(strings = {"0x", "0X", " 0x "})
+    void prefixOnlyContainsExpressionIsNotNormalizable(String expression) {
         assertThat(filter(FilterField.DATA, FilterType.CONTAINS, expression).isExpressionNormalizable())
                 .isFalse();
         assertThat(filter(FilterField.GAS, FilterType.CONTAINS, expression).isExpressionNormalizable())
                 .isTrue();
+    }
+
+    @Test
+    void prefixOnlyContainsExpressionNeverMatches() {
+        final var request = new ContractCallRequest();
+        request.setData("0xdeadbeef");
+
+        assertThat(filter(FilterField.DATA, FilterType.CONTAINS, "0x").test(request))
+                .isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0x", "0X"})
+    void equalsPrefixOnlyMatchesMissingValue(String expression) {
+        final var missing = new ContractCallRequest();
+        final var empty = new ContractCallRequest();
+        empty.setTo("");
+        empty.setData("0x");
+        final var present = new ContractCallRequest();
+        present.setTo("0x" + ADDRESS);
+        present.setData("0xdeadbeef");
+
+        for (final var field : new FilterField[] {FilterField.TO, FilterField.DATA}) {
+            final var filter = filter(field, FilterType.EQUALS, expression);
+            assertThat(filter.isExpressionNormalizable()).isTrue();
+            assertThat(filter.test(missing)).isTrue();
+            assertThat(filter.test(empty)).isTrue();
+            assertThat(filter.test(present)).isFalse();
+        }
+    }
+
+    @Test
+    void expressionWhitespaceIsIgnored() {
+        final var request = new ContractCallRequest();
+        request.setData("0xa9059cbb000000");
+        request.setBlock(BlockType.of("0x10"));
+
+        assertThat(filter(FilterField.DATA, FilterType.CONTAINS, " 0xa9059cbb ").test(request))
+                .isTrue();
+        assertThat(filter(FilterField.BLOCK, FilterType.EQUALS, " 0x10 ").test(request))
+                .isTrue();
+    }
+
+    @Test
+    void blockContainsIsNotNormalized() {
+        final var request = new ContractCallRequest();
+        request.setBlock(BlockType.of("0x" + "a".repeat(64)));
+
+        assertThat(filter(FilterField.BLOCK, FilterType.CONTAINS, "aaaa").test(request))
+                .isTrue();
+        // A partial prefixed value is not reinterpreted as a block number.
+        assertThat(filter(FilterField.BLOCK, FilterType.CONTAINS, "0xaaaa").test(request))
+                .isFalse();
+    }
+
+    @Test
+    void earliestAndBlockZeroAreDistinct() {
+        // earliest resolves to the earliest record file, which is not necessarily block 0
+        final var request = new ContractCallRequest();
+        request.setBlock(BlockType.EARLIEST);
+
+        assertThat(filter(FilterField.BLOCK, FilterType.EQUALS, "earliest").test(request))
+                .isTrue();
+        assertThat(filter(FilterField.BLOCK, FilterType.EQUALS, "0").test(request))
+                .isFalse();
+        assertThat(filter(FilterField.BLOCK, FilterType.EQUALS, "0x0").test(request))
+                .isFalse();
+    }
+
+    @Test
+    void changingTypeRefreshesTheMatch() {
+        final var request = new ContractCallRequest();
+        request.setBlock(BlockType.of("0x" + "a".repeat(64)));
+        final var filter = filter(FilterField.BLOCK, FilterType.EQUALS, "0xaaaa");
+        assertThat(filter.test(request)).isFalse();
+
+        filter.setType(FilterType.CONTAINS);
+        assertThat(filter.test(request)).isFalse();
+        filter.setExpression("aaaa");
+        assertThat(filter.test(request)).isTrue();
     }
 
     private RequestFilter filter(FilterField field, FilterType type, String expression) {
