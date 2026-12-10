@@ -38,7 +38,7 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 @RequiredArgsConstructor
-class RecordFileServiceTest extends Web3IntegrationTest {
+final class RecordFileServiceTest extends Web3IntegrationTest {
 
     private static final long CONSENSUS_END = RecordFileServiceTest.TIMESTAMP + 1;
     private static final String HASH = "a".repeat(96);
@@ -92,20 +92,20 @@ class RecordFileServiceTest extends Web3IntegrationTest {
     @Test
     void testFindByTimestamp() {
         final var timestamp = domainBuilder.timestamp();
-        final var recordFile = domainBuilder
+        final var recordFile = mapped(domainBuilder
                 .recordFile()
                 .customize(e -> e.consensusEnd(timestamp))
-                .persist();
+                .persist());
         assertThat(recordFileService.findByTimestamp(timestamp)).contains(recordFile);
     }
 
     @Test
     void findByTimestampWarmsIndexCacheByIndex() {
         final var timestamp = domainBuilder.timestamp();
-        final var recordFile = domainBuilder
+        final var recordFile = mapped(domainBuilder
                 .recordFile()
                 .customize(e -> e.consensusEnd(timestamp))
-                .persist();
+                .persist());
 
         // Resolving by timestamp warms the index cache under the record file's index.
         assertThat(recordFileService.findByTimestamp(timestamp)).contains(recordFile);
@@ -121,10 +121,10 @@ class RecordFileServiceTest extends Web3IntegrationTest {
     @Test
     void findByTimestampDoesNotWarmIndexCacheUnderTimestampKey() {
         final var timestamp = domainBuilder.timestamp();
-        final var recordFile = domainBuilder
+        final var recordFile = mapped(domainBuilder
                 .recordFile()
                 .customize(e -> e.consensusEnd(timestamp))
-                .persist();
+                .persist());
 
         assertThat(recordFileService.findByTimestamp(timestamp)).contains(recordFile);
         jdbcTemplate.update("delete from record_file");
@@ -138,13 +138,13 @@ class RecordFileServiceTest extends Web3IntegrationTest {
     @Test
     void findByTimestampServesFromCacheWithoutQueryingDatabase() {
         final var timestamp = domainBuilder.timestamp();
-        final var recordFile = domainBuilder
+        final var recordFile = mapped(domainBuilder
                 .recordFile()
                 .customize(r -> {
                     r.consensusStart(timestamp);
                     r.consensusEnd(timestamp + 1);
                 })
-                .persist();
+                .persist());
 
         assertThat(recordFileService.findByTimestamp(timestamp)).contains(recordFile);
         jdbcTemplate.update("delete from record_file");
@@ -159,13 +159,13 @@ class RecordFileServiceTest extends Web3IntegrationTest {
         final var timestamp = domainBuilder.timestamp();
         assertThat(recordFileService.findByTimestamp(timestamp)).isEmpty();
 
-        final var recordFile = domainBuilder
+        final var recordFile = mapped(domainBuilder
                 .recordFile()
                 .customize(r -> {
                     r.consensusStart(timestamp);
                     r.consensusEnd(timestamp + 1);
                 })
-                .persist();
+                .persist());
 
         assertThat(recordFileService.findByTimestamp(timestamp))
                 .as("a record file ingested after a miss must resolve immediately")
@@ -174,7 +174,7 @@ class RecordFileServiceTest extends Web3IntegrationTest {
 
     @Test
     void findByIndexServesFromCacheWithoutQueryingDatabase() {
-        final var recordFile = domainBuilder.recordFile().persist();
+        final var recordFile = mapped(domainBuilder.recordFile().persist());
         final long index = recordFile.getIndex();
 
         assertThat(recordFileService.findByIndex(index)).contains(recordFile);
@@ -191,7 +191,7 @@ class RecordFileServiceTest extends Web3IntegrationTest {
         assertThat(recordFileService.findByIndex(index)).isEmpty();
 
         final var recordFile =
-                domainBuilder.recordFile().customize(r -> r.index(index)).persist();
+                mapped(domainBuilder.recordFile().customize(r -> r.index(index)).persist());
 
         assertThat(recordFileService.findByIndex(index))
                 .as("a record file ingested after a miss must resolve immediately")
@@ -200,7 +200,7 @@ class RecordFileServiceTest extends Web3IntegrationTest {
 
     @Test
     void findByBlockTypeHashServesFromCacheWithoutQueryingDatabase() {
-        final var recordFile = domainBuilder.recordFile().persist();
+        final var recordFile = mapped(domainBuilder.recordFile().persist());
         final var blockType = BlockType.of(HexValidator.HEX_PREFIX + recordFile.getHash());
 
         assertThat(recordFileService.findByBlockType(blockType)).contains(recordFile);
@@ -218,7 +218,7 @@ class RecordFileServiceTest extends Web3IntegrationTest {
         assertThat(recordFileService.findByBlockType(blockType)).isEmpty();
 
         final var recordFile =
-                domainBuilder.recordFile().customize(r -> r.hash(hash)).persist();
+                mapped(domainBuilder.recordFile().customize(r -> r.hash(hash)).persist());
 
         assertThat(recordFileService.findByBlockType(blockType))
                 .as("a record file ingested after a hash miss must resolve immediately")
@@ -227,7 +227,7 @@ class RecordFileServiceTest extends Web3IntegrationTest {
 
     @Test
     void findByBlockTypeHashNormalizesCacheKey() {
-        final var recordFile = domainBuilder.recordFile().persist();
+        final var recordFile = mapped(domainBuilder.recordFile().persist());
 
         assertThat(recordFileService.findByBlockType(BlockType.of(HexValidator.HEX_PREFIX + recordFile.getHash())))
                 .contains(recordFile);
@@ -243,7 +243,7 @@ class RecordFileServiceTest extends Web3IntegrationTest {
 
     @Test
     void findByBlockTypeHashWarmsIndexCache() {
-        final var recordFile = domainBuilder.recordFile().persist();
+        final var recordFile = mapped(domainBuilder.recordFile().persist());
 
         assertThat(recordFileService.findByBlockType(BlockType.of(HexValidator.HEX_PREFIX + recordFile.getHash())))
                 .contains(recordFile);
@@ -256,7 +256,7 @@ class RecordFileServiceTest extends Web3IntegrationTest {
 
     @Test
     void findByIndexWarmsHashAndTimestampCaches() {
-        final var recordFile = domainBuilder.recordFile().persist();
+        final var recordFile = mapped(domainBuilder.recordFile().persist());
 
         assertThat(recordFileService.findByIndex(recordFile.getIndex())).contains(recordFile);
         jdbcTemplate.update("delete from record_file");
@@ -271,7 +271,7 @@ class RecordFileServiceTest extends Web3IntegrationTest {
 
     @Test
     void findByTimestampWarmsHashCache() {
-        final var recordFile = domainBuilder.recordFile().persist();
+        final var recordFile = mapped(domainBuilder.recordFile().persist());
 
         assertThat(recordFileService.findByTimestamp(recordFile.getConsensusStart()))
                 .contains(recordFile);
@@ -284,7 +284,7 @@ class RecordFileServiceTest extends Web3IntegrationTest {
 
     @Test
     void findByBlockTypeHashWarmsTimestampCache() {
-        final var recordFile = domainBuilder.recordFile().persist();
+        final var recordFile = mapped(domainBuilder.recordFile().persist());
 
         assertThat(recordFileService.findByBlockType(BlockType.of(HexValidator.HEX_PREFIX + recordFile.getHash())))
                 .contains(recordFile);
@@ -297,7 +297,7 @@ class RecordFileServiceTest extends Web3IntegrationTest {
 
     @Test
     void findByBlockTypeLatestWarmsHashAndTimestampCaches() {
-        final var recordFile = domainBuilder.recordFile().persist();
+        final var recordFile = mapped(domainBuilder.recordFile().persist());
 
         assertThat(recordFileService.findByBlockType(BlockType.LATEST)).contains(recordFile);
         jdbcTemplate.update("delete from record_file");
@@ -311,7 +311,7 @@ class RecordFileServiceTest extends Web3IntegrationTest {
     @Test
     void findByBlockTypeEarliestServesFromCacheWithoutQueryingDatabase() {
         final var recordFile =
-                domainBuilder.recordFile().customize(r -> r.index(0L)).persist();
+                mapped(domainBuilder.recordFile().customize(r -> r.index(0L)).persist());
 
         assertThat(recordFileService.findByBlockType(BlockType.EARLIEST)).contains(recordFile);
         jdbcTemplate.update("delete from record_file");
@@ -324,7 +324,7 @@ class RecordFileServiceTest extends Web3IntegrationTest {
     @Test
     void findByBlockTypeEarliestWarmsIndexCache() {
         final var recordFile =
-                domainBuilder.recordFile().customize(r -> r.index(0L)).persist();
+                mapped(domainBuilder.recordFile().customize(r -> r.index(0L)).persist());
 
         assertThat(recordFileService.findByBlockType(BlockType.EARLIEST)).contains(recordFile);
         jdbcTemplate.update("delete from record_file");
@@ -341,7 +341,7 @@ class RecordFileServiceTest extends Web3IntegrationTest {
         // This cache has no TTL at all, so a cached miss would outlive every other one - it would persist for the
         // lifetime of the process, leaving the genesis block permanently unresolvable.
         final var recordFile =
-                domainBuilder.recordFile().customize(r -> r.index(0L)).persist();
+                mapped(domainBuilder.recordFile().customize(r -> r.index(0L)).persist());
 
         assertThat(recordFileService.findByBlockType(BlockType.EARLIEST))
                 .as("a record file ingested after a miss must resolve immediately")
@@ -351,7 +351,7 @@ class RecordFileServiceTest extends Web3IntegrationTest {
     @Test
     void testFindByBlockTypeEarliest() {
         final var genesisRecordFile =
-                domainBuilder.recordFile().customize(f -> f.index(0L)).persist();
+                mapped(domainBuilder.recordFile().customize(f -> f.index(0L)).persist());
         domainBuilder.recordFile().customize(f -> f.index(1L)).persist();
         domainBuilder.recordFile().customize(f -> f.index(2L)).persist();
         assertThat(recordFileService.findByBlockType(BlockType.EARLIEST)).contains(genesisRecordFile);
@@ -363,7 +363,7 @@ class RecordFileServiceTest extends Web3IntegrationTest {
         domainBuilder.recordFile().customize(f -> f.index(1L)).persist();
         domainBuilder.recordFile().customize(f -> f.index(2L)).persist();
         final var recordFileLatest =
-                domainBuilder.recordFile().customize(f -> f.index(3L)).persist();
+                mapped(domainBuilder.recordFile().customize(f -> f.index(3L)).persist());
         assertThat(recordFileService.findByBlockType(BlockType.LATEST)).contains(recordFileLatest);
     }
 
@@ -371,7 +371,7 @@ class RecordFileServiceTest extends Web3IntegrationTest {
     void findByBlockTypeLatestDoesNotCacheMissingRecordFile() {
         assertThat(recordFileService.findByBlockType(BlockType.LATEST)).isEmpty();
 
-        final var recordFile = domainBuilder.recordFile().persist();
+        final var recordFile = mapped(domainBuilder.recordFile().persist());
 
         assertThat(recordFileService.findByBlockType(BlockType.LATEST))
                 .as("a record file ingested after a miss must resolve immediately")
@@ -380,7 +380,7 @@ class RecordFileServiceTest extends Web3IntegrationTest {
 
     @Test
     void findByBlockTypeLatestServesFromCacheWithoutQueryingDatabase() {
-        final var recordFile = domainBuilder.recordFile().persist();
+        final var recordFile = mapped(domainBuilder.recordFile().persist());
 
         assertThat(recordFileService.findByBlockType(BlockType.LATEST)).contains(recordFile);
         jdbcTemplate.update("delete from record_file");
@@ -392,7 +392,7 @@ class RecordFileServiceTest extends Web3IntegrationTest {
 
     @Test
     void findByBlockTypeLatestWarmsIndexCache() {
-        final var recordFile = domainBuilder.recordFile().persist();
+        final var recordFile = mapped(domainBuilder.recordFile().persist());
 
         assertThat(recordFileService.findByBlockType(BlockType.LATEST)).contains(recordFile);
         jdbcTemplate.update("delete from record_file");
@@ -407,7 +407,7 @@ class RecordFileServiceTest extends Web3IntegrationTest {
         domainBuilder.recordFile().customize(f -> f.index(0L)).persist();
         domainBuilder.recordFile().customize(f -> f.index(1L)).persist();
         final var recordFile =
-                domainBuilder.recordFile().customize(f -> f.index(2L)).persist();
+                mapped(domainBuilder.recordFile().customize(f -> f.index(2L)).persist());
         domainBuilder.recordFile().customize(f -> f.index(3L)).persist();
         final var blockType = BlockType.of(recordFile.getIndex().toString());
         assertThat(recordFileService.findByBlockType(blockType)).contains(recordFile);
@@ -419,21 +419,21 @@ class RecordFileServiceTest extends Web3IntegrationTest {
         domainBuilder.recordFile().customize(f -> f.index(1L)).persist();
         domainBuilder.recordFile().customize(f -> f.index(2L)).persist();
         final var recordFileLatest =
-                domainBuilder.recordFile().customize(f -> f.index(3L)).persist();
+                mapped(domainBuilder.recordFile().customize(f -> f.index(3L)).persist());
         final var blockType = BlockType.of(String.valueOf(recordFileLatest.getIndex() + 1L));
         assertThat(recordFileService.findByBlockType(blockType)).isEmpty();
     }
 
     @Test
     void testFindByBlockTypeFullRecordFileHash() {
-        final var recordFile = domainBuilder.recordFile().persist();
+        final var recordFile = mapped(domainBuilder.recordFile().persist());
         final var blockType = BlockType.of(HexValidator.HEX_PREFIX + recordFile.getHash());
         assertThat(recordFileService.findByBlockType(blockType)).contains(recordFile);
     }
 
     @Test
     void testFindByBlockTypeShortRecordFileHash() {
-        final var recordFile = domainBuilder.recordFile().persist();
+        final var recordFile = mapped(domainBuilder.recordFile().persist());
         final var shortHash = recordFile.getHash().substring(0, 64);
         final var blockType = BlockType.of(HexValidator.HEX_PREFIX + shortHash);
         assertThat(recordFileService.findByBlockType(blockType)).contains(recordFile);
@@ -545,6 +545,16 @@ class RecordFileServiceTest extends Web3IntegrationTest {
         manager.setCacheNames(Set.of(name));
         manager.setCaffeine(Caffeine.newBuilder().ticker(ticker::get).expireAfterWrite(Duration.ofMinutes(10)));
         return manager;
+    }
+
+    // The repository maps only the record file columns that web3 reads
+    private static RecordFile mapped(final RecordFile recordFile) {
+        return RecordFile.builder()
+                .consensusEnd(recordFile.getConsensusEnd())
+                .consensusStart(recordFile.getConsensusStart())
+                .hash(recordFile.getHash())
+                .index(recordFile.getIndex())
+                .build();
     }
 
     private enum Lookup {

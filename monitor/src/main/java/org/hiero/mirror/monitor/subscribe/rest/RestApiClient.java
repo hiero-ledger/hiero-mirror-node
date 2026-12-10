@@ -12,6 +12,7 @@ import lombok.CustomLog;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.hiero.mirror.monitor.MonitorProperties;
+import org.hiero.mirror.rest.model.BlocksResponse;
 import org.hiero.mirror.rest.model.NetworkNode;
 import org.hiero.mirror.rest.model.NetworkNodesResponse;
 import org.springframework.http.HttpStatusCode;
@@ -26,6 +27,7 @@ import reactor.core.scheduler.Schedulers;
 @Named
 public class RestApiClient {
 
+    private static final String LIVENESS_PATH = "/health/liveness";
     private static final int MAX_PAGES = 10;
     private static final String NETWORK = "/network/";
     private static final String NODES_PATH = "/network/nodes";
@@ -72,6 +74,31 @@ public class RestApiClient {
                 .subscribeOn(Schedulers.boundedElastic());
     }
 
+    /**
+     * Requests the pending airdrops of an account alias from the REST Java API and returns only the status code.
+     * Resolving an alias queries every database shard, so this checks the whole cluster with one light query.
+     */
+    public Mono<HttpStatusCode> getAirdropsStatusCode(final String alias) {
+        return webClientRestJava
+                .get()
+                .uri("/accounts/{alias}/airdrops/pending?limit=1", alias)
+                .exchangeToMono(r -> r.releaseBody().thenReturn(r.statusCode()));
+    }
+
+    public Mono<BlocksResponse> getLatestBlock() {
+        return webClientRest.get().uri("/blocks?limit=1&order=desc").retrieve().bodyToMono(BlocksResponse.class);
+    }
+
+    /**
+     * Returns the status code of the REST API's liveness endpoint, which doesn't query the database.
+     */
+    public Mono<HttpStatusCode> getLivenessStatusCode() {
+        return webClientRest
+                .get()
+                .uri(uri -> uri.replacePath(LIVENESS_PATH).build())
+                .exchangeToMono(r -> r.releaseBody().thenReturn(r.statusCode()));
+    }
+
     public Flux<NetworkNode> getNodes() {
         return Flux.defer(() -> {
             final var next = new AtomicReference<>(NODES_PATH + "?limit=25");
@@ -81,13 +108,6 @@ public class RestApiClient {
                             .flatMapIterable(NetworkNodesResponse::getNodes))
                     .repeat(MAX_PAGES - 1, () -> next.get() != null);
         });
-    }
-
-    public Mono<HttpStatusCode> getTransactionsStatusCode() {
-        return webClientRest
-                .get()
-                .uri("/transactions?limit=1&order=desc")
-                .exchangeToMono(r -> r.releaseBody().thenReturn(r.statusCode()));
     }
 
     /**
