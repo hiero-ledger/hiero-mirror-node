@@ -494,6 +494,52 @@ paths:
           $ref: "#/components/responses/InvalidParameterError"
       tags:
         - clpr
+  /api/v1/clpr/configuration:
+    get:
+      summary: Get the CLPR ledger configuration
+      description: >-
+        Returns the CLPR ledger configuration. Without `timestamp`, the latest configuration is returned. With
+        `timestamp`, the latest configuration whose consensus timestamp is within the range is returned, so a single
+        upper bound gives the configuration in effect at that time.
+      operationId: getClprLedgerConfiguration
+      parameters:
+        - $ref: "#/components/parameters/timestampQueryParam"
+      responses:
+        200:
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClprLedgerConfiguration"
+        400:
+          $ref: "#/components/responses/InvalidParameterError"
+        404:
+          $ref: "#/components/responses/NotFoundError"
+      tags:
+        - clpr
+  /api/v1/clpr/endpoint-manifest:
+    get:
+      summary: Get the CLPR endpoint manifest
+      description: >-
+        Returns the CLPR endpoint manifest. Without `timestamp`, the latest manifest is returned. With `timestamp`,
+        the latest manifest whose consensus timestamp is within the range is returned, so a single upper bound gives
+        the manifest in effect at that time.
+      operationId: getClprEndpointManifest
+      parameters:
+        - $ref: "#/components/parameters/timestampQueryParam"
+      responses:
+        200:
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClprEndpointManifest"
+        400:
+          $ref: "#/components/responses/InvalidParameterError"
+        404:
+          $ref: "#/components/responses/NotFoundError"
+      tags:
+        - clpr
   /api/v1/contracts/call:
     post:
       summary: Invoke a smart contract
@@ -2622,7 +2668,7 @@ components:
           description: Whether the peer endpoint manifest was recovered
           type: boolean
         peer_throttles:
-          $ref: "#/components/schemas/ClprPeerThrottles"
+          $ref: "#/components/schemas/ClprThrottles"
           description: The throttle limits advertised by the peer ledger
         peer_verifier:
           $ref: "#/components/schemas/HexBytes"
@@ -2761,6 +2807,28 @@ components:
       enum: [ACTIVE, PAUSED, CLOSING, DRAINED, CLOSED]
       example: ACTIVE
       type: string
+    ClprEndpointManifest:
+      type: object
+      required:
+        - consensus_timestamp
+        - endpoints
+        - service_address
+        - version
+      properties:
+        consensus_timestamp:
+          $ref: "#/components/schemas/Timestamp"
+          description: The consensus timestamp when the endpoint manifest was recorded
+        endpoints:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClprChannelEndpoint"
+        service_address:
+          $ref: "#/components/schemas/HexBytes"
+          description: The service address of the endpoint manifest
+        version:
+          description: The version of the endpoint manifest
+          format: int64
+          type: integer
     HexBytes:
       description: Hex encoded bytes with an optional 0x prefix
       type: string
@@ -2773,8 +2841,46 @@ components:
       format: binary
       pattern: "^(0x)?[0-9a-fA-F]*$"
       example: "0x1a2b3c"
-    ClprPeerThrottles:
-      description: The throttle limits advertised by the peer ledger
+    ClprLedgerConfiguration:
+      type: object
+      required:
+        - chain_id
+        - configuration_timestamp
+        - consensus_timestamp
+        - initial_trust_anchor
+        - initial_trust_anchor_id
+        - protocol_version
+        - service_address
+        - throttles
+      properties:
+        chain_id:
+          description: The chain identifier of the ledger
+          type: string
+          example: "eip155:1"
+        configuration_timestamp:
+          $ref: "#/components/schemas/Timestamp"
+          description: The timestamp embedded in the source ledger configuration
+        consensus_timestamp:
+          $ref: "#/components/schemas/Timestamp"
+          description: The consensus timestamp when the ledger configuration was recorded
+        initial_trust_anchor:
+          $ref: "#/components/schemas/HexBytes"
+          description: The initial trust anchor of the ledger
+        initial_trust_anchor_id:
+          $ref: "#/components/schemas/HexBytes"
+          description: The id of the initial trust anchor
+        protocol_version:
+          description: The CLPR protocol version of the ledger configuration
+          format: int64
+          type: integer
+        service_address:
+          $ref: "#/components/schemas/HexBytes"
+          description: The service address of the ledger
+        throttles:
+          $ref: "#/components/schemas/ClprThrottles"
+          description: The throttle limits of the ledger
+    ClprThrottles:
+      description: The throttle limits of a ledger
       type: [object, "null"]
       required:
         - max_gas_per_message

@@ -273,6 +273,7 @@ rosetta:
 stackgres:
   backup:
     enabled: false
+    priorityClassName: ""  # Defaults to stackgres.priorityClassName
   coordinator:
     config:
       autovacuum_max_workers: "2"
@@ -283,6 +284,8 @@ stackgres:
       citus.max_shared_pool_size: "850"
       citus.node_conninfo: "sslmode=disable"  # Disable SSL to work around issue 9143
       full_page_writes: "true"  # Required for replication to work in recovery scenarios
+      huge_page_size: '{{ ternary "2MB" "0" .Values.stackgres.coordinator.enableHugePages }}'
+      huge_pages: '{{ ternary "on" "off" .Values.stackgres.coordinator.enableHugePages }}'
       jit: "off"  # cost is largely inflated in pg18 + citus 14. Jit being enabled is not beneficial for our workload
       log_checkpoints: "true"
       log_temp_files: "10MB"
@@ -303,6 +306,7 @@ stackgres:
         dynamicConfig:
           failsafe_mode: "true"
     enableEnvoy: false
+    enableHugePages: false  # Nodes must have enough 2 MiB huge pages pre-allocated
     enablePostgresUtil: true
     instances: 1
     pgbouncer:
@@ -326,7 +330,7 @@ stackgres:
           max_user_connections: 250
     resources:
       cpu: 100m
-      memory: 1Gi
+      memory: 1Gi  # Excludes the huge pages pool when enableHugePages is true
     persistentVolume:
       size: 5Gi
   dedicatedResourcesRequests: true  # Set to true to make the patroni/PostgreSQL container's resource requests equal to the resources section
@@ -355,6 +359,8 @@ stackgres:
       checkpoint_timeout: "1800"
       citus.node_conninfo: "sslmode=disable"  # Disable SSL to work around issue 9143
       full_page_writes: "false"  # Not required for ZFS and Enabling this causes hash indexes to have spikes in write performance.
+      huge_page_size: '{{ ternary "2MB" "0" .Values.stackgres.worker.enableHugePages }}'
+      huge_pages: '{{ ternary "on" "off" .Values.stackgres.worker.enableHugePages }}'
       jit: "off"  # cost is largely inflated in pg18 + citus 14. Jit being enabled is not beneficial for our workload
       log_checkpoints: "true"
       log_temp_files: "10MB"
@@ -375,6 +381,7 @@ stackgres:
         dynamicConfig:
           failsafe_mode: "true"
     enableEnvoy: false
+    enableHugePages: false  # Nodes must have enough 2 MiB huge pages pre-allocated
     enablePostgresUtil: true
     instances: 1
     overrides: []  # Override shard(s) configuration
@@ -382,7 +389,7 @@ stackgres:
       pgbouncer:
         default_pool_size: "900"
         ignore_startup_parameters: extra_float_digits,options,statement_timeout
-        max_client_conn: "2000"
+        max_client_conn: "4000"
         max_prepared_statements: "512"
         pool_mode: transaction
         server_lifetime: "1200"
@@ -391,13 +398,15 @@ stackgres:
           pool_mode: session
         mirror_importer:
           pool_mode: session
+        mirror_rest:
+          max_user_client_connections: 1500
         mirror_web3:
           max_user_client_connections: 1800
           max_user_connections: 275
     replicasPerInstance: 1
     resources:
       cpu: 100m
-      memory: 1Gi
+      memory: 1Gi  # Excludes the huge pages pool when enableHugePages is true
     persistentVolume:
       size: 5Gi
 

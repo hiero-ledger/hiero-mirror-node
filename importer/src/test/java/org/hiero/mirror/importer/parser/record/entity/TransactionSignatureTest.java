@@ -34,7 +34,6 @@ import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.transaction.RecordItem;
 import org.hiero.mirror.common.domain.transaction.TransactionSignature;
 import org.hiero.mirror.common.domain.transaction.TransactionType;
-import org.hiero.mirror.importer.addressbook.AddressBookService;
 import org.hiero.mirror.importer.domain.ContractResultService;
 import org.hiero.mirror.importer.domain.EntityIdService;
 import org.hiero.mirror.importer.parser.CommonParserProperties;
@@ -44,7 +43,7 @@ import org.hiero.mirror.importer.parser.record.RecordParserProperties;
 import org.hiero.mirror.importer.parser.record.transactionhandler.ClprStateChangeHandler;
 import org.hiero.mirror.importer.parser.record.transactionhandler.TransactionHandler;
 import org.hiero.mirror.importer.parser.record.transactionhandler.TransactionHandlerFactory;
-import org.hiero.mirror.importer.repository.FileDataRepository;
+import org.hiero.mirror.importer.repository.ScheduleRepository;
 import org.hiero.mirror.importer.util.Utility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -57,14 +56,11 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
-class TransactionSignatureTest {
+final class TransactionSignatureTest {
 
     private static final long CONSENSUS_TIMESTAMP = 10L;
     private static final EntityId ENTITY_ID = EntityId.of("0.0.123");
     private static final CommonProperties commonProperties = CommonProperties.getInstance();
-
-    @Mock
-    private AddressBookService addressBookService;
 
     @Mock
     private ClprStateChangeHandler clprStateChangeHandler;
@@ -85,7 +81,7 @@ class TransactionSignatureTest {
     private TransactionHandlerFactory transactionHandlerFactory;
 
     @Mock
-    private FileDataRepository fileDataRepository;
+    private ScheduleRepository scheduleRepository;
 
     @Mock
     private SyntheticContractLogService syntheticContractLogService;
@@ -119,6 +115,8 @@ class TransactionSignatureTest {
                 entityIdService,
                 entityListener,
                 entityProperties,
+                new ParserContext(),
+                scheduleRepository,
                 transactionHandlerFactory,
                 syntheticContractLogService,
                 syntheticContractResultService,
