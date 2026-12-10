@@ -19,10 +19,12 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyPairGenerator;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -50,12 +52,15 @@ import org.hiero.mirror.importer.repository.FileDataRepository;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.platform.commons.util.StringUtils;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.interceptor.SimpleKey;
@@ -1302,6 +1307,49 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("Unable to load bootstrap address book")
                 .hasCauseInstanceOf(IOException.class);
+    }
+
+    @ExtendWith(OutputCaptureExtension.class)
+    @Test
+    @Transactional
+    void updateKeepsEntryWithUnparsablePublicKey(CapturedOutput output) throws Exception {
+        var validKey = HexFormat.of()
+                .formatHex(KeyPairGenerator.getInstance("RSA")
+                        .generateKeyPair()
+                        .getPublic()
+                        .getEncoded());
+        var book = NodeAddressBook.newBuilder()
+                .addNodeAddress(nodeAddress(0, 3, validKey))
+                .addNodeAddress(nodeAddress(1, 4, "not-an-rsa-key"))
+                .build();
+
+        update(book.toByteArray(), 5L, true);
+
+        var entries = addressBookService.getCurrent().getEntries();
+        assertThat(entries)
+                .filteredOn(entry -> entry.getNodeId() == 0L)
+                .singleElement()
+                .extracting(AddressBookEntry::getPublicKeyObject)
+                .isNotNull();
+        assertThat(entries)
+                .filteredOn(entry -> entry.getNodeId() == 1L)
+                .singleElement()
+                .satisfies(entry -> {
+                    assertThat(entry.getPublicKey()).isEqualTo("not-an-rsa-key");
+                    assertThat(entry.getPublicKeyObject()).isNull();
+                });
+        assertThat(output).contains("Node 1 at consensus timestamp 6").contains("not a supported RSA key");
+    }
+
+    @SuppressWarnings("deprecation")
+    private NodeAddress nodeAddress(long nodeId, long accountNum, String publicKey) {
+        var account = domainBuilder.entityNum(accountNum);
+        return NodeAddress.newBuilder()
+                .setMemo(ByteString.copyFromUtf8(account.toString()))
+                .setNodeAccountId(account.toAccountID())
+                .setNodeId(nodeId)
+                .setRSAPubKey(publicKey)
+                .build();
     }
 
     private ServiceEndpoint getServiceEndpoint(String ip, Integer port) throws UnknownHostException {

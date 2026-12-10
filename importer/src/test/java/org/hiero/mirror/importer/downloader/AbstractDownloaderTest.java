@@ -4,6 +4,7 @@ package org.hiero.mirror.importer.downloader;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hiero.mirror.importer.domain.StreamFileSignature.SignatureStatus.CONSENSUS_REACHED;
+import static org.hiero.mirror.importer.domain.StreamFileSignature.SignatureStatus.DOWNLOADED;
 import static org.hiero.mirror.importer.domain.StreamFileSignature.SignatureStatus.NOT_FOUND;
 import static org.hiero.mirror.importer.domain.StreamFileSignature.SignatureStatus.VERIFIED;
 import static org.hiero.mirror.importer.domain.StreamFilename.FileType.DATA;
@@ -33,6 +34,7 @@ import java.net.URI;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.PublicKey;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -304,6 +306,60 @@ public abstract class AbstractDownloaderTest<T extends StreamFile<?>> {
                         key(1, CONSENSUS_REACHED), 2.0,
                         key(2, CONSENSUS_REACHED), 2.0,
                         key(3, NOT_FOUND), 2.0));
+    }
+
+    @Test
+    @DisplayName("Unparsable node public key does not block download")
+    void unparsableNodePublicKeyStillDownloads() {
+        fileCopier.copy();
+        final var existing = nodes.stream()
+                .filter(node -> node.getNodeId() == 3L)
+                .findFirst()
+                .orElseThrow();
+        nodes.remove(existing);
+        var entry = AddressBookEntry.builder()
+                .consensusTimestamp(1L)
+                .nodeAccountId(existing.getNodeAccountId())
+                .nodeId(existing.getNodeId())
+                .publicKey("not-an-rsa-key")
+                .build();
+        nodes.add(new ConsensusNode() {
+            @Override
+            public EntityId getNodeAccountId() {
+                return existing.getNodeAccountId();
+            }
+
+            @Override
+            public long getNodeId() {
+                return existing.getNodeId();
+            }
+
+            @Override
+            public PublicKey getPublicKey() {
+                return entry.getPublicKeyObject();
+            }
+
+            @Override
+            public long getStake() {
+                return existing.getStake();
+            }
+
+            @Override
+            public long getTotalStake() {
+                return existing.getTotalStake();
+            }
+        });
+        expectLastStreamFile(Instant.EPOCH);
+        downloader.download();
+
+        verifyForSuccess();
+        assertThat(signatureStatusCounts())
+                .containsExactlyInAnyOrderEntriesOf(Map.of(
+                        key(0, CONSENSUS_REACHED), 2.0,
+                        key(1, CONSENSUS_REACHED), 2.0,
+                        key(2, CONSENSUS_REACHED), 2.0,
+                        key(3, DOWNLOADED), 2.0));
+        assertThat(streamVerificationCounts()).containsExactlyInAnyOrderEntriesOf(Map.of(true, 2L));
     }
 
     @Test
