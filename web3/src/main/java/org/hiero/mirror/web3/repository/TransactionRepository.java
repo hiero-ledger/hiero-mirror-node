@@ -93,8 +93,8 @@ public interface TransactionRepository extends CrudRepository<Transaction, Long>
      * Consensus timestamp of the transaction at {@code position} in a block, ordered by consensus timestamp ascending.
      * Counts the top-level {@code ContractCall}, {@code ContractCreate}, and {@code EthereumTransaction} transactions
      * between {@code consensusTimestampStart} and {@code consensusTimestampEnd}, both inclusive, which are the block's
-     * own consensus range. Child rows, non-zero nonces, duplicate results, and every other transaction type are
-     * skipped. {@code position} is zero-based. Returns {@code null} when the block has fewer transactions. Reads
+     * own consensus range. Child rows, non-zero nonces, duplicate results, {@code WRONG_NONCE} results, which never
+     * ran, and every other transaction type are skipped. {@code position} is zero-based. Returns {@code null} when the block has fewer transactions. Reads
      * keyset pages, each starting after the last timestamp of the page before, and never past {@code position}.
      */
     @Nullable
@@ -122,7 +122,7 @@ public interface TransactionRepository extends CrudRepository<Transaction, Long>
             from transaction
             where nonce = 0
               and type in (7, 8, 50)
-              and result <> 11
+              and result not in (11, 312)
               and consensus_timestamp > :after
               and consensus_timestamp <= :consensusTimestampEnd
             order by consensus_timestamp

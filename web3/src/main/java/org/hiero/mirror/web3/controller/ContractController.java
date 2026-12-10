@@ -29,11 +29,9 @@ import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
 import org.hiero.mirror.web3.viewmodel.ContractCallResponse;
 import org.hiero.mirror.web3.viewmodel.SimulateRequest;
 import org.hiero.mirror.web3.viewmodel.StateOverride;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
@@ -52,14 +50,11 @@ class ContractController {
     private final Web3Properties web3Properties;
 
     @PostMapping(value = "/call/actions")
-    ActionTraceResponse actions(
-            @RequestBody @Valid final ActionTraceRequest request,
-            @RequestHeader(value = HttpHeaders.ACCEPT_ENCODING, required = false) final String acceptEncoding) {
+    ActionTraceResponse actions(@RequestBody @Valid final ActionTraceRequest request) {
         if (!web3Properties.getApi(ACTIONS).isEnabled()) {
             throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED);
         }
 
-        GzipEncoding.validate(acceptEncoding);
         validateActionsRequest(request);
         throttleManager.throttle(request);
         return new ActionTraceResponse()
@@ -100,15 +95,11 @@ class ContractController {
     }
 
     /**
-     * {@code transaction_index} is a position inside a fixed block, which {@code latest} is not. More than one
-     * transaction is a {@code debug_traceCallMany} request, and {@link ActionTraceRequest#MAX_TRACE_TRANSACTIONS} limits
-     * the transactions of all bundles together. The trace service runs the transactions as they are in the request.
+     * More than one transaction is a {@code debug_traceCallMany} request, and
+     * {@link ActionTraceRequest#MAX_TRACE_TRANSACTIONS} limits the transactions of all bundles together. The trace
+     * service runs the transactions as they are in the request.
      */
     private void validateActionsRequest(final ActionTraceRequest request) {
-        if (request.getTransactionIndex() != -1 && BlockType.LATEST.equals(request.getBlock())) {
-            throw new InvalidParametersException("transaction_index requires a block other than latest.");
-        }
-
         final var bundles = request.getBundles();
         int transactionCount = 0;
         for (final var bundle : bundles) {
@@ -119,7 +110,8 @@ class ContractController {
         }
         if (transactionCount > MAX_TRACE_TRANSACTIONS) {
             throw new InvalidParametersException(
-                    "transactions field size must be between 1 and %d".formatted(MAX_TRACE_TRANSACTIONS));
+                    "The request has %d transactions, but all bundles together can have %d."
+                            .formatted(transactionCount, MAX_TRACE_TRANSACTIONS));
         }
 
         validateStateOverrides(request.getStateOverrides());
@@ -175,7 +167,7 @@ class ContractController {
     }
 
     /**
-     * A trace runs every transaction in the request block, with the request state overrides and the bundle block
+     * A trace runs every transaction in the block of its bundle, with the request state overrides and the bundle block
      * override, so a transaction cannot set its own block or overrides. Estimation is not traced.
      */
     private void validateTraceTransaction(final ContractCallRequest transaction) {

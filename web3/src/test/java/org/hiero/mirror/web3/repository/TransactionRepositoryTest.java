@@ -5,6 +5,7 @@ package org.hiero.mirror.web3.repository;
 import static com.hederahashgraph.api.proto.java.ResponseCodeEnum.CONTRACT_REVERT_EXECUTED;
 import static com.hederahashgraph.api.proto.java.ResponseCodeEnum.DUPLICATE_TRANSACTION;
 import static com.hederahashgraph.api.proto.java.ResponseCodeEnum.SUCCESS;
+import static com.hederahashgraph.api.proto.java.ResponseCodeEnum.WRONG_NONCE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hiero.mirror.common.domain.transaction.TransactionType.CONTRACTCALL;
 import static org.hiero.mirror.common.domain.transaction.TransactionType.CONTRACTCREATEINSTANCE;
@@ -344,6 +345,8 @@ class TransactionRepositoryTest extends Web3IntegrationTest {
         persistTransaction(3_000L, CONTRACTCALL, 0, true, SUCCESS, payerAccountId);
         persistTransaction(3_500L, CONTRACTCALL, 1, false, SUCCESS, payerAccountId);
         persistTransaction(4_000L, CONTRACTCALL, 0, false, DUPLICATE_TRANSACTION, payerAccountId);
+        // An EthereumTransaction with a wrong nonce reaches consensus, but never runs.
+        persistTransaction(4_200L, ETHEREUMTRANSACTION, 0, false, WRONG_NONCE, payerAccountId);
         persistTransaction(4_500L, CONTRACTCREATEINSTANCE, 0, false, SUCCESS, payerAccountId);
         persistTransaction(5_000L, ETHEREUMTRANSACTION, 0, false, SUCCESS, payerAccountId);
         persistChildTransaction(5_500L, 2_000L);

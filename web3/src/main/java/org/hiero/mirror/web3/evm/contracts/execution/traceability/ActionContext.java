@@ -140,6 +140,21 @@ public class ActionContext {
     }
 
     /**
+     * Records a transaction that failed before the EVM ran, so no frame was traced: {@code action} becomes its root. A
+     * root that is already recorded keeps its own values, and gets the error when it has none.
+     */
+    public void failCall(final ActionResponse action) {
+        final var root = currentByDepth[0];
+        if (root == null) {
+            addAction(action, 0);
+            return;
+        }
+        if (root.getError() == null) {
+            root.error(action.getError());
+        }
+    }
+
+    /**
      * Writes the result of a finished frame on the current action at {@code depth}. The output and revert reason are
      * left out when they do not fit the character limit, and a truncation marker on the action is kept.
      */

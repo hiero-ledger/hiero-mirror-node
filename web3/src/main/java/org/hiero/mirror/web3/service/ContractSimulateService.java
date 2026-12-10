@@ -111,7 +111,7 @@ public class ContractSimulateService extends ContractMultiCallService {
         context.setSimulateContext(simulateContext);
 
         final var blockStateCalls = request.getBlockStateCalls();
-        initializeBlockOverrides(anchor, blockStateCalls);
+        initializeBlockOverrides(anchor, blockStateCalls, true);
         final var timeout = web3Properties.getApi(SIMULATE).getResponse().getTimeout();
         final var results = new ArrayList<SimulateCallResult>();
 

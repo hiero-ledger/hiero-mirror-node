@@ -65,11 +65,6 @@ public class ContractCallRequest {
     private long value;
 
     @AssertTrue(message = "must not be empty")
-    private boolean hasFrom() {
-        return value <= 0 || from != null;
-    }
-
-    @AssertTrue(message = "must not be empty")
     private boolean hasTo() {
         boolean isValidToField = value <= 0 || from == null || StringUtils.isNotEmpty(to);
         return BytecodeUtils.isValidInitBytecode(data) || isValidToField;

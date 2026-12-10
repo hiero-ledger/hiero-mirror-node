@@ -21,6 +21,8 @@ import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.common.ContractCallContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -159,6 +161,28 @@ final class QueryTimeoutConfigurationTest {
             return null;
         });
         verify(connection, never()).prepareStatement("select 1");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"57014, true", "57P01, false", "08006, false"})
+    void queryCanceledIsRecordedOnlyForItsSqlState(final String sqlState, final boolean canceled) {
+        // The translator sees the JDBC exception wrapped by Hibernate before Spring replaces it.
+        final var exception = new RuntimeException(new SQLException("statement failed", sqlState));
+        final var translator = new QueryTimeoutConfiguration().queryCanceledRecorder();
+
+        ContractCallContext.run(context -> {
+            assertThat(translator.translateExceptionIfPossible(exception)).isNull();
+            assertThat(context.isQueryCanceled()).isEqualTo(canceled);
+            return null;
+        });
+    }
+
+    @Test
+    void queryCanceledOutsideContractCallContextIsIgnored() {
+        final var exception = new RuntimeException(new SQLException("statement failed", "57014"));
+        final var translator = new QueryTimeoutConfiguration().queryCanceledRecorder();
+
+        assertThat(translator.translateExceptionIfPossible(exception)).isNull();
     }
 
     @Test

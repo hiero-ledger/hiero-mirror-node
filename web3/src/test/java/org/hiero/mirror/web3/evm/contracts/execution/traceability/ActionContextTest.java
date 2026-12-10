@@ -300,6 +300,55 @@ class ActionContextTest {
     }
 
     @Test
+    void failCallRecordsTheActionAsTheRootOfItsTransaction() {
+        final var first = new ActionResponse().type(TypeEnum.CALL);
+        context.addAction(first, 0);
+        context.beginCall();
+        final var failed = new ActionResponse().type(TypeEnum.CALL).error("PAYER_ACCOUNT_NOT_FOUND");
+
+        context.failCall(failed);
+
+        assertThat(context.getActions()).containsExactly(first, failed);
+        assertThat(context.hasActionAt(0)).isTrue();
+        assertThat(first.getError()).isNull();
+    }
+
+    @Test
+    void failCallKeepsARootThatAFrameRecorded() {
+        final var root = new ActionResponse().type(TypeEnum.CALL).from("0x01");
+        final var reverted = new ActionResponse().type(TypeEnum.CALL).error("execution reverted");
+        context.addAction(root, 0);
+
+        context.failCall(new ActionResponse().from("0x02").error("INSUFFICIENT_PAYER_BALANCE"));
+
+        // The recorded root keeps its values and gets the error, as it has none of its own.
+        assertThat(context.getActions()).containsExactly(root);
+        assertThat(root.getFrom()).isEqualTo("0x01");
+        assertThat(root.getError()).isEqualTo("INSUFFICIENT_PAYER_BALANCE");
+
+        context.beginCall();
+        context.addAction(reverted, 0);
+        context.failCall(new ActionResponse().error("INSUFFICIENT_PAYER_BALANCE"));
+
+        assertThat(reverted.getError()).isEqualTo("execution reverted");
+    }
+
+    @Test
+    void failCallOfAFullTraceRecordsTheTruncationMarker() {
+        final var root = new ActionResponse().type(TypeEnum.CALL);
+        context.addAction(root, 0);
+        for (int i = 1; i < ActionContext.MAX_ACTIONS; i++) {
+            context.addAction(new ActionResponse().type(TypeEnum.CALL), 1);
+        }
+        context.beginCall();
+
+        context.failCall(new ActionResponse().type(TypeEnum.CALL).error("PAYER_ACCOUNT_NOT_FOUND"));
+
+        assertThat(context.getActions()).hasSize(2);
+        assertThat(context.getActions().getLast().getError()).isEqualTo(ActionContext.TRUNCATED_ERROR);
+    }
+
+    @Test
     void endCallReportsTheTransactionGasOnTheRootOnly() {
         final var root = new ActionResponse().type(TypeEnum.CALL).gas(900L);
         final var nested = new ActionResponse().type(TypeEnum.CALL).gas(500L);

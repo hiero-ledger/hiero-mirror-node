@@ -20,10 +20,13 @@ import org.jspecify.annotations.NullMarked;
 @NullMarked
 public class ActionTraceBundle implements CallBundle {
 
-    /** EVM block context for every transaction of this bundle. {@link BlockOverride#EMPTY} keeps the request block. */
+    /**
+     * EVM block context for every transaction of this bundle. The trace completes the block number and time it leaves
+     * unset, so it is an instance of its own.
+     */
     @NotNull
     @Valid
-    private BlockOverride blockOverride = BlockOverride.EMPTY;
+    private BlockOverride blockOverride = new BlockOverride();
 
     /** Accepted only so the controller can reject it. State overrides belong on {@link ActionTraceRequest}. */
     private List<StateOverride> stateOverrides = List.of();
@@ -31,7 +34,7 @@ public class ActionTraceBundle implements CallBundle {
     @NotNull
     @Size(min = 1, max = MAX_TRACE_TRANSACTIONS)
     @Valid
-    private List<@NotNull @Valid ContractCallRequest> transactions = List.of();
+    private List<@NotNull ContractCallRequest> transactions = List.of();
 
     @JsonIgnore
     @Override

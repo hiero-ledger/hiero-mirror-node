@@ -4,7 +4,9 @@ package org.hiero.mirror.web3.service;
 
 import com.hedera.node.config.data.BlockStreamConfig;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.LongConsumer;
@@ -87,19 +89,28 @@ abstract class ContractMultiCallService extends ContractCallService {
     }
 
     /**
-     * Completes the block override of every bundle as a block that follows the previous bundle's, or {@code anchor}
-     * for the first bundle. All of them are checked before any call runs.
+     * Completes the block override of every bundle as a block that follows the previous bundle's: the next block
+     * number, one block period later. Every {@code eth_simulateV1} block follows the selected {@code anchor} block, and
+     * its overrides are validated before any call runs. The first {@code debug_traceCallMany} bundle runs in the
+     * selected block itself, and the overrides of a trace apply as given: block numbers and times can decrease, and
+     * there is no block limit.
+     *
+     * @param validate whether the bundles are simulated blocks, whose numbers and times must increase within
+     *                 {@link BlockOverride#MAX_BLOCK_SPAN} blocks of the selected block
      */
-    protected final void initializeBlockOverrides(final RecordFile anchor, final List<? extends CallBundle> bundles) {
-        final var blockPeriod = evmProperties
-                .getVersionedConfiguration()
-                .getConfigData(BlockStreamConfig.class)
-                .blockPeriod();
-        BlockOverride previous = null;
-        for (final var bundle : bundles) {
-            final var blockOverride = bundle.getBlockOverride();
-            blockOverride.initialize(anchor, previous, blockPeriod);
-            previous = blockOverride;
+    protected final void initializeBlockOverrides(
+            final RecordFile anchor, final List<? extends CallBundle> bundles, final boolean validate) {
+        final var blockPeriod = blockPeriod();
+        long number = anchor.getIndex();
+        long time = BlockOverride.anchorTime(anchor);
+        for (int i = 0; i < bundles.size(); i++) {
+            final var blockOverride = bundles.get(i).getBlockOverride();
+            // A traced first bundle keeps the selected block, with only the values its override sets.
+            if (validate || i > 0) {
+                blockOverride.initialize(anchor.getIndex(), number, time, blockPeriod, validate);
+            }
+            number = Objects.requireNonNullElse(blockOverride.blockNumber(), number);
+            time = Objects.requireNonNullElse(blockOverride.time(), time);
         }
     }
 
@@ -131,5 +142,12 @@ abstract class ContractMultiCallService extends ContractCallService {
                 restoreGas.accept(context.getRefundableGas());
             }
         });
+    }
+
+    private Duration blockPeriod() {
+        return evmProperties
+                .getVersionedConfiguration()
+                .getConfigData(BlockStreamConfig.class)
+                .blockPeriod();
     }
 }

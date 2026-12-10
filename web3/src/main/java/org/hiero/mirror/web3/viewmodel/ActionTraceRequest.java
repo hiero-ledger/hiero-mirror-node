@@ -35,7 +35,7 @@ public class ActionTraceRequest {
     @NotNull
     @Size(min = 1, max = MAX_TRACE_TRANSACTIONS)
     @Valid
-    private List<@NotNull @Valid ActionTraceBundle> bundles = new ArrayList<>();
+    private List<@NotNull ActionTraceBundle> bundles = new ArrayList<>();
 
     private boolean onlyTopCall;
 
@@ -48,7 +48,7 @@ public class ActionTraceRequest {
      * simulation at the beginning of the block, before its first EVM transaction. A positive value {@code N} reads
      * state after the Nth EVM transaction and all of its child transactions. {@code -1} and {@code null} start
      * the simulation after every transaction in the block. The timestamp applies to the whole request. Values less
-     * than {@code -1} are rejected, and so is any other value than {@code -1} when {@link #block} is {@code latest}.
+     * than {@code -1} are rejected. With {@code latest} the position is inside the newest block.
      */
     @Min(-1)
     private int transactionIndex = -1;

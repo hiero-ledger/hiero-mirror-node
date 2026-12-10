@@ -340,7 +340,7 @@ class OpcodesControllerTest extends Web3IntegrationTest {
     }
 
     private static Stream<ResponseCodeEnum> serverResponseCodes() {
-        return GenericControllerAdvice.SERVER_RESPONSE_CODES.stream();
+        return MirrorEvmTransactionException.SERVER_RESPONSE_CODES.stream();
     }
 
     @ParameterizedTest

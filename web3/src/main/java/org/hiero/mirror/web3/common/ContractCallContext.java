@@ -96,6 +96,13 @@ public class ContractCallContext {
     @Setter
     private long gasRequirement;
 
+    /**
+     * Whether the database cancelled a statement of this request. The consensus node reports such a failure inside a
+     * precompile as a failed call, so the EVM result alone looks like an ordinary revert.
+     */
+    @Setter
+    private boolean queryCanceled;
+
     /** The state of a simulate request, or null for any other request. */
     @Setter
     private @Nullable SimulateContext simulateContext;

@@ -319,8 +319,9 @@ public class TransactionExecutionService {
     }
 
     private AccountID getSenderAccountID(final CallServiceParameters params) {
-        // Set a default account to keep the sender parameter optional.
-        if (params.getSender().getBytes().isZero() && params.getValue() == 0L) {
+        // Set a default account to keep the sender parameter optional. It has the minimum account balance, so it
+        // can also send value.
+        if (params.getSender().getBytes().isZero()) {
             return EntityIdUtils.toAccountId(systemEntity.treasuryAccount());
         }
         final var senderAddress = params.getSender();

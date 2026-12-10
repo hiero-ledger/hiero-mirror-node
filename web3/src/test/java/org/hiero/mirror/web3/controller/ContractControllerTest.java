@@ -22,7 +22,6 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
-import static org.springframework.http.HttpStatus.NOT_ACCEPTABLE;
 import static org.springframework.http.HttpStatus.NOT_FOUND;
 import static org.springframework.http.HttpStatus.NOT_IMPLEMENTED;
 import static org.springframework.http.HttpStatus.UNSUPPORTED_MEDIA_TYPE;
@@ -159,7 +158,7 @@ final class ContractControllerTest {
     private ThrottleManager throttleManager;
 
     private static java.util.stream.Stream<ResponseCodeEnum> serverResponseCodes() {
-        return GenericControllerAdvice.SERVER_RESPONSE_CODES.stream();
+        return MirrorEvmTransactionException.SERVER_RESPONSE_CODES.stream();
     }
 
     @BeforeEach
@@ -271,14 +270,24 @@ final class ContractControllerTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"false, true, 1, 1", "true, false, 2, 1", "true, false, 1, 2"})
+    @CsvSource({
+        "false, true, 1, 1, ''",
+        "true, false, 2, 1, debug_traceCallMany is not supported.",
+        "true, false, 1, 2, debug_traceCallMany is not supported."
+    })
     void actionsCallNotImplementedWhenDisabled(
-            final boolean actions, final boolean traceMultipleTransactions, final int bundles, final int transactions)
+            final boolean actions,
+            final boolean traceMultipleTransactions,
+            final int bundles,
+            final int transactions,
+            final String detail)
             throws Exception {
         enableActions(actions);
         evmProperties.setTraceMultipleTransactions(traceMultipleTransactions);
 
-        contractActionsCall(traceRequest(bundles, transactions)).andExpect(status().isNotImplemented());
+        contractActionsCall(traceRequest(bundles, transactions))
+                .andExpect(status().isNotImplemented())
+                .andExpect(jsonPath("$._status.messages[0].detail").value(detail));
 
         verify(contractDebugService, never()).processTraceCall(any(), any());
         verify(throttleManager, never()).throttle(any(ActionTraceRequest.class));
@@ -296,15 +305,24 @@ final class ContractControllerTest {
     }
 
     @Test
-    void actionsCallRequiresGzip() throws Exception {
+    void actionsCallDoesNotRequireGzip() throws Exception {
         mockMvc.perform(post(ACTIONS_CALL_URI)
                         .accept(MediaType.APPLICATION_JSON)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(convert(traceRequest())))
-                .andExpect(status().isNotAcceptable())
-                .andExpect(content().string(new StringContains(NOT_ACCEPTABLE.getReasonPhrase())))
-                .andExpect(content().string(new StringContains(GzipEncoding.MISSING_GZIP_HEADER_MESSAGE)));
-        verify(contractDebugService, never()).processTraceCall(any(), any());
+                .andExpect(status().isOk());
+        verify(contractDebugService).processTraceCall(any(), any());
+    }
+
+    @Test
+    void actionsCallAcceptsValueWithoutSender() throws Exception {
+        contractActionsCall(traceBody("", "", "\"value\": 5,")).andExpect(status().isOk());
+
+        // The transaction leaves the sender to the default payer.
+        verifyTraced(call -> {
+            final var transaction = bundle(call).getTransactions().getFirst();
+            return transaction.getFrom() == null && transaction.getValue() == 5L;
+        });
     }
 
     @Test
@@ -433,6 +451,9 @@ final class ContractControllerTest {
             1, 1, latest, -1, false, 2,    ,
             2, 1, latest, -1, false, 2,    ,
             2, 1, 15,      5, false, 0,    ,
+            1, 1, latest,  0, false, 0,    ,
+            1, 1, latest,  2, false, 0,    ,
+            1, 1, pending, 5, false, 0,    ,
             2, 1, 32,     -1, false, 0,    ,
             2, 2, latest, -1, false, 0, 256, 1710874816
             """)
@@ -467,11 +488,22 @@ final class ContractControllerTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"0, 1, bundles", "17, 1, bundles", "1, 17, bundles[0].transactions", "8, 3, transactions"})
+    @CsvSource({"0, 1, bundles", "17, 1, bundles", "1, 17, bundles[0].transactions"})
     void actionsCallRejectsInvalidSize(final int bundles, final int transactions, final String field) throws Exception {
         assertActionsCallRejected(
                 convert(traceRequest(bundles, transactions)),
                 "%s field size must be between 1 and %d".formatted(field, ActionTraceRequest.MAX_TRACE_TRANSACTIONS));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"8, 3, 24", "16, 2, 32", "2, 9, 18"})
+    void actionsCallRejectsTooManyTransactionsInTotal(final int bundles, final int transactions, final int total)
+            throws Exception {
+        // Every bundle is within its own limit, so the message has to name the total.
+        assertActionsCallRejected(
+                convert(traceRequest(bundles, transactions)),
+                "The request has %d transactions, but all bundles together can have %d."
+                        .formatted(total, ActionTraceRequest.MAX_TRACE_TRANSACTIONS));
     }
 
     @Test
@@ -496,13 +528,9 @@ final class ContractControllerTest {
     @ParameterizedTest
     @CsvSource(delimiter = '|', textBlock = """
             # request fields | bundle fields | transaction fields | message
-            "transaction_index": -2, | '' | '' | transactionIndex
-            "transaction_index": 1, | '' | '' | transaction_index requires a block other than latest.
-            "block": "latest", "transaction_index": 0, | '' | '' | transaction_index requires a block other than latest.
-            "block": "latest", "transaction_index": 1, | '' | '' | transaction_index requires a block other than latest.
-            "block": "pending", "transaction_index": 5, | '' | '' | transaction_index requires a block other than latest.
-            "block": "safe", "transaction_index": 5, | '' | '' | transaction_index requires a block other than latest.
-            "block": "finalized", "transaction_index": 5, | '' | '' | transaction_index requires a block other than latest.
+            "transaction_index": -2, | '' | '' | transaction_index field must be greater than or equal to -1
+            '' | "block_override": {"block_number": -1}, | '' \
+              | bundles[0].block_override.block_number field must be greater than or equal to 0
             '' | "state_overrides": [{"address": "0x00000000000000000000000000000000000004e4", "balance": 1}], \
               | '' | state_overrides must be set on the request, not on a bundle.
             "block": "15", | '' | "block": "earliest", | block must be set on the request, not on a transaction.
@@ -518,6 +546,18 @@ final class ContractControllerTest {
             final String requestFields, final String bundleFields, final String transactionFields, final String message)
             throws Exception {
         assertActionsCallRejected(traceBody(requestFields, bundleFields, transactionFields), message);
+    }
+
+    @Test
+    void actionsCallBelowMinGasReportsTheErrorOnce() throws Exception {
+        final var request = traceRequest(2, 1);
+        request.getBundles().getLast().getTransactions().getFirst().setGas(1_000L);
+
+        contractActionsCall(convert(request))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$._status.messages.length()").value(1))
+                .andExpect(content().string(containsString(numberErrorString("gas", "greater", 21_000L))));
+        verify(contractDebugService, never()).processTraceCall(any(), any());
     }
 
     @Test
@@ -789,14 +829,11 @@ final class ContractControllerTest {
 
     @Test
     void transferWithoutSender() throws Exception {
-        final var errorString = "from field must not be empty";
         final var request = request();
         request.setFrom(null);
 
-        contractCall(request)
-                .andExpect(status().isBadRequest())
-                .andExpect(content()
-                        .string(convert(new GenericErrorResponse(BAD_REQUEST.getReasonPhrase(), errorString))));
+        // The default payer sends the value of a call that names no sender.
+        contractCall(request).andExpect(status().isOk());
     }
 
     @Test
@@ -1074,7 +1111,7 @@ final class ContractControllerTest {
         request.setStateOverrides(overrides);
         contractCall(request)
                 .andExpect(status().isBadRequest())
-                .andExpect(content().string(new StringContains("stateOverrides field size must be between 0 and 10")));
+                .andExpect(content().string(new StringContains("state_overrides field size must be between 0 and 10")));
     }
 
     @Test
@@ -1206,7 +1243,7 @@ final class ContractControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(content()
                         .string(new StringContains(
-                                "stateOverrides[0]." + field + " field must be greater than or equal to 0")));
+                                "state_overrides[0]." + field + " field must be greater than or equal to 0")));
     }
 
     @ParameterizedTest

@@ -562,34 +562,34 @@ paths:
         only_top_call applies to every transaction. When true, each transaction returns only its root call and omits
         nested actions.
         Transactions share state for the whole request: later bundles keep earlier state changes. The request state
-        overrides stay in place. A bundle block_override applies to the transactions of that bundle only. estimate,
-        and block, block_override or state_overrides on a transaction, are rejected. transaction_index is rejected
-        when block is latest.
-        Requires Accept-Encoding gzip. An EVM revert is returned in the
+        overrides stay in place. The first bundle runs in the selected block. Each later bundle runs in the block after
+        the previous bundle's, one block period later for every block number it moves ahead, unless its block_override
+        sets them. A bundle block_override applies to the transactions of that bundle only, as given: block numbers
+        and times need not increase, there is no limit on how far ahead a block number is, and skipped block numbers add
+        no blocks.
+        estimate, and a block other than latest, block_override or state_overrides on a transaction, are rejected.
+        A request holds at most 16 transactions in all of its bundles together.
+        A transaction can leave out from, also when it sends value, and the default payer account, which has a
+        large balance at every block, is then its sender.
+        An EVM revert is returned in the
         200 trace, with error set to 'execution reverted', output set to the raw revert payload, and revert_reason set
         to the decoded Solidity Error(string) message when the payload has one.
-        Later transactions still run. HTTP 400 is returned for
-        validation and for pre-checks that never reach the EVM, such as a missing sender; that response discards the
-        body. When the trace exceeds the server-side actions response timeout, 503 is returned with any actions
+        Later transactions still run. A transaction that fails before it reaches the EVM, such as one whose sender
+        does not exist or cannot pay for the gas, is returned in the 200 trace as well. Its action has error set to
+        the status, for example PAYER_ACCOUNT_NOT_FOUND, gas_used set to 0, and the sender, recipient, input, gas and
+        value of the request. HTTP 400 is returned for validation. When the trace exceeds the server-side actions response timeout, 503 is returned with any actions
         collected so far. A trace keeps at most 10000 actions, 40 levels of nested calls, and 4194304 characters of
         input, output, and revert_reason. These limits are shared by every transaction of the request. A trace that
         reaches one of them is still returned with 200. Its last recorded action has error set to 'Trace truncated
         after reaching the configured limit', and later actions, or their input and output, are omitted. Once the
         action or character limit is used up, the remaining transactions are not run, and each returns a single
         action that holds only that error.
-        When block is latest, the transactions read current state like /contracts/call, so state imported while the
-        request runs can be visible to a later transaction. For any other block, every transaction reads the same
-        state.
+        When block is latest and transaction_index is -1 or omitted, the transactions read current state like
+        /contracts/call, so state imported while the request runs can be visible to a later transaction. For any other
+        block, and for a transaction_index inside the latest block, every transaction reads the same state.
         The request body is limited to 263168 bytes (about 257 KiB) and 7000 JSON tokens, the same
         limits as /contracts/call, so calldata and state overrides of every transaction share that budget."
       operationId: contractActionsCall
-      parameters:
-        - name: Accept-Encoding
-          in: header
-          required: true
-          schema:
-            type: string
-            example: gzip
       requestBody:
         required: true
         content:
@@ -605,12 +605,6 @@ paths:
                 $ref: "#/components/schemas/ActionTraceResponse"
         400:
           description: Validation error or failed transaction
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        406:
-          description: "Accept-Encoding gzip header is required"
           content:
             application/json:
               schema:
@@ -2907,19 +2901,24 @@ components:
       type: object
       description:
         One debug_traceCallMany bundle. Transactions execute sequentially.
-        State changes persist into later bundles. block is only allowed on the request, and is rejected on a
-        transaction. state_overrides is only allowed on the request, and is rejected on a bundle or a transaction. block_override
+        State changes persist into later bundles. block is only allowed on the request. A transaction may omit it or
+        give latest, finalized, pending, or safe, which are ignored, and any other block is rejected. state_overrides is only allowed on the request, and is rejected on a bundle or a transaction. block_override
         applies to every transaction of the bundle, and is rejected on a transaction.
       required:
         - transactions
       properties:
         block_override:
           description:
-            Optional EVM block context override for every transaction of this bundle. Later bundles without one use the
-            request block. Requires block overrides to be enabled.
+            Optional EVM block context override for every transaction of this bundle. The block number and time it leaves
+            unset are the selected block's for the first bundle. For a later bundle, the block number is one more than
+            the previous bundle's, and the time is one block period later for every block number it moves ahead. A
+            block number or time that would pass the largest 64-bit value stays at it.
+            Requires block overrides to be enabled.
           $ref: "#/components/schemas/BlockOverride"
         transactions:
-          description: Contract calls to simulate in this bundle
+          description:
+            Contract calls to simulate in this bundle. The bundles of a request hold at most 16 transactions
+            together.
           items:
             $ref: "#/components/schemas/ContractCallRequest"
           maxItems: 16
@@ -2962,14 +2961,15 @@ components:
             Selects the state the simulation starts from inside block. The EVM transactions of the block are the
             top-level ContractCall, ContractCreate, and EthereumTransaction transactions whose consensus timestamp is
             inside the block, ordered by consensus timestamp ascending. A scheduled execution of those types counts in
-            the block it executed in. Child rows, duplicate transactions, and every other transaction type are skipped.
+            the block it executed in. Child rows, duplicate transactions, transactions rejected with WRONG_NONCE,
+            which never ran, and every other transaction type are skipped.
             A positive value of N reads state after the Nth EVM transaction and all of its child transactions, so their
             changes are included. 0 starts the
             simulation at the beginning of the block, before its first EVM transaction. -1, or omitting the field,
             starts the simulation after every transaction in the block.
             Every bundle and transaction in the request reads that same state. A value less than -1, or greater than
-            the number of EVM transactions in the block, is rejected. Any value other than -1 is rejected when block
-            is latest, because the latest block has no fixed position to start from.
+            the number of EVM transactions in the block, is rejected. When block is latest, the position is inside the
+            newest block.
           example: 5
           format: int32
           minimum: -1
@@ -3012,7 +3012,8 @@ components:
           description:
             The error message for the call action. 'Trace truncated after reaching the configured limit' marks the
             last action recorded before the trace reached a size limit, and the only action of a transaction that
-            was not run because the limit was already used up.
+            was not run because the limit was already used up. A transaction that fails before it reaches the EVM has
+            the status of that failure, for example PAYER_ACCOUNT_NOT_FOUND or INSUFFICIENT_PAYER_BALANCE.
           type: [string, "null"]
         from:
           description: The hex encoded sender address for the call action
@@ -3557,7 +3558,9 @@ components:
           example: true
           type: [boolean, "null"]
         from:
-          description: The 20-byte hexadecimal EVM address the transaction is sent from.
+          description:
+            The 20-byte hexadecimal EVM address the transaction is sent from. When it is left out, the default payer
+            account is the sender, also of a transaction that sends value. Its balance is large enough at every block.
           example: "00000000000000000000000000000000000004e2"
           format: binary
           maxLength: 42

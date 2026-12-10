@@ -3,6 +3,9 @@
 package org.hiero.mirror.web3.service;
 
 import static com.hedera.hapi.node.base.ResponseCodeEnum.CONTRACT_EXECUTION_EXCEPTION;
+import static com.hedera.hapi.node.base.ResponseCodeEnum.CONTRACT_REVERT_EXECUTED;
+import static com.hedera.hapi.node.base.ResponseCodeEnum.FAIL_INVALID;
+import static com.hedera.hapi.node.base.ResponseCodeEnum.INSUFFICIENT_PAYER_BALANCE;
 import static com.hedera.hapi.node.base.ResponseCodeEnum.PAYER_ACCOUNT_NOT_FOUND;
 import static com.hedera.hapi.node.base.ResponseCodeEnum.SUCCESS;
 import static com.hedera.node.app.records.schemas.V0490BlockRecordSchema.BLOCKS_STATE_ID;
@@ -11,9 +14,9 @@ import static com.hedera.services.stream.proto.ContractActionType.SYSTEM;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
-import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.equalToIgnoringCase;
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.nullValue;
 import static org.hiero.mirror.common.domain.transaction.TransactionType.CONTRACTCALL;
 import static org.hiero.mirror.web3.ApiEndpointName.ACTIONS;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_RECORD_FILE_LATEST;
@@ -30,7 +33,6 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -38,10 +40,12 @@ import com.hedera.hapi.node.base.ResponseCodeEnum;
 import com.hedera.hapi.node.contract.ContractFunctionResult;
 import com.hedera.hapi.node.state.blockrecords.BlockInfo;
 import com.hedera.node.app.records.BlockRecordService;
+import com.hedera.node.config.data.BlockStreamConfig;
 import io.micrometer.core.instrument.Counter;
 import jakarta.annotation.Resource;
 import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -53,11 +57,13 @@ import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.ToLongBiFunction;
 import java.util.stream.Stream;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.hiero.mirror.common.domain.contract.ContractAction;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
+import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.rest.model.ActionResponse;
 import org.hiero.mirror.rest.model.ActionResponse.TypeEnum;
 import org.hiero.mirror.rest.model.Opcode;
@@ -158,7 +164,7 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
     void actionsEndpointTracesEveryBundle() throws Exception {
         final var evmCodes = testWeb3jService.deploy(EvmCodes::deploy);
         final var ethCall = testWeb3jService.deploy(EthCall::deploy);
-        final var recordFile = publishFixtureBlock();
+        publishFixtureBlock();
         final var body = """
                 {"bundles": [{"block_override": {"block_number": 80},
                               "transactions": [{"data": "%1$s", "to": "%2$s"}]},
@@ -174,7 +180,8 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
                 .andExpect(jsonPath("$.bundles", hasSize(3)))
                 .andExpect(jsonPath("$.bundles[0].to", equalToIgnoringCase(evmCodes.getContractAddress())))
                 .andExpect(jsonPath("$.bundles[0].output").value(uint256Hex(80L)))
-                .andExpect(jsonPath("$.bundles[1].output").value(uint256Hex(recordFile.getIndex())))
+                // The bundle without an override runs in the block after the previous bundle's.
+                .andExpect(jsonPath("$.bundles[1].output").value(uint256Hex(81L)))
                 .andExpect(jsonPath("$.bundles[2].error").value("execution reverted"))
                 .andExpect(jsonPath("$.bundles[2].revert_reason").value("Custom revert message"));
     }
@@ -193,26 +200,69 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
     }
 
     @Test
-    void actionsEndpointRejectsASenderThatDoesNotExist() throws Exception {
+    void actionsEndpointReportsASenderThatDoesNotExistOnItsTransaction() throws Exception {
         final var contract = testWeb3jService.deploy(EvmCodes::deploy);
+        final var recordFile = publishFixtureBlock();
+        final var unknownSender = toAddress(9_999_999L).toHexString();
+        final var body = """
+                {"bundles": [{"transactions": [{"data": "%1$s", "from": "%2$s", "to": "%3$s"},
+                                               {"data": "%1$s", "to": "%3$s"}]}]}
+                """.formatted(
+                contract.call_getBlockNumber().encodeFunctionCall(), unknownSender, contract.getContractAddress());
+
+        // The transaction never reaches the EVM, so its action holds the request values, and the next one still runs.
+        actionsCall(body)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.bundles", hasSize(2)))
+                .andExpect(jsonPath("$.bundles[0].error").value(PAYER_ACCOUNT_NOT_FOUND.name()))
+                .andExpect(jsonPath("$.bundles[0].from").value(unknownSender))
+                .andExpect(jsonPath("$.bundles[0].to", equalToIgnoringCase(contract.getContractAddress())))
+                .andExpect(jsonPath("$.bundles[0].type").value(TypeEnum.CALL.getValue()))
+                .andExpect(jsonPath("$.bundles[0].gas_used").value(0))
+                .andExpect(jsonPath("$.bundles[0].calls", hasSize(0)))
+                .andExpect(jsonPath("$.bundles[1].error").value(nullValue()))
+                .andExpect(jsonPath("$.bundles[1].output").value(uint256Hex(recordFile.getIndex())));
+    }
+
+    @Test
+    void actionsEndpointSendsValueFromTheDefaultPayer() throws Exception {
+        final var receiver = accountEntityWithEvmAddressPersist();
         publishFixtureBlock();
         final var body = """
-                {"bundles": [{"transactions": [{"data": "%s", "from": "%s", "to": "%s"}]}]}
-                """.formatted(
-                        contract.call_getBlockNumber().encodeFunctionCall(),
-                        toAddress(9_999_999L).toHexString(),
-                        contract.getContractAddress());
+                {"bundles": [{"transactions": [{"to": "%s", "value": 100}]}]}
+                """.formatted(getAliasFromEntity(receiver));
 
         actionsCall(body)
-                .andExpect(status().isBadRequest())
-                .andExpect(content().string(containsString(PAYER_ACCOUNT_NOT_FOUND.name())))
-                .andExpect(content().string(containsString("Sender account not found.")));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.bundles", hasSize(1)))
+                .andExpect(jsonPath("$.bundles[0].error").value(nullValue()))
+                .andExpect(jsonPath("$.bundles[0].from", equalToIgnoringCase(getAliasFromEntity(treasuryEntity))))
+                .andExpect(jsonPath("$.bundles[0].value").value(100));
+    }
+
+    @Test
+    void processTraceCallKeepsTheLargestBlockNumberForTheNextBundle() {
+        final var contract = testWeb3jService.deploy(EvmCodes::deploy);
+        final var recordFile = publishFixtureBlock();
+        final var largest = BlockOverride.builder().blockNumber(Long.MAX_VALUE).build();
+        final var number = getContractCallRequest(contract.call_getBlockNumber(), contract);
+        final var time = getContractCallRequest(contract.call_getBlockTimestamp(), contract);
+
+        final var result =
+                trace(traceRequest(bundle(largest, number, time), bundle(BlockOverride.EMPTY, number, time)));
+
+        // No block follows the largest one, so the next bundle stays at it, one block period later.
+        final long blockTime = recordFile.getConsensusStart() / DomainUtils.NANOS_PER_SECOND;
+        assertSuccessful(result, 4);
+        assertThat(result)
+                .extracting(action -> decodedUint256(action.getOutput()).longValueExact())
+                .containsExactly(Long.MAX_VALUE, blockTime, Long.MAX_VALUE, blockTime + blockPeriodSeconds());
     }
 
     @Test
     void processTraceCallAppliesTheBlockOverrideOfEachBundle() {
         final var contract = testWeb3jService.deploy(EvmCodes::deploy);
-        final var recordFile = publishFixtureBlock();
+        publishFixtureBlock();
         final long firstTime = 1_793_619_195L;
         final var first =
                 BlockOverride.builder().blockNumber(80L).time(firstTime).build();
@@ -220,17 +270,35 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         final var number = getContractCallRequest(contract.call_getBlockNumber(), contract);
         final var time = getContractCallRequest(contract.call_getBlockTimestamp(), contract);
 
-        final var result = trace(
-                traceRequest(bundle(first, number, time), bundle(second, number), bundle(BlockOverride.EMPTY, number)));
+        final var result = trace(traceRequest(
+                bundle(first, number, time), bundle(second, number, time), bundle(BlockOverride.EMPTY, number, time)));
 
-        assertSuccessful(result, 4);
+        // An unset time is one block period later for every block number the bundle moves ahead.
+        final long blockPeriod = blockPeriodSeconds();
+        assertSuccessful(result, 6);
         assertThat(result)
-                .extracting(action -> decodedUint256(action.getOutput()))
-                .containsExactly(
-                        BigInteger.valueOf(80L),
-                        BigInteger.valueOf(firstTime),
-                        BigInteger.valueOf(90L),
-                        BigInteger.valueOf(recordFile.getIndex()));
+                .extracting(action -> decodedUint256(action.getOutput()).longValueExact())
+                .containsExactly(80L, firstTime, 90L, firstTime + 10 * blockPeriod, 91L, firstTime + 11 * blockPeriod);
+    }
+
+    @Test
+    void processTraceCallAdvancesTheBlockForEveryBundleWithoutAnOverride() {
+        final var contract = testWeb3jService.deploy(EvmCodes::deploy);
+        final var recordFile = publishFixtureBlock();
+        final var number = getContractCallRequest(contract.call_getBlockNumber(), contract);
+        final var time = getContractCallRequest(contract.call_getBlockTimestamp(), contract);
+        final var empty = BlockOverride.EMPTY;
+
+        final var result =
+                trace(traceRequest(bundle(empty, number, time), bundle(empty, number, time), bundle(empty, number)));
+
+        // The first bundle runs in the selected block, as a single debug_traceCall does.
+        final long block = recordFile.getIndex();
+        final long blockTime = recordFile.getConsensusStart() / DomainUtils.NANOS_PER_SECOND;
+        assertSuccessful(result, 5);
+        assertThat(result)
+                .extracting(action -> decodedUint256(action.getOutput()).longValueExact())
+                .containsExactly(block, blockTime, block + 1, blockTime + blockPeriodSeconds(), block + 2);
     }
 
     @Test
@@ -253,7 +321,7 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         }
         assertThat(decodedUint256(result.get(0).getOutput())).isEqualTo(BigInteger.valueOf(80L));
         assertThat(decodedUint256(result.get(2).getOutput())).isEqualTo(BigInteger.valueOf(80L));
-        assertThat(decodedUint256(result.get(4).getOutput())).isEqualTo(BigInteger.valueOf(recordFile.getIndex()));
+        assertThat(decodedUint256(result.get(4).getOutput())).isEqualTo(BigInteger.valueOf(81L));
     }
 
     @Test
@@ -277,9 +345,9 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         trace(request);
 
         // The override changes only the EVM block header. Both bundles read the state after the first transaction of
-        // the block, and the bundle without an override sees the requested block again.
+        // the block, and the bundle without an override runs in the block after the overridden one.
         assertThat(timestamps).containsExactly(Optional.of(1_001L), Optional.of(1_001L));
-        assertThat(lastBlockNumbers).containsExactly(79L, 14L);
+        assertThat(lastBlockNumbers).containsExactly(79L, 80L);
     }
 
     @Test
@@ -642,11 +710,19 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         assertThat(blocks).containsExactly(block, block);
     }
 
-    // Like eth_call and /simulate, a trace at latest pins no timestamp, so it stays on the current-state path. The
-    // number of the latest block pins the state its transaction_index selects, here after its second transaction.
+    // Like eth_call and /simulate, a trace at latest pins no timestamp, so it stays on the current-state path. A
+    // transaction_index pins the state it selects inside the latest block, here its start and after its second
+    // transaction, the same as with the number of that block.
     @ParameterizedTest
-    @CsvSource({"latest, -1, 1,", "latest, -1, 3,", "1, 2, 1, 2001"})
-    void processTraceCallPinsTheStateOfTheLatestBlockOnlyAtItsNumber(
+    @CsvSource({
+        "latest, -1, 1,",
+        "latest, -1, 3,",
+        "latest, 0, 2, -1",
+        "latest, 2, 1, 2001",
+        "pending, 2, 3, 2001",
+        "1, 2, 1, 2001"
+    })
+    void processTraceCallPinsTheStateOfTheLatestBlockOnlyAtATransactionIndex(
             final String block,
             final int transactionIndex,
             final int transactionCount,
@@ -658,6 +734,18 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
 
         assertThat(executionTimestamps(BlockType.of(block), transactionIndex, transactionCount))
                 .containsExactlyElementsOf(Collections.nCopies(transactionCount, expected));
+    }
+
+    @Test
+    void processTraceCallRejectsATransactionIndexPastTheLatestBlock() {
+        final long consensusStart = genesisRecordFile.getConsensusEnd() + 1_000L;
+        persistBlock(1L, consensusStart, consensusStart + 5_000L, consensusStart + 1_000L, consensusStart + 2_000L);
+        recordFileLatestCacheManager.getCache(CACHE_NAME_RECORD_FILE_LATEST).invalidate();
+
+        assertThatThrownBy(() -> trace(emptyCalls(BlockType.LATEST, 3, 1)))
+                .isInstanceOf(InvalidParametersException.class)
+                .hasMessage("transaction_index exceeds the number of transactions in the block");
+        verify(transactionExecutionService, never()).execute(any(), anyLong());
     }
 
     @Test
@@ -701,43 +789,182 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
     }
 
     @Test
-    void processTraceCallPropagatesLaterTransactionFailure() {
-        stubExecutions(List.of(records(action("0x01", TypeEnum.CALL)), (_, _) -> {
-            throw new MirrorEvmTransactionException(PAYER_ACCOUNT_NOT_FOUND, "sender not found", "0x");
-        }));
+    void processTraceCallReportsAFailureBeforeTheEvmOnItsTransaction() {
+        final var first = action("0x01", TypeEnum.CALL);
+        final var last = action("0x03", TypeEnum.CALL);
+        stubExecutions(List.of(
+                records(first),
+                (_, _) -> {
+                    throw new MirrorEvmTransactionException(PAYER_ACCOUNT_NOT_FOUND, "sender not found", "0x");
+                },
+                records(last)));
+        final var sender = toAddress(1_250L).toHexString();
+        final var receiver = toAddress(1_252L).toHexString();
+        final var failed = transaction();
+        failed.setData("0x1234");
+        failed.setFrom(sender);
+        failed.setTo(receiver);
+        failed.setValue(7L);
 
-        final var thrown = catchThrowableOfType(MirrorEvmTransactionException.class, () -> trace(emptyCalls(2)));
+        final var result = trace(traceRequest(transaction(), failed, transaction()));
 
-        assertThat(thrown.getResponseCode()).isEqualTo(PAYER_ACCOUNT_NOT_FOUND);
-        assertThat(thrown.getDetail()).isEqualTo("sender not found");
+        // The failed transaction has no frame, so its action holds the request values. The ones around it are traced.
+        assertThat(result).hasSize(3);
+        assertThat(result.getFirst()).isSameAs(first);
+        assertThat(result.getLast()).isSameAs(last);
+        assertThat(result.get(1))
+                .returns(PAYER_ACCOUNT_NOT_FOUND.name(), ActionResponse::getError)
+                .returns(sender, ActionResponse::getFrom)
+                .returns(receiver, ActionResponse::getTo)
+                .returns(TypeEnum.CALL, ActionResponse::getType)
+                .returns("0x1234", ActionResponse::getInput)
+                .returns("0x", ActionResponse::getOutput)
+                .returns(TRANSACTION_GAS_LIMIT, ActionResponse::getGas)
+                .returns(0L, ActionResponse::getGasUsed)
+                .returns(7L, ActionResponse::getValue)
+                .returns(List.of(), ActionResponse::getCalls);
     }
 
     @Test
-    void processTraceCallRefundsUnusedGasAndGasOfTransactionsThatDidNotRun() {
-        // Each transaction that runs uses a third of its gas. The second bundle's transaction fails, so the third
-        // bundle never starts.
-        stubExecutions(List.of(records(action("0x01", TypeEnum.CALL)), (_, gasLimit) -> {
-            throw new MirrorEvmTransactionException(
-                    PAYER_ACCOUNT_NOT_FOUND.name(),
-                    "sender not found",
-                    "0x",
-                    transactionResult(PAYER_ACCOUNT_NOT_FOUND, gasLimit / 3));
+    void processTraceCallReportsAFailedCreationFromTheDefaultPayer() {
+        stubExecution(_ -> {
+            throw new MirrorEvmTransactionException(INSUFFICIENT_PAYER_BALANCE, StringUtils.EMPTY, StringUtils.EMPTY);
+        });
+
+        // An empty "to" is a contract creation, and an empty "from" is the default payer.
+        assertThat(trace(emptyCalls(1)))
+                .singleElement()
+                .returns(INSUFFICIENT_PAYER_BALANCE.name(), ActionResponse::getError)
+                .returns(treasuryAddress, ActionResponse::getFrom)
+                .returns(null, ActionResponse::getTo)
+                .returns(TypeEnum.CREATE, ActionResponse::getType);
+    }
+
+    @Test
+    void processTraceCallFailsOnAServerFailure() {
+        stubExecutions(List.of(records(action("0x01", TypeEnum.CALL)), (_, _) -> {
+            throw new MirrorEvmTransactionException(FAIL_INVALID, StringUtils.EMPTY, StringUtils.EMPTY);
         }));
         final var failed = transaction();
         failed.setGas(TRANSACTION_GAS_LIMIT / 2);
         final var skipped = transaction();
         skipped.setGas(TRANSACTION_GAS_LIMIT / 4);
+
+        // The unused two thirds of the transaction that ran, and the whole gas limit of the other two.
+        final long refundableGas =
+                TRANSACTION_GAS_LIMIT * 2 / 3 + TRANSACTION_GAS_LIMIT / 2 + TRANSACTION_GAS_LIMIT / 4;
+        final var thrown = traceFailure(
+                traceRequest(transaction(), failed, skipped), MirrorEvmTransactionException.class, refundableGas);
+
+        assertThat(thrown.getResponseCode()).isEqualTo(FAIL_INVALID);
+        verify(transactionExecutionService, times(2)).execute(any(), anyLong());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void processTraceCallReportsAFailureThatRecordedNoAction(final boolean recordsAction) {
+        // A failed pre-check, such as a sender that cannot pay for the gas, never reaches the EVM.
+        final var reverted = action("0x01", TypeEnum.CALL);
+        doAnswer(_ -> {
+                    if (recordsAction) {
+                        ContractCallContext.get().getActionContext().addAction(reverted, 0);
+                    }
+                    return transactionResult(INSUFFICIENT_PAYER_BALANCE, 0L);
+                })
+                .when(transactionExecutionService)
+                .execute(any(), anyLong());
+
+        final var result = trace(emptyCalls(1));
+
+        if (recordsAction) {
+            assertThat(result).containsExactly(reverted);
+            return;
+        }
+        assertThat(result)
+                .singleElement()
+                .returns(INSUFFICIENT_PAYER_BALANCE.name(), ActionResponse::getError)
+                .returns(0L, ActionResponse::getGasUsed);
+    }
+
+    @Test
+    void processTraceCallTimesOutWhenTheConsensusNodeFailsPastTheDeadline() {
+        final var response = actionsApi().getResponse();
+        final var timeout = response.getTimeout();
+        response.setTimeout(Duration.ofSeconds(1L));
+        final var first = action("0x01", TypeEnum.CALL);
+        stubExecutions(List.of(records(first), (context, _) -> {
+            // A query of the consensus node passes the deadline, which it reports as a failed transaction.
+            while (!context.getActionContext().isDeadlineExceeded()) {
+                Thread.onSpinWait();
+            }
+            throw new MirrorEvmTransactionException(FAIL_INVALID, StringUtils.EMPTY, StringUtils.EMPTY);
+        }));
+
+        try {
+            final long unusedGas = TRANSACTION_GAS_LIMIT - TRANSACTION_GAS_LIMIT / 3;
+            final var thrown =
+                    traceFailure(emptyCalls(2), TraceTimeoutException.class, unusedGas + TRANSACTION_GAS_LIMIT);
+            assertThat(thrown.getActionResponses()).containsExactly(first);
+        } finally {
+            response.setTimeout(timeout);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void processTraceCallTimesOutWhenTheDatabaseCancelsAQuery(final boolean throwsFailure) {
+        // A precompile query past the statement timeout fails the call, which then looks like an ordinary revert.
+        final var first = action("0x01", TypeEnum.CALL);
+        final var reverted = action("0x02", TypeEnum.CALL);
+        stubExecutions(List.of(records(first), (context, gasLimit) -> {
+            context.getActionContext().addAction(reverted, 0);
+            context.setQueryCanceled(true);
+            if (throwsFailure) {
+                throw new MirrorEvmTransactionException(CONTRACT_REVERT_EXECUTED, StringUtils.EMPTY, StringUtils.EMPTY);
+            }
+            return gasLimit / 3;
+        }));
+
+        final var thrown = catchThrowableOfType(TraceTimeoutException.class, () -> trace(emptyCalls(2)));
+
+        assertThat(thrown.getActionResponses()).containsExactly(first, reverted);
+    }
+
+    @Test
+    void processTraceCallRefundsUnusedGasOfAFailedTransactionAndRunsTheRest() {
+        // Each transaction uses a third of its gas. The second one fails, and the third still runs.
+        final var last = action("0x03", TypeEnum.CALL);
+        stubExecutions(List.of(
+                records(action("0x01", TypeEnum.CALL)),
+                (_, gasLimit) -> {
+                    throw new MirrorEvmTransactionException(
+                            PAYER_ACCOUNT_NOT_FOUND.name(),
+                            "sender not found",
+                            "0x",
+                            transactionResult(PAYER_ACCOUNT_NOT_FOUND, gasLimit / 3));
+                },
+                records(last)));
+        final var failed = transaction();
+        failed.setGas(TRANSACTION_GAS_LIMIT / 2);
+        final var third = transaction();
+        third.setGas(TRANSACTION_GAS_LIMIT / 4);
         final var request = traceRequest(
                 bundle(BlockOverride.EMPTY, transaction()),
                 bundle(BlockOverride.EMPTY, failed),
-                bundle(BlockOverride.EMPTY, skipped));
+                bundle(BlockOverride.EMPTY, third));
+        final var restoredGas = new ArrayList<Long>();
 
-        // The unused two thirds of each transaction that ran, plus the whole gas limit of the one that did not.
-        final long refundableGas =
-                TRANSACTION_GAS_LIMIT * 2 / 3 + TRANSACTION_GAS_LIMIT / 2 * 2 / 3 + TRANSACTION_GAS_LIMIT / 4;
-        assertThat(traceFailure(request, MirrorEvmTransactionException.class, refundableGas))
-                .hasMessageContaining(PAYER_ACCOUNT_NOT_FOUND.name());
-        verify(transactionExecutionService, times(2)).execute(any(), anyLong());
+        final var result = contractDebugService.processTraceCall(request, restoredGas::add);
+
+        // The unused two thirds of every transaction, the failed one included.
+        assertThat(restoredGas)
+                .containsExactly(TRANSACTION_GAS_LIMIT * 2 / 3
+                        + TRANSACTION_GAS_LIMIT / 2 * 2 / 3
+                        + (TRANSACTION_GAS_LIMIT / 4 - TRANSACTION_GAS_LIMIT / 4 / 3));
+        assertThat(result).hasSize(3);
+        assertThat(result.get(1).getError()).isEqualTo(PAYER_ACCOUNT_NOT_FOUND.name());
+        assertThat(result.getLast()).isSameAs(last);
+        verify(transactionExecutionService, times(3)).execute(any(), anyLong());
     }
 
     @Test
@@ -908,10 +1135,19 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
                         }));
     }
 
+    private long blockPeriodSeconds() {
+        return evmProperties
+                .getVersionedConfiguration()
+                .getConfigData(BlockStreamConfig.class)
+                .blockPeriod()
+                .toSeconds();
+    }
+
     private static ActionTraceBundle bundle(
             final BlockOverride blockOverride, final ContractCallRequest... transactions) {
         final var bundle = new ActionTraceBundle();
-        bundle.setBlockOverride(blockOverride);
+        // Its own copy, as the trace completes the block number and time.
+        bundle.setBlockOverride(blockOverride.toBuilder().build());
         bundle.setTransactions(List.of(transactions));
         return bundle;
     }
