@@ -6,7 +6,7 @@
   "main": "server.js",
   "private": true,
   "engines": {
-    "node": ">=26.13.1 <27"
+    "node": ">=26.15.0 <27"
   },
   "scripts": {
     "generate-proto-js": "node scripts/generate-proto-js.mjs",
@@ -50,13 +50,13 @@
     "tsscmp": "1.0.6"
   },
   "devDependencies": {
-    "@bufbuild/buf": "1.75.0",
+    "@bufbuild/buf": "1.76.0",
     "@bufbuild/protoc-gen-es": "2.17.0",
     "@testcontainers/postgresql": "12.2.2",
     "cross-env": "10.1.0",
     "crypto-random-string": "6.0.0",
     "esbuild": "0.28.2",
-    "extensionless": "2.0.6",
+    "extensionless": "2.1.1",
     "jest": "30.5.2",
     "jest-extended": "7.0.0",
     "jest-junit": "17.0.0",
@@ -64,7 +64,7 @@
     "pgsql-parser": "18.4.9",
     "sinon": "22.1.0",
     "supertest": "7.3.2",
-    "tar": "8.1.0"
+    "tar": "8.1.5"
   },
   "peerDependencies": {
     "ansi-regex": "6.6.0",
@@ -82,24 +82,24 @@
   "baseUrlPath": "/api/v1",
   "overrides": {
     "body-parser": "2.4.0",
-    "brace-expansion": "5.1.2",
+    "brace-expansion": "5.1.4",
     "fast-uri": "4.2.4",
     "form-data": "4.0.6",
-    "glob": "15.0.0",
+    "glob": "15.0.2",
     "@istanbuljs/load-nyc-config": {
       "js-yaml": "5.5.0"
     },
     "js-yaml": "5.5.0",
-    "minimatch": "11.0.8",
+    "minimatch": "11.0.11",
     "multer": "2.5.0",
-    "path-to-regexp": "8.4.2",
+    "path-to-regexp": "9.0.1",
     "protobufjs": "8.8.1",
     "proxy-addr": "2.0.8",
     "test-exclude": "8.0.0"
   },
   "bundleDependencies": true,
   "allowScripts": {
-    "@bufbuild/buf@1.75.0": true,
+    "@bufbuild/buf@1.76.0": true,
     "@parcel/watcher@2.6.0": true,
     "@scarf/scarf@1.4.0": true,
     "esbuild@0.28.2": true,

@@ -5,7 +5,7 @@
   "main": "index.js",
   "private": true,
   "engines": {
-    "node": ">=26.13.1 <27"
+    "node": ">=26.15.0 <27"
   },
   "scripts": {
     "start": "node index.js"
@@ -13,7 +13,7 @@
   "author": "Mirror Node Team",
   "license": "Apache-2.0",
   "dependencies": {
-    "@google-cloud/logging": "12.3.1",
+    "@google-cloud/logging": "12.4.0",
     "parse-duration": "2.1.11",
     "yargs": "18.2.0"
   },
