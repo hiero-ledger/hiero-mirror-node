@@ -3616,6 +3616,27 @@ final class SqlEntityListenerTest extends ImporterIntegrationTest {
     }
 
     @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void onTokenAirdropSameTimestamp(CapturedOutput output) {
+        final var timestamp = domainBuilder.timestamp();
+        final var first = domainBuilder
+                .tokenAirdrop(TokenTypeEnum.FUNGIBLE_COMMON)
+                .customize(a -> a.amount(5L).timestampRange(Range.atLeast(timestamp)))
+                .get();
+        final var second = first.toBuilder().amount(7L).build();
+
+        sqlEntityListener.onTokenAirdrop(first);
+        sqlEntityListener.onTokenAirdrop(second);
+        completeFileAndCommit();
+
+        assertThat(tokenAirdropRepository.findAll()).containsExactly(second);
+        assertThat(findHistory(TokenAirdrop.class)).isEmpty();
+        assertThat(output.getAll())
+                .contains("Recoverable error. Duplicate token airdrop in the transaction record at consensus timestamp "
+                        + timestamp);
+    }
+
+    @Test
     void onTokenAirdrop() {
         // given
         var tokenAirdrop =

@@ -55,7 +55,9 @@ import org.hiero.mirror.importer.parser.record.RecordParserProperties;
 import org.hiero.mirror.importer.parser.record.transactionhandler.ClprStateChangeHandler;
 import org.hiero.mirror.importer.parser.record.transactionhandler.TransactionHandler;
 import org.hiero.mirror.importer.parser.record.transactionhandler.TransactionHandlerFactory;
+import org.hiero.mirror.importer.repository.ScheduleRepository;
 import org.hiero.mirror.importer.util.Utility;
+import org.jspecify.annotations.Nullable;
 
 @CustomLog
 @Named
@@ -68,6 +70,8 @@ public class EntityRecordItemListener implements RecordItemListener {
     private final EntityIdService entityIdService;
     private final EntityListener entityListener;
     private final EntityProperties entityProperties;
+    private final ParserContext parserContext;
+    private final ScheduleRepository scheduleRepository;
     private final TransactionHandlerFactory transactionHandlerFactory;
     private final SyntheticContractLogService syntheticContractLogService;
     private final SyntheticContractResultService syntheticContractResultService;
@@ -128,12 +132,13 @@ public class EntityRecordItemListener implements RecordItemListener {
         // than let an attacker pad a failing transaction with unresolvable aliases to burn mirror node cycles.
         final var approvedDebits =
                 recordItem.isSuccessful() ? approvedDebits(recordItem.getTransactionBody()) : Set.<ApprovalKey>of();
+        final long allowanceSpenderId = getAllowanceSpenderId(recordItem, approvedDebits);
 
         // Insert transfers even on failure
         insertTransferList(recordItem, approvedDebits);
         insertStakingRewardTransfers(recordItem);
 
-        // handle scheduled transaction, even on failure
+        // handle scheduled transaction, even on failure, but not when rolled back
         if (transaction.isScheduled()) {
             onScheduledTransaction(recordItem);
         }
@@ -147,14 +152,14 @@ public class EntityRecordItemListener implements RecordItemListener {
             }
 
             // Only add non-fee transfers on success as the data is assured to be valid
-            processItemizedTransfers(recordItem, transaction);
+            processItemizedTransfers(recordItem, transaction, allowanceSpenderId);
         }
 
         // Errata records can fail with FAIL_INVALID but still have items in the record committed to state.
         if (recordItem.isSuccessful() || recordItem.getTransactionStatus() == ResponseCodeEnum.FAIL_INVALID_VALUE) {
             insertAutomaticTokenAssociations(recordItem);
             // Record token transfers can be populated for multiple transaction types
-            insertTokenTransfers(recordItem, transaction, approvedDebits);
+            insertTokenTransfers(recordItem, transaction, approvedDebits, allowanceSpenderId);
             insertAssessedCustomFees(recordItem);
         }
 
@@ -234,7 +239,7 @@ public class EntityRecordItemListener implements RecordItemListener {
      * create an itemized set of transfers that reflects explicit transfers, threshold records, node fee, and
      * network+service fee (paid to treasury).
      */
-    private void processItemizedTransfers(RecordItem recordItem, Transaction transaction) {
+    private void processItemizedTransfers(RecordItem recordItem, Transaction transaction, long spenderId) {
         if (!(entityProperties.getPersist().isItemizedTransfers()
                 || entityProperties.getPersist().isTrackAllowance())) {
             return;
@@ -247,8 +252,6 @@ public class EntityRecordItemListener implements RecordItemListener {
 
         var payerAccount = recordItem.getPayerAccountId();
         var transfers = body.getCryptoTransfer().getTransfers().getAccountAmountsList();
-
-        long spenderId = transfers.isEmpty() ? payerAccount.getId() : getAllowanceSpenderId(recordItem, payerAccount);
 
         for (var aa : transfers) {
             var entityId = resolve(aa.getAccountID());
@@ -281,18 +284,46 @@ public class EntityRecordItemListener implements RecordItemListener {
     }
 
     /**
-     * Resolves the spender of an approved transfer. For a transfer initiated by a contract, either directly or from
-     * a contract create's constructor, the spender is identified by the contract function result's sender id;
-     * otherwise it's the transaction payer.
+     * Resolves the spender of approved transfers: the contract function result's sender for a transfer initiated by a
+     * contract, the schedule payer for a scheduled transaction, otherwise the transaction payer.
      */
-    private long getAllowanceSpenderId(RecordItem recordItem, EntityId payerAccountId) {
-        var transactionRecord = recordItem.getTransactionRecord();
-        var contractFunctionResult = transactionRecord.hasContractCreateResult()
+    private long getAllowanceSpenderId(final RecordItem recordItem, final Set<ApprovalKey> approvedDebits) {
+        final long payerAccountId = recordItem.getPayerAccountId().getId();
+        if (approvedDebits.isEmpty() || !entityProperties.getPersist().isTrackAllowance()) {
+            return payerAccountId;
+        }
+
+        final var transactionRecord = recordItem.getTransactionRecord();
+        final var contractFunctionResult = transactionRecord.hasContractCreateResult()
                 ? transactionRecord.getContractCreateResult()
                 : transactionRecord.getContractCallResult();
-        return contractFunctionResult.hasSenderId()
-                ? EntityId.of(contractFunctionResult.getSenderId()).getId()
-                : payerAccountId.getId();
+        if (contractFunctionResult.hasSenderId()) {
+            return EntityId.of(contractFunctionResult.getSenderId()).getId();
+        }
+
+        if (!transactionRecord.hasScheduleRef()) {
+            return payerAccountId;
+        }
+
+        // A scheduled transaction keeps the schedule creator's transaction id, but consensus nodes execute it with the
+        // schedule payer as the payer, so the payer is the spender
+        final var scheduleId = EntityId.of(transactionRecord.getScheduleRef());
+        final var schedule = parserContext.get(Schedule.class, scheduleId.getId());
+        if (schedule != null && schedule.getPayerAccountId() != null) {
+            return schedule.getPayerAccountId().getId();
+        }
+
+        final var schedulePayerId = scheduleRepository.findPayerAccountId(scheduleId.getId());
+        if (schedulePayerId == null) {
+            Utility.handleRecoverableError(
+                    "Unable to find payer of schedule {} at {}", scheduleId, recordItem.getConsensusTimestamp());
+            // Fall back to the schedule creator in the transaction id rather than skip the debit. The creator is the
+            // schedule payer unless the schedule designates another one, while skipping would always leave the
+            // consumed allowance overstated
+            return payerAccountId;
+        }
+
+        return schedulePayerId;
     }
 
     private void insertStakingRewardTransfers(RecordItem recordItem) {
@@ -508,7 +539,8 @@ public class EntityRecordItemListener implements RecordItemListener {
         }
     }
 
-    private void insertTokenTransfers(RecordItem recordItem, Transaction transaction, Set<ApprovalKey> approvedDebits) {
+    private void insertTokenTransfers(
+            RecordItem recordItem, Transaction transaction, Set<ApprovalKey> approvedDebits, long spenderId) {
         if (!entityProperties.getPersist().isTokens()) {
             return;
         }
@@ -536,8 +568,6 @@ public class EntityRecordItemListener implements RecordItemListener {
         }
 
         var tokenTransfers = recordItem.getTransactionBody().getCryptoTransfer().getTokenTransfersList();
-        long transferSpenderId =
-                tokenTransfers.isEmpty() ? payerAccountId.getId() : getAllowanceSpenderId(recordItem, payerAccountId);
         tokenTransfers.forEach(tokenTransfer -> {
             var tokenId = EntityId.tryOf(tokenTransfer.getToken());
             tokenTransfer.getTransfersList().forEach(accountAmount -> {
@@ -552,7 +582,7 @@ public class EntityRecordItemListener implements RecordItemListener {
                             .amount(accountAmount.getAmount())
                             .owner(owner.getId())
                             .payerAccountId(payerAccountId)
-                            .spender(transferSpenderId)
+                            .spender(spenderId)
                             .tokenId(tokenId.getId())
                             .build();
 
@@ -724,6 +754,12 @@ public class EntityRecordItemListener implements RecordItemListener {
     }
 
     private void onScheduledTransaction(RecordItem recordItem) {
+        // A rolled-back execution leaves the schedule pending, but older consensus nodes still stream its record: as
+        // REVERTED_SUCCESS, or with its own failure status right after its REVERTED_SUCCESS ScheduleSign/ScheduleCreate
+        if (isReverted(recordItem) || isRevertedScheduleTrigger(recordItem.getPrevious())) {
+            return;
+        }
+
         if (entityProperties.getPersist().isSchedules()) {
             long consensusTimestamp = recordItem.getConsensusTimestamp();
             var transactionRecord = recordItem.getTransactionRecord();
@@ -736,6 +772,19 @@ public class EntityRecordItemListener implements RecordItemListener {
             entityListener.onSchedule(schedule);
             recordItem.addEntityId(scheduleId);
         }
+    }
+
+    private static boolean isReverted(final RecordItem recordItem) {
+        return recordItem.getTransactionStatus() == ResponseCodeEnum.REVERTED_SUCCESS_VALUE;
+    }
+
+    private static boolean isRevertedScheduleTrigger(@Nullable final RecordItem previous) {
+        if (previous == null || !isReverted(previous)) {
+            return false;
+        }
+
+        final int type = previous.getTransactionType();
+        return type == TransactionType.SCHEDULESIGN.getProtoId() || type == TransactionType.SCHEDULECREATE.getProtoId();
     }
 
     private void insertAssessedCustomFees(RecordItem recordItem) {

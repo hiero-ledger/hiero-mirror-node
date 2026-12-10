@@ -20,9 +20,8 @@ import org.springframework.dao.QueryTimeoutException;
  * Checks the per-API response timeout ({@link Web3Properties#getApi(ApiEndpointName)}) before acquiring a connection
  * and at the SQL entry points intercepted by {@link StatementInterceptingDataSource}. During a contract call,
  * an expired deadline aborts with a {@link QueryTimeoutException}. These checks do not interrupt connection acquisition
- * or SQL execution already in progress. Operations outside a {@link ContractCallContext} are unaffected. Only the
- * DataSource bean named {@code dataSource} is wrapped, so a primary DataSource registered under another name is not
- * checked.
+ * or SQL execution already in progress. Operations outside a {@link ContractCallContext} are unaffected. The
+ * DataSource bean named {@code dataSource} is wrapped automatically; other DataSources must use {@link #withDeadline}.
  */
 @Configuration(proxyBeanMethods = false)
 @NullMarked
@@ -37,12 +36,16 @@ class QueryTimeoutConfiguration {
             @Override
             public Object postProcessAfterInitialization(final Object bean, final String beanName) {
                 if (bean instanceof DataSource dataSource && DATA_SOURCE_BEAN_NAME.equals(beanName)) {
-                    return new QueryTimeoutDataSource(dataSource, web3Properties);
+                    return withDeadline(dataSource, web3Properties);
                 }
 
                 return bean;
             }
         };
+    }
+
+    static DataSource withDeadline(final DataSource dataSource, final ObjectProvider<Web3Properties> web3Properties) {
+        return new QueryTimeoutDataSource(dataSource, web3Properties);
     }
 
     private static final class QueryTimeoutDataSource extends StatementInterceptingDataSource {
@@ -79,16 +82,11 @@ class QueryTimeoutConfiguration {
             }
 
             final var context = ContractCallContext.get();
-            final long timeout = web3PropertiesProvider
+            context.failIfTimedOut(web3PropertiesProvider
                     .getObject()
                     .getApi(context.getApi())
                     .getResponse()
-                    .getTimeout()
-                    .toMillis();
-            final long elapsed = System.currentTimeMillis() - context.getStartTime();
-            if (elapsed >= timeout) {
-                throw new QueryTimeoutException("Transaction timed out after %s ms".formatted(elapsed));
-            }
+                    .getTimeout());
         }
     }
 }

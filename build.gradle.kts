@@ -19,14 +19,14 @@ extra.apply {
     set("besuVersion", "26.2.0")
     set("blockNodeVersion", "0.46.0")
     set("commons-codec.version", "1.23.0") // Temporary until next Spring Boot
-    set("consensusNodeVersion", "0.79.4")
+    set("consensusNodeVersion", "0.80.0-rc.6")
     set("hederaCryptographyVersion", "3.29.1")
     set("jackson-bom.version", "3.3.0") // Temporary until next Spring Boot
     set("jackson-2-bom.version", "2.23.0") // Temporary until next Spring Boot
     set("jooq.version", "3.21.10") // Must match buildSrc/build.gradle.kts
     set("mapStructVersion", "1.6.3")
     set("postgresql.version", "42.7.15") // Temporary until next Spring Boot
-    set("nodeJsVersion", "26.13.1")
+    set("nodeJsVersion", "26.15.0")
     set("tuweniVersion", "2.3.1")
     set("web3jVersion", "6.1.0")
 }
@@ -59,7 +59,7 @@ dependencies {
         api("com.hedera.hashgraph:app:$consensusNodeVersion")
         api("com.hedera.hashgraph:app-service-entity-id-impl:$consensusNodeVersion")
         api("com.hedera.hashgraph:consensus-fakes:$consensusNodeVersion")
-        api("com.hedera.hashgraph:hedera-protobuf-java-api:0.80.0-rc.6")
+        api("com.hedera.hashgraph:hedera-protobuf-java-api:$consensusNodeVersion")
         api("com.hedera.hashgraph:sdk:2.79.0")
         api("com.ongres.scram:client:2.1")
         api("commons-beanutils:commons-beanutils:1.11.0")

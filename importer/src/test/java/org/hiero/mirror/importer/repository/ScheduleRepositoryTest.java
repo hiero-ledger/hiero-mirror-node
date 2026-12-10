@@ -9,9 +9,30 @@ import org.hiero.mirror.importer.ImporterIntegrationTest;
 import org.junit.jupiter.api.Test;
 
 @RequiredArgsConstructor
-class ScheduleRepositoryTest extends ImporterIntegrationTest {
+final class ScheduleRepositoryTest extends ImporterIntegrationTest {
 
     private final ScheduleRepository scheduleRepository;
+
+    @Test
+    void findPayerAccountId() {
+        // given
+        final var schedule = domainBuilder.schedule().persist();
+        domainBuilder.schedule().persist();
+
+        // when, then
+        assertThat(scheduleRepository.findPayerAccountId(schedule.getScheduleId()))
+                .isEqualTo(schedule.getPayerAccountId().getId());
+    }
+
+    @Test
+    void findPayerAccountIdNotFound() {
+        // given
+        final var schedule = domainBuilder.schedule().get();
+
+        // when, then
+        assertThat(scheduleRepository.findPayerAccountId(schedule.getScheduleId()))
+                .isNull();
+    }
 
     @Test
     void save() {

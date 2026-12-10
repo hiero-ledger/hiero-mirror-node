@@ -22,12 +22,16 @@ import org.hiero.mirror.rest.model.ClprChannelStatus;
 import org.hiero.mirror.rest.model.ClprChannelsResponse;
 import org.hiero.mirror.rest.model.ClprConnector;
 import org.hiero.mirror.rest.model.ClprConnectorsResponse;
+import org.hiero.mirror.rest.model.ClprEndpointManifest;
+import org.hiero.mirror.rest.model.ClprLedgerConfiguration;
 import org.hiero.mirror.rest.model.Links;
 import org.hiero.mirror.restjava.common.LinkFactory;
 import org.hiero.mirror.restjava.dto.ClprChannelsRequest;
 import org.hiero.mirror.restjava.dto.ClprConnectorsRequest;
 import org.hiero.mirror.restjava.mapper.ClprChannelMapper;
 import org.hiero.mirror.restjava.mapper.ClprConnectorMapper;
+import org.hiero.mirror.restjava.mapper.ClprEndpointManifestMapper;
+import org.hiero.mirror.restjava.mapper.ClprLedgerConfigurationMapper;
 import org.hiero.mirror.restjava.parameter.ClprId;
 import org.hiero.mirror.restjava.parameter.TimestampParameter;
 import org.hiero.mirror.restjava.service.Bound;
@@ -57,6 +61,8 @@ final class ClprController {
 
     private final ClprChannelMapper clprChannelMapper;
     private final ClprConnectorMapper clprConnectorMapper;
+    private final ClprEndpointManifestMapper clprEndpointManifestMapper;
+    private final ClprLedgerConfigurationMapper clprLedgerConfigurationMapper;
     private final ClprService clprService;
     private final LinkFactory linkFactory;
 
@@ -122,6 +128,21 @@ final class ClprController {
         response.setConnectors(connectors);
         response.setLinks(links);
         return ResponseEntity.ok(response);
+    }
+
+    @GetMapping("/endpoint-manifest")
+    ClprEndpointManifest getEndpointManifest(
+            @RequestParam(name = TIMESTAMP, required = false, defaultValue = "") @Size(max = 2)
+                    TimestampParameter[] timestamps) {
+        return clprEndpointManifestMapper.map(clprService.getEndpointManifest(Bound.of(timestamps, TIMESTAMP, null)));
+    }
+
+    @GetMapping("/configuration")
+    ClprLedgerConfiguration getLedgerConfiguration(
+            @RequestParam(name = TIMESTAMP, required = false, defaultValue = "") @Size(max = 2)
+                    TimestampParameter[] timestamps) {
+        return clprLedgerConfigurationMapper.map(
+                clprService.getLedgerConfiguration(Bound.of(timestamps, TIMESTAMP, null)));
     }
 
     /**

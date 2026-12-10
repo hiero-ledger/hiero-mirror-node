@@ -103,6 +103,8 @@ public class EvmProperties {
 
     private boolean sharedWritableState = false;
 
+    private boolean simulateMultipleBlocks = false;
+
     // Contains the default properties merged with the user defined properties to pass to the consensus node library
     @EqualsAndHashCode.Exclude
     @Getter(lazy = true)
