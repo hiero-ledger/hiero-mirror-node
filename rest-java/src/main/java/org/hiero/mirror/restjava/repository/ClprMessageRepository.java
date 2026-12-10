@@ -11,11 +11,8 @@ import org.springframework.data.repository.Repository;
 
 /**
  * Every query is filtered by {@code channel_id}, the distribution column in {@code v2}, so it's routed to a single
- * shard, and by a message id range, which is inclusive and computed by the service. Message ids are assigned in
- * sequence per channel, so they increase with {@code consensus_timestamp}. The queries order by
- * {@code consensus_timestamp} first so they're served by the {@code (channel_id, consensus_timestamp)} index and stop
- * at the limit, and by {@code message_id} second because messages of one bundle share a timestamp. The order and limit
- * are part of the queries.
+ * shard, and by a message id range, which is inclusive and computed by the service. Message ids are unique within a
+ * channel, so the queries order by {@code message_id} alone. The order and limit are part of the queries.
  */
 public interface ClprMessageRepository extends Repository<ClprMessage, ClprMessage.Id> {
 
@@ -39,8 +36,7 @@ public interface ClprMessageRepository extends Repository<ClprMessage, ClprMessa
             m.target_application as targetApplication""";
 
     /**
-     * The messages dispatched for a connector, served by the {@code (channel_id, connector_id, consensus_timestamp)}
-     * index.
+     * The messages dispatched for a connector.
      */
     String SELECT_BY_CONNECTOR = """
             select
@@ -54,7 +50,7 @@ public interface ClprMessageRepository extends Repository<ClprMessage, ClprMessa
             and m.message_id <= :messageIdUpper
             """;
 
-    /** The messages of a channel, served by the {@code (channel_id, consensus_timestamp)} index. */
+    /** The messages of a channel. */
     String SELECT_BY_CHANNEL = """
             select
             """ + MESSAGE_COLUMNS + """
@@ -66,26 +62,18 @@ public interface ClprMessageRepository extends Repository<ClprMessage, ClprMessa
             and m.message_id <= :messageIdUpper
             """;
 
-    @Query(
-            value = SELECT_BY_CONNECTOR + "order by m.consensus_timestamp asc, m.message_id asc limit :limit",
-            nativeQuery = true)
+    @Query(value = SELECT_BY_CONNECTOR + "order by m.message_id asc limit :limit", nativeQuery = true)
     List<ClprMessageDto> findByChannelIdAndConnectorIdAsc(
             byte[] channelId, byte[] connectorId, long messageIdLower, long messageIdUpper, int limit);
 
-    @Query(
-            value = SELECT_BY_CONNECTOR + "order by m.consensus_timestamp desc, m.message_id desc limit :limit",
-            nativeQuery = true)
+    @Query(value = SELECT_BY_CONNECTOR + "order by m.message_id desc limit :limit", nativeQuery = true)
     List<ClprMessageDto> findByChannelIdAndConnectorIdDesc(
             byte[] channelId, byte[] connectorId, long messageIdLower, long messageIdUpper, int limit);
 
-    @Query(
-            value = SELECT_BY_CHANNEL + "order by m.consensus_timestamp asc, m.message_id asc limit :limit",
-            nativeQuery = true)
+    @Query(value = SELECT_BY_CHANNEL + "order by m.message_id asc limit :limit", nativeQuery = true)
     List<ClprMessageDto> findByChannelIdAsc(byte[] channelId, long messageIdLower, long messageIdUpper, int limit);
 
-    @Query(
-            value = SELECT_BY_CHANNEL + "order by m.consensus_timestamp desc, m.message_id desc limit :limit",
-            nativeQuery = true)
+    @Query(value = SELECT_BY_CHANNEL + "order by m.message_id desc limit :limit", nativeQuery = true)
     List<ClprMessageDto> findByChannelIdDesc(byte[] channelId, long messageIdLower, long messageIdUpper, int limit);
 
     /** Returns the channel's messages dispatched for the connector within the message id bounds, in the given order. */

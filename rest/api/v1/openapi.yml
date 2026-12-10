@@ -5617,12 +5617,12 @@ components:
           value: 0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809
     clprChannelIdPathParam:
       name: channelId
-      description: The 32 byte channel id as 0x prefixed hex
+      description: The 32 byte channel id as hex with an optional 0x prefix.
       in: path
       required: true
       schema:
         type: string
-        pattern: ^0x[0-9a-fA-F]{64}$
+        pattern: ^(0x)?[0-9a-fA-F]{64}$
       example: "0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809"
     clprChannelStatusQueryParam:
       name: status
@@ -5640,11 +5640,11 @@ components:
           value: ACTIVE
     clprConnectorIdQueryParam:
       name: connector.id
-      description: The 32 byte connector id as 0x prefixed hex.
+      description: The 32 byte connector id as hex with an optional 0x prefix.
       in: query
       schema:
         type: string
-        pattern: ^0x[0-9a-fA-F]{64}$
+        pattern: ^(0x)?[0-9a-fA-F]{64}$
       examples:
         noValue:
           summary: --
