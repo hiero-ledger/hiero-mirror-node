@@ -58,7 +58,7 @@ public class DomainUtils {
 
     // CN's transaction.maxProtoMessageDepth plus a buffer for PBJ depth accounting and block stream wrapper messages.
     public static final int CONSENSUS_MAX_DEPTH = 50;
-    public static final int MAX_DEPTH = CONSENSUS_MAX_DEPTH + 14;
+    public static final int MAX_DEPTH = CONSENSUS_MAX_DEPTH + 10;
     // This should match the default value in CN so MN doesn't reject protobuf that CN accepts.
     public static final int MAX_SIZE_ITEM = 2 * 1024 * 1024;
 
