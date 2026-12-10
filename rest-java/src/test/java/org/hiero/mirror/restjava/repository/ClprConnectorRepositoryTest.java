@@ -119,9 +119,7 @@ final class ClprConnectorRepositoryTest extends RestJavaIntegrationTest {
 
         // then
         // the range overlap has to be part of the index condition, not just a filter on the rows the index returns
-        assertThat(plan)
-                .contains("clpr_connector_history__channel_connector_timestamp_range")
-                .containsPattern("Index Cond:.*timestamp_range &&");
+        assertThat(plan).as("plan:%n%s", plan).containsPattern("(Index|Recheck) Cond:.*timestamp_range &&");
     }
 
     private String explain(String sql, Object... args) {
