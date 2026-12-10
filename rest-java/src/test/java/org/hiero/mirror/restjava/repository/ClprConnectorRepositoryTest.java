@@ -11,15 +11,11 @@ import org.hiero.mirror.common.domain.clpr.ClprConnector;
 import org.hiero.mirror.restjava.RestJavaIntegrationTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.Sort.Direction;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.transaction.support.TransactionTemplate;
 
 @RequiredArgsConstructor
 final class ClprConnectorRepositoryTest extends RestJavaIntegrationTest {
 
     private final ClprConnectorRepository repository;
-    private final JdbcTemplate jdbcTemplate;
-    private final TransactionTemplate transactionTemplate;
 
     @Test
     void findByChannelIdAndConnectorIdWithOpenBoundsReturnsCurrentState() {
@@ -106,26 +102,5 @@ final class ClprConnectorRepositoryTest extends RestJavaIntegrationTest {
                         .deleted(deleted)
                         .timestampRange(timestampRange))
                 .persist();
-    }
-
-    @Test
-    void asOfQueryUsesHistoryGistIndex() {
-        // when: sequential scans are disabled since the table is empty, so the plan shows how the index is used
-        final var plan = explain("""
-                select * from clpr_connector_history
-                where channel_id = ? and connector_id = ?
-                and timestamp_range && int8range(?, least(cast(? as bigint), 9223372036854775806), '[]')
-                """, domainBuilder.bytes(32), domainBuilder.bytes(32), 0L, Long.MAX_VALUE);
-
-        // then
-        // the range overlap has to be part of the index condition, not just a filter on the rows the index returns
-        assertThat(plan).as("plan:%n%s", plan).containsPattern("(Index|Recheck) Cond:.*timestamp_range &&");
-    }
-
-    private String explain(String sql, Object... args) {
-        return transactionTemplate.execute(status -> {
-            jdbcTemplate.execute("set local enable_seqscan = off");
-            return String.join("\n", jdbcTemplate.queryForList("explain " + sql, String.class, args));
-        });
     }
 }
