@@ -370,10 +370,16 @@ shard_. `clpr_message` is time-partitioned by `consensus_timestamp` (for the rea
 [Performance Considerations](#2-performance-considerations)), but messages are read by `(channel_id, message_id)`, and
 a message id carries no partition key. So `clpr_message` needs both: colocation (shard pruning) _and_ a way to map a
 message id to a partition (partition pruning) — they're independent mechanisms solving two different dimensions, not
-alternatives to each other. The `clpr_message_lookup` table supplies the latter: per channel and `clpr_message`
-partition, it holds the span of message ids and consensus timestamps stored there, so readers select only the
-partitions that can hold a given message id range, the same way `topic_message_lookup` does for topic messages. The
-importer maintains it in `ClprMessageLookupEntityListener`, controlled by `persist.clpr`.
+alternatives to each other. The `clpr_message_lookup` table supplies the latter: per channel, connector and
+`clpr_message` partition, it holds the first and last message id, the message count and the consensus timestamp span
+stored there, so readers select only the partitions that can hold the requested messages, the same way
+`topic_message_lookup` does for topic messages. The row of a whole channel has an empty `connector_id`, and a Data
+message also updates the row of its connector. A connector's message ids are sparse within its channel's, so the
+message count is what lets a reader know how many partitions it needs to fill a page. The count is only a hint, since
+retention can remove messages without updating it, so a reader that comes up short continues with the next partition
+instead of trusting it. The updated columns (last message id, count, timestamp span) aren't indexed and the first
+message id never changes, so the frequent upserts can be heap only tuple (HOT) updates, and the table's fill factor
+leaves room for them. The importer maintains it in `ClprMessageLookupEntityListener`, controlled by `persist.clpr`.
 
 **`clpr_message` is time-partitioned by `consensus_timestamp` in both `v1` and `v2`.** Message volume grows with
 total network lifetime, not with sharding, so a `v1` (non-Citus) deployment accumulates the same unbounded growth
@@ -422,13 +428,19 @@ create index if not exists clpr_message__channel_id_connector_id_message_id
 
 create table if not exists clpr_message_lookup
 (
-    channel_id       bytea     not null,
-    message_id_range int8range not null,
-    partition        text      not null,
+    first_message_id bigint    not null,
+    last_message_id  bigint    not null,
+    message_count    bigint    not null,
     timestamp_range  int8range not null,
+    channel_id       bytea     not null,
+    connector_id     bytea     not null, -- empty for the row of a whole channel
+    partition        text      not null,
 
-    primary key (channel_id, partition)
-);
+    primary key (channel_id, connector_id, partition)
+) with (fillfactor = 70);
+
+create index if not exists clpr_message_lookup__channel_id_first_message_id
+    on clpr_message_lookup (channel_id, connector_id, first_message_id);
 
 create or replace procedure partition_clpr_message() as
 $$
@@ -495,13 +507,19 @@ create index if not exists clpr_message__channel_id_connector_id_message_id
 
 create table if not exists clpr_message_lookup
 (
-    channel_id       bytea     not null,
-    message_id_range int8range not null,
-    partition        text      not null,
+    first_message_id bigint    not null,
+    last_message_id  bigint    not null,
+    message_count    bigint    not null,
     timestamp_range  int8range not null,
+    channel_id       bytea     not null,
+    connector_id     bytea     not null, -- empty for the row of a whole channel
+    partition        text      not null,
 
-    primary key (channel_id, partition)
-);
+    primary key (channel_id, connector_id, partition)
+) with (fillfactor = 70);
+
+create index if not exists clpr_message_lookup__channel_id_first_message_id
+    on clpr_message_lookup (channel_id, connector_id, first_message_id);
 
 select create_distributed_table('clpr_message', 'channel_id', colocate_with => 'clpr_channel');
 select create_distributed_table('clpr_message_lookup', 'channel_id', colocate_with => 'clpr_message');

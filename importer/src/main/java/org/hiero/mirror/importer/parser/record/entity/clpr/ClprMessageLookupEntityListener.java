@@ -13,7 +13,11 @@ import org.hiero.mirror.importer.parser.record.entity.EntityProperties;
 import org.hiero.mirror.importer.parser.record.entity.ParserContext;
 import org.springframework.core.annotation.Order;
 
-/** Maintains the per channel and partition message id and timestamp span of {@code clpr_message}. */
+/**
+ * Maintains the per channel, per connector and partition message id span, message count and timestamp span of
+ * {@code clpr_message}. Every message updates the lookup of its channel, and a message with a connector also updates
+ * the lookup of the connector.
+ */
 @Named
 @Order(4)
 public class ClprMessageLookupEntityListener extends AbstractPartitionLookupEntityListener {
@@ -38,15 +42,28 @@ public class ClprMessageLookupEntityListener extends AbstractPartitionLookupEnti
 
     @Override
     public void onClprMessage(final ClprMessage clprMessage) throws ImporterException {
+        final long consensusTimestamp = clprMessage.getConsensusTimestamp();
         mergeLookup(
-                clprMessage.getConsensusTimestamp(),
-                partition -> ClprMessageLookup.from(partition, clprMessage),
+                consensusTimestamp,
+                partition -> ClprMessageLookup.forChannel(partition, clprMessage),
+                ClprMessageLookup::getId,
+                this::merge);
+
+        if (clprMessage.getConnectorId() == null) {
+            return;
+        }
+
+        mergeLookup(
+                consensusTimestamp,
+                partition -> ClprMessageLookup.forConnector(partition, clprMessage),
                 ClprMessageLookup::getId,
                 this::merge);
     }
 
     private ClprMessageLookup merge(final ClprMessageLookup cached, final ClprMessageLookup newValue) {
-        cached.setMessageIdRange(cached.getMessageIdRange().span(newValue.getMessageIdRange()));
+        cached.setFirstMessageId(Math.min(cached.getFirstMessageId(), newValue.getFirstMessageId()));
+        cached.setLastMessageId(Math.max(cached.getLastMessageId(), newValue.getLastMessageId()));
+        cached.setMessageCount(cached.getMessageCount() + newValue.getMessageCount());
         cached.setTimestampRange(cached.getTimestampRange().span(newValue.getTimestampRange()));
         return cached;
     }

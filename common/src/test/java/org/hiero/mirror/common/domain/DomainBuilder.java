@@ -489,7 +489,10 @@ public class DomainBuilder {
         final long timestamp = timestamp();
         final var builder = ClprMessageLookup.builder()
                 .channelId(bytes(32))
-                .messageIdRange(Range.closedOpen(messageId, messageId + 1))
+                .connectorId(bytes(32))
+                .firstMessageId(messageId)
+                .lastMessageId(messageId + 1)
+                .messageCount(2)
                 .partition(String.format("clpr_message_%d", number()))
                 .timestampRange(Range.closedOpen(timestamp, timestamp + 10));
         return new DomainWrapperImpl<>(builder, builder::build);
