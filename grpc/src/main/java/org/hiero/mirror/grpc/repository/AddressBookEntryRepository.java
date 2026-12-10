@@ -44,7 +44,7 @@ public interface AddressBookEntryRepository extends Repository<AddressBookEntry,
                             'domain_name', coalesce(abse.domain_name, ''),
                             'ip_address_v4', coalesce(abse.ip_address_v4, ''),
                             'port', abse.port
-                          ) order by abse.ip_address_v4 asc, abse.port asc
+                          )
                         )
                         from address_book_service_endpoint abse
                         where abse.consensus_timestamp = abe.consensus_timestamp

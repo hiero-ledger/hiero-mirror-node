@@ -88,7 +88,7 @@ class AddressBookEntryRepositoryTest extends GrpcIntegrationTest {
 
         assertThat(views).singleElement().returns(0L, NetworkNodeView::nodeId);
         assertThat(objectMapper.readValue(views.getFirst().serviceEndpointsJson(), SERVICE_ENDPOINT_ROWS))
-                .containsExactly(
+                .containsExactlyInAnyOrder(
                         new ServiceEndpointRow("node0.example.com", "", 443),
                         new ServiceEndpointRow("", "10.0.0.1", 50211),
                         new ServiceEndpointRow("", "20.0.0.1", 50211),

@@ -8,7 +8,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.inject.Named;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -178,7 +178,7 @@ public class NetworkServiceImpl implements NetworkService {
             throw new IllegalStateException("Unable to parse the service endpoints of node " + nodeId, e);
         }
 
-        final var serviceEndpoints = new LinkedHashSet<AddressBookServiceEndpoint>(rows.size());
+        final var serviceEndpoints = new HashSet<AddressBookServiceEndpoint>(rows.size());
         for (final var row : rows) {
             serviceEndpoints.add(AddressBookServiceEndpoint.builder()
                     .consensusTimestamp(consensusTimestamp)

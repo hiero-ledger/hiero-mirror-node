@@ -7,7 +7,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -33,15 +35,15 @@ class MergingJdbcRepositoryTest {
     @Mock
     private JdbcAggregateOperations entityOperations;
 
+    private JdbcMappingContext mappingContext;
+
     private MergingJdbcRepository<Item, Long> repository;
 
     @BeforeEach
-    @SuppressWarnings("unchecked")
     void setup() {
-        final var mappingContext = new JdbcMappingContext();
+        mappingContext = new JdbcMappingContext();
         doReturn(mappingContext).when(converter).getMappingContext();
-        final var entity = (RelationalPersistentEntity<Item>) mappingContext.getRequiredPersistentEntity(Item.class);
-        repository = new MergingJdbcRepository<>(entityOperations, entity, converter);
+        repository = repository(Item.class);
     }
 
     @Test
@@ -85,6 +87,70 @@ class MergingJdbcRepositoryTest {
         verifyNoInteractions(entityOperations);
     }
 
+    @Test
+    void saveExistingUpdates() {
+        final var existing = new Item(1L, false);
+        doReturn(true).when(entityOperations).existsById(1L, Item.class);
+        doReturn(existing).when(entityOperations).update(existing);
+
+        assertThat(repository.save(existing)).isSameAs(existing);
+        verify(entityOperations).existsById(1L, Item.class);
+        verify(entityOperations).update(existing);
+        verifyNoMoreInteractions(entityOperations);
+    }
+
+    @Test
+    void saveMissingInserts() {
+        final var missing = new Item(1L, false);
+        doReturn(false).when(entityOperations).existsById(1L, Item.class);
+        doReturn(missing).when(entityOperations).insert(missing);
+
+        assertThat(repository.save(missing)).isSameAs(missing);
+        verify(entityOperations).existsById(1L, Item.class);
+        verify(entityOperations).insert(missing);
+        verifyNoMoreInteractions(entityOperations);
+    }
+
+    @Test
+    void saveNewInserts() {
+        final var newItem = new Item(1L, true);
+        doReturn(newItem).when(entityOperations).insert(newItem);
+
+        assertThat(repository.save(newItem)).isSameAs(newItem);
+        verify(entityOperations).insert(newItem);
+        verifyNoMoreInteractions(entityOperations);
+    }
+
+    @Test
+    void saveNonPersistableWithIdMerges() {
+        final var plainRepository = repository(PlainItem.class);
+        final var existing = new PlainItem(1L);
+        doReturn(true).when(entityOperations).existsById(1L, PlainItem.class);
+        doReturn(existing).when(entityOperations).update(existing);
+
+        assertThat(plainRepository.save(existing)).isSameAs(existing);
+        verify(entityOperations).existsById(1L, PlainItem.class);
+        verify(entityOperations).update(existing);
+        verifyNoMoreInteractions(entityOperations);
+    }
+
+    @Test
+    void saveNonPersistableWithoutIdInserts() {
+        final var plainRepository = repository(PlainItem.class);
+        final var newItem = new PlainItem(null);
+        doReturn(newItem).when(entityOperations).insert(newItem);
+
+        assertThat(plainRepository.save(newItem)).isSameAs(newItem);
+        verify(entityOperations).insert(newItem);
+        verifyNoMoreInteractions(entityOperations);
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> MergingJdbcRepository<T, Long> repository(Class<T> type) {
+        final var entity = (RelationalPersistentEntity<T>) mappingContext.getRequiredPersistentEntity(type);
+        return new MergingJdbcRepository<>(entityOperations, entity, converter);
+    }
+
     private static List<Item> toList(Iterable<Item> items) {
         final var list = new ArrayList<Item>();
         items.forEach(list::add);
@@ -103,4 +169,6 @@ class MergingJdbcRepositoryTest {
             return newItem;
         }
     }
+
+    record PlainItem(@Id Long id) {}
 }
