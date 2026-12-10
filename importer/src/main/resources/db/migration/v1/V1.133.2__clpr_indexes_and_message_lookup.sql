@@ -13,13 +13,18 @@ create index if not exists clpr_connector_history__channel_connector_timestamp_r
 -- partitions up front since the id carries no partition key.
 create table if not exists clpr_message_lookup
 (
-    channel_id       bytea     not null,
     message_id_range int8range not null,
-    partition        text      not null,
     timestamp_range  int8range not null,
+    channel_id       bytea     not null,
+    partition        text      not null,
 
     primary key (channel_id, partition)
     );
+
+-- Readers look up the partitions holding a channel's message id, like topic_message_lookup does for a topic's sequence
+-- number
+create index if not exists clpr_message_lookup__channel_id_message_id_range
+    on clpr_message_lookup using gist (channel_id, message_id_range);
 
 drop index if exists clpr_message__channel_id_timestamp;
 drop index if exists clpr_message__connector_id;
