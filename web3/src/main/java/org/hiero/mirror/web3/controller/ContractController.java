@@ -86,14 +86,6 @@ class ContractController {
         return contractSimulateService.simulate(request, gas, throttleManager::restore);
     }
 
-    /** Trace state overrides are allowed only at the request level, not on a bundle or a transaction. */
-    private static void rejectNestedStateOverrides(final List<StateOverride> stateOverrides, final String level) {
-        if (!stateOverrides.isEmpty()) {
-            throw new InvalidParametersException(
-                    "state_overrides must be set on the request, not on a %s.".formatted(level));
-        }
-    }
-
     /**
      * More than one transaction is a {@code debug_traceCallMany} request, and
      * {@link ActionTraceRequest#MAX_TRACE_TRANSACTIONS} limits the transactions of all bundles together. The trace
@@ -117,7 +109,6 @@ class ContractController {
         validateStateOverrides(request.getStateOverrides());
         for (final var bundle : bundles) {
             validateBlockOverrides(bundle.getBlockOverride());
-            rejectNestedStateOverrides(bundle.getStateOverrides(), "bundle");
             for (final var transaction : bundle.getTransactions()) {
                 validateTraceTransaction(transaction);
             }
@@ -180,7 +171,9 @@ class ContractController {
         if (!transaction.getBlockOverride().isEmpty()) {
             throw new InvalidParametersException("block_override must be set on the bundle, not on a transaction.");
         }
-        rejectNestedStateOverrides(transaction.getStateOverrides(), "transaction");
+        if (!transaction.getStateOverrides().isEmpty()) {
+            throw new InvalidParametersException("state_overrides must be set on the request, not on a transaction.");
+        }
         validateContractMaxGasLimit(transaction);
     }
 }

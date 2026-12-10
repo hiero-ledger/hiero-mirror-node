@@ -2902,7 +2902,7 @@ components:
       description:
         One debug_traceCallMany bundle. Transactions execute sequentially.
         State changes persist into later bundles. block is only allowed on the request. A transaction may omit it or
-        give latest, finalized, pending, or safe, which are ignored, and any other block is rejected. state_overrides is only allowed on the request, and is rejected on a bundle or a transaction. block_override
+        give latest, finalized, pending, or safe, which are ignored, and any other block is rejected. state_overrides is only allowed on the request, and is rejected on a transaction. block_override
         applies to every transaction of the bundle, and is rejected on a transaction.
       required:
         - transactions

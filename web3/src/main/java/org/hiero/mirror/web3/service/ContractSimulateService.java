@@ -30,6 +30,7 @@ import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.exception.BlockNumberNotFoundException;
 import org.hiero.mirror.web3.exception.MirrorEvmTransactionException;
 import org.hiero.mirror.web3.service.model.ContractExecutionParameters;
+import org.hiero.mirror.web3.state.BlockStateOverrides;
 import org.hiero.mirror.web3.throttle.ThrottleProperties;
 import org.hiero.mirror.web3.viewmodel.SimulateRequest;
 import org.hyperledger.besu.crypto.Hash;
@@ -116,6 +117,8 @@ public class ContractSimulateService extends ContractMultiCallService {
         final var results = new ArrayList<SimulateCallResult>();
 
         forEachCall(context, request.getBlock(), ETH_SIMULATE, blockStateCalls, blockStateCall -> {
+            // They apply before the first call of the block and stay for later blocks.
+            BlockStateOverrides.apply(context, blockStateCall.getStateOverrides());
             final long blockNumber =
                     Objects.requireNonNull(blockStateCall.getBlockOverride().blockNumber());
             final var blockHash = simulateContext.blockHash(blockNumber).toHexString();

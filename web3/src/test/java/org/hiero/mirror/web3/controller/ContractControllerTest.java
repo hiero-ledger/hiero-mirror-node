@@ -531,8 +531,6 @@ final class ContractControllerTest {
             "transaction_index": -2, | '' | '' | transaction_index field must be greater than or equal to -1
             '' | "block_override": {"block_number": -1}, | '' \
               | bundles[0].block_override.block_number field must be greater than or equal to 0
-            '' | "state_overrides": [{"address": "0x00000000000000000000000000000000000004e4", "balance": 1}], \
-              | '' | state_overrides must be set on the request, not on a bundle.
             "block": "15", | '' | "block": "earliest", | block must be set on the request, not on a transaction.
             "block": "15", | '' | "block": "15", | block must be set on the request, not on a transaction.
             "block": "15", | '' | "block": "0xf", | block must be set on the request, not on a transaction.

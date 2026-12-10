@@ -28,9 +28,6 @@ public class ActionTraceBundle implements CallBundle {
     @Valid
     private BlockOverride blockOverride = new BlockOverride();
 
-    /** Accepted only so the controller can reject it. State overrides belong on {@link ActionTraceRequest}. */
-    private List<StateOverride> stateOverrides = List.of();
-
     @NotNull
     @Size(min = 1, max = MAX_TRACE_TRANSACTIONS)
     @Valid

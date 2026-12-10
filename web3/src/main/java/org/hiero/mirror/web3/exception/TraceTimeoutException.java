@@ -14,7 +14,7 @@ public class TraceTimeoutException extends Web3Exception {
     public static final String MESSAGE = "Execution timeout exceeded";
 
     @Serial
-    private static final long serialVersionUID = 1L;
+    private static final long serialVersionUID = -5070524636790000907L;
 
     private final transient List<ActionResponse> actionResponses;
 

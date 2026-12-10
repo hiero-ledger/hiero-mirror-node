@@ -18,7 +18,6 @@ import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.service.model.CallServiceParameters.CallType;
 import org.hiero.mirror.web3.service.model.ContractExecutionParameters;
 import org.hiero.mirror.web3.service.model.EvmTransactionResult;
-import org.hiero.mirror.web3.state.BlockStateOverrides;
 import org.hiero.mirror.web3.throttle.ThrottleProperties;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.BlockType;
@@ -68,9 +67,9 @@ abstract class ContractMultiCallService extends ContractCallService {
     }
 
     /**
-     * Runs the calls of every bundle in request order. A bundle's block override applies to its calls only, while its
-     * state overrides apply before its first call and stay for later bundles. {@code startBundle} gets a bundle once
-     * both are in place, and returns what runs each call of that bundle.
+     * Runs the calls of every bundle in request order. A bundle's block override applies to its calls only.
+     * {@code startBundle} gets a bundle once that override is in place, and returns what runs each call of that
+     * bundle.
      */
     protected final <B extends CallBundle> void forEachCall(
             final ContractCallContext context,
@@ -80,7 +79,6 @@ abstract class ContractMultiCallService extends ContractCallService {
             final Function<B, Consumer<ContractExecutionParameters>> startBundle) {
         for (final var bundle : bundles) {
             context.setBlockOverride(bundle.getBlockOverride());
-            BlockStateOverrides.apply(context, bundle.getStateOverrides());
             final var runCall = startBundle.apply(bundle);
             for (final var call : bundle.getCalls()) {
                 runCall.accept(ContractExecutionParameters.from(call, block, callType));
