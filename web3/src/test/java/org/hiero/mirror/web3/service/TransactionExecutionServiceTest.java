@@ -18,6 +18,7 @@ import static org.hiero.mirror.web3.state.Utils.DEFAULT_KEY;
 import static org.hiero.mirror.web3.state.Utils.convertToInstant;
 import static org.hiero.mirror.web3.validation.HexValidator.HEX_PREFIX;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -44,6 +45,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import org.hiero.mirror.common.CommonProperties;
 import org.hiero.mirror.common.domain.DomainBuilder;
@@ -56,6 +58,8 @@ import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.common.TransactionHashParameter;
 import org.hiero.mirror.web3.common.TransactionIdParameter;
 import org.hiero.mirror.web3.controller.OpcodesProperties;
+import org.hiero.mirror.web3.evm.contracts.execution.traceability.ActionContext;
+import org.hiero.mirror.web3.evm.contracts.execution.traceability.ActionTracer;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.MirrorOperationActionTracer;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.OpcodeActionTracer;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.OpcodeContext;
@@ -78,6 +82,7 @@ import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hiero.mirror.web3.web3j.generated.NestedCalls;
 import org.hyperledger.besu.datatypes.Address;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -116,6 +121,9 @@ class TransactionExecutionServiceTest {
     private OpcodeActionTracer opcodeActionTracer;
 
     @Mock
+    private ActionTracer actionTracer;
+
+    @Mock
     private MirrorOperationActionTracer mirrorOperationActionTracer;
 
     @Mock
@@ -144,13 +152,14 @@ class TransactionExecutionServiceTest {
         evmProperties = new EvmProperties();
         transactionExecutionService = new TransactionExecutionService(
                 accountReadableKVState,
+                actionTracer,
                 aliasesReadableKVState,
                 commonProperties,
                 contractResultRepository,
                 contractTransactionHashRepository,
                 evmProperties,
-                opcodeActionTracer,
                 mirrorOperationActionTracer,
+                opcodeActionTracer,
                 simulateActionTracer,
                 systemEntity,
                 transactionExecutorFactory);
@@ -202,6 +211,34 @@ class TransactionExecutionServiceTest {
         assertThat(result).isNotNull();
         assertThat(result.gasUsed()).isEqualTo(DEFAULT_GAS);
         assertThat(result.functionResult().errorMessage()).isNull();
+        verify(transactionExecutor)
+                .execute(any(TransactionBody.class), any(Instant.class), eq(new ActionSidecarContentTracer[] {
+                    opcodeActionTracer
+                }));
+    }
+
+    // An action trace runs with the action tracer, and gets a failed result back instead of an exception.
+    @ParameterizedTest
+    @MethodSource("tracers")
+    void testExecuteUsesTheTracerOfTheRequest(
+            final @Nullable ActionContext actionContext,
+            final ResponseCodeEnum status,
+            final Function<TransactionExecutionServiceTest, ActionSidecarContentTracer> tracer) {
+        ContractCallContext.get().setActionContext(actionContext);
+        when(transactionExecutor.execute(
+                        any(TransactionBody.class), any(Instant.class), any(ActionSidecarContentTracer[].class)))
+                .thenReturn(List.of(callRecord(status)));
+
+        final var result =
+                transactionExecutionService.execute(buildServiceParams(false, HEX_PREFIX, Address.ZERO), DEFAULT_GAS);
+
+        assertThat(result).isNotNull();
+        assertThat(result.responseCodeEnum()).isEqualTo(status);
+        assertThat(result.gasUsed()).isEqualTo(DEFAULT_GAS);
+        verify(transactionExecutor)
+                .execute(any(TransactionBody.class), any(Instant.class), eq(new ActionSidecarContentTracer[] {
+                    tracer.apply(this)
+                }));
     }
 
     @Test
@@ -682,6 +719,35 @@ class TransactionExecutionServiceTest {
                 .sender(senderAddress)
                 .value(0)
                 .build();
+    }
+
+    /** A record of a contract call with {@code status} that used {@link #DEFAULT_GAS}. */
+    private static SingleTransactionRecord callRecord(final ResponseCodeEnum status) {
+        final var transactionRecord = TransactionRecord.newBuilder()
+                .receipt(TransactionReceipt.newBuilder().status(status).build())
+                .contractCallResult(
+                        ContractFunctionResult.newBuilder().gasUsed(DEFAULT_GAS).build())
+                .build();
+        return new SingleTransactionRecord(
+                Transaction.newBuilder().build(),
+                transactionRecord,
+                List.of(),
+                new SingleTransactionRecord.TransactionOutputs(null));
+    }
+
+    private static Stream<Arguments> tracers() {
+        final Function<TransactionExecutionServiceTest, ActionSidecarContentTracer> actionTracer =
+                test -> test.actionTracer;
+        final Function<TransactionExecutionServiceTest, ActionSidecarContentTracer> defaultTracer =
+                test -> test.mirrorOperationActionTracer;
+        return Stream.of(
+                Arguments.argumentSet("action trace", new ActionContext(), SUCCESS, actionTracer),
+                Arguments.argumentSet(
+                        "failed action trace",
+                        new ActionContext(),
+                        ResponseCodeEnum.CONTRACT_REVERT_EXECUTED,
+                        actionTracer),
+                Arguments.argumentSet("no trace", null, SUCCESS, defaultTracer));
     }
 
     @Nested

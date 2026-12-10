@@ -16,6 +16,8 @@ import org.hiero.mirror.web3.exception.ThrottleException;
 import org.hiero.mirror.web3.throttle.RequestFilter.FilterField;
 import org.hiero.mirror.web3.throttle.RequestFilter.FilterType;
 import org.hiero.mirror.web3.throttle.RequestProperties.ActionType;
+import org.hiero.mirror.web3.viewmodel.ActionTraceBundle;
+import org.hiero.mirror.web3.viewmodel.ActionTraceRequest;
 import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
 import org.hiero.mirror.web3.viewmodel.SimulateBlockStateCall;
@@ -24,6 +26,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -335,6 +338,42 @@ final class ThrottleManagerImplTest {
                 .hasMessageContaining("Invalid request");
     }
 
+    // A trace takes one request and the gas of all its transactions, so the gas limit allows one trace of two 50,000
+    // gas transactions, and the rate limit two of any that fit.
+    @ParameterizedTest
+    @CsvSource({"50000, 1, " + GAS_PER_SECOND_LIMIT_EXCEEDED, "21000, 2, " + REQUEST_PER_SECOND_LIMIT_EXCEEDED})
+    void traceConsumesOneRequestAndTheTotalGas(final long transactionGas, final int accepted, final String message) {
+        final var request = traceRequest(transactionGas, transactionGas);
+        for (int i = 0; i < accepted; i++) {
+            throttleManager.throttle(request);
+        }
+        assertThatThrownBy(() -> throttleManager.throttle(request))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining(message);
+    }
+
+    @Test
+    void traceOverTheGasLimitConsumesNoGas() {
+        assertThatThrownBy(() -> throttleManager.throttle(traceRequest(GAS_PER_SECOND, 21_000L)))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining(GAS_PER_SECOND_LIMIT_EXCEEDED);
+        throttleManager.throttle(request());
+    }
+
+    @Test
+    void traceAppliesTheRequestFiltersToEachTransaction() {
+        requestFilter.setExpression("cafe");
+        requestFilter.setField(FilterField.DATA);
+        requestFilter.setType(FilterType.CONTAINS);
+        requestProperties.setAction(ActionType.REJECT);
+        final var request = traceRequest(21_000L, 21_000L);
+        request.getBundles().getLast().getTransactions().getFirst().setData("0xcafe");
+
+        assertThatThrownBy(() -> throttleManager.throttle(request))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining("Invalid request");
+    }
+
     private ContractCallRequest request() {
         var request = new ContractCallRequest();
         request.setBlock(BlockType.LATEST);
@@ -379,6 +418,21 @@ final class ThrottleManagerImplTest {
         blockStateCall.setCalls(calls);
         final var request = new SimulateRequest();
         request.setBlockStateCalls(List.of(blockStateCall));
+        return request;
+    }
+
+    /** One bundle per transaction, so the gas of every bundle is counted. */
+    private ActionTraceRequest traceRequest(final long... gas) {
+        final var bundles = new ArrayList<ActionTraceBundle>(gas.length);
+        for (final var transactionGas : gas) {
+            final var transaction = request();
+            transaction.setGas(transactionGas);
+            final var bundle = new ActionTraceBundle();
+            bundle.setTransactions(List.of(transaction));
+            bundles.add(bundle);
+        }
+        final var request = new ActionTraceRequest();
+        request.setBundles(bundles);
         return request;
     }
 }

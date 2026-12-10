@@ -15,7 +15,7 @@ import org.springframework.validation.annotation.Validated;
 @Data
 @NullMarked
 @Validated
-public class SimulateBlockStateCall {
+public class SimulateBlockStateCall implements CallBundle {
 
     public static final int MAX_CALLS = 2;
 

@@ -5,6 +5,7 @@ package org.hiero.mirror.web3.config;
 import java.sql.Connection;
 import java.sql.SQLException;
 import javax.sql.DataSource;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.hiero.mirror.common.config.StatementInterceptingDataSource;
 import org.hiero.mirror.web3.ApiEndpointName;
 import org.hiero.mirror.web3.Web3Properties;
@@ -14,7 +15,10 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.dao.QueryTimeoutException;
+import org.springframework.dao.support.PersistenceExceptionTranslator;
 
 /**
  * Checks the per-API response timeout ({@link Web3Properties#getApi(ApiEndpointName)}) before acquiring a connection
@@ -22,13 +26,32 @@ import org.springframework.dao.QueryTimeoutException;
  * an expired deadline aborts with a {@link QueryTimeoutException}. These checks do not interrupt connection acquisition
  * or SQL execution already in progress. Operations outside a {@link ContractCallContext} are unaffected. Only the
  * DataSource bean named {@code dataSource} is wrapped, so a primary DataSource registered under another name is not
- * checked.
+ * checked. A statement the database cancels, such as one past its {@code statement_timeout}, is recorded in the
+ * {@link ContractCallContext}.
  */
 @Configuration(proxyBeanMethods = false)
 @NullMarked
 class QueryTimeoutConfiguration {
 
     private static final String DATA_SOURCE_BEAN_NAME = "dataSource";
+
+    /** PostgreSQL {@code query_canceled}, raised for a statement timeout or a cancel request. */
+    private static final String QUERY_CANCELED = "57014";
+
+    /**
+     * Records a cancelled statement before the other translators replace the JDBC exception. Repository calls pass every
+     * exception through the translators in order, and this one translates nothing itself.
+     */
+    @Bean
+    @Order(Ordered.HIGHEST_PRECEDENCE)
+    PersistenceExceptionTranslator queryCanceledRecorder() {
+        return exception -> {
+            if (ContractCallContext.isInitialized() && isQueryCanceled(exception)) {
+                ContractCallContext.get().setQueryCanceled(true);
+            }
+            return null;
+        };
+    }
 
     // Static so the configuration class itself doesn't have to be instantiated before other BeanPostProcessors
     @Bean
@@ -43,6 +66,15 @@ class QueryTimeoutConfiguration {
                 return bean;
             }
         };
+    }
+
+    private static boolean isQueryCanceled(final Throwable exception) {
+        for (final var cause : ExceptionUtils.getThrowableList(exception)) {
+            if (cause instanceof SQLException sqlException && QUERY_CANCELED.equals(sqlException.getSQLState())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static final class QueryTimeoutDataSource extends StatementInterceptingDataSource {

@@ -9,7 +9,6 @@ import static org.hiero.mirror.web3.service.model.CallServiceParameters.CallType
 import static org.hiero.mirror.web3.validation.HexValidator.HEX_PREFIX;
 
 import com.google.common.base.Suppliers;
-import com.hedera.node.config.data.BlockStreamConfig;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.inject.Named;
 import java.util.ArrayList;
@@ -33,7 +32,6 @@ import org.hiero.mirror.web3.exception.MirrorEvmTransactionException;
 import org.hiero.mirror.web3.service.model.ContractExecutionParameters;
 import org.hiero.mirror.web3.state.BlockStateOverrides;
 import org.hiero.mirror.web3.throttle.ThrottleProperties;
-import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.SimulateRequest;
 import org.hyperledger.besu.crypto.Hash;
 import org.hyperledger.besu.datatypes.Log;
@@ -41,14 +39,12 @@ import org.jspecify.annotations.NullMarked;
 
 @Named
 @NullMarked
-public class ContractSimulateService extends ContractCallService {
+public class ContractSimulateService extends ContractMultiCallService {
 
     // Error codes and message of Ethereum JSON-RPC clients for a reverted call and for any other failed execution.
     private static final int EXECUTION_ERROR_CODE = -32015;
     private static final String EXECUTION_REVERTED = "execution reverted";
     private static final int REVERT_ERROR_CODE = 3;
-
-    private final Web3Properties web3Properties;
 
     public ContractSimulateService(
             final EvmProperties evmProperties,
@@ -57,26 +53,19 @@ public class ContractSimulateService extends ContractCallService {
             final ThrottleProperties throttleProperties,
             final TransactionExecutionService transactionExecutionService,
             final Web3Properties web3Properties) {
-        super(meterRegistry, recordFileService, evmProperties, throttleProperties, transactionExecutionService);
-        this.web3Properties = web3Properties;
+        super(
+                meterRegistry,
+                recordFileService,
+                evmProperties,
+                throttleProperties,
+                transactionExecutionService,
+                web3Properties);
     }
 
-    /**
-     * Runs the simulation in a new {@link ContractCallContext}, with the throttled {@code gas} of all calls. Once it
-     * finishes, successfully or not, {@code restoreGas} receives the
-     * {@link ContractCallContext#getRefundableGas() refundable gas} of the executed calls plus the gas of the calls that
-     * did not run, so the caller can restore the throttle gas it did not use.
-     */
+    /** Runs the calls of an already validated simulation, with the throttled {@code gas} of all of them. */
     public SimulateResponse simulate(final SimulateRequest request, final long gas, final LongConsumer restoreGas) {
-        return ContractCallContext.run(context -> {
-            // Until the EVM runs, none of the reserved gas has been used, so all of it is refundable.
-            context.setRefundableGas(gas);
-            try {
-                return new SimulateResponse().result(runSimulation(request, context));
-            } finally {
-                restoreGas.accept(context.getRefundableGas());
-            }
-        });
+        return runInContext(
+                SIMULATE, gas, restoreGas, context -> new SimulateResponse().result(runSimulation(request, context)));
     }
 
     private SimulateCallResult executeCall(
@@ -84,8 +73,7 @@ public class ContractSimulateService extends ContractCallService {
             final ContractCallContext context,
             final SimulateContext simulateContext,
             final Consumer<SimulateLog> logFinalizer) {
-        context.setCallServiceParameters(params);
-        final var result = doProcessCall(params, params.getGas(), false);
+        final var result = executeAndCommit(context, params);
         // The tracer collected the logs of the call in the order they were emitted.
         final var callLogs = simulateContext.getLogs();
         final var logs = new ArrayList<SimulateLog>(callLogs.size());
@@ -114,85 +102,54 @@ public class ContractSimulateService extends ContractCallService {
     }
 
     private List<SimulateCallResult> runSimulation(final SimulateRequest request, final ContractCallContext context) {
-        if (evmProperties.isSharedWritableState()) {
-            // Otherwise writes flush into a cross-request cache shared by other users' calls.
-            throw new IllegalStateException(
-                    "hiero.mirror.web3.evm.sharedWritableState must be disabled to use /contracts/simulate.");
-        }
+        requireRequestScopedState("use /contracts/simulate");
 
         final var anchor =
                 recordFileService.findByBlockType(request.getBlock()).orElseThrow(BlockNumberNotFoundException::new);
 
-        context.setApi(SIMULATE);
         context.setBlockSupplier(() -> anchor);
         final var simulateContext = new SimulateContext(anchor, request.isTraceTransfers());
         context.setSimulateContext(simulateContext);
 
-        // Validated before any call runs.
-        final var blockPeriod = evmProperties
-                .getVersionedConfiguration()
-                .getConfigData(BlockStreamConfig.class)
-                .blockPeriod();
         final var blockStateCalls = request.getBlockStateCalls();
-        BlockOverride previousBlock = null;
-        for (final var blockStateCall : blockStateCalls) {
-            final var blockOverride = blockStateCall.getBlockOverride();
-            blockOverride.initialize(anchor, previousBlock, blockPeriod);
-            previousBlock = blockOverride;
-        }
+        initializeBlockOverrides(anchor, blockStateCalls, true);
         final var timeout = web3Properties.getApi(SIMULATE).getResponse().getTimeout();
         final var results = new ArrayList<SimulateCallResult>();
-        long refundedGas = 0L; // refundable gas of the calls that ran
-        long unexecutedGas = context.getRefundableGas(); // gas of the calls that have not run yet
 
-        try {
-            for (final var blockStateCall : blockStateCalls) {
-                final var blockOverride = blockStateCall.getBlockOverride();
-                final long blockNumber = Objects.requireNonNull(blockOverride.blockNumber());
-                context.setBlockOverride(blockOverride);
-                BlockStateOverrides.apply(context, blockStateCall.getStateOverrides());
+        forEachCall(context, request.getBlock(), ETH_SIMULATE, blockStateCalls, blockStateCall -> {
+            // They apply before the first call of the block and stay for later blocks.
+            BlockStateOverrides.apply(context, blockStateCall.getStateOverrides());
+            final long blockNumber =
+                    Objects.requireNonNull(blockStateCall.getBlockOverride().blockNumber());
+            final var blockHash = simulateContext.blockHash(blockNumber).toHexString();
+            final var logIndex = new AtomicLong();
+            final var transactionIndex = new AtomicLong();
+            return params -> {
+                // A timeout inside the executor would otherwise surface as a failed call.
+                context.failIfTimedOut(timeout);
+                simulateContext.startCall();
+                final long callTransactionIndex = transactionIndex.getAndIncrement();
+                // Only computed when the call has logs.
+                final var transactionHash =
+                        Suppliers.memoize(() -> syntheticTransactionHash(params, blockNumber, callTransactionIndex));
+                final Consumer<SimulateLog> logFinalizer = simulateLog -> simulateLog
+                        .blockHash(blockHash)
+                        .blockNumber(blockNumber)
+                        .index(logIndex.getAndIncrement())
+                        .transactionHash(transactionHash.get())
+                        .transactionIndex(callTransactionIndex);
 
-                final var blockHash = simulateContext.blockHash(blockNumber).toHexString();
-                final var logIndex = new AtomicLong();
-                long transactionIndex = 0L;
-                for (final var call : blockStateCall.getCalls()) {
-                    // A timeout inside the executor would otherwise surface as a failed call.
-                    context.failIfTimedOut(timeout);
-                    final var params = ContractExecutionParameters.from(call, request.getBlock(), ETH_SIMULATE);
-                    updateGasLimitMetric(params);
-                    simulateContext.startCall();
-                    final long callTransactionIndex = transactionIndex;
-                    // Only computed when the call has logs.
-                    final var transactionHash = Suppliers.memoize(
-                            () -> syntheticTransactionHash(params, blockNumber, callTransactionIndex));
-                    final Consumer<SimulateLog> logFinalizer = simulateLog -> simulateLog
-                            .blockHash(blockHash)
-                            .blockNumber(blockNumber)
-                            .index(logIndex.getAndIncrement())
-                            .transactionHash(transactionHash.get())
-                            .transactionIndex(callTransactionIndex);
-
-                    // From here on the call runs, and doProcessCall reports its refundable gas.
-                    unexecutedGas -= call.getGas();
-                    context.setRefundableGas(call.getGas());
-                    try {
-                        results.add(executeCall(params, context, simulateContext, logFinalizer));
-                    } catch (final MirrorEvmTransactionException e) {
-                        if (FAIL_INVALID.protoName().equals(e.getMessage())) {
-                            // An internal error, not a result of the simulated call.
-                            throw e;
-                        }
-                        results.add(failedResult(e));
-                    } finally {
-                        refundedGas += context.getRefundableGas();
-                        context.commit();
+                try {
+                    results.add(executeCall(params, context, simulateContext, logFinalizer));
+                } catch (final MirrorEvmTransactionException e) {
+                    if (FAIL_INVALID.protoName().equals(e.getMessage())) {
+                        // An internal error, not a result of the simulated call.
+                        throw e;
                     }
-                    transactionIndex++;
+                    results.add(failedResult(e));
                 }
-            }
-        } finally {
-            context.setRefundableGas(refundedGas + unexecutedGas);
-        }
+            };
+        });
 
         return results;
     }

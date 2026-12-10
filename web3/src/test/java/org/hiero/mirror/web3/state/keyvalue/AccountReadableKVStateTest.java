@@ -8,6 +8,7 @@ import static org.hiero.mirror.web3.state.Utils.EMPTY_KEY_LIST;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
@@ -63,6 +64,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
@@ -706,6 +708,30 @@ class AccountReadableKVStateTest {
                         .returns(systemAccount, Account::accountId)
                         .returns(0L, Account::tinybarBalance)
                         .returns(EMPTY_KEY_LIST, Account::key));
+    }
+
+    // The default payer sends the value of a call that names no sender, also at a time when it does not exist.
+    @ParameterizedTest
+    @CsvSource({"false, false, 500", "true, false, 0", "false, true, 0"})
+    void returnsDummyDefaultPayerWithTheMinimumBalanceWhenNotFound(
+            final boolean balanceCall, final boolean validatePayerBalance, final long expectedBalance) {
+        final var treasury = EntityIdUtils.toAccountId(systemEntity.treasuryAccount());
+        when(commonEntityAccessor.get(treasury, Optional.empty())).thenReturn(Optional.empty());
+        // Each case stops at a different check, so it does not read every one of these.
+        lenient().when(evmProperties.getMinimumAccountBalance()).thenReturn(500L);
+        lenient().when(evmProperties.isValidatePayerBalance()).thenReturn(validatePayerBalance);
+        lenient().when(contractCallContext.validatePayerBalance()).thenReturn(validatePayerBalance);
+        contextMockedStatic.when(ContractCallContext::isBalanceCallSafe).thenReturn(balanceCall);
+
+        try {
+            assertThat(accountReadableKVState.readFromDataSource(treasury))
+                    .returns(treasury, Account::accountId)
+                    .returns(expectedBalance, Account::tinybarBalance)
+                    .returns(EMPTY_KEY_LIST, Account::key);
+        } finally {
+            // The static mock is shared by every test of the class.
+            contextMockedStatic.when(ContractCallContext::isBalanceCallSafe).thenReturn(false);
+        }
     }
 
     @Test

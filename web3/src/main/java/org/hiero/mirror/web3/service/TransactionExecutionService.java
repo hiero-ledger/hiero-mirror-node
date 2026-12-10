@@ -47,6 +47,7 @@ import org.hiero.mirror.common.CommonProperties;
 import org.hiero.mirror.common.domain.SystemEntity;
 import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.common.TransactionHashParameter;
+import org.hiero.mirror.web3.evm.contracts.execution.traceability.ActionTracer;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.MirrorOperationActionTracer;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.OpcodeActionTracer;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.SimulateActionTracer;
@@ -75,13 +76,14 @@ public class TransactionExecutionService {
     private static final String SENDER_NOT_FOUND = "Sender account not found.";
 
     private final AccountReadableKVState accountReadableKVState;
+    private final ActionTracer actionTracer;
     private final AliasesReadableKVState aliasesReadableKVState;
     private final CommonProperties commonProperties;
     private final ContractResultRepository contractResultRepository;
     private final ContractTransactionHashRepository contractTransactionHashRepository;
     private final EvmProperties evmProperties;
-    private final OpcodeActionTracer opcodeActionTracer;
     private final MirrorOperationActionTracer mirrorOperationActionTracer;
+    private final OpcodeActionTracer opcodeActionTracer;
     private final SimulateActionTracer simulateActionTracer;
     private final SystemEntity systemEntity;
     private final TransactionExecutorFactory transactionExecutorFactory;
@@ -193,7 +195,8 @@ public class TransactionExecutionService {
             // case.
             throw new MirrorEvmTransactionException(status, StringUtils.EMPTY, StringUtils.EMPTY);
         } else {
-            if (ContractCallContext.get().getOpcodeContext() == null) {
+            final var context = ContractCallContext.get();
+            if (context.getOpcodeContext() == null && context.getActionContext() == null) {
                 final var childTransactionErrors = populateChildTransactionErrors(transactionRecords);
                 var processingResult = new EvmTransactionResult(status, result);
 
@@ -202,9 +205,9 @@ public class TransactionExecutionService {
                 throw new MirrorEvmTransactionException(
                         status, detail, errorMessageHex, processingResult, childTransactionErrors);
             } else {
-                // If we are in an opcode trace scenario, we need to return a failed result in order to get the
-                // opcode list from the ContractCallContext. If we throw an exception instead of returning a result,
-                // as in the regular case, we won't be able to get the opcode list.
+                // If we are in an opcode or action trace scenario, we need to return a failed result in order to get
+                // the collected data from the ContractCallContext. If we throw an exception instead of returning a
+                // result, as in the regular case, we won't be able to get it.
                 return new EvmTransactionResult(status, result);
             }
         }
@@ -316,8 +319,9 @@ public class TransactionExecutionService {
     }
 
     private AccountID getSenderAccountID(final CallServiceParameters params) {
-        // Set a default account to keep the sender parameter optional.
-        if (params.getSender().getBytes().isZero() && params.getValue() == 0L) {
+        // Set a default account to keep the sender parameter optional. It has the minimum account balance, so it
+        // can also send value.
+        if (params.getSender().getBytes().isZero()) {
             return EntityIdUtils.toAccountId(systemEntity.treasuryAccount());
         }
         final var senderAddress = params.getSender();
@@ -371,6 +375,9 @@ public class TransactionExecutionService {
 
     private ActionSidecarContentTracer[] getOperationTracers() {
         final var context = ContractCallContext.get();
+        if (context.getActionContext() != null) {
+            return new ActionSidecarContentTracer[] {actionTracer};
+        }
         if (context.getOpcodeContext() != null) {
             return new ActionSidecarContentTracer[] {opcodeActionTracer};
         }

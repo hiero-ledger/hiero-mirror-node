@@ -552,6 +552,87 @@ paths:
                 $ref: "#/components/schemas/Error"
       tags:
         - contracts
+  /api/v1/contracts/call/actions:
+    post:
+      summary: Trace simulated contract calls
+      description:
+        "Simulates contract calls and returns bundles, a list of one call-action tree per transaction, in bundle order. One bundle with
+        one transaction maps to debug_traceCall. Multiple bundles, or a bundle with multiple transactions, map to
+        debug_traceCallMany, which returns 501 when it is disabled on the server. block, state_overrides, and transaction_index apply to the whole request.
+        only_top_call applies to every transaction. When true, each transaction returns only its root call and omits
+        nested actions.
+        Transactions share state for the whole request: later bundles keep earlier state changes. The request state
+        overrides stay in place. The first bundle runs in the selected block. Each later bundle runs in the block after
+        the previous bundle's, one block period later for every block number it moves ahead, unless its block_override
+        sets them. A bundle block_override applies to the transactions of that bundle only, as given: block numbers
+        and times need not increase, there is no limit on how far ahead a block number is, and skipped block numbers add
+        no blocks.
+        estimate, and a block other than latest, block_override or state_overrides on a transaction, are rejected.
+        A request holds at most 16 transactions in all of its bundles together.
+        A transaction can leave out from, also when it sends value, and the default payer account, which has a
+        large balance at every block, is then its sender.
+        An EVM revert is returned in the
+        200 trace, with error set to 'execution reverted', output set to the raw revert payload, and revert_reason set
+        to the decoded Solidity Error(string) message when the payload has one.
+        Later transactions still run. A transaction that fails before it reaches the EVM, such as one whose sender
+        does not exist or cannot pay for the gas, is returned in the 200 trace as well. Its action has error set to
+        the status, for example PAYER_ACCOUNT_NOT_FOUND, gas_used set to 0, and the sender, recipient, input, gas and
+        value of the request. HTTP 400 is returned for validation. When the trace exceeds the server-side actions response timeout, 503 is returned with any actions
+        collected so far. A trace keeps at most 10000 actions, 40 levels of nested calls, and 4194304 characters of
+        input, output, and revert_reason. These limits are shared by every transaction of the request. A trace that
+        reaches one of them is still returned with 200. Its last recorded action has error set to 'Trace truncated
+        after reaching the configured limit', and later actions, or their input and output, are omitted. Once the
+        action or character limit is used up, the remaining transactions are not run, and each returns a single
+        action that holds only that error.
+        When block is latest and transaction_index is -1 or omitted, the transactions read current state like
+        /contracts/call, so state imported while the request runs can be visible to a later transaction. For any other
+        block, and for a transaction_index inside the latest block, every transaction reads the same state.
+        The request body is limited to 263168 bytes (about 257 KiB) and 7000 JSON tokens, the same
+        limits as /contracts/call, so calldata and state overrides of every transaction share that budget."
+      operationId: contractActionsCall
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ActionTraceRequest"
+      responses:
+        200:
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionTraceResponse"
+        400:
+          description: Validation error or failed transaction
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        429:
+          description: Too many requests
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        501:
+          description:
+            Actions endpoint is not implemented, or the request is a debug_traceCallMany (more than one bundle, or more
+            than one transaction in a bundle) and tracing of multiple transactions is disabled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        503:
+          description:
+            Trace execution exceeded the server-side actions response timeout. The body holds the actions collected
+            before the timeout.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ActionTraceResponse"
+      tags:
+        - contracts
   /api/v1/contracts/simulate:
     post:
       summary: Simulate a bundle of smart contract calls
@@ -2376,6 +2457,7 @@ components:
           description: Value returned by TIMESTAMP (block.timestamp) in Unix seconds.
           example: 1793619195
           format: int64
+          maximum: 9223372035
           minimum: 0
           type: [integer, "null"]
     AccountBalance:
@@ -2445,6 +2527,15 @@ components:
         tokens:
           - token_id: 0.0.200001
             balance: 8
+    BlockType:
+      default: latest
+      description:
+        Block tag ("earliest", "finalized", "latest", "pending", "safe"), decimal block number, 0x-prefixed hexadecimal
+        block number, or 0x-prefixed 32 or 48 byte block hash. "finalized", "pending", and "safe" resolve to "latest".
+        Defaults to "latest".
+      example: "latest"
+      pattern: '^(earliest|finalized|latest|pending|safe|\d{1,20}|0[xX]([0-9a-fA-F]{1,16}|[0-9a-fA-F]{64}|[0-9a-fA-F]{96}))$'
+      type: [string, "null"]
     Bloom:
       example: "0x549358c4c2e573e02410ef7b5a5ffa5f36dd7398"
       format: binary
@@ -2804,6 +2895,165 @@ components:
           format: int64
           type: [integer, "null"]
         max_sync_bytes:
+          format: int64
+          type: [integer, "null"]
+    ActionTraceBundle:
+      type: object
+      description:
+        One debug_traceCallMany bundle. Transactions execute sequentially.
+        State changes persist into later bundles. block is only allowed on the request. A transaction may omit it or
+        give latest, finalized, pending, or safe, which are ignored, and any other block is rejected. state_overrides is only allowed on the request, and is rejected on a transaction. block_override
+        applies to every transaction of the bundle, and is rejected on a transaction.
+      required:
+        - transactions
+      properties:
+        block_override:
+          description:
+            Optional EVM block context override for every transaction of this bundle. The block number and time it leaves
+            unset are the selected block's for the first bundle. For a later bundle, the block number is one more than
+            the previous bundle's, and the time is one block period later for every block number it moves ahead. A
+            block number or time that would pass the largest 64-bit value stays at it.
+            Requires block overrides to be enabled.
+          $ref: "#/components/schemas/BlockOverride"
+        transactions:
+          description:
+            Contract calls to simulate in this bundle. The bundles of a request hold at most 16 transactions
+            together.
+          items:
+            $ref: "#/components/schemas/ContractCallRequest"
+          maxItems: 16
+          minItems: 1
+          type: array
+    ActionTraceRequest:
+      type: object
+      description:
+        A debug_traceCallMany request. A single bundle containing a single transaction is treated like a debug_traceCall.
+        block, state_overrides, and transaction_index apply to every bundle. only_top_call applies to every
+        transaction. When true, each transaction returns only its root call and omits nested actions. State changes
+        persist from one bundle to the next within this request only.
+      required:
+        - bundles
+      properties:
+        block:
+          description: Block to simulate against. Applies to every bundle in the request.
+          $ref: "#/components/schemas/BlockType"
+        bundles:
+          description: Call bundles executed in order
+          items:
+            $ref: "#/components/schemas/ActionTraceBundle"
+          maxItems: 16
+          minItems: 1
+          type: array
+        only_top_call:
+          description:
+            If true, each transaction returns only its root call and omits nested actions. Applies to every transaction
+            in every bundle.
+          type: boolean
+          default: false
+        state_overrides:
+          description: Per-account state overrides applied to every bundle. Requires state overrides to be enabled.
+          items:
+            $ref: "#/components/schemas/StateOverride"
+          maxItems: 10
+          type: [array, "null"]
+        transaction_index:
+          description:
+            Selects the state the simulation starts from inside block. The EVM transactions of the block are the
+            top-level ContractCall, ContractCreate, and EthereumTransaction transactions whose consensus timestamp is
+            inside the block, ordered by consensus timestamp ascending. A scheduled execution of those types counts in
+            the block it executed in. Child rows, duplicate transactions, transactions rejected with WRONG_NONCE,
+            which never ran, and every other transaction type are skipped.
+            A positive value of N reads state after the Nth EVM transaction and all of its child transactions, so their
+            changes are included. 0 starts the
+            simulation at the beginning of the block, before its first EVM transaction. -1, or omitting the field,
+            starts the simulation after every transaction in the block.
+            Every bundle and transaction in the request reads that same state. A value less than -1, or greater than
+            the number of EVM transactions in the block, is rejected. When block is latest, the position is inside the
+            newest block.
+          example: 5
+          format: int32
+          minimum: -1
+          type: [integer, "null"]
+    ActionTraceResponse:
+      type: object
+      description:
+        The result of a /contracts/call/actions trace. A trace that exceeds the server-side actions response timeout
+        returns the actions collected so far.
+      required:
+        - bundles
+      properties:
+        bundles:
+          description: One call-action tree per transaction, in the order of the request bundles and their transactions
+          items:
+            $ref: "#/components/schemas/ActionResponse"
+          type: array
+    ActionResponse:
+      type: object
+      required:
+        - calls
+        - error
+        - from
+        - gas
+        - gas_used
+        - input
+        - output
+        - revert_reason
+        - to
+        - type
+        - value
+      properties:
+        calls:
+          description: The list of all nested contract actions related to the top-level execution
+          items:
+            $ref: "#/components/schemas/ActionResponse"
+          type: array
+          default: []
+        error:
+          description:
+            The error message for the call action. 'Trace truncated after reaching the configured limit' marks the
+            last action recorded before the trace reached a size limit, and the only action of a transaction that
+            was not run because the limit was already used up. A transaction that fails before it reaches the EVM has
+            the status of that failure, for example PAYER_ACCOUNT_NOT_FOUND or INSUFFICIENT_PAYER_BALANCE.
+          type: [string, "null"]
+        from:
+          description: The hex encoded sender address for the call action
+          format: binary
+          type: [string, "null"]
+        gas:
+          description:
+            The gas sent for the execution. For the root action of a transaction this is the transaction gas limit.
+            For a nested action it is the gas given to that call.
+          format: int64
+          type: [integer, "null"]
+        gas_used:
+          description:
+            The gas actually used. For the root action of a transaction this is the gas charged for the whole
+            transaction, including the intrinsic gas. For a nested action it is the gas that call used.
+          format: int64
+          type: [integer, "null"]
+        input:
+          description: The hex encoded input for the call action
+          format: binary
+          type: [string, "null"]
+        output:
+          description: The hex encoded output for the given call action
+          format: binary
+          type: [string, "null"]
+        revert_reason:
+          description: The decoded Solidity Error(string) reason, if available. Raw revert bytes are retained in output.
+          type: [string, "null"]
+        to:
+          description: The hex encoded recipient address for the call action
+          format: binary
+          type: [string, "null"]
+        type:
+          description: The type of the call operation
+          enum:
+            [CALL, CALLCODE, CREATE, CREATE2, DELEGATECALL, STATICCALL, UNKNOWN]
+          example: CALL
+          type: [string, "null"]
+        value:
+          description: The value passed for the contract action in tinybars
           format: int64
           type: [integer, "null"]
     ContractAction:
@@ -3287,34 +3537,30 @@ components:
                     description: Error message
                     example: Generic error message
                     type: string
-    BlockType:
-      description:
-        Block number in decimal or 0x-prefixed hexadecimal, a 0x-prefixed 32 or 48 byte block hash, or one of
-        "earliest", "finalized", "latest", "pending", "safe". Defaults to "latest".
-      example: "latest"
-      pattern: "^((earliest|finalized|latest|pending|safe)|[0-9]{1,20}|0[xX]([0-9a-fA-F]{64}|[0-9a-fA-F]{96})|0[xX][0-9a-fA-F]{1,16})$"
-      type: [string, "null"]
     ContractCallRequest:
       type: object
       properties:
         block:
+          description: Block to simulate against.
           $ref: "#/components/schemas/BlockType"
         block_override:
           description: Optional EVM block context override for this call. Requires block overrides to be enabled.
           $ref: "#/components/schemas/BlockOverride"
         data:
-          description: Hexadecimal method signature and encoded parameters. Up to 131072 bytes as at most 262146 hexadecimal digits including optional leading 0x.
+          description: Hexadecimal method signature and encoded parameters.
           example: "0x47f1aae7"
           format: binary
           maxLength: 262146
-          pattern: "^(0x)?[0-9a-fA-F]+$"
+          pattern: "^(0x)?([0-9a-fA-F]{2})+$"
           type: [string, "null"]
         estimate:
           description: Whether gas estimation is called. Defaults to false.
           example: true
           type: [boolean, "null"]
         from:
-          description: The 20-byte hexadecimal EVM address the transaction is sent from.
+          description:
+            The 20-byte hexadecimal EVM address the transaction is sent from. When it is left out, the default payer
+            account is the sender, also of a transaction that sends value. Its balance is large enough at every block.
           example: "00000000000000000000000000000000000004e2"
           format: binary
           maxLength: 42
@@ -3334,7 +3580,9 @@ components:
           minimum: 0
           type: [integer, "null"]
         state_overrides:
-          description: Per-address state overrides applied only for this call. Requires state overrides to be enabled.
+          description:
+            Per-address state overrides applied only for this call. Requires state overrides to be enabled. Not allowed
+            on a transaction inside a /contracts/call/actions bundle; set state_overrides on the trace request instead.
           items:
             $ref: "#/components/schemas/StateOverride"
           maxItems: 10
@@ -3372,7 +3620,7 @@ components:
           description: Hex-encoded runtime bytecode override.
           example: "0x6080604052"
           format: binary
-          pattern: "^(0x)?[0-9a-fA-F]*$"
+          pattern: "^(0x)?([0-9a-fA-F]{2})*$"
           type: [string, "null"]
         nonce:
           description: Ethereum nonce override.

@@ -45,6 +45,7 @@ import org.jspecify.annotations.NonNull;
 
 public abstract class AbstractAliasedAccountReadableKVState<K, V> extends AbstractReadableKVState<K, V> {
 
+    protected final EvmProperties evmProperties;
     protected final SystemEntity systemEntity;
     private final AccountBalanceRepository accountBalanceRepository;
     private final CryptoAllowanceRepository cryptoAllowanceRepository;
@@ -52,7 +53,6 @@ public abstract class AbstractAliasedAccountReadableKVState<K, V> extends Abstra
     private final NftRepository nftRepository;
     private final TokenAccountRepository tokenAccountRepository;
     private final TokenAllowanceRepository tokenAllowanceRepository;
-    private final EvmProperties evmProperties;
 
     protected AbstractAliasedAccountReadableKVState(
             int stateId,

@@ -2,23 +2,29 @@
 
 package org.hiero.mirror.web3.controller;
 
+import static org.hiero.mirror.web3.ApiEndpointName.ACTIONS;
 import static org.hiero.mirror.web3.ApiEndpointName.SIMULATE;
 import static org.hiero.mirror.web3.service.model.CallServiceParameters.CallType.ETH_CALL;
 import static org.hiero.mirror.web3.service.model.CallServiceParameters.CallType.ETH_ESTIMATE_GAS;
+import static org.hiero.mirror.web3.viewmodel.ActionTraceRequest.MAX_TRACE_TRANSACTIONS;
 
 import jakarta.validation.Valid;
 import java.util.List;
 import lombok.CustomLog;
 import lombok.RequiredArgsConstructor;
+import org.hiero.mirror.rest.model.ActionTraceResponse;
 import org.hiero.mirror.rest.model.SimulateResponse;
 import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.exception.InvalidParametersException;
+import org.hiero.mirror.web3.service.ContractDebugService;
 import org.hiero.mirror.web3.service.ContractExecutionService;
 import org.hiero.mirror.web3.service.ContractSimulateService;
 import org.hiero.mirror.web3.service.model.ContractExecutionParameters;
 import org.hiero.mirror.web3.throttle.ThrottleManager;
+import org.hiero.mirror.web3.viewmodel.ActionTraceRequest;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
+import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
 import org.hiero.mirror.web3.viewmodel.ContractCallResponse;
 import org.hiero.mirror.web3.viewmodel.SimulateRequest;
@@ -36,14 +42,27 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 class ContractController {
 
+    private final ContractDebugService contractDebugService;
     private final ContractExecutionService contractExecutionService;
     private final ContractSimulateService contractSimulateService;
     private final EvmProperties evmProperties;
-    private final Web3Properties web3Properties;
     private final ThrottleManager throttleManager;
+    private final Web3Properties web3Properties;
+
+    @PostMapping(value = "/call/actions")
+    ActionTraceResponse actions(@RequestBody @Valid final ActionTraceRequest request) {
+        if (!web3Properties.getApi(ACTIONS).isEnabled()) {
+            throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED);
+        }
+
+        validateActionsRequest(request);
+        throttleManager.throttle(request);
+        return new ActionTraceResponse()
+                .bundles(contractDebugService.processTraceCall(request, throttleManager::restore));
+    }
 
     @PostMapping(value = "/call")
-    ContractCallResponse call(@RequestBody @Valid ContractCallRequest request) {
+    ContractCallResponse call(@RequestBody @Valid final ContractCallRequest request) {
         validateContractMaxGasLimit(request);
         validateBlockOverrides(request.getBlockOverride());
         validateStateOverrides(request.getStateOverrides());
@@ -67,13 +86,42 @@ class ContractController {
         return contractSimulateService.simulate(request, gas, throttleManager::restore);
     }
 
+    /**
+     * More than one transaction is a {@code debug_traceCallMany} request, and
+     * {@link ActionTraceRequest#MAX_TRACE_TRANSACTIONS} limits the transactions of all bundles together. The trace
+     * service runs the transactions as they are in the request.
+     */
+    private void validateActionsRequest(final ActionTraceRequest request) {
+        final var bundles = request.getBundles();
+        int transactionCount = 0;
+        for (final var bundle : bundles) {
+            transactionCount += bundle.getTransactions().size();
+        }
+        if (transactionCount > 1 && !evmProperties.isTraceMultipleTransactions()) {
+            throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, "debug_traceCallMany is not supported.");
+        }
+        if (transactionCount > MAX_TRACE_TRANSACTIONS) {
+            throw new InvalidParametersException(
+                    "The request has %d transactions, but all bundles together can have %d."
+                            .formatted(transactionCount, MAX_TRACE_TRANSACTIONS));
+        }
+
+        validateStateOverrides(request.getStateOverrides());
+        for (final var bundle : bundles) {
+            validateBlockOverrides(bundle.getBlockOverride());
+            for (final var transaction : bundle.getTransactions()) {
+                validateTraceTransaction(transaction);
+            }
+        }
+    }
+
     private void validateBlockOverrides(final BlockOverride blockOverride) {
         if (!blockOverride.isEmpty() && !web3Properties.isEnableBlockOverrides()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Block overrides are not supported.");
         }
     }
 
-    private void validateContractMaxGasLimit(ContractCallRequest request) {
+    private void validateContractMaxGasLimit(final ContractCallRequest request) {
         if (request.getGas() > evmProperties.getMaxGasLimit()) {
             throw new InvalidParametersException(
                     "gas field must be less than or equal to %d".formatted(evmProperties.getMaxGasLimit()));
@@ -107,5 +155,25 @@ class ContractController {
         if (!stateOverrides.isEmpty() && !web3Properties.isEnableStateOverrides()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "State overrides are not supported.");
         }
+    }
+
+    /**
+     * A trace runs every transaction in the block of its bundle, with the request state overrides and the bundle block
+     * override, so a transaction cannot set its own block or overrides. Estimation is not traced.
+     */
+    private void validateTraceTransaction(final ContractCallRequest transaction) {
+        if (transaction.isEstimate()) {
+            throw new InvalidParametersException("Estimate is not supported for tracing.");
+        }
+        if (!BlockType.LATEST.equals(transaction.getBlock())) {
+            throw new InvalidParametersException("block must be set on the request, not on a transaction.");
+        }
+        if (!transaction.getBlockOverride().isEmpty()) {
+            throw new InvalidParametersException("block_override must be set on the bundle, not on a transaction.");
+        }
+        if (!transaction.getStateOverrides().isEmpty()) {
+            throw new InvalidParametersException("state_overrides must be set on the request, not on a transaction.");
+        }
+        validateContractMaxGasLimit(transaction);
     }
 }

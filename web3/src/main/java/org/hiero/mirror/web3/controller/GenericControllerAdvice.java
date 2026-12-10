@@ -2,13 +2,6 @@
 
 package org.hiero.mirror.web3.controller;
 
-import static com.hedera.hapi.node.base.ResponseCodeEnum.FAIL_BALANCE;
-import static com.hedera.hapi.node.base.ResponseCodeEnum.FAIL_FEE;
-import static com.hedera.hapi.node.base.ResponseCodeEnum.FAIL_INVALID;
-import static com.hedera.hapi.node.base.ResponseCodeEnum.PLATFORM_NOT_ACTIVE;
-import static com.hedera.hapi.node.base.ResponseCodeEnum.PLATFORM_TRANSACTION_NOT_CREATED;
-import static com.hedera.hapi.node.base.ResponseCodeEnum.UNKNOWN;
-import static com.hedera.hapi.node.base.ResponseCodeEnum.WAITING_FOR_LEDGER_ID;
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
 import static org.springframework.http.HttpStatus.INTERNAL_SERVER_ERROR;
 import static org.springframework.http.HttpStatus.NOT_ACCEPTABLE;
@@ -19,16 +12,17 @@ import static org.springframework.http.HttpStatus.TOO_MANY_REQUESTS;
 import static org.springframework.web.context.request.RequestAttributes.SCOPE_REQUEST;
 import static org.springframework.web.servlet.HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE;
 
-import com.hedera.hapi.node.base.ResponseCodeEnum;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import java.util.EnumSet;
+import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Pattern;
 import lombok.CustomLog;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.hiero.mirror.common.CommonProperties;
+import org.hiero.mirror.rest.model.ActionTraceResponse;
 import org.hiero.mirror.web3.ApiEndpointName;
 import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.evm.exception.PrecompileNotSupportedException;
@@ -36,6 +30,7 @@ import org.hiero.mirror.web3.exception.EntityNotFoundException;
 import org.hiero.mirror.web3.exception.InvalidInputException;
 import org.hiero.mirror.web3.exception.MirrorEvmTransactionException;
 import org.hiero.mirror.web3.exception.ThrottleException;
+import org.hiero.mirror.web3.exception.TraceTimeoutException;
 import org.hiero.mirror.web3.viewmodel.GenericErrorResponse;
 import org.hiero.mirror.web3.viewmodel.GenericErrorResponse.ErrorMessage;
 import org.jspecify.annotations.Nullable;
@@ -60,6 +55,7 @@ import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
@@ -71,14 +67,13 @@ import org.springframework.web.util.WebUtils;
 @RequiredArgsConstructor
 class GenericControllerAdvice extends ResponseEntityExceptionHandler {
 
-    static final Set<ResponseCodeEnum> SERVER_RESPONSE_CODES = EnumSet.of(
-            FAIL_INVALID,
-            FAIL_FEE,
-            FAIL_BALANCE,
-            PLATFORM_NOT_ACTIVE,
-            PLATFORM_TRANSACTION_NOT_CREATED,
-            UNKNOWN,
-            WAITING_FOR_LEDGER_ID);
+    /** JSON names are snake_case, except the ones the API keeps in camelCase. */
+    private static final Set<String> CAMEL_CASE_JSON_NAMES = Set.of("gasPrice");
+
+    private static final Pattern PROPERTY_NAME = Pattern.compile("[A-Za-z][A-Za-z0-9]*");
+
+    /** Where a camelCase name starts its next word. */
+    private static final Pattern WORD_START = Pattern.compile("(?<=[a-z0-9])(?=[A-Z])");
 
     private final Web3Properties properties;
 
@@ -138,7 +133,7 @@ class GenericControllerAdvice extends ResponseEntityExceptionHandler {
                 .map(message -> new ErrorMessage(message, StringUtils.EMPTY, StringUtils.EMPTY))
                 .toList();
 
-        if (SERVER_RESPONSE_CODES.contains(e.getResponseCode())) {
+        if (e.isServerError()) {
             return new ResponseEntity<>(
                     new GenericErrorResponse(e.getMessage(), StringUtils.EMPTY, StringUtils.EMPTY),
                     INTERNAL_SERVER_ERROR);
@@ -157,6 +152,13 @@ class GenericControllerAdvice extends ResponseEntityExceptionHandler {
     @ExceptionHandler
     private ResponseEntity<?> queryTimeoutException(final QueryTimeoutException e, WebRequest request) {
         return handleExceptionInternal(e, null, null, SERVICE_UNAVAILABLE, request);
+    }
+
+    /** A trace timeout has the same status as any other timeout, and returns the actions collected before it. */
+    @ExceptionHandler
+    private ResponseEntity<?> traceTimeoutException(final TraceTimeoutException e, final WebRequest request) {
+        request.setAttribute(WebUtils.ERROR_EXCEPTION_ATTRIBUTE, e, SCOPE_REQUEST);
+        return new ResponseEntity<>(new ActionTraceResponse().bundles(e.getActionResponses()), SERVICE_UNAVAILABLE);
     }
 
     /**
@@ -202,6 +204,11 @@ class GenericControllerAdvice extends ResponseEntityExceptionHandler {
             Exception ex, @Nullable Object body, HttpHeaders headers, HttpStatusCode statusCode, WebRequest request) {
         var message = statusCode instanceof HttpStatus hs ? hs.getReasonPhrase() : statusCode.toString();
         var detail = !statusCode.is5xxServerError() ? ex.getMessage() : StringUtils.EMPTY; // Don't leak server errors
+        if (ex instanceof ResponseStatusException responseStatusException
+                && responseStatusException.getReason() != null) {
+            // A reason is written for the client, so it is returned without the status prefix of the message.
+            detail = responseStatusException.getReason();
+        }
         var genericErrorResponse = new GenericErrorResponse(message, detail, StringUtils.EMPTY);
         request.setAttribute(WebUtils.ERROR_EXCEPTION_ATTRIBUTE, ex, SCOPE_REQUEST);
         var responseHeaders = new HttpHeaders();
@@ -221,9 +228,19 @@ class GenericControllerAdvice extends ResponseEntityExceptionHandler {
         var detail = error.getDefaultMessage();
 
         if (error instanceof FieldError fieldError) {
-            detail = fieldError.getField() + " field " + fieldError.getDefaultMessage();
+            detail = jsonPath(fieldError.getField()) + " field " + fieldError.getDefaultMessage();
         }
 
         return new ErrorMessage(BAD_REQUEST.getReasonPhrase(), detail, StringUtils.EMPTY);
+    }
+
+    /** Spells a Java property path such as {@code bundles[0].blockOverride.blockNumber} as the request JSON does. */
+    private static String jsonPath(final String propertyPath) {
+        return PROPERTY_NAME.matcher(propertyPath).replaceAll(match -> {
+            final var name = match.group();
+            return CAMEL_CASE_JSON_NAMES.contains(name)
+                    ? name
+                    : WORD_START.matcher(name).replaceAll("_").toLowerCase(Locale.ROOT);
+        });
     }
 }

@@ -44,6 +44,7 @@ public class AccountReadableKVState extends AbstractAliasedAccountReadableKVStat
 
     private final CommonEntityAccessor commonEntityAccessor;
     private final AliasedAccountCacheManager aliasedAccountCacheManager;
+    private final AccountID defaultPayer;
     private final Set<AccountID> systemAccounts;
 
     public AccountReadableKVState(
@@ -69,6 +70,7 @@ public class AccountReadableKVState extends AbstractAliasedAccountReadableKVStat
                 evmProperties);
         this.commonEntityAccessor = commonEntityAccessor;
         this.aliasedAccountCacheManager = aliasedAccountCacheManager;
+        this.defaultPayer = EntityIdUtils.toAccountId(systemEntity.treasuryAccount());
         this.systemAccounts = Set.of(
                 EntityIdUtils.toAccountId(systemEntity.feeCollectionAccount()),
                 EntityIdUtils.toAccountId(systemEntity.networkAdminFeeAccount()),
@@ -107,6 +109,21 @@ public class AccountReadableKVState extends AbstractAliasedAccountReadableKVStat
     }
 
     /**
+     * Balance of a dummy system account. The default payer pays for every call that names no sender, so it has the
+     * minimum account balance also at a time when it does not exist, the same as when it does. Its balance read by a
+     * contract and a payer whose balance is validated stay at zero.
+     */
+    private long getDummySystemAccountBalance(final AccountID accountID) {
+        if (!defaultPayer.equals(accountID) || ContractCallContext.isBalanceCallSafe()) {
+            return 0L;
+        }
+        if (evmProperties.isValidatePayerBalance() && ContractCallContext.get().validatePayerBalance()) {
+            return 0L;
+        }
+        return evmProperties.getMinimumAccountBalance();
+    }
+
+    /**
      * In case a system account doesn't exist, in a historical contract call for example, return a dummy account to
      * avoid errors like "Non-zero net hbar change when handling body"
      */
@@ -117,6 +134,7 @@ public class AccountReadableKVState extends AbstractAliasedAccountReadableKVStat
                     ? Optional.of(Account.newBuilder()
                             .accountId(accountID)
                             .key(getDefaultKey())
+                            .tinybarBalance(getDummySystemAccountBalance(accountID))
                             .build())
                     : Optional.empty();
         }

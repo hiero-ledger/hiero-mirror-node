@@ -2,13 +2,23 @@
 
 package org.hiero.mirror.web3.exception;
 
+import static com.hedera.hapi.node.base.ResponseCodeEnum.FAIL_BALANCE;
+import static com.hedera.hapi.node.base.ResponseCodeEnum.FAIL_FEE;
+import static com.hedera.hapi.node.base.ResponseCodeEnum.FAIL_INVALID;
+import static com.hedera.hapi.node.base.ResponseCodeEnum.PLATFORM_NOT_ACTIVE;
+import static com.hedera.hapi.node.base.ResponseCodeEnum.PLATFORM_TRANSACTION_NOT_CREATED;
+import static com.hedera.hapi.node.base.ResponseCodeEnum.UNKNOWN;
+import static com.hedera.hapi.node.base.ResponseCodeEnum.WAITING_FOR_LEDGER_ID;
 import static org.apache.commons.lang3.StringUtils.EMPTY;
 
 import com.hedera.hapi.node.base.ResponseCodeEnum;
 import java.io.Serial;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.SequencedCollection;
+import java.util.Set;
 import lombok.Getter;
 import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.lang3.StringUtils;
@@ -19,6 +29,16 @@ import org.hiero.mirror.web3.service.model.EvmTransactionResult;
 @Getter
 @SuppressWarnings("java:S110")
 public class MirrorEvmTransactionException extends EvmException {
+
+    /** Failures that are the server's and not the caller's. They are returned as a server error. */
+    public static final Set<ResponseCodeEnum> SERVER_RESPONSE_CODES = Collections.unmodifiableSet(EnumSet.of(
+            FAIL_INVALID,
+            FAIL_FEE,
+            FAIL_BALANCE,
+            PLATFORM_NOT_ACTIVE,
+            PLATFORM_TRANSACTION_NOT_CREATED,
+            UNKNOWN,
+            WAITING_FOR_LEDGER_ID));
 
     @Serial
     private static final long serialVersionUID = 2244739157125796266L;
@@ -53,6 +73,11 @@ public class MirrorEvmTransactionException extends EvmException {
             final SequencedCollection<String> childTransactionErrors) {
         this(responseCode.name(), detail, hexData, result);
         this.childTransactionErrors = childTransactionErrors;
+    }
+
+    /** Whether the failure is one of the {@link #SERVER_RESPONSE_CODES}. */
+    public boolean isServerError() {
+        return responseCode != null && SERVER_RESPONSE_CODES.contains(responseCode);
     }
 
     public Bytes messageBytes() {

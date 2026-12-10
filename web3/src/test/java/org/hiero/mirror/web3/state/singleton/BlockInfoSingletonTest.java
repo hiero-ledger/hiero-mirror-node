@@ -4,6 +4,7 @@ package org.hiero.mirror.web3.state.singleton;
 
 import static com.hedera.node.app.records.schemas.V0490BlockRecordSchema.BLOCKS_STATE_ID;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hiero.mirror.common.util.DomainUtils.NANOS_PER_SECOND;
 import static org.hiero.mirror.web3.state.Utils.convertToTimestamp;
 
 import com.hedera.hapi.node.state.blockrecords.BlockInfo;
@@ -65,6 +66,47 @@ class BlockInfoSingletonTest {
                         .blockHashes(Bytes.EMPTY)
                         .consTimeOfLastHandledTxn(convertToTimestamp(timeNanos + blockPeriodNanos))
                         .firstConsTimeOfCurrentBlock(convertToTimestamp(timeNanos))
+                        .lastBlockNumber(recordFile.getIndex() - 1)
+                        .migrationRecordsStreamed(true)
+                        .build());
+    }
+
+    @Test
+    void getEndsAnOverriddenBlockAtTheLatestRepresentableTime() {
+        final var context = ContractCallContext.get();
+        final var longBlock = RecordFile.builder()
+                .consensusEnd(10_000_000_000L)
+                .consensusStart(0L)
+                .index(5L)
+                .build();
+        // The start's nanoseconds still fit in a long, but adding the block duration overflows, so only the end clamps
+        final long time = Long.MAX_VALUE / NANOS_PER_SECOND - 1;
+        context.setBlockSupplier(() -> longBlock);
+        context.setBlockOverride(BlockOverride.builder().time(time).build());
+        final var timeNanos = time * NANOS_PER_SECOND;
+
+        assertThat(blockInfoSingleton.get())
+                .isEqualTo(BlockInfo.newBuilder()
+                        .blockHashes(Bytes.EMPTY)
+                        .consTimeOfLastHandledTxn(convertToTimestamp(Long.MAX_VALUE))
+                        .firstConsTimeOfCurrentBlock(convertToTimestamp(timeNanos))
+                        .lastBlockNumber(4L)
+                        .migrationRecordsStreamed(true)
+                        .build());
+    }
+
+    @Test
+    void getClampsAnOverriddenTimeBeyondTheLatestRepresentableTime() {
+        final var context = ContractCallContext.get();
+        context.setBlockSupplier(() -> recordFile);
+        // Its nanoseconds overflow a long, so the block starts and ends at the latest representable time
+        context.setBlockOverride(BlockOverride.builder().time(Long.MAX_VALUE).build());
+
+        assertThat(blockInfoSingleton.get())
+                .isEqualTo(BlockInfo.newBuilder()
+                        .blockHashes(Bytes.EMPTY)
+                        .consTimeOfLastHandledTxn(convertToTimestamp(Long.MAX_VALUE))
+                        .firstConsTimeOfCurrentBlock(convertToTimestamp(Long.MAX_VALUE))
                         .lastBlockNumber(recordFile.getIndex() - 1)
                         .migrationRecordsStreamed(true)
                         .build());
