@@ -44,6 +44,7 @@ import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.entity.EntityType;
 import org.hiero.mirror.common.domain.transaction.RecordItem;
 import org.hiero.mirror.common.domain.transaction.StateChangeContext;
+import org.hiero.mirror.common.domain.transaction.TransactionType;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.importer.repository.ClprChannelRepository;
 import org.hiero.mirror.importer.repository.ClprConnectorRepository;
@@ -601,20 +602,18 @@ final class EntityRecordItemListenerClprTest extends AbstractEntityRecordItemLis
                 .setEndpointManifest(created.getEndpointManifest().toBuilder().clearEndpoints())
                 .build();
         final var recordItem = recordItemBuilder
-                .clprSubmitBundle()
+                .clprEvictPeerEndpoint()
                 .transactionBody(b -> b.setChannelId(channelId))
                 .recordItem(r -> r.clprContextBuilder()
                         .clprChannels(List.of(new StateChangeContext.ClprChannelEntry(
-                                channelId, clprChannelMapUpdate(channelId, evicted))))
-                        .clprConnectors(List.of())
-                        .clprConnectorsRemoved(List.of())
-                        .clprMessages(List.of()))
+                                channelId, clprChannelMapUpdate(channelId, evicted)))))
                 .build();
 
         // when
         parseRecordItemAndCommit(recordItem);
 
         // then
+        softly.assertThat(recordItem.getTransactionType()).isEqualTo(TransactionType.CLPREVICTPEERENDPOINT.getProtoId());
         softly.assertThat(clprChannelRepository.findById(DomainUtils.toBytes(channelId)))
                 .get()
                 .returns(List.of(), ClprChannel::getEndpointManifest)

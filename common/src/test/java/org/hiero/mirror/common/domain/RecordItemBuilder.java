@@ -61,6 +61,7 @@ import com.hederahashgraph.api.proto.java.ClprDeleteChannelTransactionBody;
 import com.hederahashgraph.api.proto.java.ClprDeleteConnectorTransactionBody;
 import com.hederahashgraph.api.proto.java.ClprEndpoint;
 import com.hederahashgraph.api.proto.java.ClprEndpointManifest;
+import com.hederahashgraph.api.proto.java.ClprEvictPeerEndpointTransactionBody;
 import com.hederahashgraph.api.proto.java.ClprLedgerConfiguration;
 import com.hederahashgraph.api.proto.java.ClprMessage;
 import com.hederahashgraph.api.proto.java.ClprMessageKey;
@@ -394,6 +395,22 @@ public final class RecordItemBuilder {
                 .build();
         return new Builder<>(TransactionType.CLPRDELETECONNECTOR, builder)
                 .recordItem(r -> r.clprContextBuilder().clprConnectorsRemoved(List.of(connectorKey)));
+    }
+
+    public Builder<ClprEvictPeerEndpointTransactionBody.Builder> clprEvictPeerEndpoint() {
+        final var channelId = bytes(32);
+        final var channelValue = clprChannelValue(channelId, bytes(32), contractId());
+        final var evicted = channelValue.getEndpointManifest().getEndpoints(0).getServiceEndpoint();
+        final var builder = ClprEvictPeerEndpointTransactionBody.newBuilder()
+                .setChannelId(channelId)
+                .setServiceEndpoint(evicted);
+        // Consensus removes every manifest entry matching the endpoint and leaves the rest of the channel unchanged
+        channelValue.setEndpointManifest(
+                channelValue.getEndpointManifest().toBuilder().clearEndpoints());
+        return new Builder<>(TransactionType.CLPREVICTPEERENDPOINT, builder)
+                .recordItem(r -> r.clprContextBuilder()
+                        .clprChannels(List.of(new StateChangeContext.ClprChannelEntry(
+                                channelId, clprChannelMapUpdate(channelId, channelValue.build())))));
     }
 
     public Builder<ClprMaintenanceTransactionBody.Builder> clprMaintenance() {
