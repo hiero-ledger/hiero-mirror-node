@@ -2,6 +2,7 @@
 
 package org.hiero.mirror.web3.throttle;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
@@ -26,6 +27,7 @@ public class ThrottleProperties {
     private long gasPerSecond = 7_500_000_000L;
 
     @NotNull
+    @Valid
     private List<RequestProperties> request = List.of();
 
     @Min(1)
