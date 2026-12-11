@@ -367,11 +367,19 @@ the one shard that `channel_id` hashes to, without touching any other shard.
 
 Colocation only solves _which shard_ a query hits, though — it says nothing about _which time partition within that
 shard_. `clpr_message` is time-partitioned by `consensus_timestamp` (for the reasons in
-[Performance Considerations](#2-performance-considerations)), and a query filtered only by `channel_id`/`connector_id`
-still can't be pruned to one partition without a timestamp bound. So `clpr_message` needs both: colocation (shard
-pruning) _and_ a timestamp bound (partition pruning) — they're independent mechanisms solving two different
-dimensions, not alternatives to each other. The REST layer supplies the latter by requiring `timestamp` on every
-Messages per Channel query (see [REST API Implementation](#rest-api-implementation)).
+[Performance Considerations](#2-performance-considerations)), but messages are read by `(channel_id, message_id)`, and
+a message id carries no partition key. So `clpr_message` needs both: colocation (shard pruning) _and_ a way to map a
+message id to a partition (partition pruning) — they're independent mechanisms solving two different dimensions, not
+alternatives to each other. The `clpr_message_lookup` table supplies the latter: per channel, connector and
+`clpr_message` partition, it holds the first and last message id, the message count and the consensus timestamp span
+stored there, so readers select only the partitions that can hold the requested messages, the same way
+`topic_message_lookup` does for topic messages. The row of a whole channel has an empty `connector_id`, and a Data
+message also updates the row of its connector. A connector's message ids are sparse within its channel's, so the
+message count is what lets a reader know how many partitions it needs to fill a page. The count is only a hint, since
+retention can remove messages without updating it, so a reader that comes up short continues with the next partition
+instead of trusting it. The updated columns (last message id, count, timestamp span) aren't indexed and the first
+message id never changes, so the frequent upserts can be heap only tuple (HOT) updates, and the table's fill factor
+leaves room for them. The importer maintains it in `ClprMessageLookupEntityListener`, controlled by `persist.clpr`.
 
 **`clpr_message` is time-partitioned by `consensus_timestamp` in both `v1` and `v2`.** Message volume grows with
 total network lifetime, not with sharding, so a `v1` (non-Citus) deployment accumulates the same unbounded growth
@@ -379,9 +387,11 @@ as `v2` — leaving `v1` unpartitioned would just mean no partition pruning is p
 index structure ends up identical between profiles; the only real differences are how partitions get created (`v2`
 has a Citus helper; `v1` does not) and `v2`'s additional `create_distributed_table` calls.
 
-Postgres requires a partitioned table's primary key (if any) to include the partition column. Rather than include
-`consensus_timestamp` in `clpr_message`'s primary key, this design drops the primary key entirely in both profiles
-— `clpr_message__channel_id_timestamp` covers every lookup this table needs instead, explained after the SQL.
+Postgres requires a unique key on a partitioned table to include the partition column, so `(channel_id, message_id)`
+cannot be a primary key without `consensus_timestamp`. Record files are never replayed, so the importer already
+guarantees message ids are unique per channel and the database doesn't need to enforce it. `clpr_message` therefore
+has no primary key in either profile and uses plain indexes instead, which also avoids the cost of maintaining a
+constraint. Reads are not ordered or filtered by timestamp, so there are no timestamp indexes.
 
 #### `v1`
 
@@ -407,14 +417,30 @@ create table if not exists clpr_message
     target_application     bytea
 ) partition by range (consensus_timestamp);
 
-create index if not exists clpr_message__channel_id_timestamp
-    on clpr_message (channel_id, consensus_timestamp);
+create index if not exists clpr_message__channel_id_message_id
+    on clpr_message (channel_id, message_id);
 
 -- Partial index: only DATA messages ever have a non-null connector_id, so Response and Control rows (the other
 -- two thirds of the table) never enter this index at all.
-create index if not exists clpr_message__connector_id
-    on clpr_message (channel_id, connector_id, consensus_timestamp)
+create index if not exists clpr_message__channel_id_connector_id_message_id
+    on clpr_message (channel_id, connector_id, message_id)
     where connector_id is not null;
+
+create table if not exists clpr_message_lookup
+(
+    first_message_id bigint    not null,
+    last_message_id  bigint    not null,
+    message_count    bigint    not null,
+    timestamp_range  int8range not null,
+    channel_id       bytea     not null,
+    connector_id     bytea     not null, -- empty for the row of a whole channel
+    partition        text      not null,
+
+    primary key (channel_id, connector_id, partition)
+) with (fillfactor = 70);
+
+create index if not exists clpr_message_lookup__channel_id_first_message_id
+    on clpr_message_lookup (channel_id, connector_id, first_message_id);
 
 create or replace procedure partition_clpr_message() as
 $$
@@ -470,16 +496,33 @@ create table if not exists clpr_message
     target_application     bytea
 ) partition by range (consensus_timestamp);
 
-create index if not exists clpr_message__channel_id_timestamp
-    on clpr_message (channel_id, consensus_timestamp);
+create index if not exists clpr_message__channel_id_message_id
+    on clpr_message (channel_id, message_id);
 
 -- Partial index: only DATA messages ever have a non-null connector_id, so Response and Control rows (the other
 -- two thirds of the table) never enter this index at all.
-create index if not exists clpr_message__connector_id
-    on clpr_message (channel_id, connector_id, consensus_timestamp)
+create index if not exists clpr_message__channel_id_connector_id_message_id
+    on clpr_message (channel_id, connector_id, message_id)
     where connector_id is not null;
 
+create table if not exists clpr_message_lookup
+(
+    first_message_id bigint    not null,
+    last_message_id  bigint    not null,
+    message_count    bigint    not null,
+    timestamp_range  int8range not null,
+    channel_id       bytea     not null,
+    connector_id     bytea     not null, -- empty for the row of a whole channel
+    partition        text      not null,
+
+    primary key (channel_id, connector_id, partition)
+) with (fillfactor = 70);
+
+create index if not exists clpr_message_lookup__channel_id_first_message_id
+    on clpr_message_lookup (channel_id, connector_id, first_message_id);
+
 select create_distributed_table('clpr_message', 'channel_id', colocate_with => 'clpr_channel');
+select create_distributed_table('clpr_message_lookup', 'channel_id', colocate_with => 'clpr_message');
 
 select create_time_partitions(table_name := 'public.clpr_message',
                               partition_interval := ${partitionTimeInterval},
@@ -505,12 +548,12 @@ timestamp, so that lookup would scan every partition.
 there is nothing to copy it from. This design assumes the consensus-node team's confirmed plan to make it derivable
 from state; until then it stays `null` for Response rows, like Control rows.
 
-The `(channel_id, connector_id, consensus_timestamp)` index serves the `connector.id`-filtered lookup in
-[Messages per Channel](#2-messages-per-channel-api), using the same `timestamp` sort key as every other query there.
+The `(channel_id, connector_id, message_id)` index serves the `connector.id`-filtered lookup in
+[Messages per Channel](#2-messages-per-channel-api), using the same `message_id` key as every other read there.
 `Messages per Channel` and `Connectors` are always shard-local because both require `channelId` in the path;
 `Channels` is shard-local only when filtered by `channel.id` (see [Channels API](#1-channels-api)). Shard-local
-doesn't mean partition-local: the REST layer's required `timestamp` bound is what prunes a Messages per Channel
-query to the right partition.
+doesn't mean partition-local: `clpr_message_lookup` is what prunes a Messages per Channel query to the right
+partitions.
 
 > **Distribution strategy.** `channel_id` and `connector_id` are protocol-level 32-byte values with no numeric
 > entity id. Since `channel_id` is the root of the natural parent-child relationship (Connectors and Messages both
@@ -1094,13 +1137,13 @@ GET /api/v1/clpr/channels/{channelId}/messages
 by that column in `v2`); `connector.id` is an optional filter on top of it. When `connector.id` is supplied, only
 `DATA` messages can ever match, since Response and Control Messages both have `connector_id = null`.
 
-`timestamp` is required on every query: `clpr_message` is time-partitioned by `consensus_timestamp`, and neither
-`channel_id` nor `connector_id` is the partition column, so no other filter can prune partitions on its own (see
-[Message Queue](#4-message-queue-append-only)). There's no `message.id` filter — `message_id` is returned
-on every row but isn't queryable, since multiple messages dispatched by one bundle share the same
-`consensus_timestamp` and `message_id` would be the only way to tiebreak between them; pagination instead relies on
-`timestamp` plus `limit` alone, which means a page boundary landing inside such a group can skip or repeat rows in
-it (bounded by `clpr_ledger_configuration.max_messages_per_bundle`).
+Messages are read and paginated by `message.id`, not by timestamp. A message id is unique and increasing within a
+channel, shared by every message type and connector, so a page boundary is exact and there is no tie breaker to
+manage, even though messages dispatched by one bundle share a `consensus_timestamp`. There is no `timestamp` or `type`
+parameter, but every row still returns its `timestamp`. `clpr_message` is time-partitioned by `consensus_timestamp`, and
+a message id carries no partition key, so the service reads `clpr_message_lookup` first to choose the partitions that
+can hold the requested ids and bounds the query to them, rather than scanning every partition (see
+[Message Queue](#4-message-queue-append-only)).
 
 Response format:
 
@@ -1123,7 +1166,7 @@ Response format:
     }
   ],
   "links": {
-    "next": "/api/v1/clpr/channels/0x1a2b3c.../messages?timestamp=lt:1726874345.123456789&limit=1"
+    "next": "/api/v1/clpr/channels/0x1a2b3c.../messages?message.id=lt:5&limit=1"
   }
 }
 ```
@@ -1137,26 +1180,26 @@ Payload bytes (`message_data`) are returned opaque/hex-encoded per the [Non-Goal
 
 #### Query Parameters
 
-| Parameter      | Type    | Description                                                                                                                  | Default      | Validation                                                                                                                                                                                                      |
-| -------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `connector.id` | string  | Filter by `connector_id`                                                                                                     | none         | Supports `eq:` only — `connector_id` is opaque and non-sequential, so it isn't used for pagination; only `DATA` messages can ever match, since Response and Control rows have `connector_id = null` (see above) |
-| `timestamp`    | string  | Filter/paginate by `consensus_timestamp` — sole sort/pagination key, served directly by `clpr_message__channel_id_timestamp` | **required** | Supports `eq:`, `gt:`, `gte:`, `lt:`, `lte:`; combined range must not exceed the configured max window (following this codebase's `maxTransactionsTimestampRangeNs`-style convention, e.g. 30 days)             |
-| `type`         | string  | Filter by message type                                                                                                       | none         | Supports `eq:` only; one of `DATA`, `RESPONSE`, `CONTROL`                                                                                                                                                       |
-| `limit`        | integer | Maximum number of messages to return                                                                                         | `25`         | Must be between 1 and 100                                                                                                                                                                                       |
-| `order`        | string  | Sort order for results                                                                                                       | `desc`       | Must be either `asc` or `desc`                                                                                                                                                                                  |
+| Parameter      | Type    | Description                                                                                                 | Default | Validation                                                                                                                                                                                                      |
+| -------------- | ------- | ----------------------------------------------------------------------------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connector.id` | string  | Filter by `connector_id`                                                                                    | none    | Supports `eq:` only — `connector_id` is opaque and non-sequential, so it isn't used for pagination; only `DATA` messages can ever match, since Response and Control rows have `connector_id = null` (see above) |
+| `message.id`   | integer | Filter/paginate by `message_id` — sole sort/pagination key, served by `clpr_message__channel_id_message_id` | none    | Supports `gt:`, `gte:`, `lt:`, `lte:`, at most one lower and one upper bound; a lower bound above the upper bound is rejected                                                                                   |
+| `limit`        | integer | Maximum number of messages to return                                                                        | `25`    | Must be between 1 and 100                                                                                                                                                                                       |
+| `order`        | string  | Sort order for results                                                                                      | `desc`  | Must be either `asc` or `desc`                                                                                                                                                                                  |
 
-`type` is low-cardinality (3 values, no index of its own), so it's always paired with the required `timestamp`
-bound — filtering by it without one could otherwise force scanning back through many unrelated rows to accumulate
-`limit` matches, especially for the rarer `CONTROL` type. `connector.id` doesn't have that problem — it pins the
-query to `clpr_message__connector_id`, a direct, selective point lookup — but still requires `timestamp` like every
-other filter here, for partition pruning (see above).
+`connector.id` is a direct, selective lookup — it pins the query to `clpr_message__channel_id_connector_id_message_id`,
+which only holds `DATA` messages. A connector's message ids are sparse within its channel's, so the service uses the
+connector's rows in `clpr_message_lookup`, with their message counts, to choose how many partitions to read to fill a
+page. The count covers a whole partition, so it is only trusted for partitions that lie entirely inside the requested
+`message.id` range. A partition the range cuts into isn't counted toward filling the page, since its count can
+include messages outside the range, so a reader that comes up short continues with the next partition.
 
 **Examples:**
 
-- `/api/v1/clpr/channels/0x1a2b3c.../messages?timestamp=lt:1726874345.000000000&limit=10` — Get the 10 newest messages on a Channel before a given time
-- `/api/v1/clpr/channels/0x1a2b3c.../messages?type=eq:DATA&timestamp=lt:1726874345.000000000&limit=10` — Get first 10 Data messages before a given time
-- `/api/v1/clpr/channels/0x1a2b3c.../messages?connector.id=eq:0x4d5e6f...&timestamp=lt:1726874345.000000000` — Get all messages handled by a specific Connector before a given time
-- `/api/v1/clpr/channels/0x1a2b3c.../messages?connector.id=eq:0x4d5e6f...&timestamp=gte:1726874345.000000000&limit=10` — Get 10 of a Connector's messages within a bounded time window
+- `/api/v1/clpr/channels/0x1a2b3c.../messages?limit=10` — Get the 10 newest messages on a Channel
+- `/api/v1/clpr/channels/0x1a2b3c.../messages?message.id=lt:100&limit=10` — Get the 10 messages before message 100
+- `/api/v1/clpr/channels/0x1a2b3c.../messages?connector.id=eq:0x4d5e6f...` — Get the newest messages handled by a specific Connector
+- `/api/v1/clpr/channels/0x1a2b3c.../messages?connector.id=eq:0x4d5e6f...&message.id=gte:50&order=asc&limit=10` — Get 10 of a Connector's messages from message 50 onward
 
 ### 3. Connectors API
 
@@ -1484,8 +1527,8 @@ needs new code.
 
 ### 2. Scalability Requirements
 
-- `clpr_message` must support efficient pagination by `(channel_id, consensus_timestamp)` for Channels that
-  accumulate a large message history — via time-partitioning plus the REST layer's required `timestamp` bound, not
+- `clpr_message` must support efficient pagination by `(channel_id, message_id)` for Channels that
+  accumulate a large message history — via time-partitioning plus partition selection from `clpr_message_lookup`, not
   an unbounded partition scan (see [Message Queue](#4-message-queue-append-only)).
 - Per the Citus (`v2`) distribution strategy in [Database Schema Design](#database-schema-design), `Messages per
 Channel` and `Connectors` (both require `channelId` in the path) are always shard-local. `Channels` is
