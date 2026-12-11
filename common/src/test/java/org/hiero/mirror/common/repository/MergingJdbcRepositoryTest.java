@@ -3,15 +3,12 @@
 package org.hiero.mirror.common.repository;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 
-import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -47,44 +44,38 @@ class MergingJdbcRepositoryTest {
     }
 
     @Test
-    void saveAllBatchesRunsOfNewEntitiesInOrder() {
-        final var new1 = new Item(1L, true);
-        final var new2 = new Item(2L, true);
-        final var existing = new Item(3L, false);
-        final var new4 = new Item(4L, true);
-        final var missing = new Item(5L, false);
-        final var batches = new ArrayList<List<Item>>();
-        // Copy each batch when it's inserted, since the repository reuses the list for the next run
-        doAnswer(invocation -> {
-                    final var batch = toList(invocation.getArgument(0));
-                    batches.add(batch);
-                    return batch;
-                })
-                .when(entityOperations)
-                .insertAll(any());
-        doReturn(true).when(entityOperations).existsById(3L, Item.class);
-        doReturn(false).when(entityOperations).existsById(5L, Item.class);
+    void saveAllEmpty() {
+        assertThat(repository.saveAll(List.of())).isEmpty();
+        verifyNoInteractions(entityOperations);
+    }
+
+    @Test
+    void saveAllExistingMergesEach() {
+        final var plainRepository = repository(PlainItem.class);
+        final var existing = new PlainItem(1L);
+        final var missing = new PlainItem(2L);
+        doReturn(true).when(entityOperations).existsById(1L, PlainItem.class);
+        doReturn(false).when(entityOperations).existsById(2L, PlainItem.class);
         doReturn(existing).when(entityOperations).update(existing);
         doReturn(missing).when(entityOperations).insert(missing);
 
-        final var result = repository.saveAll(List.of(new1, new2, existing, new4, missing));
-
-        assertThat(result).containsExactly(new1, new2, existing, new4, missing);
-        assertThat(batches).containsExactly(List.of(new1, new2), List.of(new4));
+        assertThat(plainRepository.saveAll(List.of(existing, missing))).containsExactly(existing, missing);
         final var inOrder = inOrder(entityOperations);
-        inOrder.verify(entityOperations).insertAll(any());
-        inOrder.verify(entityOperations).existsById(3L, Item.class);
+        inOrder.verify(entityOperations).existsById(1L, PlainItem.class);
         inOrder.verify(entityOperations).update(existing);
-        inOrder.verify(entityOperations).insertAll(any());
-        inOrder.verify(entityOperations).existsById(5L, Item.class);
+        inOrder.verify(entityOperations).existsById(2L, PlainItem.class);
         inOrder.verify(entityOperations).insert(missing);
         inOrder.verifyNoMoreInteractions();
     }
 
     @Test
-    void saveAllEmpty() {
-        assertThat(repository.saveAll(List.of())).isEmpty();
-        verifyNoInteractions(entityOperations);
+    void saveAllNewInsertsInOneBatch() {
+        final var items = List.of(new Item(1L, true), new Item(2L, true));
+        doReturn(items).when(entityOperations).insertAll(items);
+
+        assertThat(repository.saveAll(items)).isSameAs(items);
+        verify(entityOperations).insertAll(items);
+        verifyNoMoreInteractions(entityOperations);
     }
 
     @Test
@@ -149,12 +140,6 @@ class MergingJdbcRepositoryTest {
     private <T> MergingJdbcRepository<T, Long> repository(Class<T> type) {
         final var entity = (RelationalPersistentEntity<T>) mappingContext.getRequiredPersistentEntity(type);
         return new MergingJdbcRepository<>(entityOperations, entity, converter);
-    }
-
-    private static List<Item> toList(Iterable<Item> items) {
-        final var list = new ArrayList<Item>();
-        items.forEach(list::add);
-        return list;
     }
 
     record Item(@Id Long id, @Transient boolean newItem) implements Persistable<Long> {

@@ -17,7 +17,6 @@ import lombok.Value;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.web3.repository.ContractStateRepository;
 import org.hiero.mirror.web3.repository.properties.CacheProperties;
-import org.hiero.mirror.web3.state.ContractStateValue;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
@@ -76,9 +75,9 @@ final class ContractStateServiceImpl implements ContractStateService {
     @Override
     public Optional<byte[]> findStorageByBlockTimestamp(
             final EntityId entityId, final byte[] slotKeyByteArray, final long blockTimestamp) {
-        return contractStateRepository
-                .findStorageByBlockTimestamp(entityId.getId(), slotKeyByteArray, blockTimestamp)
-                .map(ContractStateValue::getValue);
+        final var value =
+                contractStateRepository.findStorageByBlockTimestamp(entityId.getId(), slotKeyByteArray, blockTimestamp);
+        return value == null ? Optional.empty() : Optional.of(value.getValue());
     }
 
     /**
@@ -86,12 +85,10 @@ final class ContractStateServiceImpl implements ContractStateService {
      * one query instead of each opening a connection.
      */
     private Optional<byte[]> findStorageSingle(final EntityId contractId, final byte[] key, final SlotKey cacheKey) {
-        return toOptional(contractStateCache.get(
-                cacheKey,
-                () -> contractStateRepository
-                        .findStorage(contractId.getId(), key)
-                        .map(ContractStateValue::getValue)
-                        .orElse(EMPTY_VALUE)));
+        return toOptional(contractStateCache.get(cacheKey, () -> {
+            final var value = contractStateRepository.findStorage(contractId.getId(), key);
+            return value == null ? EMPTY_VALUE : value.getValue();
+        }));
     }
 
     /**

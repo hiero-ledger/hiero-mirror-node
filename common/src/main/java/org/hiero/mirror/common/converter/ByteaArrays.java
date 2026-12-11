@@ -19,7 +19,8 @@ import org.springframework.data.jdbc.core.mapping.JdbcValue;
  */
 final class ByteaArrays {
 
-    private static final String BYTEA_ARRAY = "bytea[]";
+    static final String BYTEA_ARRAY = "bytea[]";
+
     private static final HexFormat HEX = HexFormat.of();
     // The bytea hex prefix \x, with its backslash escaped for the quoted array element
     private static final String HEX_PREFIX = "\\\\x";

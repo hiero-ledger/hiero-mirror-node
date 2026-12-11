@@ -3,6 +3,7 @@
 package org.hiero.mirror.common.converter;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hiero.mirror.common.converter.ByteaArrays.BYTEA_ARRAY;
 
 import java.sql.JDBCType;
 import org.assertj.core.api.InstanceOfAssertFactories;
@@ -18,7 +19,7 @@ final class ByteaArraysTest {
         assertThat(jdbcValue.getJdbcType()).isEqualTo(JDBCType.OTHER);
         assertThat(jdbcValue.getValue())
                 .asInstanceOf(InstanceOfAssertFactories.type(PGobject.class))
-                .returns("bytea[]", PGobject::getType)
+                .returns(BYTEA_ARRAY, PGobject::getType)
                 .returns("{}", PGobject::getValue);
     }
 
@@ -30,7 +31,7 @@ final class ByteaArraysTest {
         assertThat(jdbcValue.getJdbcType()).isEqualTo(JDBCType.OTHER);
         assertThat(jdbcValue.getValue())
                 .asInstanceOf(InstanceOfAssertFactories.type(PGobject.class))
-                .returns("bytea[]", PGobject::getType)
+                .returns(BYTEA_ARRAY, PGobject::getType)
                 .returns("{\"\\\\x01ab\",NULL,\"\\\\x\"}", PGobject::getValue);
     }
 }

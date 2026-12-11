@@ -6,10 +6,10 @@ import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_HI
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME;
 
 import java.util.List;
-import java.util.Optional;
 import org.hiero.mirror.common.domain.contract.ContractState;
 import org.hiero.mirror.web3.state.ContractSlotValue;
 import org.hiero.mirror.web3.state.ContractStateValue;
+import org.jspecify.annotations.Nullable;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
@@ -18,7 +18,8 @@ import org.springframework.data.repository.query.Param;
 public interface ContractStateRepository extends CrudRepository<ContractState, Long> {
 
     @Query("select value from contract_state where contract_id = :contractId and slot =:key")
-    Optional<ContractStateValue> findStorage(final Long contractId, final byte[] key);
+    @Nullable
+    ContractStateValue findStorage(final Long contractId, final byte[] key);
 
     @Query("""
                     select slot, value from contract_state
@@ -39,7 +40,7 @@ public interface ContractStateRepository extends CrudRepository<ContractState, L
      * @param id             The ID of the contract.
      * @param slot           The slot in the contract's storage.
      * @param blockTimestamp The block timestamp up to which to retrieve the storage value.
-     * @return An {@code Optional} containing the storage value if found, or an empty {@code Optional} if not.
+     * @return The storage value if found, or null if not.
      */
     @Cacheable(cacheNames = CACHE_NAME, cacheManager = CACHE_MANAGER_HISTORICAL_CONTRACT_STATE, sync = true)
     @Query("""
@@ -52,5 +53,6 @@ public interface ContractStateRepository extends CrudRepository<ContractState, L
             order by consensus_timestamp desc
             limit 1
             """)
-    Optional<ContractStateValue> findStorageByBlockTimestamp(long id, byte[] slot, long blockTimestamp);
+    @Nullable
+    ContractStateValue findStorageByBlockTimestamp(long id, byte[] slot, long blockTimestamp);
 }

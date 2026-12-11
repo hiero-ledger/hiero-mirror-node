@@ -22,40 +22,34 @@ class ContractRepositoryTest extends Web3IntegrationTest {
         Contract contract1 = domainBuilder.contract().persist();
         Contract contract2 = domainBuilder.contract().persist();
         assertThat(contractRepository.findRuntimeBytecode(contract1.getId()))
-                .map(ContractRuntimeBytecode::getRuntimeBytecode)
-                .get()
-                .isEqualTo(contract1.getRuntimeBytecode());
+                .returns(contract1.getRuntimeBytecode(), ContractRuntimeBytecode::getRuntimeBytecode);
 
         contractRepository.deleteAll();
 
         assertThat(contractRepository.findRuntimeBytecode(contract1.getId()))
-                .map(ContractRuntimeBytecode::getRuntimeBytecode)
-                .get()
-                .isEqualTo(contract1.getRuntimeBytecode());
-        assertThat(contractRepository.findRuntimeBytecode(contract2.getId())).isEmpty();
+                .returns(contract1.getRuntimeBytecode(), ContractRuntimeBytecode::getRuntimeBytecode);
+        assertThat(contractRepository.findRuntimeBytecode(contract2.getId())).isNull();
     }
 
     @Test
     void findRuntimeBytecodeNullIsNotCached() {
         final var contract =
                 domainBuilder.contract().customize(c -> c.runtimeBytecode(null)).persist();
-        assertThat(contractRepository.findRuntimeBytecode(contract.getId())).isEmpty();
+        assertThat(contractRepository.findRuntimeBytecode(contract.getId())).isNull();
 
         contractRepository.deleteAll();
         final var updated =
                 domainBuilder.contract().customize(c -> c.id(contract.getId())).persist();
 
         assertThat(contractRepository.findRuntimeBytecode(contract.getId()))
-                .map(ContractRuntimeBytecode::getRuntimeBytecode)
-                .get()
-                .isEqualTo(updated.getRuntimeBytecode());
+                .returns(updated.getRuntimeBytecode(), ContractRuntimeBytecode::getRuntimeBytecode);
     }
 
     @Test
     void findRuntimeBytecodeFailCall() {
         Contract contract = domainBuilder.contract().persist();
         long id = contract.getId();
-        assertThat(contractRepository.findRuntimeBytecode(++id)).isEmpty();
+        assertThat(contractRepository.findRuntimeBytecode(++id)).isNull();
     }
 
     @Test

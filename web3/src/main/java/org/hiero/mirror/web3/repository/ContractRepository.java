@@ -7,9 +7,9 @@ import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_CONTR
 
 import java.util.Collection;
 import java.util.List;
-import java.util.Optional;
 import org.hiero.mirror.common.domain.contract.Contract;
 import org.hiero.mirror.web3.state.ContractRuntimeBytecode;
+import org.jspecify.annotations.Nullable;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
@@ -21,9 +21,10 @@ public interface ContractRepository extends CrudRepository<Contract, Long> {
             cacheNames = CACHE_NAME_CONTRACT,
             cacheManager = CACHE_MANAGER_CONTRACT,
             unless = "@spelHelper.isNullOrEmpty(#result)")
-    // A NULL bytecode returns no row, so it isn't cached as a present value, matching the former Optional<byte[]>
+    // A NULL bytecode returns no row, so a null result isn't cached, matching the former Optional<byte[]>
     @Query("select runtime_bytecode from contract where id = :contractId and runtime_bytecode is not null")
-    Optional<ContractRuntimeBytecode> findRuntimeBytecode(final Long contractId);
+    @Nullable
+    ContractRuntimeBytecode findRuntimeBytecode(final Long contractId);
 
     @Query("""
                     with active_contracts as (

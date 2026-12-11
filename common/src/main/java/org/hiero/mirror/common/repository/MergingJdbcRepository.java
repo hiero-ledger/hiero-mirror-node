@@ -9,6 +9,7 @@ import org.springframework.data.jdbc.core.JdbcAggregateOperations;
 import org.springframework.data.jdbc.core.convert.JdbcConverter;
 import org.springframework.data.jdbc.repository.support.SimpleJdbcRepository;
 import org.springframework.data.mapping.PersistentEntity;
+import org.springframework.data.util.Streamable;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -44,35 +45,32 @@ public class MergingJdbcRepository<T, ID> extends SimpleJdbcRepository<T, ID> {
     }
 
     /**
-     * Saves the entities in their input order like save(), but inserts each run of consecutive new entities with one
-     * batched insertAll() instead of one insert per entity.
+     * Saves a batch of one entity class, for which isNew() gives the same answer for every entity: a Persistable entity
+     * always returns true and any other entity has an assigned id. New entities are inserted with one batched
+     * insertAll(). Others are merged one by one like save(), since Spring Data JDBC's updateAll() silently skips a row
+     * that doesn't exist.
      */
     @Transactional
     @Override
     public <S extends T> List<S> saveAll(Iterable<S> entities) {
-        final var result = new ArrayList<S>();
-        final var newEntities = new ArrayList<S>();
-        for (final var instance : entities) {
-            if (isNew(instance)) {
-                newEntities.add(instance);
-                continue;
-            }
+        final var iterator = entities.iterator();
+        if (!iterator.hasNext()) {
+            return List.of();
+        }
 
-            insertAll(newEntities, result);
+        if (isNew(iterator.next())) {
+            // JdbcAggregateTemplate returns a List, so this never copies
+            final var inserted = entityOperations.insertAll(entities);
+            return inserted instanceof List<S> list
+                    ? list
+                    : Streamable.of(inserted).toList();
+        }
+
+        final var result = new ArrayList<S>();
+        for (final var instance : entities) {
             result.add(save(instance));
         }
-
-        insertAll(newEntities, result);
         return result;
-    }
-
-    private <S extends T> void insertAll(List<S> newEntities, List<S> result) {
-        if (newEntities.isEmpty()) {
-            return;
-        }
-
-        entityOperations.insertAll(newEntities).forEach(result::add);
-        newEntities.clear();
     }
 
     private boolean isNew(T instance) {

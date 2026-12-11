@@ -19,7 +19,6 @@ import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.repository.ContractRepository;
 import org.hiero.mirror.web3.state.CommonEntityAccessor;
-import org.hiero.mirror.web3.state.ContractRuntimeBytecode;
 import org.jspecify.annotations.NonNull;
 
 @Named
@@ -48,12 +47,8 @@ final class ContractBytecodeReadableKVState extends AbstractContractReadableKVSt
             return null;
         }
 
-        return contractRepository
-                .findRuntimeBytecode(entityId.getId())
-                .map(ContractRuntimeBytecode::getRuntimeBytecode)
-                .map(Bytes::wrap)
-                .map(Bytecode::new)
-                .orElse(null);
+        final var runtimeBytecode = contractRepository.findRuntimeBytecode(entityId.getId());
+        return runtimeBytecode == null ? null : new Bytecode(Bytes.wrap(runtimeBytecode.getRuntimeBytecode()));
     }
 
     private Bytecode applyStateOverride(@NonNull ContractID contractID) {

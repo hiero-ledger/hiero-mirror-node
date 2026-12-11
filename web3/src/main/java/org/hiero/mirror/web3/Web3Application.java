@@ -6,16 +6,19 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.hiero.mirror.common.CommonConfiguration;
+import org.hiero.mirror.common.repository.MergingJdbcRepository;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.jdbc.repository.config.EnableJdbcRepositories;
 import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.util.FileSystemUtils;
 
 @EnableAsync
+@EnableJdbcRepositories(repositoryBaseClass = MergingJdbcRepository.class)
 @Import(CommonConfiguration.class)
 @SpringBootApplication
 public class Web3Application {
