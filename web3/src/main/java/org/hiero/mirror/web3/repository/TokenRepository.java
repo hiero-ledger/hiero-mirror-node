@@ -12,7 +12,7 @@ import java.util.Optional;
 import org.hiero.mirror.common.domain.token.Token;
 import org.hiero.mirror.common.domain.token.TokenTypeEnum;
 import org.springframework.cache.annotation.Cacheable;
-import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
 
 public interface TokenRepository extends CrudRepository<Token, Long> {
@@ -28,11 +28,11 @@ public interface TokenRepository extends CrudRepository<Token, Long> {
             cacheNames = CACHE_NAME,
             cacheManager = CACHE_MANAGER_TOKEN_TYPE,
             unless = "@spelHelper.isNullOrEmpty(#result)")
-    @Query(value = """
+    @Query("""
             select t.type
             from token t
             where token_id = :tokenId
-            """, nativeQuery = true)
+            """)
     Optional<TokenTypeEnum> findTypeByTokenId(Long tokenId);
 
     /**
@@ -49,7 +49,7 @@ public interface TokenRepository extends CrudRepository<Token, Long> {
      *         If there is no record found for the given criteria, an empty Optional is returned.
      */
     @Cacheable(cacheNames = CACHE_NAME, cacheManager = CACHE_MANAGER_HISTORICAL_TOKEN, sync = true)
-    @Query(value = """
+    @Query("""
                     (
                         select *
                         from token
@@ -65,7 +65,7 @@ public interface TokenRepository extends CrudRepository<Token, Long> {
                     )
                     order by timestamp_range desc
                     limit 1
-                    """, nativeQuery = true)
+                    """)
     Optional<Token> findByTokenIdAndTimestamp(long tokenId, long blockTimestamp);
 
     /**
@@ -77,7 +77,7 @@ public interface TokenRepository extends CrudRepository<Token, Long> {
      * @param blockTimestamp  the block timestamp used to filter the results.
      * @return the token's total supply at the specified timestamp.
      * */
-    @Query(value = """
+    @Query("""
                     with snapshot_timestamp as (
                       select consensus_timestamp
                       from account_balance
@@ -103,6 +103,6 @@ public interface TokenRepository extends CrudRepository<Token, Long> {
                         consensus_timestamp > :blockTimestamp - 2678400000000000
                     )
                     select coalesce((select sum(balance) from snapshot), 0) + coalesce((select sum(amount) from change), 0)
-                    """, nativeQuery = true)
+                    """)
     long findFungibleTotalSupplyByTokenIdAndTimestamp(long tokenId, long blockTimestamp, long treasuryAccountId);
 }

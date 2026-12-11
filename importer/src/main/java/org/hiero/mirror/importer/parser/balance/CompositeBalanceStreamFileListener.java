@@ -20,7 +20,7 @@ public class CompositeBalanceStreamFileListener implements BalanceStreamFileList
 
     @Override
     public void onEnd(AccountBalanceFile streamFile) throws ImporterException {
-        accountBalanceFileRepository.save(streamFile);
+        accountBalanceFileRepository.insert(streamFile);
         for (int i = 0; i < listeners.size(); i++) {
             listeners.get(i).onEnd(streamFile);
         }

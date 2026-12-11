@@ -11,6 +11,7 @@ import org.hiero.mirror.common.domain.contract.ContractState;
 import org.hiero.mirror.common.domain.contract.ContractStateChange;
 import org.hiero.mirror.web3.Web3IntegrationTest;
 import org.hiero.mirror.web3.state.ContractSlotValue;
+import org.hiero.mirror.web3.state.ContractStateValue;
 import org.junit.jupiter.api.Test;
 
 @RequiredArgsConstructor
@@ -22,8 +23,7 @@ class ContractStateRepositoryTest extends Web3IntegrationTest {
     void findStorageSuccessfulCall() {
         ContractState contractState = domainBuilder.contractState().persist();
         assertThat(contractStateRepository.findStorage(contractState.getContractId(), contractState.getSlot()))
-                .get()
-                .isEqualTo(contractState.getValue());
+                .returns(contractState.getValue(), ContractStateValue::getValue);
     }
 
     @Test
@@ -40,8 +40,7 @@ class ContractStateRepositoryTest extends Web3IntegrationTest {
                         contractStateChange.getContractId(),
                         contractStateChange.getSlot(),
                         contractStateChange.getConsensusTimestamp()))
-                .get()
-                .isEqualTo(contractStateChange.getValueWritten());
+                .returns(contractStateChange.getValueWritten(), ContractStateValue::getValue);
     }
 
     @Test
@@ -59,8 +58,7 @@ class ContractStateRepositoryTest extends Web3IntegrationTest {
                         contractStateChange.getContractId(),
                         contractStateChange.getSlot(),
                         contractStateChange.getConsensusTimestamp()))
-                .get()
-                .isEqualTo(contractStateChange.getValueRead());
+                .returns(contractStateChange.getValueRead(), ContractStateValue::getValue);
     }
 
     @Test
@@ -72,7 +70,7 @@ class ContractStateRepositoryTest extends Web3IntegrationTest {
                         contractStateChange.getContractId(),
                         contractStateChange.getSlot(),
                         contractStateChange.getConsensusTimestamp() - 1))
-                .isEmpty();
+                .isNull();
     }
 
     @Test
@@ -80,14 +78,14 @@ class ContractStateRepositoryTest extends Web3IntegrationTest {
         ContractState contractState = domainBuilder.contractState().persist();
         long id = contractState.getContractId();
         assertThat(contractStateRepository.findStorage(++id, contractState.getSlot()))
-                .isEmpty();
+                .isNull();
     }
 
     @Test
     void findStorageDifferentSlotCall() {
         ContractState contractState = domainBuilder.contractState().persist();
         assertThat(contractStateRepository.findStorage(contractState.getContractId(), new byte[20]))
-                .isEmpty();
+                .isNull();
     }
 
     @Test

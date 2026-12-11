@@ -29,7 +29,6 @@ import com.hederahashgraph.api.proto.java.SignaturePair;
 import com.hederahashgraph.api.proto.java.ThresholdKey;
 import com.hederahashgraph.api.proto.java.Timestamp;
 import com.hederahashgraph.api.proto.java.TransactionID;
-import jakarta.persistence.EntityManager;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.security.KeyPairGenerator;
@@ -164,6 +163,7 @@ import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.common.util.LogsBloomFilter;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.context.annotation.Scope;
+import org.springframework.data.jdbc.core.JdbcAggregateTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionOperations;
 
@@ -183,7 +183,7 @@ public class DomainBuilder {
     }
 
     private final CommonProperties commonProperties;
-    private final EntityManager entityManager;
+    private final JdbcAggregateTemplate jdbcAggregateTemplate;
     private final TransactionOperations transactionOperations;
     private final AtomicLong num = new AtomicLong(0L);
     private final AtomicInteger transactionIndex = new AtomicInteger(0);
@@ -1776,11 +1776,12 @@ public class DomainBuilder {
         public T persist() {
             T entity = get();
 
-            if (entityManager == null) {
-                throw new IllegalStateException("Unable to persist entity without an EntityManager");
+            if (jdbcAggregateTemplate == null || transactionOperations == null) {
+                throw new IllegalStateException(
+                        "Unable to persist entity without JdbcAggregateTemplate and TransactionOperations");
             }
 
-            transactionOperations.executeWithoutResult(t -> entityManager.persist(entity));
+            transactionOperations.executeWithoutResult(t -> jdbcAggregateTemplate.insert(entity));
             log.trace("Inserted {}", entity);
             return entity;
         }

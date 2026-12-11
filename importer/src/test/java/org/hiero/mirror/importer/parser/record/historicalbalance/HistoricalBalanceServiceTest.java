@@ -155,7 +155,7 @@ final class HistoricalBalanceServiceTest {
 
         when(accountBalanceRepository.getMaxConsensusTimestampInRange(anyLong(), anyLong(), anyLong()))
                 .thenReturn(Optional.empty());
-        when(entityRepository.save(any()))
+        when(entityRepository.insert(any()))
                 .thenAnswer(invocation -> invocation.getArgument(0)); // Succeed on second attempt
 
         var event = new RecordFileParsedEvent(this, consensusEnd);
@@ -163,7 +163,7 @@ final class HistoricalBalanceServiceTest {
         service.onRecordFileParsed(event);
 
         verify(entityRepository).existsById(systemEntity.treasuryAccount().getId());
-        verify(entityRepository).save(any());
+        verify(entityRepository).insert(any());
         assertTrue(service.getTreasuryExists().get());
     }
 
@@ -188,7 +188,7 @@ final class HistoricalBalanceServiceTest {
                         .consensusTimestamp(lastBalanceTimestamp)
                         .build()));
 
-        when(entityRepository.save(any()))
+        when(entityRepository.insert(any()))
                 .thenThrow(new RuntimeException("Simulated failure")) // Fail on first attempt
                 .thenAnswer(invocation -> invocation.getArgument(0)); // Succeed on second attempt
 
@@ -200,7 +200,7 @@ final class HistoricalBalanceServiceTest {
         service.onRecordFileParsed(event);
         verify(entityRepository, times(1))
                 .existsById(systemEntity.treasuryAccount().getId());
-        verify(entityRepository, times(1)).save(any());
+        verify(entityRepository, times(1)).insert(any());
         assertFalse(service.getTreasuryExists().get());
         assertTrue(capture.getOut().contains("Simulated failure"));
         assertTrue(capture.getOut().contains("Failed to generate historical balances in"));
@@ -211,7 +211,7 @@ final class HistoricalBalanceServiceTest {
         service.onRecordFileParsed(event);
         verify(entityRepository, times(2))
                 .existsById(systemEntity.treasuryAccount().getId());
-        verify(entityRepository, times(2)).save(any());
+        verify(entityRepository, times(2)).insert(any());
         assertTrue(service.getTreasuryExists().get());
     }
 
@@ -253,7 +253,7 @@ final class HistoricalBalanceServiceTest {
     void shouldGenerateDoesNotCacheTimestampWhenGenerationFails() {
         when(entityRepository.existsById(systemEntity.treasuryAccount().getId()))
                 .thenReturn(false);
-        when(entityRepository.save(any())).thenThrow(new RuntimeException("Simulated failure"));
+        when(entityRepository.insert(any())).thenThrow(new RuntimeException("Simulated failure"));
 
         long lastBalanceTimestamp = 100L;
         when(accountBalanceFileRepository.findLatest())

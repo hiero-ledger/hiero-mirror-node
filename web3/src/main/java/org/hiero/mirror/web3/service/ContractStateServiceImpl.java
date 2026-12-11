@@ -75,7 +75,9 @@ final class ContractStateServiceImpl implements ContractStateService {
     @Override
     public Optional<byte[]> findStorageByBlockTimestamp(
             final EntityId entityId, final byte[] slotKeyByteArray, final long blockTimestamp) {
-        return contractStateRepository.findStorageByBlockTimestamp(entityId.getId(), slotKeyByteArray, blockTimestamp);
+        final var value =
+                contractStateRepository.findStorageByBlockTimestamp(entityId.getId(), slotKeyByteArray, blockTimestamp);
+        return value == null ? Optional.empty() : Optional.of(value.getValue());
     }
 
     /**
@@ -83,11 +85,10 @@ final class ContractStateServiceImpl implements ContractStateService {
      * one query instead of each opening a connection.
      */
     private Optional<byte[]> findStorageSingle(final EntityId contractId, final byte[] key, final SlotKey cacheKey) {
-        return toOptional(contractStateCache.get(
-                cacheKey,
-                () -> contractStateRepository
-                        .findStorage(contractId.getId(), key)
-                        .orElse(EMPTY_VALUE)));
+        return toOptional(contractStateCache.get(cacheKey, () -> {
+            final var value = contractStateRepository.findStorage(contractId.getId(), key);
+            return value == null ? EMPTY_VALUE : value.getValue();
+        }));
     }
 
     /**

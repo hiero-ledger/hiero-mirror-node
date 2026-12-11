@@ -668,8 +668,7 @@ final class ContractControllerTest {
         final var request = request();
         given(service.processCall(any(), any()))
                 .willThrow(new CannotCreateTransactionException(
-                        "Could not open JPA EntityManager for transaction",
-                        new QueryTimeoutException("Query timeout")));
+                        "Could not open JDBC Connection for transaction", new QueryTimeoutException("Query timeout")));
 
         contractCall(request)
                 .andExpect(status().isServiceUnavailable())
@@ -698,7 +697,7 @@ final class ContractControllerTest {
         final var request = request();
         given(service.processCall(any(), any()))
                 .willThrow(new CannotCreateTransactionException(
-                        "Could not open JPA EntityManager for transaction",
+                        "Could not open JDBC Connection for transaction",
                         new QueryTimeoutException("Query timeout", new SQLException("canceling statement", "57014"))));
 
         contractCall(request)
@@ -713,7 +712,7 @@ final class ContractControllerTest {
         final var request = request();
         given(service.processCall(any(), any()))
                 .willThrow(new CannotCreateTransactionException(
-                        "Could not open JPA EntityManager for transaction", new IllegalStateException("Pool closed")));
+                        "Could not open JDBC Connection for transaction", new IllegalStateException("Pool closed")));
 
         contractCall(request).andExpect(status().isInternalServerError());
     }

@@ -2,7 +2,14 @@
 
 package org.hiero.mirror.grpc.service;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.inject.Named;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -16,6 +23,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.Value;
 import org.hiero.mirror.common.domain.SystemEntity;
 import org.hiero.mirror.common.domain.addressbook.AddressBookEntry;
+import org.hiero.mirror.common.domain.addressbook.AddressBookServiceEndpoint;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.grpc.domain.AddressBookFilter;
 import org.hiero.mirror.grpc.exception.EntityNotFoundException;
@@ -41,6 +49,7 @@ public class NetworkServiceImpl implements NetworkService {
     static final String INVALID_FILE_ID = "Not a valid address book file";
     static final String TOO_MANY_SUBSCRIPTIONS = "Too many concurrent address book subscriptions";
     private static final long NODE_STAKE_EMPTY_TABLE_TIMESTAMP = 0L;
+    private static final TypeReference<List<ServiceEndpointRow>> SERVICE_ENDPOINTS_TYPE = new TypeReference<>() {};
     private static final String STREAM_TIMEOUT = "Address book subscription timed out";
 
     private final AtomicInteger activeSubscriptions = new AtomicInteger();
@@ -48,6 +57,7 @@ public class NetworkServiceImpl implements NetworkService {
     private final AddressBookRepository addressBookRepository;
     private final AddressBookEntryRepository addressBookEntryRepository;
     private final NodeStakeRepository nodeStakeRepository;
+    private final ObjectMapper objectMapper;
 
     @Qualifier("addressBook")
     private final Scheduler scheduler;
@@ -118,16 +128,32 @@ public class NetworkServiceImpl implements NetworkService {
             var nodeStakeMap = context.getNodeStakeMap();
             var nextNodeId = context.getNextNodeId();
             var pageSize = addressBookProperties.getPageSize();
-            var nodes = addressBookEntryRepository.findByConsensusTimestampAndNodeId(
+            var nodeViews = addressBookEntryRepository.findByConsensusTimestampAndNodeId(
                     addressBookTimestamp, nextNodeId, pageSize);
-            var endpoints = new AtomicInteger(0);
+            final var nodes = new ArrayList<AddressBookEntry>(nodeViews.size());
+            int endpoints = 0;
 
-            nodes.forEach(node -> {
-                // Override node stake
-                node.setStake(nodeStakeMap.getOrDefault(node.getNodeId(), 0L));
-                // This hack ensures that the nested serviceEndpoints is loaded eagerly and voids lazy init exceptions
-                endpoints.addAndGet(node.getServiceEndpoints().size());
-            });
+            for (final var view : nodeViews) {
+                final long nodeId = view.nodeId();
+                final var node = AddressBookEntry.builder()
+                        .consensusTimestamp(view.consensusTimestamp())
+                        .nodeId(nodeId)
+                        .description(view.description())
+                        .memo(view.memo())
+                        .nodeAccountId(view.nodeAccountId() == null ? null : EntityId.of(view.nodeAccountId()))
+                        .nodeCertHash(view.nodeCertHash())
+                        .publicKey(view.publicKey())
+                        // Override node stake
+                        .stake(nodeStakeMap.getOrDefault(nodeId, 0L))
+                        .build();
+
+                // Populate service endpoints from JSON produced by SQL subquery (rest-java pattern)
+                final var serviceEndpoints =
+                        parseServiceEndpoints(view.serviceEndpointsJson(), addressBookTimestamp, nodeId);
+                node.getServiceEndpoints().addAll(serviceEndpoints);
+                endpoints += serviceEndpoints.size();
+                nodes.add(node);
+            }
 
             if (nodes.size() < pageSize) {
                 context.completed();
@@ -143,9 +169,37 @@ public class NetworkServiceImpl implements NetworkService {
         });
     }
 
+    // The query always returns a JSON array, so a parse failure is a bug that must not silently drop the endpoints
+    private Set<AddressBookServiceEndpoint> parseServiceEndpoints(String json, long consensusTimestamp, long nodeId) {
+        final List<ServiceEndpointRow> rows;
+        try {
+            rows = objectMapper.readValue(json, SERVICE_ENDPOINTS_TYPE);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Unable to parse the service endpoints of node " + nodeId, e);
+        }
+
+        final var serviceEndpoints = new HashSet<AddressBookServiceEndpoint>(rows.size());
+        for (final var row : rows) {
+            serviceEndpoints.add(AddressBookServiceEndpoint.builder()
+                    .consensusTimestamp(consensusTimestamp)
+                    .domainName(row.domainName())
+                    .ipAddressV4(row.ipAddressV4())
+                    .nodeId(nodeId)
+                    .port(row.port())
+                    .build());
+        }
+        return serviceEndpoints;
+    }
+
     private void release() {
         activeSubscriptions.decrementAndGet();
     }
+
+    // Public so that it can be registered for reflection in RuntimeHintsConfiguration
+    public record ServiceEndpointRow(
+            @JsonProperty("domain_name") String domainName,
+            @JsonProperty("ip_address_v4") String ipAddressV4,
+            @JsonProperty("port") Integer port) {}
 
     @Value
     private static class AddressBookContext {

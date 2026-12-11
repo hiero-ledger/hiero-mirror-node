@@ -6,7 +6,7 @@ import java.util.List;
 import org.hiero.mirror.common.domain.clpr.ClprChannel;
 import org.jspecify.annotations.Nullable;
 import org.springframework.data.domain.Sort.Direction;
-import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.Repository;
 
 /**
@@ -32,7 +32,7 @@ public interface ClprChannelRepository extends Repository<ClprChannel, byte[]> {
      * {@code upper()} prevents. The inclusive upper bound is capped just below {@code Long.MAX_VALUE}, since
      * {@code int8range(..., '[]')} overflows when it canonicalizes that value.
      */
-    @Query(value = """
+    @Query("""
             select * from (
                 select * from (
                     select * from clpr_channel
@@ -47,14 +47,14 @@ public interface ClprChannelRepository extends Repository<ClprChannel, byte[]> {
                 limit 1
             ) as c
             where cast(:status as integer) is null or c.status = cast(:status as integer)
-            """, nativeQuery = true)
+            """)
     List<ClprChannel> findByChannelIdAndTimestampBetween(
             byte[] channelId, long lowerBound, long upperBound, @Nullable Integer status);
 
-    @Query(value = SELECT_CHANNELS + "order by created_timestamp asc limit :limit", nativeQuery = true)
+    @Query(SELECT_CHANNELS + "order by created_timestamp asc limit :limit")
     List<ClprChannel> findAllAsc(long lowerBound, long upperBound, @Nullable Integer status, int limit);
 
-    @Query(value = SELECT_CHANNELS + "order by created_timestamp desc limit :limit", nativeQuery = true)
+    @Query(SELECT_CHANNELS + "order by created_timestamp desc limit :limit")
     List<ClprChannel> findAllDesc(long lowerBound, long upperBound, @Nullable Integer status, int limit);
 
     default List<ClprChannel> findAllByCreatedTimestampBetween(

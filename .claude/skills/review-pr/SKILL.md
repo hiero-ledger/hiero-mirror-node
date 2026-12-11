@@ -174,17 +174,17 @@ Flag operations that produce the same result as simpler alternatives:
 - **Duplicate method calls through a call chain**: a method that calls `foo.cancel()` and then immediately calls
   `bar.setNodes(...)` where `bar.setNodes` internally calls `foo.cancel()` again — the duplicate call is redundant and
   can cause unexpected double-execution
-- **Unnecessary SQL/JPQL function calls**: wrapping a column or parameter in a DB function (e.g., `lower()`, `upper()`,
+- **Unnecessary SQL function calls**: wrapping a column or parameter in a DB function (e.g., `lower()`, `upper()`,
   `trim()`) when the stored data is already in the required form by convention (e.g., hashes always stored lowercase)
 - **Unnecessary string allocation**: constructing a new string (e.g., `PREFIX + value`) to pass to a constructor when
   the original `value` string could be used directly and the normalised form is derivable later
 
 ```java
 // Non-compliant — lower() on a column that is always stored lowercase
-@Query("select r from RecordFile r where lower(r.hash) = lower(:hash)")
+@Query("select * from record_file where lower(hash) = lower(:hash)")
 
 // Compliant
-@Query("select r from RecordFile r where r.hash = :hash")
+@Query("select * from record_file where hash = :hash")
 ```
 
 ---
@@ -264,40 +264,43 @@ short-circuits, and early `return`. Each distinct branch must be driven by at le
 
 ---
 
-### Rule 10 — SQL / JPQL Query Correctness
+### Rule 10 — SQL Query Correctness
 
-Inspect every `@Query` annotation and Spring Data derived query method introduced or modified in the diff.
+Inspect every `@Query` annotation and Spring Data derived query method introduced or modified in the diff. Spring Data
+JDBC runs a `@Query` string as plain SQL.
 
 #### 10a — Annotation correctness
 
-- **`@Modifying` missing on UPDATE/DELETE**: any JPQL/SQL `UPDATE` or `DELETE` statement in `@Query` without
-  `@Modifying` will throw at runtime
-- **`@Transactional` missing on `@Modifying`**: a `@Modifying` query called outside a transaction silently does nothing
-  or throws; the repository method (or its caller) must be `@Transactional`
-- **`nativeQuery = true` missing for raw SQL**: if the query uses SQL syntax (table names, `LIMIT`, `RETURNING`,
-  database functions) instead of JPQL entity/field names, `nativeQuery = true` is required
-- **`countQuery` missing for paginated `@Query`**: a `@Query` whose method takes a `Pageable` parameter needs a
-  `countQuery` attribute, otherwise Spring Data executes the full query to count rows
+- **`@Modifying` missing on UPDATE/DELETE**: any SQL `UPDATE` or `DELETE` statement in `@Query` without `@Modifying`
+  will throw at runtime
+- **`@Transactional` missing on `@Modifying`**: a `@Modifying` query called outside a transaction runs in auto-commit,
+  so it commits on its own and a `set local` has no effect; the repository method (or its caller) must be
+  `@Transactional` when the statement must share a transaction with other statements
+- **`byte[]` return type read as is**: Spring Data JDBC treats a `byte[]` or `Optional<byte[]>` return type as a
+  collection of bytes, so a found row fails to read and a missing one comes back as an empty list; read a single bytea
+  column into a single-field wrapper type. A `resultSetExtractorClass` doesn't help here: the AOT repository code casts
+  the extractor's result to the return type's element type without wrapping it, so `compileAotJava` fails
+- **Paging or sorting a `@Query`**: string-based queries don't support it. A `Page`, `Slice` or `Limit` fails at
+  startup, while a `Pageable` or `Sort` parameter is silently ignored; write the `ORDER BY` and `LIMIT` in the SQL and
+  bind the values as parameters
 
 #### 10b — Parameter binding
 
-- **Parameter count mismatch**: the number of `?1`, `?2`, … positional parameters or `:name` named parameters in the
-  query string must match the number of `@Param`-annotated (or positionally bound) method parameters
-- **Mixed positional and named parameters**: JPQL forbids mixing `?1` and `:name` in the same query
+- **Parameter name mismatch**: every `:name` parameter in the query string must match a method parameter name or its
+  `@Param` value; string-based queries support only named parameters
 - **Unquoted string literals used as parameters**: values embedded directly in the query string instead of bound via
   parameters are a SQL-injection risk and bypass type coercion
 
-#### 10c — JPQL semantics
+#### 10c — SQL semantics
 
-- **Table name used instead of entity class name**: JPQL `FROM` clause must reference the entity class name (e.g.,
-  `RecordFile`), not the database table name (e.g., `record_file`)
-- **Column name used instead of entity field name**: JPQL predicates and projections must use the Java field name (e.g.,
-  `r.consensusEnd`), not the DB column name (e.g., `r.consensus_end`)
-- **Unqualified column reference in multi-join query**: when a query joins two or more entities, every column reference
+- **Entity class name used instead of table name**: the `FROM` clause must reference the database table name (e.g.,
+  `record_file`), not the entity class name (e.g., `RecordFile`)
+- **Entity field name used instead of column name**: predicates and projections must use the DB column name (e.g.,
+  `r.consensus_end`), not the Java field name (e.g., `r.consensusEnd`)
+- **Unqualified column reference in multi-join query**: when a query joins two or more tables, every column reference
   must be prefixed with its alias to avoid ambiguity
-- **`FETCH JOIN` missing on a lazily-loaded association accessed in the result**: if the query returns entities and the
-  calling code (visible in the diff) immediately navigates a lazy association, the query should use `JOIN FETCH` to
-  avoid N+1 selects
+- **Aggregate without `GROUP BY` returning an entity**: when nothing matches, the query returns one row of nulls, which
+  maps to an entity with null fields instead of an empty result; add `having count(*) > 0`
 
 #### 10d — Unnecessary DB-side work
 
@@ -309,10 +312,10 @@ Inspect every `@Query` annotation and Spring Data derived query method introduce
 
 ```java
 // Non-compliant — lower() blocks index use, hash stored lowercase by convention
-@Query("select r from RecordFile r where lower(r.hash) = lower(:hash)")
+@Query("select * from record_file where lower(hash) = lower(:hash)")
 
 // Compliant — normalise on the Java side, let the DB use the index
-@Query("select r from RecordFile r where r.hash = :hash")
+@Query("select * from record_file where hash = :hash")
 // caller passes hash.toLowerCase() or the model guarantees it
 ```
 

@@ -3,18 +3,16 @@
 package org.hiero.mirror.common.domain.topic;
 
 import com.google.common.collect.Range;
-import jakarta.persistence.Column;
-import jakarta.persistence.Id;
-import jakarta.persistence.MappedSuperclass;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
 import org.hiero.mirror.common.domain.History;
 import org.hiero.mirror.common.domain.Upsertable;
+import org.springframework.data.annotation.Id;
+import org.springframework.data.relational.core.mapping.InsertOnlyProperty;
 
 @Data
-@MappedSuperclass
 @NoArgsConstructor
 @SuperBuilder(toBuilder = true)
 @ToString(onlyExplicitlyIncluded = true)
@@ -23,7 +21,7 @@ public abstract class AbstractTopic implements History {
 
     private byte[] adminKey;
 
-    @Column(updatable = false)
+    @InsertOnlyProperty
     @ToString.Include
     private Long createdTimestamp;
 

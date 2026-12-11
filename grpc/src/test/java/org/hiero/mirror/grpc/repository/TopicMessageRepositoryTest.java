@@ -54,6 +54,23 @@ class TopicMessageRepositoryTest extends GrpcIntegrationTest {
     }
 
     @Test
+    void findByFilterWithNullColumns() {
+        final var topicMessage = domainBuilder
+                .topicMessage(t -> t.chunkNum(null)
+                        .chunkTotal(null)
+                        .initialTransactionId(null)
+                        .runningHashVersion(null)
+                        .validStartTimestamp(null))
+                .block();
+        final var filter = TopicMessageFilter.builder()
+                .startTime(topicMessage.getConsensusTimestamp())
+                .topicId(topicMessage.getTopicId())
+                .build();
+
+        assertThat(topicMessageRepository.findByFilter(filter)).containsExactly(topicMessage);
+    }
+
+    @Test
     void findByFilterWithTopicId() {
         TopicMessage topicMessage1 =
                 domainBuilder.topicMessage(t -> t.topicId(EntityId.of(-1))).block();

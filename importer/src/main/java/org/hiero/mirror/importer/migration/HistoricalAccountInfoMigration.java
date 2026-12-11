@@ -234,7 +234,12 @@ final class HistoricalAccountInfoMigration extends RepeatableMigration {
 
         if (updated) {
             log.info("Saving {} entity: {}", exists ? "existing" : "new", entity);
-            entityRepositoryProvider.getObject().save(entity);
+            final var entityRepository = entityRepositoryProvider.getObject();
+            if (exists) {
+                entityRepository.update(entity);
+            } else {
+                entityRepository.insert(entity);
+            }
         }
 
         return updated;

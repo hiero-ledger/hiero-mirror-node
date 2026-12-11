@@ -17,12 +17,12 @@ import java.net.UnknownHostException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -97,7 +97,7 @@ public class AddressBookServiceImpl implements AddressBookService {
             return;
         }
 
-        fileDataRepository.save(fileData);
+        fileDataRepository.insert(fileData);
 
         if (fileData.getFileData() == null || fileData.getFileData().length == 0) {
             log.warn("Byte array contents were empty. Skipping processing ...");
@@ -174,10 +174,13 @@ public class AddressBookServiceImpl implements AddressBookService {
                     nodeStakes.size());
         }
 
-        for (final var e : addressBook.getEntries()) {
-            if (StringUtils.isNotBlank(importerProperties.getNodePublicKey())) {
-                e.setPublicKey(importerProperties.getNodePublicKey());
-            }
+        for (final var entry : addressBook.getEntries()) {
+            // Copy instead of changing the entry in place, since publicKey is part of its hash code in the set
+            final var e = StringUtils.isNotBlank(importerProperties.getNodePublicKey())
+                    ? entry.toBuilder()
+                            .publicKey(importerProperties.getNodePublicKey())
+                            .build()
+                    : entry;
             var nodeStake = nodeStakes.get(e.getNodeId());
             nodes.add(new ConsensusNodeWrapper(e, nodeStake, nodeCount, totalStake));
         }
@@ -224,7 +227,7 @@ public class AddressBookServiceImpl implements AddressBookService {
                 Collection<AddressBookEntry> addressBookEntryCollection =
                         retrieveNodeAddressesFromAddressBook(nodeAddressBook, startConsensusTimestamp);
 
-                addressBookBuilder.entries(new ArrayList<>(addressBookEntryCollection));
+                addressBookBuilder.entries(new LinkedHashSet<>(addressBookEntryCollection));
             }
         } catch (Exception e) {
             log.warn("Unable to parse address book: {}", e.getMessage());
@@ -342,7 +345,7 @@ public class AddressBookServiceImpl implements AddressBookService {
                 fileData.getEntityId(),
                 fileData.getTransactionType()));
         if (addressBook != null) {
-            addressBook = addressBookRepository.save(addressBook);
+            addressBook = addressBookRepository.insert(addressBook);
             var nodeIds = addressBook.getEntries().stream()
                     .map(AddressBookEntry::getNodeId)
                     .collect(Collectors.toCollection(TreeSet::new));
@@ -414,7 +417,7 @@ public class AddressBookServiceImpl implements AddressBookService {
                     nodeIds.getLeft(), k -> getAddressBookEntry(nodeAddressProto, consensusTimestamp, nodeIds));
 
             Set<AddressBookServiceEndpoint> updatedList = new HashSet<>(addressBookEntry.getServiceEndpoints());
-            updatedList.addAll(getAddressBookServiceEndpoints(nodeAddressProto, consensusTimestamp));
+            updatedList.addAll(getAddressBookServiceEndpoints(nodeAddressProto, consensusTimestamp, nodeIds.getLeft()));
             addressBookEntry.setServiceEndpoints(updatedList);
         }
 
@@ -480,9 +483,9 @@ public class AddressBookServiceImpl implements AddressBookService {
         return builder.build();
     }
 
+    // nodeId is the entry's node id, which differs from the proto's for early address books (see getNodeIds)
     private Set<AddressBookServiceEndpoint> getAddressBookServiceEndpoints(
-            NodeAddress nodeAddressProto, long consensusTimestamp) throws UnknownHostException {
-        var nodeId = nodeAddressProto.getNodeId();
+            NodeAddress nodeAddressProto, long consensusTimestamp, long nodeId) throws UnknownHostException {
         Set<AddressBookServiceEndpoint> serviceEndpoints = new HashSet<>();
 
         // create an AddressBookServiceEndpoint for deprecated port and IP if populated
@@ -551,8 +554,8 @@ public class AddressBookServiceImpl implements AddressBookService {
                     // set EndConsensusTimestamp of addressBook as first transaction - 1ns in record file if not set
                     if (previousAddressBook.getStartConsensusTimestamp() != currentTimestamp
                             && previousAddressBook.getEndConsensusTimestamp() == null) {
-                        previousAddressBook.setEndConsensusTimestamp(fileData.getConsensusTimestamp());
-                        addressBookRepository.save(previousAddressBook);
+                        addressBookRepository.updateEndConsensusTimestamp(
+                                previousAddressBook.getStartConsensusTimestamp(), fileData.getConsensusTimestamp());
                         log.info(
                                 "Setting endConsensusTimestamp of previous AddressBook ({}) to {}",
                                 previousAddressBook.getStartConsensusTimestamp(),

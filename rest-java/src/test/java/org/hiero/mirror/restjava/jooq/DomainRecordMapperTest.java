@@ -4,6 +4,7 @@ package org.hiero.mirror.restjava.jooq;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hiero.mirror.restjava.jooq.domain.Tables.NFT_ALLOWANCE;
+import static org.hiero.mirror.restjava.jooq.domain.Tables.RECORD_FILE;
 import static org.hiero.mirror.restjava.jooq.domain.Tables.TOKEN;
 import static org.hiero.mirror.restjava.jooq.domain.Tables.TRANSACTION;
 
@@ -12,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.entity.NftAllowance;
 import org.hiero.mirror.common.domain.token.Token;
 import org.hiero.mirror.common.domain.token.TokenTypeEnum;
+import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.common.domain.transaction.Transaction;
 import org.hiero.mirror.restjava.RestJavaIntegrationTest;
 import org.jooq.DSLContext;
@@ -29,6 +31,18 @@ class DomainRecordMapperTest extends RestJavaIntegrationTest {
                 domainBuilder.nftAllowance().persist());
         var actual = dslContext.selectFrom(NFT_ALLOWANCE).fetchInto(NftAllowance.class);
         assertThat(actual).containsExactlyInAnyOrderElementsOf(expected);
+    }
+
+    @Test
+    void recordFile() {
+        // previousHash is mapped to the prev_hash column but keeps the accessors named after the field
+        final var expected = domainBuilder.recordFile().persist();
+        final var actual = dslContext.selectFrom(RECORD_FILE).fetchInto(RecordFile.class);
+        assertThat(actual)
+                .singleElement()
+                .returns(expected.getConsensusEnd(), RecordFile::getConsensusEnd)
+                .returns(expected.getHash(), RecordFile::getHash)
+                .returns(expected.getPreviousHash(), RecordFile::getPreviousHash);
     }
 
     @Test

@@ -106,6 +106,14 @@ class EntityRepositoryTest extends Web3IntegrationTest {
     }
 
     @Test
+    void findByEvmAddressAndDeletedNullCall() {
+        final var entity =
+                domainBuilder.entity().customize(e -> e.deleted(null)).persist();
+        assertThat(entityRepository.findByEvmAddressAndDeletedIsFalse(entity.getEvmAddress()))
+                .isEmpty();
+    }
+
+    @Test
     void findByEvmAddressAndTimestampRangeLessThanBlockTimestampAndDeletedIsFalseCall() {
         final var entity = persistEntity();
 

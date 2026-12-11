@@ -25,6 +25,18 @@ class TokenAccountRepositoryTest extends ImporterIntegrationTest {
         assertThat(tokenAccountRepository.findById(tokenAccount.getId())).get().isEqualTo(tokenAccount);
     }
 
+    // Updates a row whose embedded id holds the distribution column on v2, which Citus doesn't allow in UPDATE SET
+    @Test
+    void saveUpdatesExisting() {
+        var tokenAccount = domainBuilder.tokenAccount().persist();
+        tokenAccount.setBalance(tokenAccount.getBalance() + 1);
+
+        tokenAccountRepository.save(tokenAccount);
+
+        assertThat(tokenAccountRepository.findById(tokenAccount.getId())).get().isEqualTo(tokenAccount);
+        assertThat(tokenAccountRepository.count()).isOne();
+    }
+
     /**
      * This test verifies that the domain object and table definition are in sync with the history table.
      */
