@@ -2135,7 +2135,7 @@ public class EstimatePrecompileFeature extends AbstractEstimateFeature {
         DISSOCIATE_FUNGIBLE_TOKEN_AND_TRANSFER("associateTokenDissociateFailTransfer", 1482987, MUTABLE),
         DISSOCIATE_NFT_AND_TRANSFER("associateTokenDissociateFailTransfer", 1486893, MUTABLE),
         DISSOCIATE_TOKEN("dissociateTokenExternal", 729428, MUTABLE),
-        DISSOCIATE_TOKENS("dissociateTokensExternal", 730641, MUTABLE),
+        DISSOCIATE_TOKENS("dissociateTokensExternal", 1336847, MUTABLE),
         EXCHANGE_RATE_TINYCENTS_TO_TINYBARS("tinycentsToTinybars", 24833, MUTABLE),
         EXCHANGE_RATE_TINYBARS_TO_TINYCENTS("tinybarsToTinycents", 24811, MUTABLE),
         FREEZE_TOKEN("freezeTokenExternal", 39339, MUTABLE),

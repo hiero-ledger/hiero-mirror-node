@@ -1,11 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 
 {{ if .Values.stackgres.enabled -}}
+{{- $resources := omit .Values.stackgres.worker.resources "hugePages" -}}
+{{- if .Values.stackgres.worker.enableHugePages -}}
+{{- $hugePages := include "hedera-mirror.stackgres.hugePages2Mi" (dict "config" .Values.stackgres.worker.config "context" .) -}}
+{{- $_ := set $resources "hugePages" (dict "hugepages-2Mi" $hugePages) -}}
+{{- end -}}
 apiVersion: stackgres.io/v1
 kind: SGInstanceProfile
 metadata:
   labels: {{ include "hedera-mirror.labels" . | nindent 4 }}
   name: {{ include "hedera-mirror.stackgres" . }}-worker
   namespace: {{ include "hedera-mirror.namespace" . }}
-spec: {{ .Values.stackgres.worker.resources | toYaml | nindent 2 }}
+spec: {{ $resources | toYaml | nindent 2 }}
 {{- end -}}
