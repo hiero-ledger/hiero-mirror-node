@@ -1338,7 +1338,9 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
                     assertThat(entry.getPublicKey()).isEqualTo("not-an-rsa-key");
                     assertThat(entry.getPublicKeyObject()).isNull();
                 });
-        assertThat(output).contains("Node 1 at consensus timestamp 6").contains("not a supported RSA key");
+        assertThat(output)
+                .contains("Node 1 at consensus timestamp 6")
+                .contains("public key that is missing or not supported");
     }
 
     @SuppressWarnings("deprecation")
