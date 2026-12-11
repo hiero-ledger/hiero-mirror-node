@@ -2,24 +2,27 @@
 
 package org.hiero.mirror.web3.controller;
 
-import static org.hiero.mirror.web3.convert.BytesDecoder.hexToBytes;
+import static org.hiero.mirror.web3.ApiEndpointName.SIMULATE;
 import static org.hiero.mirror.web3.service.model.CallServiceParameters.CallType.ETH_CALL;
 import static org.hiero.mirror.web3.service.model.CallServiceParameters.CallType.ETH_ESTIMATE_GAS;
-import static org.hiero.mirror.web3.validation.HexValidator.HEX_PREFIX;
 
 import jakarta.validation.Valid;
+import java.util.List;
 import lombok.CustomLog;
 import lombok.RequiredArgsConstructor;
+import org.hiero.mirror.rest.model.SimulateResponse;
 import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.exception.InvalidParametersException;
 import org.hiero.mirror.web3.service.ContractExecutionService;
+import org.hiero.mirror.web3.service.ContractSimulateService;
 import org.hiero.mirror.web3.service.model.ContractExecutionParameters;
 import org.hiero.mirror.web3.throttle.ThrottleManager;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
 import org.hiero.mirror.web3.viewmodel.ContractCallResponse;
-import org.hyperledger.besu.datatypes.Address;
+import org.hiero.mirror.web3.viewmodel.SimulateRequest;
+import org.hiero.mirror.web3.viewmodel.StateOverride;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -34,6 +37,7 @@ import org.springframework.web.server.ResponseStatusException;
 class ContractController {
 
     private final ContractExecutionService contractExecutionService;
+    private final ContractSimulateService contractSimulateService;
     private final EvmProperties evmProperties;
     private final Web3Properties web3Properties;
     private final ThrottleManager throttleManager;
@@ -42,11 +46,9 @@ class ContractController {
     ContractCallResponse call(@RequestBody @Valid ContractCallRequest request) {
         validateContractMaxGasLimit(request);
         validateBlockOverrides(request.getBlockOverride());
-        final var params = constructServiceParameters(request);
-
-        if (!params.getStateOverrides().isEmpty() && !web3Properties.isEnableStateOverrides()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "State overrides are not supported.");
-        }
+        validateStateOverrides(request.getStateOverrides());
+        final var callType = request.isEstimate() ? ETH_ESTIMATE_GAS : ETH_CALL;
+        final var params = ContractExecutionParameters.from(request, request.getBlock(), callType);
 
         throttleManager.throttle(request);
         return new ContractCallResponse(contractExecutionService
@@ -54,45 +56,15 @@ class ContractController {
                 .result());
     }
 
-    private ContractExecutionParameters constructServiceParameters(ContractCallRequest request) {
-        final var fromAddress = request.getFrom() != null ? Address.fromHexString(request.getFrom()) : Address.ZERO;
-
-        Address receiver;
-
-        /*In case of an empty "to" field, we set a default value of the zero address
-        to avoid any potential NullPointerExceptions throughout the process.*/
-        if (request.getTo() == null || request.getTo().isEmpty()) {
-            receiver = Address.ZERO;
-        } else {
-            receiver = Address.fromHexString(request.getTo());
+    @PostMapping(value = "/simulate")
+    SimulateResponse simulate(@RequestBody @Valid SimulateRequest request) {
+        if (!web3Properties.getApi(SIMULATE).isEnabled()) {
+            throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED);
         }
+        validateSimulateRequest(request);
 
-        String data;
-        try {
-            data = request.getData() != null ? request.getData() : HEX_PREFIX;
-        } catch (final Exception e) {
-            throw new InvalidParametersException(
-                    "data field '%s' contains invalid odd length characters".formatted(request.getData()));
-        }
-
-        final var isStaticCall = false;
-        final var callType = request.isEstimate() ? ETH_ESTIMATE_GAS : ETH_CALL;
-        final var block = request.getBlock();
-
-        return ContractExecutionParameters.builder()
-                .block(block)
-                .blockOverride(request.getBlockOverride())
-                .callData(hexToBytes(data))
-                .callType(callType)
-                .gas(request.getGas())
-                .gasPrice(request.getGasPrice())
-                .isEstimate(request.isEstimate())
-                .isStatic(isStaticCall)
-                .receiver(receiver)
-                .sender(fromAddress)
-                .stateOverrides(request.getStateOverrides())
-                .value(request.getValue())
-                .build();
+        final long gas = throttleManager.throttle(request);
+        return contractSimulateService.simulate(request, gas, throttleManager::restore);
     }
 
     private void validateBlockOverrides(final BlockOverride blockOverride) {
@@ -105,6 +77,35 @@ class ContractController {
         if (request.getGas() > evmProperties.getMaxGasLimit()) {
             throw new InvalidParametersException(
                     "gas field must be less than or equal to %d".formatted(evmProperties.getMaxGasLimit()));
+        }
+    }
+
+    private void validateSimulateRequest(SimulateRequest request) {
+        if (request.getBlockStateCalls().size() > 1 && !evmProperties.isSimulateMultipleBlocks()) {
+            throw new ResponseStatusException(
+                    HttpStatus.NOT_IMPLEMENTED, "Multiple block_state_calls entries are not supported.");
+        }
+        for (final var blockStateCall : request.getBlockStateCalls()) {
+            validateBlockOverrides(blockStateCall.getBlockOverride());
+            validateStateOverrides(blockStateCall.getStateOverrides());
+            for (final var call : blockStateCall.getCalls()) {
+                validateContractMaxGasLimit(call);
+                // HIP-1485 allows them on the entry only.
+                if (!call.getBlockOverride().isEmpty()) {
+                    throw new InvalidParametersException(
+                            "block_override is only supported on the entry, not on a call");
+                }
+                if (!call.getStateOverrides().isEmpty()) {
+                    throw new InvalidParametersException(
+                            "state_overrides are only supported on the entry, not on a call");
+                }
+            }
+        }
+    }
+
+    private void validateStateOverrides(final List<StateOverride> stateOverrides) {
+        if (!stateOverrides.isEmpty() && !web3Properties.isEnableStateOverrides()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "State overrides are not supported.");
         }
     }
 }

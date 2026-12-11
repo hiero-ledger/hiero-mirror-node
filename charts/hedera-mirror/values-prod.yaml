@@ -32,11 +32,11 @@ grpc:
 importer:
   podMonitor:
     enabled: true
-  priorityClassName: high
+  priorityClassName: critical
   replicas: 1
 
 monitor:
-  priorityClassName: medium
+  priorityClassName: high
   serviceMonitor:
     enabled: true
 
@@ -116,11 +116,13 @@ stackgres:
       bucket: stackgres-backup
       storageCredsSecretName: mirror-minio
       storageCredsNamespace: common
+    priorityClassName: high
   coordinator:
+    enableHugePages: true
     instances: 2
     resources:
       cpu: 8100m
-      memory: 24Gi
+      memory: 17Gi  # Excludes the huge pages pool for the 7GB shared_buffers
       requests:
         containers:
           backup.create-backup:
@@ -139,11 +141,12 @@ stackgres:
       storageClass: zfs
   priorityClassName: critical
   worker:
+    enableHugePages: true
     instances: 3
     replicasPerInstance: 1
     resources:
       cpu: 10250m
-      memory: 40Gi
+      memory: 28Gi  # Excludes the huge pages pool for the 12GB shared_buffers
       requests:
         containers:
           backup.create-backup:

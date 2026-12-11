@@ -69,7 +69,7 @@ networkPolicy:
 nodeSelector: {}
 
 podAnnotations:
-  "cluster-autoscaler.kubernetes.io/safe-to-evict": "true"
+  "cluster-autoscaler.kubernetes.io/safe-to-evict": "false"
 
 podDisruptionBudget:
   enabled: false
