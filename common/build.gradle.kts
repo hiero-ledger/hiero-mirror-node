@@ -29,7 +29,6 @@ dependencies {
     api("org.springframework.boot:spring-boot-starter-data-jpa")
     api("org.springframework.boot:spring-boot-starter-micrometer-metrics")
     api("org.springframework.boot:spring-boot-starter-validation")
-    compileOnly("com.hedera.hashgraph:app")
     testImplementation("jakarta.inject:jakarta.inject-api")
     testImplementation("io.micrometer:micrometer-core")
     testImplementation("org.junit.platform:junit-platform-launcher")
@@ -44,11 +43,3 @@ dependencies {
 }
 
 java.sourceSets["main"].java { srcDir("build/generated/sources/annotationProcessor/java/main") }
-
-// hapi embeds com.hederahashgraph.api.proto.java.* from the consensus-node version and
-// lands ahead of hedera-protobuf-java-api. Keep the pinned API first so it is not shadowed.
-tasks.withType<JavaCompile>().configureEach {
-    val ordered = classpath.filter { it.name.startsWith("hedera-protobuf-java-api") }
-    val rest = classpath.filter { !it.name.startsWith("hedera-protobuf-java-api") }
-    classpath = ordered.plus(rest)
-}

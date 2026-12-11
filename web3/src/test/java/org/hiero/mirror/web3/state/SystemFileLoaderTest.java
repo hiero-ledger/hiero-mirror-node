@@ -71,7 +71,7 @@ class SystemFileLoaderTest {
     private static final Bytes SIMPLE_FEE_SCHEDULE = simpleFeeSchedule(100_000L, false);
     // Two CryptoTransfer entries, so FeeScheduleUtils.isValid rejects the file.
     private static final Bytes INVALID_SIMPLE_FEE_SCHEDULE = simpleFeeSchedule(1L, true);
-    // Ordinals 130 and 131 are not in this build's enum, so both parse as UNRECOGNIZED.
+    // Ordinals 130 and 131 stay distinct under nameProtoOrdinal(), so validation accepts the file.
     private static final Bytes UNKNOWN_FEE_SCHEDULE = org.hiero.hapi.support.fees.FeeSchedule.PROTOBUF.toBytes(
             org.hiero.hapi.support.fees.FeeSchedule.newBuilder()
                     .node(NodeFee.newBuilder().baseFee(0L).build())
@@ -370,8 +370,8 @@ class SystemFileLoaderTest {
     }
 
     @Test
-    void unknownOrdinalsFallBackToPreviousFile() {
-        // Fee schedule with names ordinals 130 and 131. Both parse as UNRECOGNIZED, so validation fails.
+    void unknownOrdinalsAreReturned() {
+        // Ordinals 130 and 131 are different proto ordinals, so the stored file is valid.
         final long hour = 1_777_485_600_000_000_000L;
         final var fileId = fileId(systemEntity.simpleFeeScheduleFile());
         final var entityId = toEntityId(fileId).getId();
@@ -380,12 +380,10 @@ class SystemFileLoaderTest {
                         .consensusTimestamp(hour)
                         .fileData(UNKNOWN_FEE_SCHEDULE.toByteArray())
                         .build()));
-        when(fileDataRepository.getFileAtTimestamp(entityId, hour - 1))
-                .thenReturn(Optional.of(FileData.builder()
-                        .fileData(SIMPLE_FEE_SCHEDULE.toByteArray())
-                        .build()));
 
-        assertThat(systemFileLoader.load(fileId, hour + 350L).contents()).isEqualTo(SIMPLE_FEE_SCHEDULE);
+        assertThat(systemFileLoader.load(fileId, hour + 350L).contents()).isEqualTo(UNKNOWN_FEE_SCHEDULE);
+        verify(fileDataRepository).getFileAtTimestamp(entityId, hour);
+        verify(fileDataRepository, never()).getFileAtTimestamp(entityId, hour - 1);
     }
 
     @Test

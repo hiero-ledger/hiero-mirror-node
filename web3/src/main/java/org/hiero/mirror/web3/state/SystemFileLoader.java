@@ -23,6 +23,7 @@ import com.hedera.node.app.service.file.impl.schemas.V0490FileSchema;
 import com.hedera.node.config.data.EntitiesConfig;
 import com.hedera.pbj.runtime.Codec;
 import com.hedera.pbj.runtime.ParseException;
+import com.hedera.pbj.runtime.io.ReadableSequentialData;
 import com.hedera.pbj.runtime.io.buffer.Bytes;
 import com.hederahashgraph.api.proto.java.AccountID;
 import com.hederahashgraph.api.proto.java.NodeAddress;
@@ -41,6 +42,7 @@ import lombok.AccessLevel;
 import lombok.CustomLog;
 import lombok.Getter;
 import org.apache.commons.lang3.ArrayUtils;
+import org.hiero.hapi.fees.FeeScheduleUtils;
 import org.hiero.hapi.support.fees.Extra;
 import org.hiero.hapi.support.fees.ExtraFeeDefinition;
 import org.hiero.mirror.common.CommonProperties;
@@ -48,7 +50,6 @@ import org.hiero.mirror.common.HederaNetwork;
 import org.hiero.mirror.common.domain.SystemEntity;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.util.DomainUtils;
-import org.hiero.mirror.common.util.SimpleFeeScheduleCodec;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.exception.InvalidFileException;
 import org.hiero.mirror.web3.repository.FileDataRepository;
@@ -59,6 +60,7 @@ import org.springframework.cache.CacheManager;
 import org.springframework.core.retry.RetryException;
 import org.springframework.core.retry.RetryPolicy;
 import org.springframework.core.retry.RetryTemplate;
+import org.springframework.util.function.ThrowingFunction;
 
 @Named
 @NullMarked
@@ -241,9 +243,9 @@ public final class SystemFileLoader {
 
     /**
      * Load file data with retry logic and parsing. This method will attempt to load and parse file data, retrying with
-     * earlier versions if parsing fails. {@link SimpleFeeScheduleCodec} throws {@link ParseException} when a simple fee
-     * schedule parses but fails validation, including when two unknown transaction types collapse to the same name.
-     * The genesis schedule is the last resort.
+     * earlier versions if parsing fails. A simple fee schedule that parses but fails {@link FeeScheduleUtils#isValid}
+     * throws {@link ParseException}, including when two unknown transaction types collapse to the same name. The
+     * genesis schedule is the last resort.
      *
      * @param key              The FileID object representing the file
      * @param currentTimestamp The current timestamp to start loading from
@@ -286,10 +288,26 @@ public final class SystemFileLoader {
     }
 
     private void parseSystemFile(final SystemFile systemFile, final Bytes bytes) throws ParseException {
-        final var codec = systemFile.codec;
-        if (codec != null) {
-            codec.parse(bytes.toReadableSequentialData());
+        final var parser = systemFile.parser();
+        if (parser == null) {
+            return;
         }
+        try {
+            parser.applyWithException(bytes.toReadableSequentialData());
+        } catch (final ParseException e) {
+            throw e;
+        } catch (final Exception e) {
+            throw new ParseException(e);
+        }
+    }
+
+    private static org.hiero.hapi.support.fees.FeeSchedule parseSimpleFeeSchedule(final ReadableSequentialData input)
+            throws ParseException {
+        final var schedule = org.hiero.hapi.support.fees.FeeSchedule.PROTOBUF.parseStrict(input);
+        if (!FeeScheduleUtils.isValid(schedule)) {
+            throw new ParseException("Simple fee schedule failed validation");
+        }
+        return schedule;
     }
 
     private Map<FileID, SystemFile> loadAll() {
@@ -307,12 +325,12 @@ public final class SystemFileLoader {
                         load(
                                 systemEntity.simpleFeeScheduleFile(),
                                 fileSchema.genesisSimpleFeesSchedules(configuration)),
-                        SimpleFeeScheduleCodec.INSTANCE),
+                        SystemFileLoader::parseSimpleFeeSchedule),
                 new SystemFile(
                         load(systemEntity.exchangeRateFile(), fileSchema.genesisExchangeRatesBytes(configuration)),
                         ExchangeRateSet.PROTOBUF),
-                new SystemFile(genesisNetworkProperties, null),
-                new SystemFile(load(systemEntity.hapiPermissionFile(), Bytes.EMPTY), null),
+                new SystemFile(genesisNetworkProperties),
+                new SystemFile(load(systemEntity.hapiPermissionFile(), Bytes.EMPTY)),
                 new SystemFile(
                         load(
                                 systemEntity.throttleDefinitionFile(),
@@ -379,7 +397,16 @@ public final class SystemFileLoader {
         return (consensusTimestampNanos / NANOS_PER_HOUR) * NANOS_PER_HOUR;
     }
 
-    private record SystemFile(File genesisFile, @Nullable Codec<?> codec) {}
+    private record SystemFile(File genesisFile, @Nullable ThrowingFunction<ReadableSequentialData, ?> parser) {
+
+        private SystemFile(final File genesisFile) {
+            this(genesisFile, (ThrowingFunction<ReadableSequentialData, ?>) null);
+        }
+
+        private SystemFile(final File genesisFile, final Codec<?> codec) {
+            this(genesisFile, codec::parse);
+        }
+    }
 
     private record CacheKey(FileID fileId, long timestamp) {
 
