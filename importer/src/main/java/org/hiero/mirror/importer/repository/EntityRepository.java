@@ -5,6 +5,7 @@ package org.hiero.mirror.importer.repository;
 import java.util.List;
 import java.util.Optional;
 import org.hiero.mirror.common.domain.entity.Entity;
+import org.hiero.mirror.common.repository.InsertUpdateRepository;
 import org.hiero.mirror.importer.domain.EvmAddressMapping;
 import org.springframework.data.jdbc.repository.query.Modifying;
 import org.springframework.data.jdbc.repository.query.Query;
@@ -12,7 +13,7 @@ import org.springframework.data.repository.CrudRepository;
 import org.springframework.transaction.annotation.Transactional;
 
 @Transactional
-public interface EntityRepository extends CrudRepository<Entity, Long> {
+public interface EntityRepository extends CrudRepository<Entity, Long>, InsertUpdateRepository<Entity> {
     @Query("select id from entity where alias = :alias and deleted <> true")
     Optional<Long> findByAlias(byte[] alias);
 

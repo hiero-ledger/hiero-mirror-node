@@ -31,8 +31,7 @@ public class TokenBalance implements Persistable<TokenBalance.Id> {
     @JsonIgnore
     @Override
     public boolean isNew() {
-        // Since we never update balances and use a natural ID, avoid Spring Data JDBC querying before insert
-        return true;
+        return true; // Since we never update balances and use a natural ID, avoid querying before insert
     }
 
     @Data

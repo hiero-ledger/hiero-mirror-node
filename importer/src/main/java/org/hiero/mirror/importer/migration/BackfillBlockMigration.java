@@ -99,7 +99,7 @@ public class BackfillBlockMigration extends AsyncJavaMigration<Long> {
 
                     recordFile.setGasUsed(gasUsedTotal.get());
                     recordFile.setLogsBloom(logsBloomFilter.toArrayUnsafe());
-                    recordFileRepositoryProvider.getObject().save(recordFile);
+                    recordFileRepositoryProvider.getObject().update(recordFile);
 
                     // set transaction index for the transactions in the record file
                     getNamedParameterJdbcOperations().update(SET_TRANSACTION_INDEX, queryParams);

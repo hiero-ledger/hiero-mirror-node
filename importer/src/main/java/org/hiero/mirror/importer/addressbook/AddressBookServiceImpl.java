@@ -97,7 +97,7 @@ public class AddressBookServiceImpl implements AddressBookService {
             return;
         }
 
-        fileDataRepository.save(fileData);
+        fileDataRepository.insert(fileData);
 
         if (fileData.getFileData() == null || fileData.getFileData().length == 0) {
             log.warn("Byte array contents were empty. Skipping processing ...");
@@ -345,7 +345,7 @@ public class AddressBookServiceImpl implements AddressBookService {
                 fileData.getEntityId(),
                 fileData.getTransactionType()));
         if (addressBook != null) {
-            addressBook = addressBookRepository.save(addressBook);
+            addressBook = addressBookRepository.insert(addressBook);
             var nodeIds = addressBook.getEntries().stream()
                     .map(AddressBookEntry::getNodeId)
                     .collect(Collectors.toCollection(TreeSet::new));

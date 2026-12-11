@@ -44,6 +44,16 @@ class MergingJdbcRepositoryTest {
     }
 
     @Test
+    void insertDoesNotRead() {
+        final var existing = new Item(1L, false);
+        doReturn(existing).when(entityOperations).insert(existing);
+
+        assertThat(repository.insert(existing)).isSameAs(existing);
+        verify(entityOperations).insert(existing);
+        verifyNoMoreInteractions(entityOperations);
+    }
+
+    @Test
     void saveAllEmpty() {
         assertThat(repository.saveAll(List.of())).isEmpty();
         verifyNoInteractions(entityOperations);
@@ -133,6 +143,16 @@ class MergingJdbcRepositoryTest {
 
         assertThat(plainRepository.save(newItem)).isSameAs(newItem);
         verify(entityOperations).insert(newItem);
+        verifyNoMoreInteractions(entityOperations);
+    }
+
+    @Test
+    void updateDoesNotRead() {
+        final var newItem = new Item(1L, true);
+        doReturn(newItem).when(entityOperations).update(newItem);
+
+        assertThat(repository.update(newItem)).isSameAs(newItem);
+        verify(entityOperations).update(newItem);
         verifyNoMoreInteractions(entityOperations);
     }
 

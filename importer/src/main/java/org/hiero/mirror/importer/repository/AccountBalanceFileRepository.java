@@ -4,9 +4,11 @@ package org.hiero.mirror.importer.repository;
 
 import java.util.Optional;
 import org.hiero.mirror.common.domain.balance.AccountBalanceFile;
+import org.hiero.mirror.common.repository.InsertUpdateRepository;
 import org.springframework.data.jdbc.repository.query.Query;
 
-public interface AccountBalanceFileRepository extends StreamFileRepository<AccountBalanceFile, Long> {
+public interface AccountBalanceFileRepository
+        extends InsertUpdateRepository<AccountBalanceFile>, StreamFileRepository<AccountBalanceFile, Long> {
 
     @Override
     @Query("select * from account_balance_file order by consensus_timestamp desc limit 1")

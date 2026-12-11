@@ -6,10 +6,11 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.hiero.mirror.common.domain.file.FileData;
+import org.hiero.mirror.common.repository.InsertUpdateRepository;
 import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
 
-public interface FileDataRepository extends CrudRepository<FileData, Long> {
+public interface FileDataRepository extends CrudRepository<FileData, Long>, InsertUpdateRepository<FileData> {
     @Query("""
             select *
             from file_data

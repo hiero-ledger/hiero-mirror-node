@@ -181,7 +181,7 @@ class BalanceReconciliationService {
                 .build();
 
         status.set(reconciliationJob.getStatus());
-        return reconciliationJobRepository.save(reconciliationJob);
+        return reconciliationJobRepository.insert(reconciliationJob);
     }
 
     private void reconcile(BalanceSnapshot previous, BalanceSnapshot current) {

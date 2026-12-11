@@ -17,9 +17,12 @@ import org.springframework.transaction.annotation.Transactional;
  * id) are inserted, everything else is merged - updated when the row already exists in the database and inserted
  * otherwise. Spring Data JDBC's default save() decides between insert and update purely from in-memory state, which
  * breaks aggregates with manually assigned ids.
+ *
+ * <p>The merge reads the row before writing it. Production code that knows whether the row exists calls insert() or
+ * update() from {@link InsertUpdateRepository} instead, which skip that read.
  */
 @Transactional(readOnly = true)
-public class MergingJdbcRepository<T, ID> extends SimpleJdbcRepository<T, ID> {
+public class MergingJdbcRepository<T, ID> extends SimpleJdbcRepository<T, ID> implements InsertUpdateRepository<T> {
 
     private final JdbcAggregateOperations entityOperations;
     private final PersistentEntity<T, ?> entity;
@@ -29,6 +32,12 @@ public class MergingJdbcRepository<T, ID> extends SimpleJdbcRepository<T, ID> {
         super(entityOperations, entity, converter);
         this.entityOperations = entityOperations;
         this.entity = entity;
+    }
+
+    @Transactional
+    @Override
+    public <S extends T> S insert(S instance) {
+        return entityOperations.insert(instance);
     }
 
     @Transactional
@@ -71,6 +80,12 @@ public class MergingJdbcRepository<T, ID> extends SimpleJdbcRepository<T, ID> {
             result.add(save(instance));
         }
         return result;
+    }
+
+    @Transactional
+    @Override
+    public <S extends T> S update(S instance) {
+        return entityOperations.update(instance);
     }
 
     private boolean isNew(T instance) {

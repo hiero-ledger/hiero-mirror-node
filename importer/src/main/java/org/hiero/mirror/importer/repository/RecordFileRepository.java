@@ -4,12 +4,14 @@ package org.hiero.mirror.importer.repository;
 
 import java.util.Optional;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
+import org.hiero.mirror.common.repository.InsertUpdateRepository;
 import org.springframework.data.jdbc.repository.query.Modifying;
 import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-public interface RecordFileRepository extends StreamFileRepository<RecordFile, Long>, RetentionRepository {
+public interface RecordFileRepository
+        extends InsertUpdateRepository<RecordFile>, RetentionRepository, StreamFileRepository<RecordFile, Long> {
 
     @Query("select * from record_file order by consensus_end limit 1")
     Optional<RecordFile> findFirst();
