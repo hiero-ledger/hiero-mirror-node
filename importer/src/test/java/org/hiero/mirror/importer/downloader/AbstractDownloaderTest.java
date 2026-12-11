@@ -34,7 +34,6 @@ import java.net.URI;
 import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.PublicKey;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -323,32 +322,13 @@ public abstract class AbstractDownloaderTest<T extends StreamFile<?>> {
                 .nodeId(existing.getNodeId())
                 .publicKey("not-an-rsa-key")
                 .build();
-        nodes.add(new ConsensusNode() {
-            @Override
-            public EntityId getNodeAccountId() {
-                return existing.getNodeAccountId();
-            }
-
-            @Override
-            public long getNodeId() {
-                return existing.getNodeId();
-            }
-
-            @Override
-            public PublicKey getPublicKey() {
-                return entry.getPublicKeyObject();
-            }
-
-            @Override
-            public long getStake() {
-                return existing.getStake();
-            }
-
-            @Override
-            public long getTotalStake() {
-                return existing.getTotalStake();
-            }
-        });
+        nodes.add(ConsensusNodeStub.builder()
+                .nodeAccountId(existing.getNodeAccountId())
+                .nodeId(existing.getNodeId())
+                .publicKey(entry.getPublicKeyObject())
+                .stake(existing.getStake())
+                .totalStake(existing.getTotalStake())
+                .build());
         expectLastStreamFile(Instant.EPOCH);
         downloader.download();
 
