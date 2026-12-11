@@ -6,18 +6,18 @@ Once [PR 13481](https://github.com/hiero-ledger/hiero-mirror-node/pull/13481) me
 
 Map entities with Spring Data annotations (`org.springframework.data.annotation` and `org.springframework.data.relational.core.mapping`). Column names still derive from field names in snake_case.
 
-| On main (JPA)                                     | Now (Spring Data JDBC)                                                                                                                                    |
-| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@Entity` and `@MappedSuperclass`                 | `@Table` on the concrete class only; a superclass needs no annotation                                                                                     |
-| `@Id`, `@Transient`, `@Column(name = "x")`        | Same names from Spring Data: `@Id`, `@Transient`, `@Column("x")`                                                                                          |
-| `@Column(updatable = false)`                      | `@InsertOnlyProperty`                                                                                                                                     |
-| `@EmbeddedId`                                     | `@Id @Embedded(onEmpty = USE_NULL)` on the id field, as in `AccountBalance`                                                                               |
-| `@IdClass` with several `@Id` fields              | The fields become `@Transient`, and a `getId()` with `@Id @Embedded.Nullable @AccessType(PROPERTY)` builds the id from them, as in `AbstractTokenAccount` |
-| `@Convert(converter = EntityIdConverter.class)`   | Nothing: `EntityId` converts to and from `long` globally                                                                                                  |
-| `@Enumerated(ORDINAL)`                            | Add the enum to `OrdinalEnums.TYPES` (see Column types)                                                                                                   |
-| `@Enumerated(STRING)` on a PostgreSQL enum column | Nothing: enums are written by name                                                                                                                        |
-| `@JdbcTypeCode(SqlTypes.JSON)`                    | A JSONB converter entry, and a `ListHolder` for lists (see Column types)                                                                                  |
-| `@OneToMany`                                      | `@MappedCollection(idColumn = "...")`, only for children owned by the parent                                                                              |
+| On main (JPA)                                     | Now (Spring Data JDBC)                                                                                                                                                                                                                                                 |
+| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@Entity` and `@MappedSuperclass`                 | `@Table` on the concrete class only; a superclass needs no annotation                                                                                                                                                                                                  |
+| `@Id`, `@Transient`, `@Column(name = "x")`        | Same names from Spring Data: `@Id`, `@Transient`, `@Column("x")`                                                                                                                                                                                                       |
+| `@Column(updatable = false)`                      | `@InsertOnlyProperty`                                                                                                                                                                                                                                                  |
+| `@EmbeddedId`                                     | `@Id @Embedded(onEmpty = USE_NULL)` on the id field, as in `AccountBalance`                                                                                                                                                                                            |
+| `@IdClass` with several `@Id` fields              | The fields become `@Transient`, a `getId()` with `@Id @Embedded.Nullable @AccessType(PROPERTY)` builds the id from them, and an explicit `setId(Id)` copies it back into the fields, since Spring Data sets the id through it when reading. See `AbstractTokenAccount` |
+| `@Convert(converter = EntityIdConverter.class)`   | Nothing: `EntityId` converts to and from `long` globally                                                                                                                                                                                                               |
+| `@Enumerated(ORDINAL)`                            | Add the enum to `OrdinalEnums.TYPES` (see Column types)                                                                                                                                                                                                                |
+| `@Enumerated(STRING)` on a PostgreSQL enum column | Nothing: enums are written by name                                                                                                                                                                                                                                     |
+| `@JdbcTypeCode(SqlTypes.JSON)`                    | A JSONB converter entry, and a `ListHolder` for lists (see Column types)                                                                                                                                                                                               |
+| `@OneToMany`                                      | `@MappedCollection(idColumn = "...")`, only for children owned by the parent                                                                                                                                                                                           |
 
 - Don't model references between tables as object fields. Store the other row's id (`long` or `EntityId`) and load it through its own repository: there's no lazy loading and no `@ManyToOne`.
 - A `@MappedCollection` loads with its parent every time. Saving a parent that already exists deletes its children and inserts them again.
@@ -49,12 +49,14 @@ Return an entity, a record, a Lombok `@Value` class or a single scalar column. S
 
 ## Saving data
 
-A loaded entity is a plain object: changing it writes nothing until you call `save()`.
+A loaded entity is a plain object: changing it writes nothing until you call `save()`, `insert()` or `update()`.
 
 - There's no persistence context. Changing a loaded entity inside a transaction doesn't update the row, and there's no `flush()` or `EntityManager`.
 - There's no first-level cache. Two `findById` calls for the same id run two queries.
 - `save()` comes from `MergingJdbcRepository` and keeps JPA's behavior. It inserts when `Persistable.isNew()` returns true or the id is null. Otherwise it runs `existsById`, then updates the row if it exists and inserts it if not.
-- That extra `existsById` select makes `save()` and `saveAll()` a poor fit for bulk writes. Importer ingestion keeps using its batch persisters and `@Upsertable` upserts, unchanged.
+- When the caller knows whether the row exists, call `insert()` or `update()` instead. Both run a single statement without the `existsById` read. They come from `InsertUpdateRepository`, which `MergingJdbcRepository` implements, so a repository only has to extend that interface. `update()` of a missing row does nothing and raises no error, because Spring Data JDBC doesn't check the update count of an entity without `@Version`. Only use it for a row known to exist, and keep `save()` where the row can be deleted meanwhile, as `BalanceReconciliationService` does for a running job that retention can prune.
+- `saveAll()` expects a list of one entity class. If the first entity is new, which is always the case for the `Persistable` entities, it inserts the whole list with one batched `insertAll()` and no read. Otherwise it merges each entity like `save()`, with one `existsById` per row.
+- That per-row `existsById` makes `save()`, and `saveAll()` of entities that aren't `Persistable`, a poor fit for bulk writes. Importer ingestion keeps using its batch persisters and `@Upsertable` upserts, unchanged.
 - Ids are always inserted as given, including 0: no mirror node table generates ids. `AssignedIdDataAccessStrategy` handles this, and also keeps embedded id columns out of `UPDATE ... SET`, which Citus rejects for distribution columns. Don't remove it, and test persistence changes against the v2 (Citus) profile too.
 - `@InsertOnlyProperty` columns are written on insert and never updated.
 
@@ -114,11 +116,11 @@ Set these under `logging.level`. The importer's `application.yml` has the parame
 
 Check these on every PR that touches persistence:
 
-- No `jakarta.persistence`, `org.hibernate` or `org.springframework.data.jpa` imports, and no `spring.jpa` settings.
+- No `jakarta.persistence`, Hibernate ORM (`org.hibernate`, except Hibernate Validator's `org.hibernate.validator`) or `org.springframework.data.jpa` imports, and no `spring.jpa` settings.
 - Every `@Query` is SQL with table and column names, named parameters, and its own `order by` and `limit`.
 - Query results are entities, records or `@Value` classes with snake_case aliases, never interfaces, `byte[]` or a `rowMapperClass`.
 - A new ordinal enum is in `OrdinalEnums.TYPES`, and a new JSONB type is in `JsonbTypes.READERS`.
-- Code that changes an entity calls `save()`, and bulk writes go through the batch persisters.
+- Code that writes an entity calls `insert()` or `update()` when it knows whether the row exists and `save()` otherwise, and bulk writes go through the batch persisters.
 - A new composite-id entity is covered by `CompositeIdMappingTest` and `CompositeIdPersistenceTest`.
 - `compileAotJava` passes for every native module touched, and persistence changes are tested on v2 (Citus).
 
