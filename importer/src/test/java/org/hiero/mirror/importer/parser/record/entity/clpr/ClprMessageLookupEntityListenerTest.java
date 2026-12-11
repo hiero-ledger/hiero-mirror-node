@@ -24,6 +24,8 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @RequiredArgsConstructor
@@ -107,13 +109,15 @@ class ClprMessageLookupEntityListenerTest extends ImporterIntegrationTest {
                         lookup(partition, channelId, connectorId, 1, 2, 2, timestamp, timestamp + 1));
     }
 
-    @Test
-    void messagesWithoutConnectorOnlyUpdateChannelLookup() {
+    @NullAndEmptySource
+    @ParameterizedTest
+    void messagesWithoutConnectorOnlyUpdateChannelLookup(final byte @Nullable [] connectorId) {
         // given
         final var partition = partitions.get(0);
         final long start = partition.getTimestampRange().upperEndpoint() - 1000L;
         final var channelId = domainBuilder.bytes(32);
-        final var messages = List.of(message(channelId, null, 1, start), message(channelId, null, 2, start + 1));
+        final var messages =
+                List.of(message(channelId, connectorId, 1, start), message(channelId, connectorId, 2, start + 1));
 
         // when
         completeFileAndSucceed(messages, recordFile(start));
