@@ -3,17 +3,10 @@
 package org.hiero.mirror.monitor.health;
 
 import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Positive;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.LinkedHashSet;
-import java.util.List;
 import lombok.Data;
-import lombok.Getter;
-import org.apache.commons.lang3.StringUtils;
 import org.hibernate.validator.constraints.time.DurationMin;
 import org.springframework.boot.context.properties.ConfigurationProperties;
-import org.springframework.util.CollectionUtils;
 import org.springframework.validation.annotation.Validated;
 
 @Data
@@ -22,76 +15,38 @@ import org.springframework.validation.annotation.Validated;
 final class ImporterLagHealthProperties {
 
     /**
-     * How long to cache the Prometheus query. Health checks from each network endpoint group reuse this
-     * result instead of querying and logging on every call.
-     */
-    @DurationMin(seconds = 1)
-    @NotNull
-    private Duration cacheExpiry = Duration.ofSeconds(30);
-
-    /**
-     * Clusters to compare against.
-     */
-    @NotNull
-    private List<String> clusters = new ArrayList<>();
-
-    @Getter(lazy = true)
-    private final String clusterRegex = clusterRegexOrNull();
-
-    /**
-     * Enable the lag indicator.
+     * Enable the lag indicator. It only runs when a peer base URL is configured.
      */
     private boolean enabled = true;
 
     /**
-     * Cluster label value for THIS cluster.
+     * How long to wait between polls of the local and peer clusters.
      */
-    private String localCluster;
+    @DurationMin(seconds = 5)
+    @NotNull
+    private Duration interval = Duration.ofSeconds(10);
 
     /**
-     * Prometheus base URL.
-     */
-    private String prometheusBaseUrl;
-
-    /**
-     * Basic auth password/token.
-     */
-    private String prometheusPassword;
-
-    /**
-     * Basic auth username.
-     */
-    private String prometheusUsername;
-
-    /**
-     * If local lag is <= thresholdSeconds, report UP.
-     */
-    @Positive
-    private int thresholdSeconds = 20;
-
-    /**
-     * Timeout for the Prometheus query.
+     * Base URL that routes to the peer cluster's REST API and monitor.
      */
     @NotNull
-    private Duration timeout = Duration.ofSeconds(5);
+    private String peerBaseUrl = "";
+
+    /**
+     * How far the peer's tip can be ahead of the local tip before this cluster is down.
+     */
+    @DurationMin(seconds = 10)
+    @NotNull
+    private Duration threshold = Duration.ofSeconds(20);
+
+    /**
+     * Timeout for each HTTP request.
+     */
+    @DurationMin(seconds = 1)
+    @NotNull
+    private Duration timeout = Duration.ofSeconds(3);
 
     boolean isEnabled() {
-        return enabled
-                && StringUtils.isNotBlank(StringUtils.trimToNull(prometheusBaseUrl))
-                && StringUtils.isNotBlank(StringUtils.trimToNull(localCluster))
-                && !CollectionUtils.isEmpty(clusters);
-    }
-
-    private String clusterRegexOrNull() {
-        final var set = new LinkedHashSet<>(clusters);
-        set.add(localCluster);
-
-        final var joined = set.stream()
-                .filter(StringUtils::isNotBlank)
-                .map(String::trim)
-                .reduce((a, b) -> a + "|" + b)
-                .orElse("");
-
-        return joined.isBlank() ? null : "(" + joined + ")";
+        return enabled && !peerBaseUrl.isBlank();
     }
 }

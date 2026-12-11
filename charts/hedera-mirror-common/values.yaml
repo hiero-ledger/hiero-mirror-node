@@ -481,7 +481,7 @@ traefik:
       type: ClusterIP
 
 traefikDashboard:
-  enabled: true
+  enabled: false
   password: ""  # Default to a randomly generated password
   username: admin
 

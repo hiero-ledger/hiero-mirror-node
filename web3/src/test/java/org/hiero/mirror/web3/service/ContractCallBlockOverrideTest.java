@@ -10,6 +10,7 @@ import static org.hiero.mirror.web3.service.model.CallServiceParameters.CallType
 import static org.hiero.mirror.web3.utils.ContractCallTestUtil.TRANSACTION_GAS_LIMIT;
 import static org.hiero.mirror.web3.utils.ContractCallTestUtil.getUnixSeconds;
 
+import com.hedera.node.config.data.ContractsConfig;
 import jakarta.annotation.Resource;
 import java.math.BigInteger;
 import org.apache.tuweni.bytes.Bytes;
@@ -60,10 +61,11 @@ class ContractCallBlockOverrideTest extends AbstractContractCallServiceTest {
 
     @Test
     void withoutOverrideReturnsFrameDefaults() {
+        final var contractsConfig = evmProperties.getVersionedConfiguration().getConfigData(ContractsConfig.class);
         assertThat(call(contract.call_getBlockBaseFee(), BlockOverride.EMPTY)).isEqualTo(BigInteger.ZERO);
         assertThat(call(contract.call_getBlobBaseFee(), BlockOverride.EMPTY)).isEqualTo(BigInteger.ONE);
         assertThat(call(contract.call_getBlockGasLimit(), BlockOverride.EMPTY))
-                .isEqualTo(BigInteger.valueOf(TRANSACTION_GAS_LIMIT));
+                .isEqualTo(BigInteger.valueOf(contractsConfig.blockGasLimit()));
         assertThat(call(contract.call_getBlockNumber(), BlockOverride.EMPTY))
                 .isEqualTo(BigInteger.valueOf(recordFile.getIndex()));
         assertThat(call(contract.call_getBlockTimestamp(), BlockOverride.EMPTY))

@@ -36,6 +36,8 @@ management:
           include: subscriber, importerLag
         liveness:
           include: ping
+        peer:
+          include: subscriber
         readiness:
           include: ping
   endpoints:
@@ -67,7 +69,7 @@ spring:
   task:
     scheduling:
       pool:
-        size: 4
+        size: 5
 ---
 management:
   endpoint:
@@ -75,6 +77,8 @@ management:
       group:
         cluster:
           include: release, subscriber, importerLag
+        peer:
+          include: release, subscriber
 spring:
   config:
     activate:

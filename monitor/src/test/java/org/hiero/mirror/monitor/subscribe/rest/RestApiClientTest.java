@@ -17,9 +17,12 @@ import org.hiero.mirror.monitor.MirrorNodeProperties.RestProperties;
 import org.hiero.mirror.monitor.MirrorNodeProperties.RestProperties.TlsMode;
 import org.hiero.mirror.monitor.MonitorProperties;
 import org.hiero.mirror.monitor.NodeProperties;
+import org.hiero.mirror.rest.model.Block;
+import org.hiero.mirror.rest.model.BlocksResponse;
 import org.hiero.mirror.rest.model.Links;
 import org.hiero.mirror.rest.model.NetworkNode;
 import org.hiero.mirror.rest.model.NetworkNodesResponse;
+import org.hiero.mirror.rest.model.TimestampRange;
 import org.hiero.mirror.rest.model.TransactionByIdResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -287,39 +290,56 @@ class RestApiClientTest {
     }
 
     @Test
-    void getTransactionsStatusCode() {
-        when(exchangeFunction.exchange(isA(ClientRequest.class)))
-                .thenReturn(Mono.just(
-                        ClientResponse.create(HttpStatus.SERVICE_UNAVAILABLE).build()));
+    void getLatestBlock() {
+        final var block = new Block().number(10).timestamp(new TimestampRange().to("1700000000.123456789"));
+        final var blocksResponse = new BlocksResponse().blocks(List.of(block));
+        when(exchangeFunction.exchange(isA(ClientRequest.class))).thenReturn(response(blocksResponse));
 
-        StepVerifier.withVirtualTime(() -> restApiClient.getTransactionsStatusCode())
-                .thenAwait(WAIT)
-                .expectNext(HttpStatusCode.valueOf(503))
+        StepVerifier.create(restApiClient.getLatestBlock())
+                .expectNext(blocksResponse)
                 .expectComplete()
                 .verify(WAIT);
 
-        verify(exchangeFunction).exchange(isA(ClientRequest.class));
+        final var request = ArgumentCaptor.forClass(ClientRequest.class);
+        verify(exchangeFunction).exchange(request.capture());
+        assertThat(request.getValue().url().toString()).endsWith("/api/v1/blocks?limit=1&order=desc");
     }
 
     @Test
-    void restJava() {
-        var restJavaProperties = new RestProperties();
+    void getAirdropsStatusCode() {
+        final var restJavaProperties = new RestProperties();
         restJavaProperties.setHost("rest-java");
         monitorProperties.getMirrorNode().setRestJava(restJavaProperties);
-        var builder = WebClient.builder().exchangeFunction(exchangeFunction);
-        restApiClient = new RestApiClient(monitorProperties, builder);
+        restApiClient = new RestApiClient(monitorProperties, WebClient.builder().exchangeFunction(exchangeFunction));
+        when(exchangeFunction.exchange(isA(ClientRequest.class)))
+                .thenReturn(
+                        Mono.just(ClientResponse.create(HttpStatus.NOT_FOUND).build()));
 
+        StepVerifier.create(restApiClient.getAirdropsStatusCode("AAAA"))
+                .expectNext(HttpStatusCode.valueOf(404))
+                .expectComplete()
+                .verify(WAIT);
+
+        final var request = ArgumentCaptor.forClass(ClientRequest.class);
+        verify(exchangeFunction).exchange(request.capture());
+        assertThat(request.getValue().url().toString())
+                .isEqualTo("https://rest-java:443/api/v1/accounts/AAAA/airdrops/pending?limit=1");
+    }
+
+    @Test
+    void getLivenessStatusCode() {
         when(exchangeFunction.exchange(isA(ClientRequest.class)))
                 .thenReturn(Mono.just(
                         ClientResponse.create(HttpStatus.SERVICE_UNAVAILABLE).build()));
 
-        StepVerifier.withVirtualTime(() -> restApiClient.getTransactionsStatusCode())
-                .thenAwait(WAIT)
+        StepVerifier.create(restApiClient.getLivenessStatusCode())
                 .expectNext(HttpStatusCode.valueOf(503))
                 .expectComplete()
                 .verify(WAIT);
 
-        verify(exchangeFunction).exchange(isA(ClientRequest.class));
+        final var request = ArgumentCaptor.forClass(ClientRequest.class);
+        verify(exchangeFunction).exchange(request.capture());
+        assertThat(request.getValue().url().toString()).isEqualTo("https://127.0.0.1:443/health/liveness");
     }
 
     private Mono<ClientResponse> response(Object response) {

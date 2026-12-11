@@ -11,19 +11,30 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.google.protobuf.ByteString;
 import com.google.protobuf.BytesValue;
+import com.google.protobuf.CodedInputStream;
 import com.google.protobuf.Internal;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.google.protobuf.UnsafeByteOperations;
+import com.hedera.hapi.block.stream.output.protoc.MapChangeKey;
+import com.hedera.hapi.block.stream.output.protoc.MapChangeValue;
+import com.hedera.hapi.block.stream.output.protoc.MapUpdateChange;
+import com.hedera.hapi.block.stream.output.protoc.StateChange;
+import com.hedera.hapi.block.stream.output.protoc.StateChanges;
+import com.hedera.hapi.block.stream.output.protoc.StateIdentifier;
 import com.hedera.services.stream.proto.HashObject;
 import com.hederahashgraph.api.proto.java.AccountID;
 import com.hederahashgraph.api.proto.java.ContractID;
+import com.hederahashgraph.api.proto.java.CryptoUpdateTransactionBody;
 import com.hederahashgraph.api.proto.java.HookEntityId;
 import com.hederahashgraph.api.proto.java.HookId;
 import com.hederahashgraph.api.proto.java.Key;
 import com.hederahashgraph.api.proto.java.KeyList;
+import com.hederahashgraph.api.proto.java.Schedule;
+import com.hederahashgraph.api.proto.java.ScheduleID;
 import com.hederahashgraph.api.proto.java.ThresholdKey;
 import com.hederahashgraph.api.proto.java.Timestamp;
 import com.hederahashgraph.api.proto.java.TokenID;
+import com.hederahashgraph.api.proto.java.TransactionBody;
 import java.io.ByteArrayInputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -52,10 +63,13 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.util.function.ThrowingFunction;
 
 @ExtendWith(OutputCaptureExtension.class)
 final class DomainUtilsTest {
 
+    // PBJ admits one more nested level than protobuf-java at the same limit when the innermost message is empty
+    private static final int CONSENSUS_MAX_NESTED_LEVELS = DomainUtils.CONSENSUS_MAX_DEPTH + 1;
     private static final String ED25519_KEY = "60beee88a761e079f71b03b5fe041979369e96450a7455b203a2578c8a7d4852";
     private static final String ECDSA_384_KEY = "0000001365636473612d736861322d6e69737470333834000000086e697374703338"
             + "340000006104414e37848e6bbf0824d32e434c315eac3c23300db659f6058ed160ff8f6e80e2353d280b95c876b9f97b785f0a0f"
@@ -419,6 +433,49 @@ final class DomainUtilsTest {
     }
 
     @Test
+    void parseProtobufDeepestConsensusTransactionBody() {
+        // given
+        final var transactionBody = deepestConsensusTransactionBody();
+        final var bytes = transactionBody.toByteArray();
+
+        // when
+        final var actual = DomainUtils.parseProtobuf(bytes, TransactionBody::parseFrom);
+
+        // then
+        assertThat(actual).isEqualTo(transactionBody);
+        assertThatThrownBy(() ->
+                        parseWithRecursionLimit(bytes, TransactionBody::parseFrom, CONSENSUS_MAX_NESTED_LEVELS - 1))
+                .isInstanceOf(InvalidProtocolBufferException.class);
+    }
+
+    @Test
+    void parseProtobufDeepestConsensusTransactionBodyInStateChanges() {
+        // given
+        final var schedule = Schedule.newBuilder()
+                .setOriginalCreateTransaction(deepestConsensusTransactionBody())
+                .setScheduleId(ScheduleID.newBuilder().setScheduleNum(1000))
+                .build();
+        final var stateChanges = StateChanges.newBuilder()
+                .addStateChanges(StateChange.newBuilder()
+                        .setStateId(StateIdentifier.STATE_ID_SCHEDULES_BY_ID_VALUE)
+                        .setMapUpdate(MapUpdateChange.newBuilder()
+                                .setKey(MapChangeKey.newBuilder().setScheduleIdKey(schedule.getScheduleId()))
+                                .setValue(MapChangeValue.newBuilder().setScheduleValue(schedule))))
+                .build();
+        final var bytes = stateChanges.toByteArray();
+        // StateChanges -> StateChange -> MapUpdateChange -> MapChangeValue -> Schedule -> TransactionBody
+        final int nestedLevels = CONSENSUS_MAX_NESTED_LEVELS + 5;
+
+        // when
+        final var actual = DomainUtils.parseProtobuf(bytes, StateChanges::parseFrom);
+
+        // then
+        assertThat(actual).isEqualTo(stateChanges);
+        assertThatThrownBy(() -> parseWithRecursionLimit(bytes, StateChanges::parseFrom, nestedLevels - 1))
+                .isInstanceOf(InvalidProtocolBufferException.class);
+    }
+
+    @Test
     void parseProtobufPropagatesParserException() {
         // given
         final var cause = new IllegalArgumentException("boom");
@@ -778,11 +835,30 @@ final class DomainUtilsTest {
         }
     }
 
+    // The deepest TransactionBody CN accepts, ending in an empty KeyList
+    private static TransactionBody deepestConsensusTransactionBody() {
+        var key = Key.newBuilder().setKeyList(KeyList.getDefaultInstance()).build();
+        for (int level = CONSENSUS_MAX_NESTED_LEVELS - 1; level > 2; level -= 2) {
+            key = Key.newBuilder().setKeyList(KeyList.newBuilder().addKeys(key)).build();
+        }
+        return TransactionBody.newBuilder()
+                .setCryptoUpdateAccount(CryptoUpdateTransactionBody.newBuilder().setKey(key))
+                .build();
+    }
+
     private static byte[] nest(int depth) {
         var key = Key.newBuilder().setEd25519(ByteString.fromHex(ED25519_KEY)).build();
         for (int i = 0; i < depth / 2; i++) {
             key = Key.newBuilder().setKeyList(KeyList.newBuilder().addKeys(key)).build();
         }
         return key.toByteArray();
+    }
+
+    @SneakyThrows
+    private static <T> T parseWithRecursionLimit(
+            final byte[] bytes, final ThrowingFunction<CodedInputStream, T> parser, final int recursionLimit) {
+        final var codedInputStream = CodedInputStream.newInstance(bytes);
+        codedInputStream.setRecursionLimit(recursionLimit);
+        return parser.applyWithException(codedInputStream);
     }
 }

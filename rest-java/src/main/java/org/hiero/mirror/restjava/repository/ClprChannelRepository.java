@@ -27,21 +27,21 @@ public interface ClprChannelRepository extends Repository<ClprChannel, byte[]> {
      * Returns the channel's state as of the given bounds, from the current or the history table: the latest version
      * whose {@code timestamp_range} overlaps {@code [lowerBound, upperBound]}, then filtered by {@code status} if
      * given. The history table is created {@code like clpr_channel}, so both selects have the same columns, and a
-     * channel's timestamp ranges never overlap. Overlap is expressed with explicit comparisons rather than {@code int8range(..., '[]')}, which overflows when the service
-     * passes {@code Long.MAX_VALUE} as an open upper bound.
+     * channel's timestamp ranges never overlap. Overlap uses the {@code &&} operator so the gist
+     * index on {@code (channel_id, timestamp_range)} can be used, which wrapping the column in {@code lower()} or
+     * {@code upper()} prevents. The inclusive upper bound is capped just below {@code Long.MAX_VALUE}, since
+     * {@code int8range(..., '[]')} overflows when it canonicalizes that value.
      */
     @Query("""
             select * from (
                 select * from (
                     select * from clpr_channel
                     where channel_id = :channelId
-                    and lower(timestamp_range) <= :upperBound
-                    and (upper(timestamp_range) is null or upper(timestamp_range) > :lowerBound)
+                    and timestamp_range && int8range(:lowerBound, least(cast(:upperBound as bigint), 9223372036854775806), '[]')
                     union all
                     select * from clpr_channel_history
                     where channel_id = :channelId
-                    and lower(timestamp_range) <= :upperBound
-                    and (upper(timestamp_range) is null or upper(timestamp_range) > :lowerBound)
+                    and timestamp_range && int8range(:lowerBound, least(cast(:upperBound as bigint), 9223372036854775806), '[]')
                 ) as v
                 order by lower(v.timestamp_range) desc
                 limit 1
