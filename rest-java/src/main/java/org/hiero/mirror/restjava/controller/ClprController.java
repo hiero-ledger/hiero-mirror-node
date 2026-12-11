@@ -7,6 +7,7 @@ import static org.hiero.mirror.restjava.common.Constants.CHANNEL_ID;
 import static org.hiero.mirror.restjava.common.Constants.CONNECTOR_ID;
 import static org.hiero.mirror.restjava.common.Constants.DEFAULT_LIMIT;
 import static org.hiero.mirror.restjava.common.Constants.MAX_LIMIT;
+import static org.hiero.mirror.restjava.common.Constants.MESSAGE_ID;
 import static org.hiero.mirror.restjava.common.Constants.STATUS;
 import static org.hiero.mirror.restjava.common.Constants.TIMESTAMP;
 
@@ -24,15 +25,20 @@ import org.hiero.mirror.rest.model.ClprConnector;
 import org.hiero.mirror.rest.model.ClprConnectorsResponse;
 import org.hiero.mirror.rest.model.ClprEndpointManifest;
 import org.hiero.mirror.rest.model.ClprLedgerConfiguration;
+import org.hiero.mirror.rest.model.ClprMessage;
+import org.hiero.mirror.rest.model.ClprMessagesResponse;
 import org.hiero.mirror.rest.model.Links;
 import org.hiero.mirror.restjava.common.LinkFactory;
 import org.hiero.mirror.restjava.dto.ClprChannelsRequest;
 import org.hiero.mirror.restjava.dto.ClprConnectorsRequest;
+import org.hiero.mirror.restjava.dto.ClprMessagesRequest;
 import org.hiero.mirror.restjava.mapper.ClprChannelMapper;
 import org.hiero.mirror.restjava.mapper.ClprConnectorMapper;
 import org.hiero.mirror.restjava.mapper.ClprEndpointManifestMapper;
 import org.hiero.mirror.restjava.mapper.ClprLedgerConfigurationMapper;
+import org.hiero.mirror.restjava.mapper.ClprMessageMapper;
 import org.hiero.mirror.restjava.parameter.ClprId;
+import org.hiero.mirror.restjava.parameter.NumberRangeParameter;
 import org.hiero.mirror.restjava.parameter.TimestampParameter;
 import org.hiero.mirror.restjava.service.Bound;
 import org.hiero.mirror.restjava.service.ClprService;
@@ -58,11 +64,14 @@ final class ClprController {
             channel -> ImmutableSortedMap.of(TIMESTAMP, channel.getCreatedTimestamp());
     private static final Function<ClprConnector, Map<String, String>> CONNECTOR_EXTRACTOR =
             connector -> ImmutableSortedMap.of(TIMESTAMP, connector.getCreatedTimestamp());
+    private static final Function<ClprMessage, Map<String, String>> MESSAGE_EXTRACTOR =
+            message -> ImmutableSortedMap.of(MESSAGE_ID, String.valueOf(message.getMessageId()));
 
     private final ClprChannelMapper clprChannelMapper;
     private final ClprConnectorMapper clprConnectorMapper;
     private final ClprEndpointManifestMapper clprEndpointManifestMapper;
     private final ClprLedgerConfigurationMapper clprLedgerConfigurationMapper;
+    private final ClprMessageMapper clprMessageMapper;
     private final ClprService clprService;
     private final LinkFactory linkFactory;
 
@@ -80,7 +89,7 @@ final class ClprController {
         }
 
         final var request = ClprChannelsRequest.builder()
-                .channelId(channelId != null ? channelId.bytes() : null)
+                .channelId(channelId)
                 .limit(limit)
                 .order(order)
                 .status(status)
@@ -143,6 +152,33 @@ final class ClprController {
                     TimestampParameter[] timestamps) {
         return clprLedgerConfigurationMapper.map(
                 clprService.getLedgerConfiguration(Bound.of(timestamps, TIMESTAMP, null)));
+    }
+
+    @GetMapping("/channels/{channelId}/messages")
+    ResponseEntity<ClprMessagesResponse> getMessages(
+            @PathVariable ClprId channelId,
+            @RequestParam(name = CONNECTOR_ID, required = false) @Nullable ClprId connectorId,
+            @RequestParam(defaultValue = DEFAULT_LIMIT) @Positive @Max(MAX_LIMIT) int limit,
+            @RequestParam(name = MESSAGE_ID, required = false, defaultValue = "") @Size(max = 2)
+                    NumberRangeParameter[] messageIds,
+            @RequestParam(defaultValue = "desc") Direction order) {
+        final var request = ClprMessagesRequest.builder()
+                .channelId(channelId)
+                .connectorId(connectorId)
+                .limit(limit)
+                .messageId(new Bound(messageIds, false, MESSAGE_ID, null))
+                .order(order)
+                .build();
+
+        final var messages = clprMessageMapper.map(clprService.getMessages(request));
+        // Message ids are assigned in sequence per channel, so the next page continues from the last message id
+        final var page = PageRequest.of(0, limit, Sort.by(order, MESSAGE_ID));
+        final var links = linkFactory.create(messages, page, MESSAGE_EXTRACTOR);
+
+        final var response = new ClprMessagesResponse();
+        response.setLinks(links);
+        response.setMessages(messages);
+        return ResponseEntity.ok(response);
     }
 
     /**

@@ -9,6 +9,8 @@ import org.hiero.mirror.common.domain.clpr.ClprEndpointManifest;
 import org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration;
 import org.hiero.mirror.restjava.dto.ClprChannelsRequest;
 import org.hiero.mirror.restjava.dto.ClprConnectorsRequest;
+import org.hiero.mirror.restjava.dto.ClprMessageDto;
+import org.hiero.mirror.restjava.dto.ClprMessagesRequest;
 
 public interface ClprService {
 
@@ -40,4 +42,11 @@ public interface ClprService {
      * @throws org.hiero.mirror.restjava.exception.EntityNotFoundException if there is none
      */
     ClprLedgerConfiguration getLedgerConfiguration(Bound timestamp);
+
+    /**
+     * Returns the channel's messages, ordered by message id, within the message id bounds. With a
+     * {@code connectorId}, only the messages dispatched for that connector, which are the Data messages, are
+     * returned.
+     */
+    List<ClprMessageDto> getMessages(ClprMessagesRequest request);
 }

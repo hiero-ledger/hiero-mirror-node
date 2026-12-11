@@ -518,6 +518,33 @@ paths:
           $ref: "#/components/responses/InvalidParameterError"
       tags:
         - clpr
+  /api/v1/clpr/channels/{channelId}/messages:
+    get:
+      summary: List CLPR messages on a channel
+      description: >-
+        Returns the messages (Data, Response and Control) of a channel's outbound queue, ordered by `message_id`.
+        Message ids are assigned in sequence per channel, so `message.id` is used to page
+        through the messages, and `links.next` continues from the last message id returned.
+        `connector.id` only matches Data messages since Response and Control messages have no connector.
+        `acknowledged` is true when the peer ledger has acknowledged the message.
+      operationId: getClprMessages
+      parameters:
+        - $ref: "#/components/parameters/clprChannelIdPathParam"
+        - $ref: "#/components/parameters/clprConnectorIdQueryParam"
+        - $ref: "#/components/parameters/clprMessageIdQueryParam"
+        - $ref: "#/components/parameters/limitQueryParam"
+        - $ref: "#/components/parameters/orderQueryParamDesc"
+      responses:
+        200:
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClprMessagesResponse"
+        400:
+          $ref: "#/components/responses/InvalidParameterError"
+      tags:
+        - clpr
   /api/v1/clpr/configuration:
     get:
       summary: Get the CLPR ledger configuration
@@ -2991,6 +3018,106 @@ components:
         throttles:
           $ref: "#/components/schemas/ClprThrottles"
           description: The throttle limits of the ledger
+    ClprMessage:
+      type: object
+      required:
+        - acknowledged
+        - channel_id
+        - connector_id
+        - message_data
+        - message_id
+        - reply_status
+        - reply_to_message_id
+        - running_hash
+        - sender
+        - target_application
+        - timestamp
+        - type
+      properties:
+        acknowledged:
+          description: Whether the peer ledger has acknowledged the message, i.e. its id is at most the channel's `acked_message_id`
+          type: boolean
+        channel_id:
+          $ref: "#/components/schemas/HexBytes"
+          description: The id of the channel the message belongs to. Never null
+        connector_id:
+          $ref: "#/components/schemas/HexBytesNullable"
+          description: The id of the connector that authorized the message. Null for Response and Control messages, which have no connector
+        message_data:
+          $ref: "#/components/schemas/HexBytesNullable"
+          description: The opaque application payload. Null when the message has no payload, such as a Control message
+        message_id:
+          description: The id of the message in the channel's queue. Never null
+          format: int64
+          type: integer
+        reply_status:
+          description: The status of a Response message. Null for Data and Control messages
+          oneOf:
+            - $ref: "#/components/schemas/ClprMessageReplyStatus"
+            - type: "null"
+        reply_to_message_id:
+          description: The id, in the peer ledger's queue, of the Data message this Response answers. Null for Data and Control messages
+          format: int64
+          type: [integer, "null"]
+        running_hash:
+          $ref: "#/components/schemas/HexBytes"
+          description: The running hash of the queue after processing the message. Never null
+        sender:
+          $ref: "#/components/schemas/HexBytesNullable"
+          description: The sender of a Data message. Null for Response and Control messages
+        target_application:
+          $ref: "#/components/schemas/HexBytesNullable"
+          description: The application a Data message is addressed to. Null for Response and Control messages
+        timestamp:
+          $ref: "#/components/schemas/Timestamp"
+          description: The consensus timestamp of the message
+        type:
+          $ref: "#/components/schemas/ClprMessageType"
+          description: The message type
+      example:
+        acknowledged: false
+        channel_id: "0x1a2b3c"
+        connector_id: "0x4d5e6f"
+        message_data: "0xdeadbeef"
+        message_id: 5
+        reply_status: null
+        reply_to_message_id: null
+        running_hash: "0xaa11"
+        sender: "0x4d5e6f"
+        target_application: "0x7788"
+        timestamp: "1726874345.123456789"
+        type: DATA
+    ClprMessageReplyStatus:
+      description: The status of a Response message
+      enum:
+        [
+          SUCCESS,
+          APPLICATION_ERROR,
+          CONNECTOR_NOT_FOUND,
+          CONNECTOR_UNDERFUNDED,
+          REDACTED,
+          CHANNEL_CLOSED,
+          UNKNOWN,
+        ]
+      example: SUCCESS
+      type: [string, "null"]
+    ClprMessagesResponse:
+      type: object
+      required:
+        - links
+        - messages
+      properties:
+        links:
+          $ref: "#/components/schemas/Links"
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClprMessage"
+    ClprMessageType:
+      description: The message type. UNKNOWN is a type this version doesn't recognize
+      enum: [DATA, RESPONSE, CONTROL, UNKNOWN]
+      example: DATA
+      type: string
     ClprThrottles:
       description: The throttle limits of a ledger
       type: [object, "null"]
@@ -5953,6 +6080,23 @@ components:
         connectorId:
           summary: Example of a connector id
           value: 0x4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c
+    clprMessageIdQueryParam:
+      name: message.id
+      description: The message id with a comparison operator. Message ids are assigned in sequence per channel, so it can be used to continue from a specific message, and `links.next` sets it. `eq` looks up a single message, and `ne` isn't supported.
+      in: query
+      explode: true
+      examples:
+        gtOperator:
+          summary: Example of message id greater than operator
+          value: gt:5
+        lteOperator:
+          summary: Example of message id less than or equals operator
+          value: lte:10
+      schema:
+        type: array
+        items:
+          type: string
+          pattern: ^((eq|gt|gte|lt|lte):)?\d{1,19}$
     limitQueryParam:
       name: limit
       in: query

@@ -7,20 +7,30 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.google.common.collect.Range;
 import com.hederahashgraph.api.proto.java.ClprChannelStatus;
+import com.hederahashgraph.api.proto.java.ClprMessagePayload.PayloadCase;
+import com.hederahashgraph.api.proto.java.ClprMessageReplyStatus;
+import java.time.Duration;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.hiero.mirror.common.domain.clpr.ClprChannelHistory;
 import org.hiero.mirror.common.domain.clpr.ClprConnector;
+import org.hiero.mirror.common.domain.clpr.ClprMessage;
+import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.rest.model.ClprChannel;
 import org.hiero.mirror.rest.model.ClprChannelsResponse;
 import org.hiero.mirror.rest.model.ClprConnectorsResponse;
 import org.hiero.mirror.rest.model.ClprEndpointManifest;
 import org.hiero.mirror.rest.model.ClprLedgerConfiguration;
+import org.hiero.mirror.rest.model.ClprMessagesResponse;
+import org.hiero.mirror.restjava.dto.ClprMessageDto;
 import org.hiero.mirror.restjava.mapper.ClprChannelMapper;
 import org.hiero.mirror.restjava.mapper.ClprConnectorMapper;
 import org.hiero.mirror.restjava.mapper.ClprEndpointManifestMapper;
 import org.hiero.mirror.restjava.mapper.ClprLedgerConfigurationMapper;
+import org.hiero.mirror.restjava.mapper.ClprMessageMapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -28,6 +38,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient.RequestHeadersSpec;
 import org.springframework.web.client.RestClient.RequestHeadersUriSpec;
@@ -39,6 +50,9 @@ final class ClprControllerTest extends ControllerTest {
     private final ClprConnectorMapper connectorMapper;
     private final ClprEndpointManifestMapper endpointManifestMapper;
     private final ClprLedgerConfigurationMapper ledgerConfigurationMapper;
+    private final ClprMessageMapper messageMapper;
+
+    private long lastMessageId;
 
     @DisplayName("/api/v1/clpr/channels")
     @Nested
@@ -499,6 +513,354 @@ final class ClprControllerTest extends ControllerTest {
         }
     }
 
+    @DisplayName("/api/v1/clpr/channels/{channelId}/messages")
+    @Nested
+    final class MessagesEndpointTest extends EndpointTest {
+
+        private byte[] channelId;
+
+        @Override
+        protected String getUrl() {
+            return "clpr/channels";
+        }
+
+        @Override
+        protected RequestHeadersSpec<?> defaultRequest(RequestHeadersUriSpec<?> uriSpec) {
+            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
+            persistMessage(channelId, 100L, PayloadCase.MESSAGE.getNumber());
+            return uriSpec.uri("/{id}/messages", hex(channelId));
+        }
+
+        @Test
+        void list() {
+            // given
+            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
+            final var message1 = persistMessage(channelId, 100L, PayloadCase.MESSAGE.getNumber());
+            final var message2 = persistMessage(channelId, 200L, PayloadCase.MESSAGE_REPLY.getNumber());
+            persistMessage(domainBuilder.bytes(32), 150L, PayloadCase.MESSAGE.getNumber()); // another channel
+
+            // when
+            final var actual = get("");
+
+            // then
+            assertThat(actual.getBody()).isNotNull().satisfies(response -> {
+                assertThat(response.getMessages()).isEqualTo(messageMapper.map(asData(message2, message1)));
+                assertThat(response.getLinks().getNext()).isNull();
+            });
+            assertThat(actual.getHeaders().getCacheControl()).isNotBlank();
+        }
+
+        @Test
+        void empty() {
+            // given
+            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
+
+            // when
+            final var actual = get("");
+
+            // then
+            assertThat(actual.getBody()).isNotNull().satisfies(response -> {
+                assertThat(response.getMessages()).isEmpty();
+                assertThat(response.getLinks().getNext()).isNull();
+            });
+        }
+
+        @Test
+        void unknownChannel() {
+            // given
+            channelId = domainBuilder.bytes(32);
+
+            // when
+            final var actual = get("");
+
+            // then
+            assertThat(actual.getBody().getMessages()).isEmpty();
+            assertThat(actual.getBody().getLinks().getNext()).isNull();
+        }
+
+        @Test
+        void acknowledged() {
+            // given
+            channelId = domainBuilder.bytes(32);
+            domainBuilder
+                    .clprChannel()
+                    .customize(c -> c.ackedMessageId(1L)
+                            .channelId(channelId)
+                            .createdTimestamp(1L)
+                            .nextMessageId(3L)
+                            .status(ClprChannelStatus.ACTIVE.getNumber())
+                            .timestampRange(Range.atLeast(1L)))
+                    .persist();
+            persistMessage(channelId, 100L, 1L, PayloadCase.MESSAGE.getNumber());
+            persistMessage(channelId, 200L, 2L, PayloadCase.MESSAGE.getNumber());
+
+            // when
+            final var actual = get("order=asc");
+
+            // then
+            assertThat(actual.getBody().getMessages())
+                    .extracting(m -> m.getAcknowledged())
+                    .containsExactly(true, false);
+        }
+
+        @Test
+        void order() {
+            // given
+            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
+            final var data = persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
+            final var response = persistResponse(channelId, 300L);
+
+            // when / then
+            assertThat(get("").getBody().getMessages()).isEqualTo(messageMapper.map(asData(response, data)));
+            assertThat(get("order=asc").getBody().getMessages()).isEqualTo(messageMapper.map(asData(data, response)));
+        }
+
+        @Test
+        void listReturnsAllTypesInOrder() {
+            // given
+            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
+            final var data = persistMessage(channelId, 100L, PayloadCase.MESSAGE.getNumber());
+            final var response = persistResponse(channelId, 200L);
+            final var control = persistControl(channelId, 300L);
+
+            // when
+            final var actual = get("order=asc");
+
+            // then
+            assertThat(actual.getBody().getMessages())
+                    .isEqualTo(messageMapper.map(asData(data, response, control)))
+                    .extracting(m -> m.getType().getValue())
+                    .containsExactly("DATA", "RESPONSE", "CONTROL");
+            assertThat(actual.getBody().getMessages().get(1)).satisfies(message -> {
+                assertThat(message.getConnectorId()).isNull();
+                assertThat(message.getMessageData()).isNull();
+                assertThat(message.getReplyStatus().getValue()).isEqualTo("SUCCESS");
+                assertThat(message.getReplyToMessageId()).isEqualTo(7L);
+                assertThat(message.getSender()).isNull();
+                assertThat(message.getTargetApplication()).isNull();
+            });
+            assertThat(actual.getBody().getMessages().get(2)).satisfies(message -> {
+                assertThat(message.getConnectorId()).isNull();
+                assertThat(message.getMessageData()).isNull();
+                assertThat(message.getReplyStatus()).isNull();
+                assertThat(message.getReplyToMessageId()).isNull();
+                assertThat(message.getSender()).isNull();
+                assertThat(message.getTargetApplication()).isNull();
+            });
+        }
+
+        @Test
+        void byConnectorId() {
+            // given
+            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
+            final var message = persistMessage(channelId, 100L, PayloadCase.MESSAGE.getNumber());
+            persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
+
+            // when
+            final var actual = get("connector.id=" + hex(message.getConnectorId()));
+
+            // then
+            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(message)));
+        }
+
+        @Test
+        void byConnectorIdExcludesResponseAndControl() {
+            // given
+            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
+            final var data = persistMessage(channelId, 100L, PayloadCase.MESSAGE.getNumber());
+            persistResponse(channelId, 200L);
+            persistControl(channelId, 300L);
+
+            // when
+            final var actual = get("connector.id=" + hex(data.getConnectorId()));
+
+            // then
+            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(data)));
+        }
+
+        @Test
+        void oldMessagesAreReturnedWithoutAnyTimestampRange() {
+            // given: the messages are far older than any default range
+            final long now = DomainUtils.now();
+            channelId = persistChannel(now - Duration.ofDays(400).toNanos(), ClprChannelStatus.ACTIVE)
+                    .getChannelId();
+            final var first =
+                    persistMessage(channelId, now - Duration.ofDays(390).toNanos(), PayloadCase.MESSAGE.getNumber());
+            final var second =
+                    persistMessage(channelId, now - Duration.ofDays(380).toNanos(), PayloadCase.MESSAGE.getNumber());
+
+            // when
+            final var actual = get("");
+
+            // then
+            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(second, first)));
+            assertThat(actual.getBody().getLinks().getNext()).isNull();
+        }
+
+        @Test
+        void messageIdFilter() {
+            // given
+            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
+            persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
+            final var second = persistMessage(channelId, 300L, PayloadCase.MESSAGE.getNumber());
+            final var third = persistMessage(channelId, 400L, PayloadCase.MESSAGE.getNumber());
+            persistMessage(channelId, 500L, PayloadCase.MESSAGE.getNumber());
+
+            // when
+            final var actual =
+                    get("message.id=gte:%d&message.id=lte:%d".formatted(second.getMessageId(), third.getMessageId()));
+
+            // then
+            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(third, second)));
+        }
+
+        @Test
+        void messageIdEqual() {
+            // given
+            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
+            persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
+            final var second = persistMessage(channelId, 300L, PayloadCase.MESSAGE.getNumber());
+            persistMessage(channelId, 400L, PayloadCase.MESSAGE.getNumber());
+
+            // when
+            final var actual = get("message.id=eq:%d".formatted(second.getMessageId()));
+
+            // then
+            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(second)));
+            assertThat(actual.getBody().getLinks().getNext()).isNull();
+        }
+
+        @Test
+        void messageIdEqualOfUnknownMessage() {
+            // given
+            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
+            persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
+
+            // when
+            final var actual = get("message.id=eq:999");
+
+            // then
+            assertThat(actual.getBody().getMessages()).isEmpty();
+        }
+
+        @Test
+        void limitAndNextLink() {
+            // given
+            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
+            persistMessage(channelId, 100L, PayloadCase.MESSAGE.getNumber());
+            final var message2 = persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
+            final var message3 = persistMessage(channelId, 300L, PayloadCase.MESSAGE.getNumber());
+
+            // when
+            final var actual = get("limit=2");
+
+            // then
+            assertThat(actual.getBody()).isNotNull().satisfies(response -> {
+                assertThat(response.getMessages()).isEqualTo(messageMapper.map(asData(message3, message2)));
+                assertThat(response.getLinks().getNext()).startsWith("/api/v1/clpr/channels/");
+                assertThat(response.getLinks().getNext())
+                        .endsWith("/messages?limit=2&message.id=lt:" + message2.getMessageId());
+            });
+            assertThat(actual.getHeaders().containsHeader(HttpHeaders.LINK)).isTrue();
+        }
+
+        @Test
+        void pagesThroughAllMessagesDescending() {
+            // given: messages of one bundle share a timestamp
+            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
+            final var first = persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
+            final var second = persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
+            final var third = persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
+
+            // when
+            final var page1 = get("limit=1");
+
+            // then: the next link continues from the last message, and no message is skipped or repeated
+            assertThat(page1.getBody().getMessages()).isEqualTo(messageMapper.map(asData(third)));
+            final var page2 = follow(page1);
+            assertThat(page2.getBody().getMessages()).isEqualTo(messageMapper.map(asData(second)));
+            final var page3 = follow(page2);
+            assertThat(page3.getBody().getMessages()).isEqualTo(messageMapper.map(asData(first)));
+            assertThat(page3.getBody().getLinks().getNext()).endsWith("message.id=lt:" + first.getMessageId());
+            assertThat(follow(page3).getBody().getMessages()).isEmpty();
+        }
+
+        @Test
+        void pagesThroughAllMessagesAscending() {
+            // given
+            channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
+            final var first = persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
+            final var second = persistMessage(channelId, 200L, PayloadCase.MESSAGE.getNumber());
+
+            // when
+            final var page1 = get("limit=1&order=asc");
+
+            // then
+            assertThat(page1.getBody().getMessages()).isEqualTo(messageMapper.map(asData(first)));
+            assertThat(page1.getBody().getLinks().getNext())
+                    .contains("order=asc")
+                    .contains("message.id=gt:" + first.getMessageId());
+            assertThat(follow(page1).getBody().getMessages()).isEqualTo(messageMapper.map(asData(second)));
+        }
+
+        @ParameterizedTest
+        @ValueSource(
+                strings = {
+                    "connector.id=0x1234",
+                    "limit=0",
+                    "limit=101",
+                    "order=up",
+                    "message.id=ne:5",
+                    "message.id=eq:5&message.id=gt:1",
+                    "message.id=gt:-1",
+                    "message.id=gte:5&message.id=lt:5",
+                    "message.id=gt:1&message.id=gte:2",
+                    "message.id=abc",
+                    "message.id=1&message.id=2&message.id=3",
+                    "connector.id=eq:0xabababababababababababababababababababababababababababababababab",
+                })
+        void invalidParameters(String query) {
+            // when
+            final var callable = (ThrowingCallable) () -> restClient
+                    .get()
+                    .uri("/{id}/messages?" + query, hex(domainBuilder.bytes(32)))
+                    .retrieve()
+                    .toBodilessEntity();
+
+            // then
+            assertThatThrownBy(callable).isInstanceOf(HttpClientErrorException.BadRequest.class);
+        }
+
+        @ParameterizedTest
+        @ValueSource(strings = {"0x1234", "eq:0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809"})
+        void invalidChannelId(String id) {
+            // when
+            final var callable = (ThrowingCallable)
+                    () -> restClient.get().uri("/{id}/messages", id).retrieve().toBodilessEntity();
+
+            // then
+            assertThatThrownBy(callable).isInstanceOf(HttpClientErrorException.BadRequest.class);
+        }
+
+        private ResponseEntity<ClprMessagesResponse> get(String query) {
+            return restClient
+                    .get()
+                    .uri("/{id}/messages?" + query, hex(channelId))
+                    .retrieve()
+                    .toEntity(ClprMessagesResponse.class);
+        }
+
+        private ResponseEntity<ClprMessagesResponse> follow(ResponseEntity<ClprMessagesResponse> page) {
+            final var next = page.getBody().getLinks().getNext();
+            assertThat(next).isNotNull();
+            return restClient
+                    .get()
+                    .uri(next.replace("/api/v1/clpr/channels", ""))
+                    .retrieve()
+                    .toEntity(ClprMessagesResponse.class);
+        }
+    }
+
     @DisplayName("/api/v1/clpr/configuration")
     @Nested
     final class LedgerConfigurationEndpointTest extends EndpointTest {
@@ -886,6 +1248,84 @@ final class ClprControllerTest extends ControllerTest {
                     HttpClientErrorException.BadRequest.class,
                     "Invalid range provided for timestamp");
         }
+    }
+
+    private static List<ClprMessageDto> asData(ClprMessage... messages) {
+        return Arrays.stream(messages)
+                .map(m -> ClprMessageDto.builder()
+                        .channelId(m.getChannelId())
+                        .connectorId(m.getConnectorId())
+                        .consensusTimestamp(m.getConsensusTimestamp())
+                        .messageData(m.getMessageData())
+                        .messageId(m.getMessageId())
+                        .messageType(m.getMessageType())
+                        .replyStatus(m.getReplyStatus())
+                        .replyToMessageId(m.getReplyToMessageId())
+                        .runningHash(m.getRunningHash())
+                        .sender(m.getSender())
+                        .targetApplication(m.getTargetApplication())
+                        .build())
+                .toList();
+    }
+
+    private ClprMessage persistMessage(byte[] channelId, long timestamp, int type) {
+        // Message ids increase with the timestamp, and tests persist messages in timestamp order
+        return persistMessage(channelId, timestamp, ++lastMessageId, type);
+    }
+
+    private ClprMessage persistMessage(byte[] channelId, long timestamp, long messageId, int type) {
+        final var message = domainBuilder
+                .clprMessage()
+                .customize(m -> m.channelId(channelId)
+                        .consensusTimestamp(timestamp)
+                        .controlMessage(null)
+                        .messageId(messageId)
+                        .messageType(type))
+                .persist();
+        domainBuilder
+                .clprConnector()
+                .customize(c -> c.channelId(channelId)
+                        .connectorId(message.getConnectorId())
+                        .createdTimestamp(1L)
+                        .timestampRange(Range.atLeast(1L)))
+                .persist();
+        return message;
+    }
+
+    /** A Response has no connector, sender or target application, but has a reply status and the replied-to id. */
+    private ClprMessage persistResponse(byte[] channelId, long timestamp) {
+        return domainBuilder
+                .clprMessage()
+                .customize(m -> m.channelId(channelId)
+                        .connectorId(null)
+                        .consensusTimestamp(timestamp)
+                        .controlMessage(null)
+                        .messageData(null)
+                        .messageId(++lastMessageId)
+                        .messageType(PayloadCase.MESSAGE_REPLY.getNumber())
+                        .replyStatus(ClprMessageReplyStatus.SUCCESS_VALUE)
+                        .replyToMessageId(7L)
+                        .sender(null)
+                        .targetApplication(null))
+                .persist();
+    }
+
+    /** A Control message has no connector, sender, target application, payload or reply. */
+    private ClprMessage persistControl(byte[] channelId, long timestamp) {
+        return domainBuilder
+                .clprMessage()
+                .customize(m -> m.channelId(channelId)
+                        .connectorId(null)
+                        .consensusTimestamp(timestamp)
+                        .controlMessage(null)
+                        .messageData(null)
+                        .messageId(++lastMessageId)
+                        .messageType(PayloadCase.CONTROL.getNumber())
+                        .replyStatus(null)
+                        .replyToMessageId(null)
+                        .sender(null)
+                        .targetApplication(null))
+                .persist();
     }
 
     private static String hex(byte[] bytes) {
