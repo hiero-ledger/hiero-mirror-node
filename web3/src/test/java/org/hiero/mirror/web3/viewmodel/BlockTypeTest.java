@@ -110,7 +110,7 @@ class BlockTypeTest {
         assertThatThrownBy(() -> BlockType.of(value)).isInstanceOf(IllegalArgumentException.class);
     }
 
-    // RecordFileRepository.findByHash binds the value into "where r.hash like concat(:hash, '%')". These confirm
+    // RecordFileRepository.findByHash appends % to the value and binds it into "where hash like :hash". These confirm
     // BlockType rejects any value carrying a SQL LIKE metacharacter (% or _), so a wildcard can never reach that
     // query (the pattern only accepts [0-9a-f]).
     static Stream<String> likeMetacharacterHashes() {

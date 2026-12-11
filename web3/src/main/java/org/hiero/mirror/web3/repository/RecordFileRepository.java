@@ -18,6 +18,10 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 @Named
 public final class RecordFileRepository {
 
+    // The % is appended to the bound value rather than in SQL, so the planner sees a constant prefix and can use the
+    // record_file__hash index. A pattern built in SQL, such as concat(:hash, '%'), forces a full table scan.
+    static final String FIND_BY_HASH = RecordFileRepository.SELECT + "where hash like :hash";
+
     private static final String SELECT = "select consensus_end, consensus_start, hash, index from record_file ";
     private static final RowMapper<RecordFile> ROW_MAPPER = (rs, _) -> RecordFile.builder()
             .consensusEnd(rs.getLong("consensus_end"))
@@ -33,7 +37,7 @@ public final class RecordFileRepository {
     }
 
     public Optional<RecordFile> findByHash(final String hash) {
-        return query(SELECT + "where hash like concat(cast(:hash as text), '%')", "hash", hash);
+        return query(FIND_BY_HASH, "hash", hash + "%");
     }
 
     public Optional<RecordFile> findByIndex(final long index) {
