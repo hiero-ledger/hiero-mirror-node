@@ -12,6 +12,8 @@ import org.hiero.mirror.web3.Web3IntegrationTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @RequiredArgsConstructor
 class RecordFileRepositoryTest extends Web3IntegrationTest {
@@ -21,7 +23,13 @@ class RecordFileRepositoryTest extends Web3IntegrationTest {
     private static final String[] MAPPED_FIELDS = {"consensusEnd", "consensusStart", "hash", "index"};
 
     @Resource
+    private JdbcClient jdbcClient;
+
+    @Resource
     private RecordFileRepository recordFileRepository;
+
+    @Resource
+    private TransactionTemplate transactionTemplate;
 
     @Test
     void findEarliest() {
@@ -84,6 +92,24 @@ class RecordFileRepositoryTest extends Web3IntegrationTest {
     void findByHashNotExists() {
         domainBuilder.recordFile().persist();
         assertThat(recordFileRepository.findByHash(HASH_64)).isEmpty();
+    }
+
+    @Test
+    void findByHashUsesIndex() {
+        transactionTemplate.executeWithoutResult(status -> {
+            status.setRollbackOnly();
+            // Disabling sequential scans makes the planner pick the hash index whenever the query allows it
+            jdbcClient.sql("set local enable_seqscan = off").update();
+            final var plan = jdbcClient
+                    .sql("explain " + RecordFileRepository.FIND_BY_HASH)
+                    .param("hash", HASH_64 + "%")
+                    .query(String.class)
+                    .list();
+
+            // Check for an index condition rather than the index name: in v2 record_file is partitioned, and each
+            // partition's index gets a generated name such as record_file_p2026_12_hash_idx
+            assertThat(String.join("\n", plan)).contains("Index Cond").doesNotContain("Seq Scan");
+        });
     }
 
     @Test
