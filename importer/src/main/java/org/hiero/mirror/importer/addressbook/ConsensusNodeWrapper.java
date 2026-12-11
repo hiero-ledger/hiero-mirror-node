@@ -8,6 +8,7 @@ import lombok.Value;
 import org.hiero.mirror.common.domain.addressbook.AddressBookEntry;
 import org.hiero.mirror.common.domain.addressbook.NodeStake;
 import org.hiero.mirror.common.domain.entity.EntityId;
+import org.jspecify.annotations.Nullable;
 
 @Value
 final class ConsensusNodeWrapper implements ConsensusNode {
@@ -35,7 +36,7 @@ final class ConsensusNodeWrapper implements ConsensusNode {
     }
 
     @Override
-    public PublicKey getPublicKey() {
+    public @Nullable PublicKey getPublicKey() {
         return addressBookEntry.getPublicKeyObject();
     }
 

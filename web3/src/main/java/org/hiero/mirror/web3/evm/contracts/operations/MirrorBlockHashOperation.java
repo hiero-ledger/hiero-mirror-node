@@ -3,14 +3,14 @@
 package org.hiero.mirror.web3.evm.contracts.operations;
 
 import jakarta.inject.Named;
-import org.apache.commons.lang3.StringUtils;
+import java.util.Objects;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.units.bigints.UInt256;
-import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.service.RecordFileService;
+import org.hiero.mirror.web3.state.Utils;
 import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hyperledger.besu.datatypes.Hash;
 import org.hyperledger.besu.evm.EVM;
@@ -65,9 +65,13 @@ class MirrorBlockHashOperation extends BlockHashOperation {
                 || soughtBlock > currentBlockNumber
                 || soughtBlock < currentBlockNumber - evmProperties.getBlockHashWindow()) {
             frame.pushStackItem(Bytes32.ZERO);
+        } else if (isSimulatedBlock(soughtBlock)) {
+            // Simulated blocks are not in the database.
+            frame.pushStackItem(Objects.requireNonNull(ContractCallContext.get().getSimulateContext())
+                    .blockHash(soughtBlock));
         } else if (currentBlockNumber == soughtBlock) {
             final var latestBlock = ContractCallContext.get().getRecordFile();
-            final var blockHash = getBlockHash(latestBlock);
+            final var blockHash = Utils.toBlockHash(latestBlock);
             frame.pushStackItem(blockHash.getBytes());
         } else {
             final Hash blockHash = getBlockHash(soughtBlock);
@@ -75,6 +79,11 @@ class MirrorBlockHashOperation extends BlockHashOperation {
         }
 
         return new OperationResult(cost, null);
+    }
+
+    private static boolean isSimulatedBlock(final long blockNumber) {
+        final var simulateContext = ContractCallContext.get().getSimulateContext();
+        return simulateContext != null && simulateContext.isSimulatedBlock(blockNumber);
     }
 
     private Hash getBlockHash(long blockNumber) {
@@ -94,10 +103,6 @@ class MirrorBlockHashOperation extends BlockHashOperation {
             return Hash.ZERO;
         }
 
-        return getBlockHash(recordFile.get());
-    }
-
-    private Hash getBlockHash(RecordFile recordFile) {
-        return Hash.fromHexString(StringUtils.substring(recordFile.getHash(), 0, 64));
+        return Utils.toBlockHash(recordFile.get());
     }
 }

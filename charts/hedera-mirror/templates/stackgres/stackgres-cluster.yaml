@@ -36,7 +36,7 @@ spec:
         disableResourcesRequestsSplitFromTotal: {{ .Values.stackgres.dedicatedResourcesRequests }}
       scheduling:
         backup:
-          priorityClassName: {{ .Values.stackgres.priorityClassName }}
+          priorityClassName: {{ .Values.stackgres.backup.priorityClassName | default .Values.stackgres.priorityClassName }}
         priorityClassName: {{ .Values.stackgres.priorityClassName }}
         {{- if eq ((.Values.stackgres.coordinator.persistentVolume).storageClass) "zfs" }}
         nodeSelector:
@@ -85,7 +85,7 @@ spec:
         disableResourcesRequestsSplitFromTotal: {{ .Values.stackgres.dedicatedResourcesRequests }}
       scheduling:
         backup:
-          priorityClassName: {{ .Values.stackgres.priorityClassName }}
+          priorityClassName: {{ .Values.stackgres.backup.priorityClassName | default .Values.stackgres.priorityClassName }}
         priorityClassName: {{ .Values.stackgres.priorityClassName }}
         {{- if eq ((.Values.stackgres.worker.persistentVolume).storageClass) "zfs" }}
         nodeSelector:

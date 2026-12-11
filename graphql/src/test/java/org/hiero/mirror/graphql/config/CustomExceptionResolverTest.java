@@ -13,7 +13,6 @@ import java.util.List;
 import java.util.concurrent.CompletionException;
 import java.util.stream.Stream;
 import org.hiero.mirror.common.exception.InvalidEntityException;
-import org.hiero.mirror.common.exception.NonParsableKeyException;
 import org.hiero.mirror.common.exception.ProtobufException;
 import org.hiero.mirror.graphql.exception.InvalidInputException;
 import org.hiero.mirror.graphql.exception.NotImplementedException;
@@ -76,7 +75,6 @@ class CustomExceptionResolverTest {
                 new IllegalStateException(INTERNAL_MESSAGE),
                 new NumberFormatException(INTERNAL_MESSAGE),
                 new InvalidEntityException(INTERNAL_MESSAGE),
-                new NonParsableKeyException(new IllegalStateException(INTERNAL_MESSAGE)),
                 new ProtobufException(INTERNAL_MESSAGE),
                 new DataIntegrityViolationException(INTERNAL_MESSAGE),
                 new CompletionException(new IllegalArgumentException(INTERNAL_MESSAGE)),
