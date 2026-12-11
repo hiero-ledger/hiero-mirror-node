@@ -49,7 +49,9 @@ public class ClprMessageLookupEntityListener extends AbstractPartitionLookupEnti
                 ClprMessageLookup::getId,
                 this::merge);
 
-        if (clprMessage.getConnectorId() == null) {
+        // An empty connector id is the key of the channel's own lookup, so it must not be treated as a connector
+        final var connectorId = clprMessage.getConnectorId();
+        if (connectorId == null || connectorId.length == 0) {
             return;
         }
 

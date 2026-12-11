@@ -1137,13 +1137,13 @@ GET /api/v1/clpr/channels/{channelId}/messages
 by that column in `v2`); `connector.id` is an optional filter on top of it. When `connector.id` is supplied, only
 `DATA` messages can ever match, since Response and Control Messages both have `connector_id = null`.
 
-`timestamp` is required on every query: `clpr_message` is time-partitioned by `consensus_timestamp`, and neither
-`channel_id` nor `connector_id` is the partition column, so no other filter can prune partitions on its own (see
-[Message Queue](#4-message-queue-append-only)). There's no `message.id` filter — `message_id` is returned
-on every row but isn't queryable, since multiple messages dispatched by one bundle share the same
-`consensus_timestamp` and `message_id` would be the only way to tiebreak between them; pagination instead relies on
-`timestamp` plus `limit` alone, which means a page boundary landing inside such a group can skip or repeat rows in
-it (bounded by `clpr_ledger_configuration.max_messages_per_bundle`).
+Messages are read and paginated by `message.id`, not by timestamp. A message id is unique and increasing within a
+channel, shared by every message type and connector, so a page boundary is exact and there is no tie breaker to
+manage, even though messages dispatched by one bundle share a `consensus_timestamp`. There is no `timestamp` or `type`
+parameter, but every row still returns its `timestamp`. `clpr_message` is time-partitioned by `consensus_timestamp`, and
+a message id carries no partition key, so the service reads `clpr_message_lookup` first to choose the partitions that
+can hold the requested ids and bounds the query to them, rather than scanning every partition (see
+[Message Queue](#4-message-queue-append-only)).
 
 Response format:
 
@@ -1166,7 +1166,7 @@ Response format:
     }
   ],
   "links": {
-    "next": "/api/v1/clpr/channels/0x1a2b3c.../messages?timestamp=lt:1726874345.123456789&limit=1"
+    "next": "/api/v1/clpr/channels/0x1a2b3c.../messages?message.id=lt:5&limit=1"
   }
 }
 ```
@@ -1180,26 +1180,26 @@ Payload bytes (`message_data`) are returned opaque/hex-encoded per the [Non-Goal
 
 #### Query Parameters
 
-| Parameter      | Type    | Description                                                                                                                  | Default      | Validation                                                                                                                                                                                                      |
-| -------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `connector.id` | string  | Filter by `connector_id`                                                                                                     | none         | Supports `eq:` only — `connector_id` is opaque and non-sequential, so it isn't used for pagination; only `DATA` messages can ever match, since Response and Control rows have `connector_id = null` (see above) |
-| `timestamp`    | string  | Filter/paginate by `consensus_timestamp` — sole sort/pagination key, served directly by `clpr_message__channel_id_timestamp` | **required** | Supports `eq:`, `gt:`, `gte:`, `lt:`, `lte:`; combined range must not exceed the configured max window (following this codebase's `maxTransactionsTimestampRangeNs`-style convention, e.g. 30 days)             |
-| `type`         | string  | Filter by message type                                                                                                       | none         | Supports `eq:` only; one of `DATA`, `RESPONSE`, `CONTROL`                                                                                                                                                       |
-| `limit`        | integer | Maximum number of messages to return                                                                                         | `25`         | Must be between 1 and 100                                                                                                                                                                                       |
-| `order`        | string  | Sort order for results                                                                                                       | `desc`       | Must be either `asc` or `desc`                                                                                                                                                                                  |
+| Parameter      | Type    | Description                                                                                                 | Default | Validation                                                                                                                                                                                                      |
+| -------------- | ------- | ----------------------------------------------------------------------------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connector.id` | string  | Filter by `connector_id`                                                                                    | none    | Supports `eq:` only — `connector_id` is opaque and non-sequential, so it isn't used for pagination; only `DATA` messages can ever match, since Response and Control rows have `connector_id = null` (see above) |
+| `message.id`   | integer | Filter/paginate by `message_id` — sole sort/pagination key, served by `clpr_message__channel_id_message_id` | none    | Supports `gt:`, `gte:`, `lt:`, `lte:`, at most one lower and one upper bound; a lower bound above the upper bound is rejected                                                                                   |
+| `limit`        | integer | Maximum number of messages to return                                                                        | `25`    | Must be between 1 and 100                                                                                                                                                                                       |
+| `order`        | string  | Sort order for results                                                                                      | `desc`  | Must be either `asc` or `desc`                                                                                                                                                                                  |
 
-`type` is low-cardinality (3 values, no index of its own), so it's always paired with the required `timestamp`
-bound — filtering by it without one could otherwise force scanning back through many unrelated rows to accumulate
-`limit` matches, especially for the rarer `CONTROL` type. `connector.id` doesn't have that problem — it pins the
-query to `clpr_message__connector_id`, a direct, selective point lookup — but still requires `timestamp` like every
-other filter here, for partition pruning (see above).
+`connector.id` is a direct, selective lookup — it pins the query to `clpr_message__channel_id_connector_id_message_id`,
+which only holds `DATA` messages. A connector's message ids are sparse within its channel's, so the service uses the
+connector's rows in `clpr_message_lookup`, with their message counts, to choose how many partitions to read to fill a
+page. The count covers a whole partition, so it is only trusted for partitions that lie entirely inside the requested
+`message.id` range. A partition the range cuts into isn't counted toward filling the page, since its count can
+include messages outside the range, so a reader that comes up short continues with the next partition.
 
 **Examples:**
 
-- `/api/v1/clpr/channels/0x1a2b3c.../messages?timestamp=lt:1726874345.000000000&limit=10` — Get the 10 newest messages on a Channel before a given time
-- `/api/v1/clpr/channels/0x1a2b3c.../messages?type=eq:DATA&timestamp=lt:1726874345.000000000&limit=10` — Get first 10 Data messages before a given time
-- `/api/v1/clpr/channels/0x1a2b3c.../messages?connector.id=eq:0x4d5e6f...&timestamp=lt:1726874345.000000000` — Get all messages handled by a specific Connector before a given time
-- `/api/v1/clpr/channels/0x1a2b3c.../messages?connector.id=eq:0x4d5e6f...&timestamp=gte:1726874345.000000000&limit=10` — Get 10 of a Connector's messages within a bounded time window
+- `/api/v1/clpr/channels/0x1a2b3c.../messages?limit=10` — Get the 10 newest messages on a Channel
+- `/api/v1/clpr/channels/0x1a2b3c.../messages?message.id=lt:100&limit=10` — Get the 10 messages before message 100
+- `/api/v1/clpr/channels/0x1a2b3c.../messages?connector.id=eq:0x4d5e6f...` — Get the newest messages handled by a specific Connector
+- `/api/v1/clpr/channels/0x1a2b3c.../messages?connector.id=eq:0x4d5e6f...&message.id=gte:50&order=asc&limit=10` — Get 10 of a Connector's messages from message 50 onward
 
 ### 3. Connectors API
 
@@ -1527,8 +1527,8 @@ needs new code.
 
 ### 2. Scalability Requirements
 
-- `clpr_message` must support efficient pagination by `(channel_id, consensus_timestamp)` for Channels that
-  accumulate a large message history — via time-partitioning plus the REST layer's required `timestamp` bound, not
+- `clpr_message` must support efficient pagination by `(channel_id, message_id)` for Channels that
+  accumulate a large message history — via time-partitioning plus partition selection from `clpr_message_lookup`, not
   an unbounded partition scan (see [Message Queue](#4-message-queue-append-only)).
 - Per the Citus (`v2`) distribution strategy in [Database Schema Design](#database-schema-design), `Messages per
 Channel` and `Connectors` (both require `channelId` in the path) are always shard-local. `Channels` is
