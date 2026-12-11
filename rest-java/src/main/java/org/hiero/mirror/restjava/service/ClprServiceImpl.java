@@ -8,12 +8,15 @@ import jakarta.inject.Named;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.clpr.ClprChannel;
+import org.hiero.mirror.common.domain.clpr.ClprConnector;
 import org.hiero.mirror.common.domain.clpr.ClprEndpointManifest;
 import org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration;
 import org.hiero.mirror.restjava.common.RangeOperator;
 import org.hiero.mirror.restjava.dto.ClprChannelsRequest;
+import org.hiero.mirror.restjava.dto.ClprConnectorsRequest;
 import org.hiero.mirror.restjava.exception.EntityNotFoundException;
 import org.hiero.mirror.restjava.repository.ClprChannelRepository;
+import org.hiero.mirror.restjava.repository.ClprConnectorRepository;
 import org.hiero.mirror.restjava.repository.ClprEndpointManifestRepository;
 import org.hiero.mirror.restjava.repository.ClprLedgerConfigurationRepository;
 
@@ -22,6 +25,7 @@ import org.hiero.mirror.restjava.repository.ClprLedgerConfigurationRepository;
 final class ClprServiceImpl implements ClprService {
 
     private final ClprChannelRepository channelRepository;
+    private final ClprConnectorRepository connectorRepository;
     private final ClprEndpointManifestRepository endpointManifestRepository;
     private final ClprLedgerConfigurationRepository ledgerConfigurationRepository;
 
@@ -40,6 +44,22 @@ final class ClprServiceImpl implements ClprService {
 
         return channelRepository.findAllByCreatedTimestampBetween(
                 bounds.lower(), bounds.upper(), statusNumber, request.getOrder(), request.getLimit());
+    }
+
+    @Override
+    public List<ClprConnector> getConnectors(ClprConnectorsRequest request) {
+        final var channelId = request.getChannelId().bytes();
+        final var connectorId = request.getConnectorId();
+        final var bounds = getBounds(request.getTimestamp());
+
+        // Without a timestamp the bounds are open, so this is the connector's current state
+        if (connectorId != null) {
+            return connectorRepository.findByChannelIdAndConnectorIdAndTimestampBetween(
+                    channelId, connectorId.bytes(), bounds.lower(), bounds.upper());
+        }
+
+        return connectorRepository.findAllByChannelIdAndCreatedTimestampBetween(
+                channelId, bounds.lower(), bounds.upper(), request.getOrder(), request.getLimit());
     }
 
     @Override
