@@ -15,7 +15,7 @@
   "dependencies": {
     "@google-cloud/logging": "12.4.0",
     "parse-duration": "2.1.11",
-    "yargs": "18.2.0"
+    "yargs": "18.2.1"
   },
   "peerDependencies": {
     "ansi-regex": "6.6.0",
