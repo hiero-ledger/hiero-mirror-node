@@ -480,7 +480,14 @@ public class AddressBookServiceImpl implements AddressBookService {
             builder.memo(nodeAddressProto.getMemo().toStringUtf8());
         }
 
-        return builder.build();
+        var entry = builder.build();
+        if (entry.getPublicKeyObject() == null) {
+            log.warn(
+                    "Node {} at consensus timestamp {} has a public key that is missing or not supported.",
+                    nodeIds.getLeft(),
+                    consensusTimestamp);
+        }
+        return entry;
     }
 
     // nodeId is the entry's node id, which differs from the proto's for early address books (see getNodeIds)

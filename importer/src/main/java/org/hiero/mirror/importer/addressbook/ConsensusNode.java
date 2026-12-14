@@ -5,6 +5,7 @@ package org.hiero.mirror.importer.addressbook;
 import java.security.PublicKey;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Represents a consensus node while abstracting away the possible different sources of node information.
@@ -19,6 +20,7 @@ public interface ConsensusNode extends Comparable<ConsensusNode> {
 
     long getNodeId();
 
+    @Nullable
     PublicKey getPublicKey();
 
     /**

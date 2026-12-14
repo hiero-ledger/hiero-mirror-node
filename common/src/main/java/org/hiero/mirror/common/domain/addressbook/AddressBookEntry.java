@@ -20,7 +20,7 @@ import lombok.NoArgsConstructor;
 import lombok.ToString;
 import org.apache.commons.codec.binary.Hex;
 import org.hiero.mirror.common.domain.entity.EntityId;
-import org.hiero.mirror.common.exception.NonParsableKeyException;
+import org.jspecify.annotations.Nullable;
 import org.springframework.data.annotation.Transient;
 import org.springframework.data.domain.Persistable;
 import org.springframework.data.relational.core.mapping.MappedCollection;
@@ -85,14 +85,14 @@ public class AddressBookEntry implements Persistable<Long> {
 
     private Long stake;
 
-    private PublicKey parsePublicKey() {
+    private @Nullable PublicKey parsePublicKey() {
         try {
             byte[] bytes = Hex.decodeHex(publicKey);
             EncodedKeySpec publicKeySpec = new X509EncodedKeySpec(bytes);
             var keyFactory = KeyFactory.getInstance("RSA");
             return keyFactory.generatePublic(publicKeySpec);
         } catch (Exception e) {
-            throw new NonParsableKeyException(e);
+            return null;
         }
     }
 

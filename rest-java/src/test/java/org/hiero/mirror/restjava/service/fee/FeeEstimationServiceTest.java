@@ -113,6 +113,8 @@ final class FeeEstimationServiceTest extends RestJavaIntegrationTest {
     # token
     TOKENASSOCIATE          , 500000000
     TOKENBURN               , 10000000
+    TOKENCANCELAIRDROP      , 10000000
+    TOKENCLAIMAIRDROP       , 10000000
     TOKENCREATION           , 20700000000
     TOKENDELETION           , 10000000
     TOKENDISSOCIATE         , 500000000
@@ -392,6 +394,17 @@ final class FeeEstimationServiceTest extends RestJavaIntegrationTest {
     }
 
     @Test
+    void tokenAirdrop() {
+        final var txn = toPbj(recordItemBuilder.tokenAirdrop().build().getTransaction());
+
+        assertThat(service.estimateFees(txn, FeeEstimateMode.INTRINSIC, 0).totalTinycents())
+                .isEqualTo(2_000_000L);
+        // STATE adds the token transfer base fee that INTRINSIC omits
+        assertThat(service.estimateFees(txn, FeeEstimateMode.STATE, 0).totalTinycents())
+                .isEqualTo(10_000_000L);
+    }
+
+    @Test
     void rejectsTooManyTokenTransfersBeforeCalculator() {
         assertThatThrownBy(() -> service.estimateFees(cryptoTransferWithTokenLists(11), FeeEstimateMode.STATE, 0))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -431,15 +444,10 @@ final class FeeEstimationServiceTest extends RestJavaIntegrationTest {
                 assertLimitOrUnknownType(e);
             }
 
-            // STATE mode may additionally throw for types whose congestion multiplier reads stores
-            // not backed by mirror state (accounts, contracts, files, NFTs, token relations).
-            // Pending upstream fix in CN's UtilizationScaledThrottleMultiplier to null-check stores.
             try {
                 assertThat(service.estimateFees(txn, FeeEstimateMode.STATE, 0).totalTinycents())
                         .as("STATE fee for %s", type)
                         .isGreaterThanOrEqualTo(0);
-            } catch (UnsupportedOperationException e) {
-                assertThat(e).hasMessageContaining("Store not supported:");
             } catch (IllegalArgumentException e) {
                 assertLimitOrUnknownType(e);
             }
