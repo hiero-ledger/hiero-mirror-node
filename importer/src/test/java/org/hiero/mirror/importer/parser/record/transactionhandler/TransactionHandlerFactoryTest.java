@@ -16,8 +16,11 @@ import org.junit.jupiter.params.provider.EnumSource;
 class TransactionHandlerFactoryTest extends ImporterIntegrationTest {
 
     // Their state is applied generically by ClprStateChangeHandler, so no dedicated handler is registered
-    private static final Set<TransactionType> DEFAULT_HANDLED_TYPES =
-            EnumSet.of(TransactionType.CLPRSUBMITBUNDLE, TransactionType.CLPRUPDATELEDGERCONFIGURATION);
+    private static final Set<TransactionType> DEFAULT_HANDLED_TYPES = EnumSet.of(
+            TransactionType.CLPRENDPOINTPUBLICATION,
+            TransactionType.CLPREVICTPEERENDPOINT,
+            TransactionType.CLPRSUBMITBUNDLE,
+            TransactionType.CLPRUPDATELEDGERCONFIGURATION);
 
     private final TransactionHandlerFactory transactionHandlerFactory;
 
