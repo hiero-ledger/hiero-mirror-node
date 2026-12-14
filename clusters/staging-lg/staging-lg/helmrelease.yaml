@@ -54,6 +54,14 @@ spec:
         HIERO_MIRROR_MONITOR_NETWORK: "OTHER"
         HIERO_MIRROR_MONITOR_NODEVALIDATION_ENABLED: "false"
         HIERO_MIRROR_MONITOR_PUBLISH_SCENARIOS_PINGER_TPS: "0.5"
+    redis:
+      replica:
+        persistence:
+          storageClass: hyperdisk-balanced
+      sentinel:
+        persistence:
+          size: 4Gi     # The minimal allowed hyperdisk size
+          storageClass: hyperdisk-balanced
     rest:
       monitor:
         test:
@@ -67,12 +75,12 @@ spec:
         persistentVolume:
           size: 65Gi
         resources:
-          cpu: 2500m
+          cpu: 2200m
           memory: 12Gi
           requests:
             containers:
               patroni:
-                cpu: 2500m
+                cpu: 2200m
       worker:
         persistentVolume:
           size: 90Gi
