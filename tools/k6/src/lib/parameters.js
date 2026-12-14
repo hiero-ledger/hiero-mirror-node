@@ -14,6 +14,7 @@ setEnvDefault('DEFAULT_SETUP_TIMEOUT', '5m');
 setEnvDefault('DEFAULT_VUS', 10);
 setEnvDefault('RUN_OPCODE_TESTS', 'true');
 setEnvDefault('RUN_PRESTATE_TESTS', 'true');
+setEnvDefault('RUN_SIMULATE_TESTS', 'true');
 __ENV['BASE_URL_PREFIX'] = __ENV['BASE_URL'] + urlPrefix;
 
 const copyEnvParamsFromEnvMap = (propertyList) => {
