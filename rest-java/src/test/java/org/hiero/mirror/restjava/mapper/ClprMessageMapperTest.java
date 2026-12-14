@@ -6,7 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.hederahashgraph.api.proto.java.ClprMessagePayload.PayloadCase;
 import com.hederahashgraph.api.proto.java.ClprMessageReplyStatus;
-import org.hiero.mirror.restjava.dto.ClprMessageDto;
+import org.hiero.mirror.common.domain.clpr.ClprMessage;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -24,8 +24,7 @@ final class ClprMessageMapperTest {
     @Test
     void mapData() {
         // given
-        final var message = ClprMessageDto.builder()
-                .acknowledged(true)
+        final var message = ClprMessage.builder()
                 .channelId(new byte[] {0x01, 0x02})
                 .connectorId(new byte[] {0x03})
                 .consensusTimestamp(1_000_000_001L)
@@ -41,7 +40,6 @@ final class ClprMessageMapperTest {
         final var actual = mapper.map(message);
 
         // then
-        assertThat(actual.getAcknowledged()).isTrue();
         assertThat(actual.getChannelId()).isEqualTo("0x0102");
         assertThat(actual.getConnectorId()).isEqualTo("0x03");
         assertThat(actual.getMessageData()).isEqualTo("0xdead");
@@ -58,7 +56,7 @@ final class ClprMessageMapperTest {
     @Test
     void mapResponse() {
         // given
-        final var message = ClprMessageDto.builder()
+        final var message = ClprMessage.builder()
                 .channelId(new byte[] {0x01})
                 .consensusTimestamp(2_000_000_000L)
                 .messageId(6L)
@@ -71,7 +69,6 @@ final class ClprMessageMapperTest {
         final var actual = mapper.map(message);
 
         // then
-        assertThat(actual.getAcknowledged()).isFalse();
         assertThat(actual.getConnectorId()).isNull();
         assertThat(actual.getReplyStatus().getValue()).isEqualTo("SUCCESS");
         assertThat(actual.getReplyToMessageId()).isEqualTo(5L);
@@ -83,7 +80,7 @@ final class ClprMessageMapperTest {
     @Test
     void mapUnknownTypeAndReplyStatus() {
         // given: numbers this version doesn't know must not fail the whole response
-        final var message = ClprMessageDto.builder()
+        final var message = ClprMessage.builder()
                 .channelId(new byte[] {0x01})
                 .messageType(99)
                 .replyStatus(99)
@@ -104,7 +101,7 @@ final class ClprMessageMapperTest {
             mode = EnumSource.Mode.EXCLUDE)
     void mapEveryReplyStatus(ClprMessageReplyStatus status) {
         // given
-        final var message = ClprMessageDto.builder()
+        final var message = ClprMessage.builder()
                 .channelId(new byte[] {0x01})
                 .messageType(PayloadCase.MESSAGE_REPLY.getNumber())
                 .replyStatus(status.getNumber())
@@ -117,7 +114,7 @@ final class ClprMessageMapperTest {
     @Test
     void mapControl() {
         // given
-        final var message = ClprMessageDto.builder()
+        final var message = ClprMessage.builder()
                 .channelId(new byte[] {0x01})
                 .messageType(PayloadCase.CONTROL.getNumber())
                 .build();

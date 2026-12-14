@@ -10,7 +10,6 @@ import com.hederahashgraph.api.proto.java.ClprChannelStatus;
 import com.hederahashgraph.api.proto.java.ClprMessagePayload.PayloadCase;
 import com.hederahashgraph.api.proto.java.ClprMessageReplyStatus;
 import java.time.Duration;
-import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -25,7 +24,6 @@ import org.hiero.mirror.rest.model.ClprConnectorsResponse;
 import org.hiero.mirror.rest.model.ClprEndpointManifest;
 import org.hiero.mirror.rest.model.ClprLedgerConfiguration;
 import org.hiero.mirror.rest.model.ClprMessagesResponse;
-import org.hiero.mirror.restjava.dto.ClprMessageDto;
 import org.hiero.mirror.restjava.mapper.ClprChannelMapper;
 import org.hiero.mirror.restjava.mapper.ClprConnectorMapper;
 import org.hiero.mirror.restjava.mapper.ClprEndpointManifestMapper;
@@ -544,7 +542,7 @@ final class ClprControllerTest extends ControllerTest {
 
             // then
             assertThat(actual.getBody()).isNotNull().satisfies(response -> {
-                assertThat(response.getMessages()).isEqualTo(messageMapper.map(asData(message2, message1)));
+                assertThat(response.getMessages()).isEqualTo(messageMapper.map(List.of(message2, message1)));
                 assertThat(response.getLinks().getNext()).isNull();
             });
             assertThat(actual.getHeaders().getCacheControl()).isNotBlank();
@@ -579,31 +577,6 @@ final class ClprControllerTest extends ControllerTest {
         }
 
         @Test
-        void acknowledged() {
-            // given
-            channelId = domainBuilder.bytes(32);
-            domainBuilder
-                    .clprChannel()
-                    .customize(c -> c.ackedMessageId(1L)
-                            .channelId(channelId)
-                            .createdTimestamp(1L)
-                            .nextMessageId(3L)
-                            .status(ClprChannelStatus.ACTIVE.getNumber())
-                            .timestampRange(Range.atLeast(1L)))
-                    .persist();
-            persistMessage(channelId, 100L, 1L, PayloadCase.MESSAGE.getNumber());
-            persistMessage(channelId, 200L, 2L, PayloadCase.MESSAGE.getNumber());
-
-            // when
-            final var actual = get("order=asc");
-
-            // then
-            assertThat(actual.getBody().getMessages())
-                    .extracting(m -> m.getAcknowledged())
-                    .containsExactly(true, false);
-        }
-
-        @Test
         void order() {
             // given
             channelId = persistChannel(100L, ClprChannelStatus.ACTIVE).getChannelId();
@@ -611,8 +584,8 @@ final class ClprControllerTest extends ControllerTest {
             final var response = persistResponse(channelId, 300L);
 
             // when / then
-            assertThat(get("").getBody().getMessages()).isEqualTo(messageMapper.map(asData(response, data)));
-            assertThat(get("order=asc").getBody().getMessages()).isEqualTo(messageMapper.map(asData(data, response)));
+            assertThat(get("").getBody().getMessages()).isEqualTo(messageMapper.map(List.of(response, data)));
+            assertThat(get("order=asc").getBody().getMessages()).isEqualTo(messageMapper.map(List.of(data, response)));
         }
 
         @Test
@@ -628,7 +601,7 @@ final class ClprControllerTest extends ControllerTest {
 
             // then
             assertThat(actual.getBody().getMessages())
-                    .isEqualTo(messageMapper.map(asData(data, response, control)))
+                    .isEqualTo(messageMapper.map(List.of(data, response, control)))
                     .extracting(m -> m.getType().getValue())
                     .containsExactly("DATA", "RESPONSE", "CONTROL");
             assertThat(actual.getBody().getMessages().get(1)).satisfies(message -> {
@@ -660,7 +633,7 @@ final class ClprControllerTest extends ControllerTest {
             final var actual = get("connector.id=" + hex(message.getConnectorId()));
 
             // then
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(message)));
+            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(List.of(message)));
         }
 
         @Test
@@ -675,7 +648,7 @@ final class ClprControllerTest extends ControllerTest {
             final var actual = get("connector.id=" + hex(data.getConnectorId()));
 
             // then
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(data)));
+            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(List.of(data)));
         }
 
         @Test
@@ -693,7 +666,7 @@ final class ClprControllerTest extends ControllerTest {
             final var actual = get("");
 
             // then
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(second, first)));
+            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(List.of(second, first)));
             assertThat(actual.getBody().getLinks().getNext()).isNull();
         }
 
@@ -711,7 +684,7 @@ final class ClprControllerTest extends ControllerTest {
                     get("message.id=gte:%d&message.id=lte:%d".formatted(second.getMessageId(), third.getMessageId()));
 
             // then
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(third, second)));
+            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(List.of(third, second)));
         }
 
         @Test
@@ -726,7 +699,7 @@ final class ClprControllerTest extends ControllerTest {
             final var actual = get("message.id=eq:%d".formatted(second.getMessageId()));
 
             // then
-            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(asData(second)));
+            assertThat(actual.getBody().getMessages()).isEqualTo(messageMapper.map(List.of(second)));
             assertThat(actual.getBody().getLinks().getNext()).isNull();
         }
 
@@ -756,7 +729,7 @@ final class ClprControllerTest extends ControllerTest {
 
             // then
             assertThat(actual.getBody()).isNotNull().satisfies(response -> {
-                assertThat(response.getMessages()).isEqualTo(messageMapper.map(asData(message3, message2)));
+                assertThat(response.getMessages()).isEqualTo(messageMapper.map(List.of(message3, message2)));
                 assertThat(response.getLinks().getNext()).startsWith("/api/v1/clpr/channels/");
                 assertThat(response.getLinks().getNext())
                         .endsWith("/messages?limit=2&message.id=lt:" + message2.getMessageId());
@@ -776,11 +749,11 @@ final class ClprControllerTest extends ControllerTest {
             final var page1 = get("limit=1");
 
             // then: the next link continues from the last message, and no message is skipped or repeated
-            assertThat(page1.getBody().getMessages()).isEqualTo(messageMapper.map(asData(third)));
+            assertThat(page1.getBody().getMessages()).isEqualTo(messageMapper.map(List.of(third)));
             final var page2 = follow(page1);
-            assertThat(page2.getBody().getMessages()).isEqualTo(messageMapper.map(asData(second)));
+            assertThat(page2.getBody().getMessages()).isEqualTo(messageMapper.map(List.of(second)));
             final var page3 = follow(page2);
-            assertThat(page3.getBody().getMessages()).isEqualTo(messageMapper.map(asData(first)));
+            assertThat(page3.getBody().getMessages()).isEqualTo(messageMapper.map(List.of(first)));
             assertThat(page3.getBody().getLinks().getNext()).endsWith("message.id=lt:" + first.getMessageId());
             assertThat(follow(page3).getBody().getMessages()).isEmpty();
         }
@@ -796,11 +769,11 @@ final class ClprControllerTest extends ControllerTest {
             final var page1 = get("limit=1&order=asc");
 
             // then
-            assertThat(page1.getBody().getMessages()).isEqualTo(messageMapper.map(asData(first)));
+            assertThat(page1.getBody().getMessages()).isEqualTo(messageMapper.map(List.of(first)));
             assertThat(page1.getBody().getLinks().getNext())
                     .contains("order=asc")
                     .contains("message.id=gt:" + first.getMessageId());
-            assertThat(follow(page1).getBody().getMessages()).isEqualTo(messageMapper.map(asData(second)));
+            assertThat(follow(page1).getBody().getMessages()).isEqualTo(messageMapper.map(List.of(second)));
         }
 
         @ParameterizedTest
@@ -1248,24 +1221,6 @@ final class ClprControllerTest extends ControllerTest {
                     HttpClientErrorException.BadRequest.class,
                     "Invalid range provided for timestamp");
         }
-    }
-
-    private static List<ClprMessageDto> asData(ClprMessage... messages) {
-        return Arrays.stream(messages)
-                .map(m -> ClprMessageDto.builder()
-                        .channelId(m.getChannelId())
-                        .connectorId(m.getConnectorId())
-                        .consensusTimestamp(m.getConsensusTimestamp())
-                        .messageData(m.getMessageData())
-                        .messageId(m.getMessageId())
-                        .messageType(m.getMessageType())
-                        .replyStatus(m.getReplyStatus())
-                        .replyToMessageId(m.getReplyToMessageId())
-                        .runningHash(m.getRunningHash())
-                        .sender(m.getSender())
-                        .targetApplication(m.getTargetApplication())
-                        .build())
-                .toList();
     }
 
     private ClprMessage persistMessage(byte[] channelId, long timestamp, int type) {

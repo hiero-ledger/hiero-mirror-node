@@ -7,9 +7,9 @@ import org.hiero.mirror.common.domain.clpr.ClprChannel;
 import org.hiero.mirror.common.domain.clpr.ClprConnector;
 import org.hiero.mirror.common.domain.clpr.ClprEndpointManifest;
 import org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration;
+import org.hiero.mirror.common.domain.clpr.ClprMessage;
 import org.hiero.mirror.restjava.dto.ClprChannelsRequest;
 import org.hiero.mirror.restjava.dto.ClprConnectorsRequest;
-import org.hiero.mirror.restjava.dto.ClprMessageDto;
 import org.hiero.mirror.restjava.dto.ClprMessagesRequest;
 
 public interface ClprService {
@@ -48,5 +48,5 @@ public interface ClprService {
      * {@code connectorId}, only the messages dispatched for that connector, which are the Data messages, are
      * returned.
      */
-    List<ClprMessageDto> getMessages(ClprMessagesRequest request);
+    List<ClprMessage> getMessages(ClprMessagesRequest request);
 }

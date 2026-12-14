@@ -9,7 +9,6 @@ import java.util.Objects;
 import org.hiero.mirror.rest.model.ClprMessage;
 import org.hiero.mirror.rest.model.ClprMessageReplyStatus;
 import org.hiero.mirror.rest.model.ClprMessageType;
-import org.hiero.mirror.restjava.dto.ClprMessageDto;
 import org.jspecify.annotations.Nullable;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
@@ -19,12 +18,13 @@ import org.mapstruct.Mapping;
  * sender, target application and reply fields are null for the message types that don't have them.
  */
 @Mapper(config = MapperConfiguration.class, uses = BytesMapper.class)
-public interface ClprMessageMapper extends CollectionMapper<ClprMessageDto, ClprMessage> {
+public interface ClprMessageMapper
+        extends CollectionMapper<org.hiero.mirror.common.domain.clpr.ClprMessage, ClprMessage> {
 
     @Mapping(source = "consensusTimestamp", target = "timestamp", qualifiedByName = QUALIFIER_TIMESTAMP)
-    @Mapping(target = "type", expression = "java(mapMessageType(message.messageType()))")
+    @Mapping(target = "type", expression = "java(mapMessageType(message.getMessageType()))")
     @Override
-    ClprMessage map(ClprMessageDto message);
+    ClprMessage map(org.hiero.mirror.common.domain.clpr.ClprMessage message);
 
     /** The stored value is the proto wire number of the payload's oneof field. */
     default ClprMessageType mapMessageType(int number) {

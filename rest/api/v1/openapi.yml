@@ -526,7 +526,6 @@ paths:
         Message ids are assigned in sequence per channel, so `message.id` is used to page
         through the messages, and `links.next` continues from the last message id returned.
         `connector.id` only matches Data messages since Response and Control messages have no connector.
-        `acknowledged` is true when the peer ledger has acknowledged the message.
       operationId: getClprMessages
       parameters:
         - $ref: "#/components/parameters/clprChannelIdPathParam"
@@ -3021,7 +3020,6 @@ components:
     ClprMessage:
       type: object
       required:
-        - acknowledged
         - channel_id
         - connector_id
         - message_data
@@ -3034,9 +3032,6 @@ components:
         - timestamp
         - type
       properties:
-        acknowledged:
-          description: Whether the peer ledger has acknowledged the message, i.e. its id is at most the channel's `acked_message_id`
-          type: boolean
         channel_id:
           $ref: "#/components/schemas/HexBytes"
           description: The id of the channel the message belongs to. Never null
@@ -3075,7 +3070,6 @@ components:
           $ref: "#/components/schemas/ClprMessageType"
           description: The message type
       example:
-        acknowledged: false
         channel_id: "0x1a2b3c"
         connector_id: "0x4d5e6f"
         message_data: "0xdeadbeef"

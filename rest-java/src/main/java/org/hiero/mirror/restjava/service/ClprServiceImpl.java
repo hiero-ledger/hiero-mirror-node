@@ -11,10 +11,10 @@ import org.hiero.mirror.common.domain.clpr.ClprChannel;
 import org.hiero.mirror.common.domain.clpr.ClprConnector;
 import org.hiero.mirror.common.domain.clpr.ClprEndpointManifest;
 import org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration;
+import org.hiero.mirror.common.domain.clpr.ClprMessage;
 import org.hiero.mirror.restjava.common.RangeOperator;
 import org.hiero.mirror.restjava.dto.ClprChannelsRequest;
 import org.hiero.mirror.restjava.dto.ClprConnectorsRequest;
-import org.hiero.mirror.restjava.dto.ClprMessageDto;
 import org.hiero.mirror.restjava.dto.ClprMessagesRequest;
 import org.hiero.mirror.restjava.exception.EntityNotFoundException;
 import org.hiero.mirror.restjava.parameter.ClprId;
@@ -95,7 +95,7 @@ final class ClprServiceImpl implements ClprService {
     }
 
     @Override
-    public List<ClprMessageDto> getMessages(ClprMessagesRequest request) {
+    public List<ClprMessage> getMessages(ClprMessagesRequest request) {
         final var channelId = request.getChannelId().bytes();
         final var connectorId = toBytes(request.getConnectorId());
         final var messageId = getMessageIdBounds(request.getMessageId());

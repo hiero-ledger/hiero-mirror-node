@@ -5,13 +5,11 @@ package org.hiero.mirror.restjava.repository;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.google.common.collect.Range;
-import com.hederahashgraph.api.proto.java.ClprChannelStatus;
 import com.hederahashgraph.api.proto.java.ClprMessagePayload.PayloadCase;
 import com.hederahashgraph.api.proto.java.ClprMessageReplyStatus;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.clpr.ClprMessage;
 import org.hiero.mirror.restjava.RestJavaIntegrationTest;
-import org.hiero.mirror.restjava.dto.ClprMessageDto;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.Sort.Direction;
@@ -24,51 +22,51 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
     @Test
     void findByChannelIdAndMessageIdBetweenOrderAndLimit() {
         // given
-        final var channelId = persistChannel(0L);
+        final var channelId = domainBuilder.bytes(32);
         persist(channelId, 100L, 1L, PayloadCase.MESSAGE.getNumber());
         persist(channelId, 200L, 2L, PayloadCase.MESSAGE.getNumber());
         persist(channelId, 300L, 3L, PayloadCase.MESSAGE.getNumber());
 
         // when / then
         assertThat(repository.findByChannelIdAndMessageIdBetween(channelId, 0L, Long.MAX_VALUE, Direction.DESC, 2))
-                .extracting(ClprMessageDto::messageId)
+                .extracting(ClprMessage::getMessageId)
                 .containsExactly(3L, 2L);
         assertThat(repository.findByChannelIdAndMessageIdBetween(channelId, 0L, Long.MAX_VALUE, Direction.ASC, 2))
-                .extracting(ClprMessageDto::messageId)
+                .extracting(ClprMessage::getMessageId)
                 .containsExactly(1L, 2L);
     }
 
     @Test
     void findByChannelIdAndMessageIdBetweenOrdersByMessageIdWithinTimestamp() {
         // given: messages of one bundle share a timestamp
-        final var channelId = persistChannel(0L);
+        final var channelId = domainBuilder.bytes(32);
         persist(channelId, 200L, 3L, PayloadCase.MESSAGE.getNumber());
         persist(channelId, 200L, 1L, PayloadCase.MESSAGE.getNumber());
         persist(channelId, 200L, 2L, PayloadCase.MESSAGE.getNumber());
 
         // when / then
         assertThat(repository.findByChannelIdAndMessageIdBetween(channelId, 0L, Long.MAX_VALUE, Direction.ASC, 10))
-                .extracting(ClprMessageDto::messageId)
+                .extracting(ClprMessage::getMessageId)
                 .containsExactly(1L, 2L, 3L);
         assertThat(repository.findByChannelIdAndMessageIdBetween(channelId, 0L, Long.MAX_VALUE, Direction.DESC, 10))
-                .extracting(ClprMessageDto::messageId)
+                .extracting(ClprMessage::getMessageId)
                 .containsExactly(3L, 2L, 1L);
         assertThat(repository.findByChannelIdAndMessageIdBetween(channelId, 0L, 2L, Direction.DESC, 1))
-                .extracting(ClprMessageDto::messageId)
+                .extracting(ClprMessage::getMessageId)
                 .containsExactly(2L);
         assertThat(repository.findByChannelIdAndMessageIdBetween(channelId, 2L, Long.MAX_VALUE, Direction.ASC, 10))
-                .extracting(ClprMessageDto::messageId)
+                .extracting(ClprMessage::getMessageId)
                 .containsExactly(2L, 3L);
     }
 
     @Test
     void findByChannelIdAndMessageIdBetween() {
         // given
-        final var channelId = persistChannel(0L);
+        final var channelId = domainBuilder.bytes(32);
         persist(channelId, 100L, 1L, PayloadCase.MESSAGE.getNumber(), null);
         final var second = persist(channelId, 200L, 2L, PayloadCase.MESSAGE.getNumber(), null);
         final var third = persist(channelId, 4_000_000_000_000_000L, 3L, PayloadCase.MESSAGE.getNumber(), null);
-        persist(persistChannel(0L), 300L, 2L, PayloadCase.MESSAGE.getNumber(), null); // another channel
+        persist(domainBuilder.bytes(32), 300L, 2L, PayloadCase.MESSAGE.getNumber(), null); // another channel
 
         // when
         final var asc = repository.findByChannelIdAndMessageIdBetween(channelId, 2L, Long.MAX_VALUE, Direction.ASC, 10);
@@ -77,17 +75,17 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
 
         // then
         assertThat(asc)
-                .extracting(ClprMessageDto::messageId)
+                .extracting(ClprMessage::getMessageId)
                 .containsExactly(second.getMessageId(), third.getMessageId());
         assertThat(desc)
-                .extracting(ClprMessageDto::messageId)
+                .extracting(ClprMessage::getMessageId)
                 .containsExactly(third.getMessageId(), second.getMessageId());
     }
 
     @Test
     void findByChannelIdAndConnectorIdAndMessageIdBetween() {
         // given
-        final var channelId = persistChannel(0L);
+        final var channelId = domainBuilder.bytes(32);
         final var connectorId = domainBuilder.bytes(32);
         final var match = persist(channelId, 4_000_000_000_000_000L, 2L, PayloadCase.MESSAGE.getNumber(), connectorId);
         persist(channelId, 300L, 1L, PayloadCase.MESSAGE.getNumber(), domainBuilder.bytes(32)); // another connector
@@ -98,13 +96,13 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
                 channelId, connectorId, 2L, Long.MAX_VALUE, Direction.ASC, 10);
 
         // then
-        assertThat(actual).extracting(ClprMessageDto::messageId).containsExactly(match.getMessageId());
+        assertThat(actual).extracting(ClprMessage::getMessageId).containsExactly(match.getMessageId());
     }
 
     @Test
     void findByChannelIdAndConnectorId() {
         // given
-        final var channelId = persistChannel(0L);
+        final var channelId = domainBuilder.bytes(32);
         final var connectorId = domainBuilder.bytes(32);
         final var match = persist(channelId, 100L, 1L, PayloadCase.MESSAGE.getNumber(), connectorId);
         persist(channelId, 200L, 2L, PayloadCase.MESSAGE.getNumber(), domainBuilder.bytes(32)); // another connector
@@ -115,13 +113,13 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
                 channelId, connectorId, 0L, Long.MAX_VALUE, Direction.ASC, 10);
 
         // then
-        assertThat(actual).extracting(ClprMessageDto::messageId).containsExactly(match.getMessageId());
+        assertThat(actual).extracting(ClprMessage::getMessageId).containsExactly(match.getMessageId());
     }
 
     @Test
     void findByChannelIdReturnsResponseAndControlMessagesWithoutConnector() {
         // given
-        final var channelId = persistChannel(0L);
+        final var channelId = domainBuilder.bytes(32);
         final var response = domainBuilder
                 .clprResponseMessage()
                 .customize(m -> m.channelId(channelId).consensusTimestamp(100L).messageId(1L))
@@ -138,25 +136,25 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
         // then
         assertThat(actual)
                 .satisfiesExactly(
-                        dto -> {
-                            assertThat(dto.messageId()).isEqualTo(response.getMessageId());
-                            assertThat(dto.messageType()).isEqualTo(PayloadCase.MESSAGE_REPLY.getNumber());
-                            assertThat(dto.connectorId()).isNull();
-                            assertThat(dto.replyStatus()).isEqualTo(response.getReplyStatus());
-                            assertThat(dto.replyToMessageId()).isEqualTo(response.getReplyToMessageId());
+                        m -> {
+                            assertThat(m.getMessageId()).isEqualTo(response.getMessageId());
+                            assertThat(m.getMessageType()).isEqualTo(PayloadCase.MESSAGE_REPLY.getNumber());
+                            assertThat(m.getConnectorId()).isNull();
+                            assertThat(m.getReplyStatus()).isEqualTo(response.getReplyStatus());
+                            assertThat(m.getReplyToMessageId()).isEqualTo(response.getReplyToMessageId());
                         },
-                        dto -> {
-                            assertThat(dto.messageId()).isEqualTo(control.getMessageId());
-                            assertThat(dto.messageType()).isEqualTo(PayloadCase.CONTROL.getNumber());
-                            assertThat(dto.connectorId()).isNull();
-                            assertThat(dto.messageData()).isNull();
+                        m -> {
+                            assertThat(m.getMessageId()).isEqualTo(control.getMessageId());
+                            assertThat(m.getMessageType()).isEqualTo(PayloadCase.CONTROL.getNumber());
+                            assertThat(m.getConnectorId()).isNull();
+                            assertThat(m.getMessageData()).isNull();
                         });
     }
 
     @Test
     void mapsColumns() {
         // given
-        final var channelId = persistChannel(0L);
+        final var channelId = domainBuilder.bytes(32);
         final var message = domainBuilder
                 .clprMessage()
                 .customize(m -> m.channelId(channelId)
@@ -173,51 +171,19 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
                 repository.findByChannelIdAndMessageIdBetween(channelId, 0L, Long.MAX_VALUE, Direction.ASC, 10);
 
         // then
-        assertThat(actual).singleElement().satisfies(dto -> {
-            assertThat(dto.acknowledged()).isFalse();
-            assertThat(dto.channelId()).isEqualTo(channelId);
-            assertThat(dto.connectorId()).isEqualTo(message.getConnectorId());
-            assertThat(dto.consensusTimestamp()).isEqualTo(100L);
-            assertThat(dto.messageData()).isEqualTo(message.getMessageData());
-            assertThat(dto.messageId()).isEqualTo(7L);
-            assertThat(dto.messageType()).isEqualTo(PayloadCase.MESSAGE_REPLY.getNumber());
-            assertThat(dto.replyStatus()).isEqualTo(ClprMessageReplyStatus.APPLICATION_ERROR_VALUE);
-            assertThat(dto.replyToMessageId()).isEqualTo(4L);
-            assertThat(dto.runningHash()).isEqualTo(message.getRunningHash());
-            assertThat(dto.sender()).isEqualTo(message.getSender());
-            assertThat(dto.targetApplication()).isEqualTo(message.getTargetApplication());
+        assertThat(actual).singleElement().satisfies(m -> {
+            assertThat(m.getChannelId()).isEqualTo(channelId);
+            assertThat(m.getConnectorId()).isEqualTo(message.getConnectorId());
+            assertThat(m.getConsensusTimestamp()).isEqualTo(100L);
+            assertThat(m.getMessageData()).isEqualTo(message.getMessageData());
+            assertThat(m.getMessageId()).isEqualTo(7L);
+            assertThat(m.getMessageType()).isEqualTo(PayloadCase.MESSAGE_REPLY.getNumber());
+            assertThat(m.getReplyStatus()).isEqualTo(ClprMessageReplyStatus.APPLICATION_ERROR_VALUE);
+            assertThat(m.getReplyToMessageId()).isEqualTo(4L);
+            assertThat(m.getRunningHash()).isEqualTo(message.getRunningHash());
+            assertThat(m.getSender()).isEqualTo(message.getSender());
+            assertThat(m.getTargetApplication()).isEqualTo(message.getTargetApplication());
         });
-    }
-
-    @Test
-    void acknowledgedFromChannelAckedMessageId() {
-        // given
-        final var channelId = persistChannel(2L);
-        persist(channelId, 100L, 1L, PayloadCase.MESSAGE.getNumber());
-        persist(channelId, 200L, 2L, PayloadCase.MESSAGE.getNumber());
-        persist(channelId, 300L, 3L, PayloadCase.MESSAGE.getNumber());
-
-        // when
-        final var actual =
-                repository.findByChannelIdAndMessageIdBetween(channelId, 0L, Long.MAX_VALUE, Direction.ASC, 10);
-
-        // then
-        assertThat(actual).extracting(ClprMessageDto::acknowledged).containsExactly(true, true, false);
-    }
-
-    /** Persists the channel that every message belongs to, and returns its id. */
-    private byte[] persistChannel(long ackedMessageId) {
-        final var channelId = domainBuilder.bytes(32);
-        domainBuilder
-                .clprChannel()
-                .customize(c -> c.ackedMessageId(ackedMessageId)
-                        .channelId(channelId)
-                        .createdTimestamp(1L)
-                        .nextMessageId(ackedMessageId + 2)
-                        .status(ClprChannelStatus.ACTIVE_VALUE)
-                        .timestampRange(Range.atLeast(1L)))
-                .persist();
-        return channelId;
     }
 
     private ClprMessage persist(byte[] channelId, long timestamp, long messageId, int type) {

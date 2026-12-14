@@ -23,11 +23,11 @@ import org.hiero.mirror.common.domain.clpr.ClprChannel;
 import org.hiero.mirror.common.domain.clpr.ClprConnector;
 import org.hiero.mirror.common.domain.clpr.ClprEndpointManifest;
 import org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration;
+import org.hiero.mirror.common.domain.clpr.ClprMessage;
 import org.hiero.mirror.rest.model.ClprChannelStatus;
 import org.hiero.mirror.restjava.common.RangeOperator;
 import org.hiero.mirror.restjava.dto.ClprChannelsRequest;
 import org.hiero.mirror.restjava.dto.ClprConnectorsRequest;
-import org.hiero.mirror.restjava.dto.ClprMessageDto;
 import org.hiero.mirror.restjava.dto.ClprMessagesRequest;
 import org.hiero.mirror.restjava.exception.EntityNotFoundException;
 import org.hiero.mirror.restjava.parameter.ClprId;
@@ -377,9 +377,9 @@ final class ClprServiceTest {
 
         // when / then
         assertThat(service.getMessages(request)).singleElement().satisfies(m -> {
-            assertThat(m.channelId()).isEqualTo(CHANNEL_ID);
-            assertThat(m.consensusTimestamp()).isEqualTo(150L);
-            assertThat(m.messageType()).isEqualTo(PayloadCase.MESSAGE.getNumber());
+            assertThat(m.getChannelId()).isEqualTo(CHANNEL_ID);
+            assertThat(m.getConsensusTimestamp()).isEqualTo(150L);
+            assertThat(m.getMessageType()).isEqualTo(PayloadCase.MESSAGE.getNumber());
         });
         verifyNoInteractions(channelRepository);
     }
@@ -557,8 +557,8 @@ final class ClprServiceTest {
         return Bound.of(params, "timestamp", null);
     }
 
-    private static ClprMessageDto message(long consensusTimestamp, int type) {
-        return ClprMessageDto.builder()
+    private static ClprMessage message(long consensusTimestamp, int type) {
+        return ClprMessage.builder()
                 .channelId(CHANNEL_ID)
                 .consensusTimestamp(consensusTimestamp)
                 .messageId(1L)
