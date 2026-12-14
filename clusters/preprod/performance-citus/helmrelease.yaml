@@ -14,7 +14,7 @@ spec:
         - values.yaml
         - values-prod.yaml
         - values-v2.yml
-      version: '0.168.0-rc1'
+      version: '0.169.0-rc2'
   dependsOn:
     - name: mirror
       namespace: common
@@ -64,8 +64,6 @@ spec:
       backup:
         enabled: false
       coordinator:
-        persistentVolume:
-          size: 409Gi
         resources:
           cpu: 6200m
           requests:
@@ -77,7 +75,7 @@ spec:
           shared_buffers: "7GB"
         resources:
           cpu: 6200m
-          memory: 24Gi
+          memory: 17Gi  # Excludes the huge pages pool for the 7GB shared_buffers
           requests:
             containers:
               patroni:
