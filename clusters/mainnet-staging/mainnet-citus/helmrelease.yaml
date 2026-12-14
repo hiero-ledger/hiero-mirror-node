@@ -14,7 +14,7 @@ spec:
         - values.yaml
         - values-prod.yaml
         - values-v2.yml
-      version: '0.168.0-rc2'
+      version: '0.169.0-rc2'
   dependsOn:
     - name: mirror
       namespace: common
@@ -138,7 +138,7 @@ spec:
               max_user_client_connections: 0
               max_user_connections: 0
         resources:
-          memory: 82Gi
+          memory: 62Gi  # Excludes the huge pages pool for the 20GB shared_buffers
     test:
       config:
         hiero:
