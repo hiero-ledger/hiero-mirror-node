@@ -64,8 +64,6 @@ spec:
       backup:
         enabled: false
       coordinator:
-        persistentVolume:
-          size: 409Gi
         resources:
           cpu: 6200m
           requests:
