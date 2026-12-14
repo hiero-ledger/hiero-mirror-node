@@ -56,6 +56,14 @@ spec:
         HIERO_MIRROR_MONITOR_NETWORK: "PREVIEWNET"
         HIERO_MIRROR_MONITOR_HEALTH_RELEASE_ENABLED: "false"
         HIERO_MIRROR_MONITOR_PUBLISH_SCENARIOS_PINGER_TPS: "0.5"
+    redis:
+      replica:
+        persistence:
+          storageClass: hyperdisk-balanced
+      sentinel:
+        persistence:
+          size: 4Gi     # The minimal allowed hyperdisk size
+          storageClass: hyperdisk-balanced
     rest:
       env:
         HIERO_MIRROR_REST_CHAINID: "0x129"
@@ -63,7 +71,15 @@ spec:
       coordinator:
         persistentVolume:
           size: 65Gi
+        resources:
+          cpu: 6200m
+          requests:
+            containers:
+              patroni:
+                cpu: 6200m
       worker:
+        config:
+          shared_buffers: 7GB
         overrides:
           - index: 0
             pods:
@@ -71,6 +87,13 @@ spec:
                 size: 203Gi # revert and manually recreate the pvc / cluster on next previewnet reset
         persistentVolume:
           size: 90Gi
+        resources:
+          cpu: 6200m
+          memory: 17Gi
+          requests:
+            containers:
+              patroni:
+                cpu: 6200m
     test:
       enabled: true
     web3:
