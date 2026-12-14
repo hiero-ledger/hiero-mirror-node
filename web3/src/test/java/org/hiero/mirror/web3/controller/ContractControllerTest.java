@@ -31,8 +31,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.hedera.hapi.node.base.ResponseCodeEnum;
-import io.micrometer.core.instrument.MeterRegistry;
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.annotation.Resource;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -50,8 +48,8 @@ import org.hiero.mirror.rest.model.SimulateCallResult;
 import org.hiero.mirror.rest.model.SimulateLog;
 import org.hiero.mirror.rest.model.SimulateResponse;
 import org.hiero.mirror.web3.ApiProperties;
+import org.hiero.mirror.web3.Web3IntegrationTest;
 import org.hiero.mirror.web3.Web3Properties;
-import org.hiero.mirror.web3.config.JacksonConfiguration;
 import org.hiero.mirror.web3.evm.exception.PrecompileNotSupportedException;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.exception.BlockNumberNotFoundException;
@@ -63,7 +61,6 @@ import org.hiero.mirror.web3.service.ContractExecutionService;
 import org.hiero.mirror.web3.service.ContractSimulateService;
 import org.hiero.mirror.web3.service.model.ContractExecutionResult;
 import org.hiero.mirror.web3.throttle.ThrottleManager;
-import org.hiero.mirror.web3.throttle.ThrottleProperties;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
@@ -93,24 +90,20 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
-import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.CannotCreateTransactionException;
 import tools.jackson.databind.json.JsonMapper;
 
-@ExtendWith({MockitoExtension.class, SpringExtension.class, OutputCaptureExtension.class})
-@WebMvcTest(controllers = ContractController.class)
-final class ContractControllerTest {
+@AutoConfigureMockMvc
+@ExtendWith({MockitoExtension.class, OutputCaptureExtension.class})
+final class ContractControllerTest extends Web3IntegrationTest {
 
     private static final String CALL_URI = "/api/v1/contracts/call";
     private static final String SIMULATE_URI = "/api/v1/contracts/simulate";
@@ -1599,30 +1592,5 @@ final class ContractControllerTest {
                 .willReturn(new SimulateResponse().result(List.of()));
 
         simulate(request).andExpect(status().isOk());
-    }
-
-    @TestConfiguration
-    @Import(JacksonConfiguration.class)
-    public static class TestConfig {
-
-        @Bean
-        EvmProperties evmProperties() {
-            return new EvmProperties();
-        }
-
-        @Bean
-        MeterRegistry meterRegistry() {
-            return new SimpleMeterRegistry();
-        }
-
-        @Bean
-        Web3Properties web3Properties() {
-            return new Web3Properties();
-        }
-
-        @Bean
-        ThrottleProperties throttleProperties() {
-            return new ThrottleProperties();
-        }
     }
 }
