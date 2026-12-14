@@ -232,6 +232,7 @@ func runFlywayMigration(pool *dockertest.Pool, network *dockertest.Network, para
 		"placeholders.partitionTimeInterval":            "'10 years'",
 		"placeholders.db-name":                          dbName,
 		"placeholders.db-user":                          ownerUsername,
+		"placeholders.tempSchema":                       "temporary",
 		"placeholders.topicRunningHashV2AddedTimestamp": "0",
 		"placeholders.transactionHashLookbackInterval":  "'60 days'",
 		"target": "latest",
