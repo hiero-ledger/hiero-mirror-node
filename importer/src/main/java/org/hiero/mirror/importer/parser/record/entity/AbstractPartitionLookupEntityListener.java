@@ -9,6 +9,7 @@ import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.StreamType;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.importer.db.TimePartitionService;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Base for listeners that maintain, per entity and time partition, the span of ids and consensus timestamps a time
@@ -29,18 +30,12 @@ public abstract class AbstractPartitionLookupEntityListener implements EntityLis
     }
 
     /**
-     * Merges the lookup of the partition containing the consensus timestamp, if there is one, into the context.
+     * Finds the name of the partition containing the consensus timestamp.
      *
      * @param consensusTimestamp The consensus timestamp of the row added to the table
-     * @param lookupFactory Creates the lookup of the row for a partition name
-     * @param idExtractor Extracts the lookup's identity, lookups with the same identity are merged
-     * @param mergeFunction Merges a lookup already in the context with a new one
+     * @return The partition name, or null if no partition contains the timestamp
      */
-    protected final <T> void mergeLookup(
-            final long consensusTimestamp,
-            final Function<String, T> lookupFactory,
-            final Function<T, Object> idExtractor,
-            final BinaryOperator<T> mergeFunction) {
+    protected final @Nullable String findPartition(final long consensusTimestamp) {
         // round down the seconds part of the consensus timestamp to achieve better cache hit rate
         final long seconds = Instant.ofEpochSecond(0, consensusTimestamp).getEpochSecond();
         final long fromSeconds = seconds - (seconds % FILE_CLOSE_INTERVAL_SECS);
@@ -50,10 +45,22 @@ public abstract class AbstractPartitionLookupEntityListener implements EntityLis
 
         for (final var partition : partitions) {
             if (partition.getTimestampRange().contains(consensusTimestamp)) {
-                final var lookup = lookupFactory.apply(partition.getName());
-                parserContext.merge(idExtractor.apply(lookup), lookup, mergeFunction);
-                return;
+                return partition.getName();
             }
         }
+
+        return null;
+    }
+
+    /**
+     * Merges the lookup into the context.
+     *
+     * @param lookup The lookup of the row for a partition
+     * @param idExtractor Extracts the lookup's identity, lookups with the same identity are merged
+     * @param mergeFunction Merges a lookup already in the context with a new one
+     */
+    protected final <T> void mergeLookup(
+            final T lookup, final Function<T, Object> idExtractor, final BinaryOperator<T> mergeFunction) {
+        parserContext.merge(idExtractor.apply(lookup), lookup, mergeFunction);
     }
 }

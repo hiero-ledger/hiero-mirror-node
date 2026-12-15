@@ -439,7 +439,7 @@ create table if not exists clpr_message_lookup
     primary key (channel_id, connector_id, partition)
 ) with (fillfactor = 70);
 
-create index if not exists clpr_message_lookup__channel_id_first_message_id
+create index if not exists clpr_message_lookup__first_message_id
     on clpr_message_lookup (channel_id, connector_id, first_message_id);
 
 create or replace procedure partition_clpr_message() as
@@ -518,7 +518,7 @@ create table if not exists clpr_message_lookup
     primary key (channel_id, connector_id, partition)
 ) with (fillfactor = 70);
 
-create index if not exists clpr_message_lookup__channel_id_first_message_id
+create index if not exists clpr_message_lookup__first_message_id
     on clpr_message_lookup (channel_id, connector_id, first_message_id);
 
 select create_distributed_table('clpr_message', 'channel_id', colocate_with => 'clpr_channel');

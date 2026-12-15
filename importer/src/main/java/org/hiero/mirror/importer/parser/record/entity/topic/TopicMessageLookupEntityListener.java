@@ -44,9 +44,13 @@ public class TopicMessageLookupEntityListener extends AbstractPartitionLookupEnt
 
     @Override
     public void onTopicMessage(TopicMessage topicMessage) throws ImporterException {
+        final var partition = findPartition(topicMessage.getConsensusTimestamp());
+        if (partition == null) {
+            return;
+        }
+
         mergeLookup(
-                topicMessage.getConsensusTimestamp(),
-                partition -> TopicMessageLookup.from(partition, topicMessage),
+                TopicMessageLookup.from(partition, topicMessage),
                 TopicMessageLookup::getId,
                 this::mergeTopicMessageLookup);
     }

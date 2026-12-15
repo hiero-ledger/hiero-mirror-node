@@ -20,7 +20,7 @@ import org.springframework.core.annotation.Order;
  */
 @Named
 @Order(4)
-public class ClprMessageLookupEntityListener extends AbstractPartitionLookupEntityListener {
+final class ClprMessageLookupEntityListener extends AbstractPartitionLookupEntityListener {
 
     private final EntityProperties entityProperties;
     private final RecordParserProperties parserProperties;
@@ -42,12 +42,12 @@ public class ClprMessageLookupEntityListener extends AbstractPartitionLookupEnti
 
     @Override
     public void onClprMessage(final ClprMessage clprMessage) throws ImporterException {
-        final long consensusTimestamp = clprMessage.getConsensusTimestamp();
-        mergeLookup(
-                consensusTimestamp,
-                partition -> ClprMessageLookup.forChannel(partition, clprMessage),
-                ClprMessageLookup::getId,
-                this::merge);
+        final var partition = findPartition(clprMessage.getConsensusTimestamp());
+        if (partition == null) {
+            return;
+        }
+
+        mergeLookup(ClprMessageLookup.forChannel(partition, clprMessage), ClprMessageLookup::getId, this::merge);
 
         // An empty connector id is the key of the channel's own lookup, so it must not be treated as a connector
         final var connectorId = clprMessage.getConnectorId();
@@ -55,11 +55,7 @@ public class ClprMessageLookupEntityListener extends AbstractPartitionLookupEnti
             return;
         }
 
-        mergeLookup(
-                consensusTimestamp,
-                partition -> ClprMessageLookup.forConnector(partition, clprMessage),
-                ClprMessageLookup::getId,
-                this::merge);
+        mergeLookup(ClprMessageLookup.forConnector(partition, clprMessage), ClprMessageLookup::getId, this::merge);
     }
 
     private ClprMessageLookup merge(final ClprMessageLookup cached, final ClprMessageLookup newValue) {

@@ -29,7 +29,7 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @RequiredArgsConstructor
-class ClprMessageLookupEntityListenerTest extends ImporterIntegrationTest {
+final class ClprMessageLookupEntityListenerTest extends ImporterIntegrationTest {
 
     private static final String CLPR_MESSAGE_TABLE_NAME = "clpr_message";
 

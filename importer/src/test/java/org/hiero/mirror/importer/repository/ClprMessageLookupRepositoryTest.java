@@ -9,7 +9,7 @@ import org.hiero.mirror.importer.ImporterIntegrationTest;
 import org.junit.jupiter.api.Test;
 
 @RequiredArgsConstructor
-class ClprMessageLookupRepositoryTest extends ImporterIntegrationTest {
+final class ClprMessageLookupRepositoryTest extends ImporterIntegrationTest {
 
     private final ClprMessageLookupRepository repository;
 
