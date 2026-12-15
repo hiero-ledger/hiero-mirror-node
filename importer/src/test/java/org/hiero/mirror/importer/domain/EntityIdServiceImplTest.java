@@ -29,6 +29,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @RequiredArgsConstructor
 @ExtendWith(OutputCaptureExtension.class)
@@ -62,6 +63,7 @@ class EntityIdServiceImplTest extends ImporterIntegrationTest {
 
     private final EntityRepository entityRepository;
     private final EntityIdService entityIdService;
+    private final TransactionTemplate transactionTemplate;
 
     private static Stream<Arguments> shardAndRealmData() {
         return Stream.of(Arguments.of(0L, 0L), Arguments.of(1L, 0L), Arguments.of(0L, 1L), Arguments.of(1L, 2L));
@@ -544,6 +546,28 @@ class EntityIdServiceImplTest extends ImporterIntegrationTest {
         entityIdService.notify(contract);
         var contractId = getProtoContractId(contract);
         assertThat(entityIdService.lookup(contractId)).isEmpty();
+    }
+
+    @Test
+    void lookupDuplicateEvmAddress() {
+        final var evmAddress = domainBuilder.evmAddress();
+        evmAddress[0] = 1;
+        final var contract = domainBuilder
+                .entity()
+                .customize(e -> e.alias(null).evmAddress(evmAddress).type(CONTRACT))
+                .persist();
+        final var account = domainBuilder
+                .entity()
+                .customize(e -> e.alias(evmAddress).evmAddress(evmAddress))
+                .persist();
+        final var accountId = AccountID.newBuilder()
+                .setAlias(DomainUtils.fromBytes(evmAddress))
+                .build();
+
+        final var resolved = transactionTemplate.execute(status -> entityIdService.lookup(accountId));
+
+        assertThat(resolved).isPresent();
+        assertThat(resolved.orElseThrow().getId()).isIn(contract.getId(), account.getId());
     }
 
     @Test
