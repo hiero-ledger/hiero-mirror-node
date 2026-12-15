@@ -5,7 +5,6 @@ package org.hiero.mirror.restjava.mapper;
 import static org.hiero.mirror.restjava.mapper.CommonMapper.QUALIFIER_TIMESTAMP;
 
 import com.hederahashgraph.api.proto.java.ClprMessagePayload.PayloadCase;
-import java.util.Objects;
 import org.hiero.mirror.rest.model.ClprMessage;
 import org.hiero.mirror.rest.model.ClprMessageReplyStatus;
 import org.hiero.mirror.rest.model.ClprMessageType;
@@ -42,14 +41,11 @@ public interface ClprMessageMapper
             return null;
         }
 
-        return switch (Objects.toString(
-                com.hederahashgraph.api.proto.java.ClprMessageReplyStatus.forNumber(number), null)) {
-            case "SUCCESS" -> ClprMessageReplyStatus.SUCCESS;
-            case "APPLICATION_ERROR" -> ClprMessageReplyStatus.APPLICATION_ERROR;
-            case "CONNECTOR_NOT_FOUND" -> ClprMessageReplyStatus.CONNECTOR_NOT_FOUND;
-            case "CONNECTOR_UNDERFUNDED" -> ClprMessageReplyStatus.CONNECTOR_UNDERFUNDED;
-            case "REDACTED" -> ClprMessageReplyStatus.REDACTED;
-            case "CHANNEL_CLOSED" -> ClprMessageReplyStatus.CHANNEL_CLOSED;
+        return switch (com.hederahashgraph.api.proto.java.ClprMessageReplyStatus.forNumber(number)) {
+            case SUCCESS -> ClprMessageReplyStatus.SUCCESS;
+            case APPLICATION_ERROR -> ClprMessageReplyStatus.APPLICATION_ERROR;
+            case CONNECTOR_NOT_FOUND -> ClprMessageReplyStatus.CONNECTOR_NOT_FOUND;
+            case CONNECTOR_UNDERFUNDED -> ClprMessageReplyStatus.CONNECTOR_UNDERFUNDED;
             case null, default -> ClprMessageReplyStatus.UNKNOWN;
         };
     }
