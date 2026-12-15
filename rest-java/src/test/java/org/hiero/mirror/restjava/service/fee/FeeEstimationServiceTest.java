@@ -44,7 +44,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.core.io.ClassPathResource;
 
 @RequiredArgsConstructor
@@ -79,6 +78,16 @@ final class FeeEstimationServiceTest extends RestJavaIntegrationTest {
 
     @ParameterizedTest(name = "{0}")
     @CsvSource(textBlock = """
+    # clpr
+    CLPRCREATECHANNEL       , 11000000
+    CLPRCREATECONNECTOR     , 11000000
+    CLPRDELETECHANNEL       , 11000000
+    CLPRDELETECONNECTOR     , 11000000
+    CLPRENDPOINTPUBLICATION , 0
+    CLPREVICTPEERENDPOINT   , 11000000
+    CLPRSUBMITBUNDLE        , 11000000
+    CLPRUPDATELEDGERCONFIGURATION, 11000000
+
     # consensus
     CONSENSUSCREATETOPIC    , 20300000000
     CONSENSUSDELETETOPIC    , 50000000
@@ -452,45 +461,6 @@ final class FeeEstimationServiceTest extends RestJavaIntegrationTest {
             } catch (IllegalArgumentException e) {
                 assertLimitOrUnknownType(e);
             }
-        }
-    }
-
-    @ParameterizedTest(name = "{0}")
-    @EnumSource(
-            value = TransactionType.class,
-            names = {
-                "CLPRCREATECHANNEL",
-                "CLPRCREATECONNECTOR",
-                "CLPRDELETECHANNEL",
-                "CLPRDELETECONNECTOR",
-                "CLPREVICTPEERENDPOINT",
-                "CLPRSUBMITBUNDLE",
-                "CLPRUPDATELEDGERCONFIGURATION"
-            })
-    void estimatesFeesForClprTransactionTypes(final TransactionType type) {
-        final var txn = toPbj(recordItemBuilder.lookup(type).get().build().getTransaction());
-
-        for (final var mode : FeeEstimateMode.values()) {
-            assertThat(service.estimateFees(txn, mode, 0).totalTinycents())
-                    .as("%s fee for %s", mode, type)
-                    .isPositive();
-        }
-    }
-
-    @Test
-    void clprEndpointPublicationIsFree() {
-        // Published by consensus nodes, so the fee schedule prices it at zero and exempts it from node and network
-        // fees.
-        final var txn = toPbj(recordItemBuilder
-                .lookup(TransactionType.CLPRENDPOINTPUBLICATION)
-                .get()
-                .build()
-                .getTransaction());
-
-        for (final var mode : FeeEstimateMode.values()) {
-            assertThat(service.estimateFees(txn, mode, 0).totalTinycents())
-                    .as("%s fee", mode)
-                    .isZero();
         }
     }
 
