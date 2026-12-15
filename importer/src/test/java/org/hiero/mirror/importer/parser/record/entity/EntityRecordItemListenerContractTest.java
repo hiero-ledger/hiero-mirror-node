@@ -5,12 +5,15 @@ package org.hiero.mirror.importer.parser.record.entity;
 import static com.hedera.services.stream.proto.ContractAction.CallerCase.CALLING_CONTRACT;
 import static com.hederahashgraph.api.proto.java.ContractUpdateTransactionBody.StakedIdCase.STAKEDID_NOT_SET;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.hiero.mirror.common.domain.entity.EntityType.ACCOUNT;
 import static org.hiero.mirror.common.domain.entity.EntityType.CONTRACT;
+import static org.hiero.mirror.common.domain.transaction.StateChangeTestUtils.clprChannelMapUpdate;
 import static org.hiero.mirror.common.util.DomainUtils.fromBytes;
 import static org.hiero.mirror.common.util.DomainUtils.toBytes;
 import static org.hiero.mirror.importer.TestUtils.toEntityTransaction;
 import static org.hiero.mirror.importer.TestUtils.toEntityTransactions;
+import static org.hiero.mirror.importer.config.CacheConfiguration.CACHE_ALIAS;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -57,6 +60,8 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.assertj.core.api.ObjectAssert;
+import org.hiero.mirror.common.domain.clpr.ClprChannel;
+import org.hiero.mirror.common.domain.clpr.ClprConnector;
 import org.hiero.mirror.common.domain.contract.Contract;
 import org.hiero.mirror.common.domain.contract.ContractAction;
 import org.hiero.mirror.common.domain.contract.ContractLog;
@@ -64,6 +69,7 @@ import org.hiero.mirror.common.domain.contract.ContractResult;
 import org.hiero.mirror.common.domain.contract.ContractState;
 import org.hiero.mirror.common.domain.contract.ContractStateChange;
 import org.hiero.mirror.common.domain.entity.Entity;
+import org.hiero.mirror.common.domain.entity.EntityHistory;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.entity.EntityTransaction;
 import org.hiero.mirror.common.domain.hook.AbstractHook;
@@ -71,8 +77,11 @@ import org.hiero.mirror.common.domain.hook.HookExtensionPoint;
 import org.hiero.mirror.common.domain.hook.HookType;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.common.domain.transaction.RecordItem;
+import org.hiero.mirror.common.domain.transaction.StateChangeContext.ClprChannelEntry;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.importer.TestUtils;
+import org.hiero.mirror.importer.repository.ClprChannelRepository;
+import org.hiero.mirror.importer.repository.ClprConnectorRepository;
 import org.hiero.mirror.importer.repository.ContractActionRepository;
 import org.hiero.mirror.importer.repository.ContractLogRepository;
 import org.hiero.mirror.importer.repository.ContractStateChangeRepository;
@@ -85,12 +94,18 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.cache.CacheManager;
 import org.springframework.data.util.Version;
 
 @RequiredArgsConstructor
 final class EntityRecordItemListenerContractTest extends AbstractEntityRecordItemListenerTest {
 
     private static final Version HAPI_VERSION_0_23_0 = new Version(0, 23, 0);
+    private final @Qualifier(CACHE_ALIAS) CacheManager cacheManager;
+    private final ClprChannelRepository clprChannelRepository;
+    private final ClprConnectorRepository clprConnectorRepository;
     private final ContractActionRepository contractActionRepository;
     private final ContractLogRepository contractLogRepository;
     private final ContractStateChangeRepository contractStateChangeRepository;
@@ -573,6 +588,53 @@ final class EntityRecordItemListenerContractTest extends AbstractEntityRecordIte
                         .returns(false, Entity::getDeclineReward));
     }
 
+    @SuppressWarnings("deprecation")
+    @Test
+    void contractCreateInvalidProxyAccountId() {
+        var invalidProxy =
+                AccountID.newBuilder().setShardNum(5000).setAccountNum(1).build();
+        var recordItem = recordItemBuilder
+                .contractCreate()
+                .recordItem(r -> r.hapiVersion(RecordFile.HAPI_VERSION_0_27_0))
+                .transactionBody(b -> b.clearAutoRenewAccountId().setProxyAccountID(invalidProxy))
+                .build();
+        var entityId =
+                EntityId.of(recordItem.getTransactionRecord().getReceipt().getContractID());
+
+        parseRecordItemAndCommit(recordItem);
+
+        assertThat(transactionRepository.count()).isEqualTo(1L);
+        assertThat(entityRepository.findById(entityId.getId()))
+                .get()
+                .returns(null, Entity::getProxyAccountId)
+                .returns(CONTRACT, Entity::getType);
+    }
+
+    @SuppressWarnings("deprecation")
+    @Test
+    void contractUpdateInvalidProxyAccountId() {
+        var setupResult = setupContract(CONTRACT_ID, ContractIdType.PLAIN, true, true, c -> c.obtainerId(null));
+        var invalidProxy =
+                AccountID.newBuilder().setShardNum(5000).setAccountNum(1).build();
+        var transaction =
+                contractUpdateAllTransaction(setupResult.protoContractId, true, b -> b.setProxyAccountID(invalidProxy));
+        var transactionBody = getTransactionBody(transaction);
+        var txnRecord = getContractTransactionRecord(transactionBody, ContractTransactionType.UPDATE);
+
+        parseRecordItemAndCommit(RecordItem.builder()
+                .hapiVersion(RecordFile.HAPI_VERSION_0_27_0)
+                .transactionRecord(txnRecord)
+                .transaction(transaction)
+                .build());
+
+        assertThat(transactionRepository.count()).isEqualTo(1L);
+        assertThat(entityRepository.findById(setupResult.entity.getId()))
+                .get()
+                .returns("contract update memo", Entity::getMemo)
+                .returns(false, Entity::getDeleted)
+                .returns(setupResult.entity.getProxyAccountId(), Entity::getProxyAccountId);
+    }
+
     @Test
     void contractUpdateAllWithMemoToExisting() {
         // first create the contract
@@ -717,16 +779,7 @@ final class EntityRecordItemListenerContractTest extends AbstractEntityRecordIte
         parseRecordItemAndCommit(recordItem);
 
         // then
-        softly.assertThat(entityRepository.findAll())
-                .hasSize(1)
-                .first()
-                .returns(entityId.getId(), Entity::getId)
-                .returns(entityId.getNum(), Entity::getNum)
-                .returns(entityId.getRealm(), Entity::getRealm)
-                .returns(entityId.getShard(), Entity::getShard)
-                .returns(recordItem.getConsensusTimestamp(), Entity::getTimestampLower)
-                .returns(null, Entity::getTimestampUpper)
-                .returns(CONTRACT, Entity::getType);
+        softly.assertThat(entityRepository.count()).isZero();
         softly.assertThat(entityHistoryRepository.count()).isZero();
         softly.assertThat(contractRepository.findAll())
                 .hasSize(1)
@@ -766,18 +819,143 @@ final class EntityRecordItemListenerContractTest extends AbstractEntityRecordIte
                 .returns(entity.getNum(), Entity::getNum)
                 .returns(entity.getRealm(), Entity::getRealm)
                 .returns(entity.getShard(), Entity::getShard)
-                .returns(recordItem.getConsensusTimestamp(), Entity::getTimestampLower)
-                .returns(null, Entity::getTimestampUpper)
+                .returns(entity.getTimestampRange(), Entity::getTimestampRange)
                 .returns(CONTRACT, Entity::getType);
-        softly.assertThat(entityHistoryRepository.findAll())
-                .hasSize(1)
-                .extracting(e -> e.getType())
-                .containsOnly(CONTRACT);
+        softly.assertThat(entityHistoryRepository.count()).isZero();
         softly.assertThat(contractRepository.findAll())
                 .hasSize(1)
                 .first()
                 .returns(contract.getId(), Contract::getId)
                 .returns(runtimeBytecode, Contract::getRuntimeBytecode);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void contractUpdateSidecarMigrationDeleted(final boolean singleRecordFile) {
+        // given
+        final var entity = domainBuilder
+                .entity()
+                .customize(e -> e.deleted(false).type(CONTRACT))
+                .persist();
+        final var contractId = entity.toEntityId().toContractID();
+        final var contractDelete = recordItemBuilder
+                .contractDelete()
+                .transactionBody(b -> b.setContractID(contractId))
+                .receipt(r -> r.setContractID(contractId))
+                .build();
+        final var migrationUpdate = sidecarMigrationContractUpdate(contractId);
+
+        // when
+        if (singleRecordFile) {
+            parseRecordItemsAndCommit(List.of(contractDelete, migrationUpdate));
+        } else {
+            parseRecordItemAndCommit(contractDelete);
+            parseRecordItemAndCommit(migrationUpdate);
+        }
+
+        // then
+        final long deleteTimestamp = contractDelete.getConsensusTimestamp();
+        softly.assertThat(entityRepository.findById(entity.getId()))
+                .get()
+                .returns(true, Entity::getDeleted)
+                .returns(deleteTimestamp, Entity::getTimestampLower)
+                .returns(CONTRACT, Entity::getType);
+        softly.assertThat(findHistory(EntityHistory.class))
+                .extracting(EntityHistory::getDeleted, EntityHistory::getTimestampRange)
+                .containsExactly(tuple(false, Range.closedOpen(entity.getTimestampLower(), deleteTimestamp)));
+    }
+
+    @Test
+    void contractUpdateSidecarMigrationThenSystemUndelete() {
+        // given
+        final var entity = domainBuilder
+                .entity()
+                .customize(e -> e.deleted(true).type(CONTRACT))
+                .persist();
+        final var contractId = entity.toEntityId().toContractID();
+        final var migrationUpdate = sidecarMigrationContractUpdate(contractId);
+        final var systemUndelete = recordItemBuilder
+                .systemUndelete()
+                .transactionBody(b -> b.clearFileID().setContractID(contractId))
+                .receipt(r -> r.setContractID(contractId))
+                .build();
+
+        // when
+        parseRecordItemsAndCommit(List.of(migrationUpdate, systemUndelete));
+
+        // then
+        softly.assertThat(entityRepository.findById(entity.getId()))
+                .get()
+                .returns(false, Entity::getDeleted)
+                .returns(systemUndelete.getConsensusTimestamp(), Entity::getTimestampLower);
+    }
+
+    @ParameterizedTest
+    @CsvSource(textBlock = """
+            false, true
+            false, false
+            # clear cache after the delete to test the scenario the evm address is looked up from db
+            true, false
+            """)
+    void contractDeleteThenCreateWithSameEvmAddress(final boolean clearCache, final boolean singleRecordFile) {
+        // given
+        final var evmAddress = domainBuilder.evmAddress();
+        final var evmContractId =
+                ContractID.newBuilder().setEvmAddress(fromBytes(evmAddress)).build();
+        final var contractCreate = contractCreateRecordItem(evmAddress);
+        final var deletedContractId =
+                contractCreate.getTransactionRecord().getReceipt().getContractID();
+        final var contractDelete = recordItemBuilder
+                .contractDelete()
+                .transactionBody(b -> b.setContractID(evmContractId))
+                .receipt(r -> r.setContractID(deletedContractId))
+                .build();
+        final var callAfterDelete = failedContractCall(evmContractId, ResponseCodeEnum.CONTRACT_DELETED);
+        final var contractRecreate = contractCreateRecordItem(evmAddress);
+        final var callAfterRecreate = failedContractCall(evmContractId, ResponseCodeEnum.INSUFFICIENT_ACCOUNT_BALANCE);
+        final var recordItems = new ArrayList<>(List.of(contractCreate, contractDelete));
+
+        // when
+        if (!singleRecordFile) {
+            parseRecordItemsAndCommit(recordItems);
+            recordItems.clear();
+        }
+
+        if (clearCache) {
+            resetCacheManager(cacheManager);
+        }
+
+        recordItems.addAll(List.of(callAfterDelete, contractRecreate, callAfterRecreate));
+        parseRecordItemsAndCommit(recordItems);
+
+        // then
+        final var deleted = EntityId.of(deletedContractId);
+        final var recreated =
+                EntityId.of(contractRecreate.getTransactionRecord().getReceipt().getContractID());
+        assertAll(
+                () -> assertThat(recreated).isNotEqualTo(deleted),
+                () -> assertThat(entityRepository.findById(deleted.getId()))
+                        .get()
+                        .returns(true, Entity::getDeleted)
+                        .returns(evmAddress, Entity::getEvmAddress),
+                () -> assertThat(entityRepository.findById(recreated.getId()))
+                        .get()
+                        .returns(false, Entity::getDeleted)
+                        .returns(evmAddress, Entity::getEvmAddress),
+                () -> assertThat(entityRepository.findByEvmAddress(evmAddress)).hasValue(recreated.getId()),
+                () -> assertThat(getDbTransaction(
+                                        contractDelete.getTransactionRecord().getConsensusTimestamp())
+                                .getEntityId())
+                        .isEqualTo(deleted),
+                () -> assertThat(getDbTransaction(
+                                        callAfterDelete.getTransactionRecord().getConsensusTimestamp())
+                                .getEntityId())
+                        .as("The evm address doesn't resolve to the deleted contract")
+                        .isNull(),
+                () -> assertThat(getDbTransaction(
+                                        callAfterRecreate.getTransactionRecord().getConsensusTimestamp())
+                                .getEntityId())
+                        .isEqualTo(recreated));
     }
 
     @ParameterizedTest
@@ -1007,6 +1185,43 @@ final class EntityRecordItemListenerContractTest extends AbstractEntityRecordIte
                 () -> assertContractCallResult(contractCallTransactionBody, txnRecord),
                 () -> assertContractStateChanges(recordItem),
                 () -> assertEntityTransactions(recordItem));
+    }
+
+    @Test
+    void contractCallWithClprStateChangeWiring() {
+        // given -- confirms EntityRecordItemListener actually invokes ClprStateChangeHandler.process(). The channel
+        // and connector must pre-exist since skipPartialUpdate drops a patch/removal with no prior create.
+        final var existingChannel = domainBuilder.clprChannel().persist();
+        final var channelId = existingChannel.getChannelId();
+        final var clprChannelValue = com.hederahashgraph.api.proto.java.ClprChannel.newBuilder()
+                .setChannelId(DomainUtils.fromBytes(channelId))
+                .setStatus(com.hederahashgraph.api.proto.java.ClprChannelStatus.PAUSED)
+                .build();
+        final var existingConnector = domainBuilder.clprConnector().persist();
+        final var removedConnectorKey = com.hederahashgraph.api.proto.java.ClprConnectorKey.newBuilder()
+                .setChannelId(DomainUtils.fromBytes(existingConnector.getChannelId()))
+                .setConnectorId(DomainUtils.fromBytes(existingConnector.getConnectorId()))
+                .build();
+        final var recordItem = recordItemBuilder
+                .contractCall()
+                .recordItem(r -> r.clprContextBuilder()
+                        .clprChannels(List.of(new ClprChannelEntry(
+                                DomainUtils.fromBytes(channelId), clprChannelMapUpdate(clprChannelValue))))
+                        .clprConnectorsRemoved(List.of(removedConnectorKey)))
+                .build();
+
+        // when
+        parseRecordItemAndCommit(recordItem);
+
+        // then
+        assertThat(clprChannelRepository.findAll())
+                .singleElement()
+                .returns(channelId, ClprChannel::getChannelId)
+                .returns(com.hederahashgraph.api.proto.java.ClprChannelStatus.PAUSED_VALUE, ClprChannel::getStatus);
+        assertThat(clprConnectorRepository.findAll())
+                .singleElement()
+                .returns(existingConnector.getConnectorId(), ClprConnector::getConnectorId)
+                .returns(true, ClprConnector::getDeleted);
     }
 
     @Test
@@ -1697,6 +1912,24 @@ final class EntityRecordItemListenerContractTest extends AbstractEntityRecordIte
                 status.getNumber());
     }
 
+    private RecordItem contractCreateRecordItem(final byte[] evmAddress) {
+        return recordItemBuilder
+                .contractCreate()
+                .record(r -> r.getContractCreateResultBuilder().setEvmAddress(BytesValue.of(fromBytes(evmAddress))))
+                .build();
+    }
+
+    // A failed contract call has no contract id in its receipt, so it's resolved from the evm address in the body
+    private RecordItem failedContractCall(final ContractID contractId, final ResponseCodeEnum status) {
+        return recordItemBuilder
+                .contractCall(contractId)
+                .receipt(r -> r.clearContractID())
+                .record(r -> r.clearContractCallResult())
+                .sidecarRecords(List::clear)
+                .status(status)
+                .build();
+    }
+
     private Transaction contractUpdateAllTransaction(boolean setMemoWrapperOrMemo) {
         return contractUpdateAllTransaction(CONTRACT_ID, setMemoWrapperOrMemo);
     }
@@ -1902,6 +2135,20 @@ final class EntityRecordItemListenerContractTest extends AbstractEntityRecordIte
         }
     }
 
+    private RecordItem sidecarMigrationContractUpdate(final ContractID contractId) {
+        final var contractBytecode = ContractBytecode.newBuilder()
+                .setContractId(contractId)
+                .setRuntimeBytecode(fromBytes(domainBuilder.bytes(32)));
+        final var sidecar =
+                TransactionSidecarRecord.newBuilder().setMigration(true).setBytecode(contractBytecode);
+        return recordItemBuilder
+                .contractUpdate()
+                .sidecarRecords(s -> s.add(sidecar))
+                .receipt(r -> r.setContractID(contractId))
+                .transactionBody(b -> b.setContractID(contractId))
+                .build();
+    }
+
     private SetupResult setupContract(
             ContractID contractId, ContractIdType contractIdType, boolean persist, boolean cache) {
         return setupContract(contractId, contractIdType, persist, cache, null);
@@ -1916,11 +2163,13 @@ final class EntityRecordItemListenerContractTest extends AbstractEntityRecordIte
         EntityId entityId = EntityId.of(contractId);
         byte[] evmAddress = getEvmAddress(contractIdType, entityId);
         ContractID protoContractId = getContractId(CONTRACT_ID, evmAddress);
-        var builder = domainBuilder.entity().customize(c -> c.evmAddress(evmAddress)
-                .id(entityId.getId())
-                .num(entityId.getNum())
-                .ethereumNonce(1L)
-                .type(CONTRACT));
+        var builder = domainBuilder
+                .entity()
+                .customize(c -> c.evmAddress(evmAddress)
+                        .id(entityId.getId())
+                        .num(entityId.getNum())
+                        .ethereumNonce(1L)
+                        .type(CONTRACT));
         if (customizer != null) {
             builder.customize(customizer);
         }

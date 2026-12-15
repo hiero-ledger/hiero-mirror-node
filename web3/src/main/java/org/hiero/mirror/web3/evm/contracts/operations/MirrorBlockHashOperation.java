@@ -3,14 +3,15 @@
 package org.hiero.mirror.web3.evm.contracts.operations;
 
 import jakarta.inject.Named;
-import org.apache.commons.lang3.StringUtils;
+import java.util.Objects;
 import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.apache.tuweni.units.bigints.UInt256;
-import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
-import org.hiero.mirror.web3.repository.RecordFileRepository;
+import org.hiero.mirror.web3.service.RecordFileService;
+import org.hiero.mirror.web3.state.Utils;
+import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hyperledger.besu.datatypes.Hash;
 import org.hyperledger.besu.evm.EVM;
 import org.hyperledger.besu.evm.frame.BlockValues;
@@ -27,7 +28,7 @@ import org.hyperledger.besu.evm.operation.BlockHashOperation;
 class MirrorBlockHashOperation extends BlockHashOperation {
 
     private final EvmProperties evmProperties;
-    private final RecordFileRepository recordFileRepository;
+    private final RecordFileService recordFileService;
 
     /**
      * Instantiates a new Block hash operation.
@@ -35,10 +36,10 @@ class MirrorBlockHashOperation extends BlockHashOperation {
      * @param gasCalculator the gas calculator
      */
     MirrorBlockHashOperation(
-            GasCalculator gasCalculator, EvmProperties evmProperties, RecordFileRepository recordFileRepository) {
+            GasCalculator gasCalculator, EvmProperties evmProperties, RecordFileService recordFileService) {
         super(gasCalculator);
         this.evmProperties = evmProperties;
-        this.recordFileRepository = recordFileRepository;
+        this.recordFileService = recordFileService;
     }
 
     @Override
@@ -59,28 +60,49 @@ class MirrorBlockHashOperation extends BlockHashOperation {
         final BlockValues blockValues = frame.getBlockValues();
         final long currentBlockNumber = blockValues.getNumber();
 
-        if (currentBlockNumber <= 0
+        if (soughtBlock < 0
+                || currentBlockNumber <= 0
                 || soughtBlock > currentBlockNumber
-                || soughtBlock <= currentBlockNumber - evmProperties.getBlockHashWindow()) {
+                || soughtBlock < currentBlockNumber - evmProperties.getBlockHashWindow()) {
             frame.pushStackItem(Bytes32.ZERO);
+        } else if (isSimulatedBlock(soughtBlock)) {
+            // Simulated blocks are not in the database.
+            frame.pushStackItem(Objects.requireNonNull(ContractCallContext.get().getSimulateContext())
+                    .blockHash(soughtBlock));
         } else if (currentBlockNumber == soughtBlock) {
             final var latestBlock = ContractCallContext.get().getRecordFile();
-            final var blockHash = getBlockHash(latestBlock);
-            frame.pushStackItem(blockHash);
+            final var blockHash = Utils.toBlockHash(latestBlock);
+            frame.pushStackItem(blockHash.getBytes());
         } else {
             final Hash blockHash = getBlockHash(soughtBlock);
-            frame.pushStackItem(blockHash);
+            frame.pushStackItem(blockHash.getBytes());
         }
 
         return new OperationResult(cost, null);
     }
 
-    private Hash getBlockHash(long blockNumber) {
-        final var recordFile = recordFileRepository.findByIndex(blockNumber);
-        return recordFile.map(this::getBlockHash).orElse(Hash.ZERO);
+    private static boolean isSimulatedBlock(final long blockNumber) {
+        final var simulateContext = ContractCallContext.get().getSimulateContext();
+        return simulateContext != null && simulateContext.isSimulatedBlock(blockNumber);
     }
 
-    private Hash getBlockHash(RecordFile recordFile) {
-        return Hash.fromHexString(StringUtils.substring(recordFile.getHash(), 0, 64));
+    private Hash getBlockHash(long blockNumber) {
+        final var earliest = recordFileService.findByBlockType(BlockType.EARLIEST);
+        if (earliest.isEmpty() || blockNumber < earliest.get().getIndex()) {
+            return Hash.ZERO;
+        }
+
+        final var missingBlockIndexes = ContractCallContext.get().getMissingBlockIndexes();
+        if (missingBlockIndexes.contains(blockNumber)) {
+            return Hash.ZERO;
+        }
+
+        final var recordFile = recordFileService.findByIndex(blockNumber);
+        if (recordFile.isEmpty()) {
+            missingBlockIndexes.add(blockNumber);
+            return Hash.ZERO;
+        }
+
+        return Utils.toBlockHash(recordFile.get());
     }
 }

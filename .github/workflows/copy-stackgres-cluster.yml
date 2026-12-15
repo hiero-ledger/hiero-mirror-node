@@ -41,15 +41,15 @@ on:
         type: string
       target_cluster_location:
         type: string
-        default: "us-central1"
+        default: "us-east1"
         required: true
       target_cluster_name:
         type: string
-        default: "mainnet-staging-na"
+        default: "mainnet-staging"
         required: true
       target_default_pool:
         type: string
-        default: "mainnet-staging-na"
+        default: "mainnet-staging"
         required: true
       target_project:
         type: string
@@ -114,15 +114,15 @@ on:
         required: false
         type: string
       target_cluster_location:
-        default: "us-central1"
+        default: "us-east1"
         description: "Target: GKE location (zone or region)"
         required: true
       target_cluster_name:
-        default: "mainnet-staging-na"
+        default: "mainnet-staging"
         description: "Target: GKE cluster name"
         required: true
       target_default_pool:
-        default: "mainnet-staging-na"
+        default: "mainnet-staging"
         description: "Target: default pool name"
         required: true
       target_project:
@@ -177,7 +177,7 @@ jobs:
 
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@bf7454d06d71f1098171f2acdf0cd4708d7b5920 # v2.20.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -185,7 +185,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
-          fetch-depth: 0
 
       - name: Ensure jq is available
         run: jq --version || (sudo apt-get update && sudo apt-get install -y jq)
@@ -270,7 +269,7 @@ jobs:
           version: v2.3.0
 
       - name: Setup Flux CLI
-        uses: fluxcd/flux2/action@16602fa989daa99762f1c6d1186ae2ad1c735815 # v2.9.3
+        uses: fluxcd/flux2/action@23dcfe98fe672acdf44ecd9c60cbac41b57f5de8 # v2.10.1
         with:
           version: v2.3.0
 
@@ -308,7 +307,7 @@ jobs:
 
       - name: Upload k6 test report
         if: ${{ inputs.run_k6_test == true && inputs.collect_k6_report == true }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: k6-test-report
           path: /tmp/mirrornode-k6-test-report/

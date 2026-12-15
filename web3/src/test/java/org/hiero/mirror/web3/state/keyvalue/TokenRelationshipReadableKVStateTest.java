@@ -7,16 +7,19 @@ import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import com.hedera.hapi.node.base.AccountID;
 import com.hedera.hapi.node.base.TokenID;
 import com.hedera.hapi.node.state.common.EntityIDPair;
 import com.hedera.hapi.node.state.token.TokenRelation;
+import com.hedera.pbj.runtime.io.buffer.Bytes;
 import java.util.Optional;
 import org.hiero.mirror.common.CommonProperties;
 import org.hiero.mirror.common.domain.DomainBuilder;
 import org.hiero.mirror.common.domain.SystemEntity;
+import org.hiero.mirror.common.domain.token.Token;
 import org.hiero.mirror.common.domain.token.TokenAccount;
 import org.hiero.mirror.common.domain.token.TokenFreezeStatusEnum;
 import org.hiero.mirror.common.domain.token.TokenKycStatusEnum;
@@ -137,6 +140,21 @@ class TokenRelationshipReadableKVStateTest {
     }
 
     @Test
+    void getWithAliasAccountIDReturnsNull() {
+        final var aliasAccountId = AccountID.newBuilder()
+                .shardNum(1L)
+                .realmNum(2L)
+                .alias(Bytes.wrap(domainBuilder.evmAddress()))
+                .build();
+        final var entityIDPair = EntityIDPair.newBuilder()
+                .tokenId(TOKEN_ID)
+                .accountId(aliasAccountId)
+                .build();
+        assertThat(tokenRelationshipReadableKVState.get(entityIDPair)).isNull();
+        verifyNoInteractions(tokenAccountRepository);
+    }
+
+    @Test
     void getWithTokenAccountNullReturnsNull() {
         final var entityIDPair = EntityIDPair.newBuilder()
                 .tokenId(TOKEN_ID)
@@ -144,6 +162,33 @@ class TokenRelationshipReadableKVStateTest {
                 .build();
         when(contractCallContext.getTimestamp()).thenReturn(Optional.empty());
         when(tokenAccountRepository.findById(any())).thenReturn(Optional.empty());
+        assertThat(tokenRelationshipReadableKVState.get(entityIDPair)).isNull();
+    }
+
+    @Test
+    void getWithDissociatedTokenAccountReturnsNull() {
+        setUpTokenAccount();
+        tokenAccount.setAssociated(false);
+        final var entityIDPair = EntityIDPair.newBuilder()
+                .tokenId(TOKEN_ID)
+                .accountId(ACCOUNT_ID)
+                .build();
+        when(contractCallContext.getTimestamp()).thenReturn(Optional.empty());
+        when(tokenAccountRepository.findById(any())).thenReturn(Optional.of(tokenAccount));
+        assertThat(tokenRelationshipReadableKVState.get(entityIDPair)).isNull();
+    }
+
+    @Test
+    void getWithDissociatedTokenAccountHistoricalReturnsNull() {
+        setUpTokenAccount();
+        tokenAccount.setAssociated(false);
+        final var entityIDPair = EntityIDPair.newBuilder()
+                .tokenId(TOKEN_ID)
+                .accountId(ACCOUNT_ID)
+                .build();
+        when(contractCallContext.getTimestamp()).thenReturn(timestamp);
+        when(tokenAccountRepository.findByIdAndTimestamp(anyLong(), anyLong(), anyLong()))
+                .thenReturn(Optional.of(tokenAccount));
         assertThat(tokenRelationshipReadableKVState.get(entityIDPair)).isNull();
     }
 
@@ -183,7 +228,8 @@ class TokenRelationshipReadableKVStateTest {
                 .automaticAssociation(true)
                 .build();
         when(contractCallContext.getTimestamp()).thenReturn(timestamp);
-        when(tokenRepository.findTypeByTokenId(anyLong())).thenReturn(Optional.of(TokenTypeEnum.FUNGIBLE_COMMON));
+        when(tokenRepository.findByTokenIdAndTimestamp(anyLong(), anyLong()))
+                .thenReturn(Optional.of(tokenWithType(TokenTypeEnum.FUNGIBLE_COMMON)));
         when(tokenAccountRepository.findByIdAndTimestamp(anyLong(), anyLong(), anyLong()))
                 .thenReturn(Optional.of(tokenAccount));
         when(tokenBalanceRepository.findHistoricalTokenBalanceUpToTimestamp(anyLong(), anyLong(), anyLong(), anyLong()))
@@ -237,7 +283,8 @@ class TokenRelationshipReadableKVStateTest {
                 .automaticAssociation(true)
                 .build();
         when(contractCallContext.getTimestamp()).thenReturn(timestamp);
-        when(tokenRepository.findTypeByTokenId(anyLong())).thenReturn(Optional.of(TokenTypeEnum.NON_FUNGIBLE_UNIQUE));
+        when(tokenRepository.findByTokenIdAndTimestamp(anyLong(), anyLong()))
+                .thenReturn(Optional.of(tokenWithType(TokenTypeEnum.NON_FUNGIBLE_UNIQUE)));
         when(tokenAccountRepository.findByIdAndTimestamp(anyLong(), anyLong(), anyLong()))
                 .thenReturn(Optional.of(tokenAccount));
         when(nftRepository.nftBalanceByAccountIdTokenIdAndTimestamp(anyLong(), anyLong(), anyLong()))
@@ -277,5 +324,9 @@ class TokenRelationshipReadableKVStateTest {
                         .automaticAssociation(true)
                         .createdTimestamp(timestamp.get()))
                 .get();
+    }
+
+    private Token tokenWithType(final TokenTypeEnum type) {
+        return domainBuilder.token().customize(t -> t.type(type)).get();
     }
 }

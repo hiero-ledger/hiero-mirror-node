@@ -9,13 +9,16 @@ import com.hedera.hapi.node.base.ContractID;
 import com.hedera.hapi.node.base.FileID;
 import com.hedera.hapi.node.base.HederaFunctionality;
 import com.hedera.hapi.node.base.NftID;
+import com.hedera.hapi.node.base.PendingAirdropId;
 import com.hedera.hapi.node.base.TokenID;
 import com.hedera.hapi.node.state.contract.Bytecode;
 import com.hedera.hapi.node.state.contract.SlotKey;
 import com.hedera.hapi.node.state.contract.SlotValue;
 import com.hedera.hapi.node.state.file.File;
 import com.hedera.hapi.node.state.token.Account;
+import com.hedera.hapi.node.state.token.AccountPendingAirdrop;
 import com.hedera.hapi.node.state.token.Nft;
+import com.hedera.hapi.node.state.token.Token;
 import com.hedera.hapi.node.state.token.TokenRelation;
 import com.hedera.hapi.node.transaction.ExchangeRate;
 import com.hedera.hapi.node.transaction.TransactionBody;
@@ -28,17 +31,18 @@ import com.hedera.node.app.service.contract.impl.state.ContractStateStore;
 import com.hedera.node.app.service.file.FileMetadata;
 import com.hedera.node.app.service.file.ReadableFileStore;
 import com.hedera.node.app.service.token.ReadableAccountStore;
+import com.hedera.node.app.service.token.ReadableAirdropStore;
 import com.hedera.node.app.service.token.ReadableNftStore;
 import com.hedera.node.app.service.token.ReadableTokenRelationStore;
 import com.hedera.node.app.service.token.ReadableTokenStore;
 import com.hedera.node.app.spi.authorization.Authorizer;
-import com.hedera.node.app.spi.fees.FeeCalculatorFactory;
 import com.hedera.node.app.spi.fees.FeeContext;
 import com.hedera.node.app.spi.fees.Fees;
 import com.hedera.node.app.spi.fees.SimpleFeeCalculator;
 import com.hedera.node.app.spi.store.ReadableStoreFactory;
 import com.hedera.pbj.runtime.io.buffer.Bytes;
 import com.swirlds.config.api.Configuration;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
@@ -46,7 +50,6 @@ import org.hiero.mirror.common.CommonProperties;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 
-@RequiredArgsConstructor
 final class FeeEstimationFeeContext implements FeeContext {
 
     private static final ConfigProviderImpl CONFIG_PROVIDER = new ConfigProviderImpl(
@@ -96,6 +99,23 @@ final class FeeEstimationFeeContext implements FeeContext {
 
         @Override
         public long sizeOfAccountState() {
+            return 0;
+        }
+    };
+
+    private static final ReadableAirdropStore EMPTY_AIRDROP_STORE = new ReadableAirdropStore() {
+        @Override
+        public AccountPendingAirdrop get(final PendingAirdropId airdropId) {
+            return null;
+        }
+
+        @Override
+        public boolean exists(final PendingAirdropId airdropId) {
+            return false;
+        }
+
+        @Override
+        public long sizeOfState() {
             return 0;
         }
     };
@@ -187,8 +207,19 @@ final class FeeEstimationFeeContext implements FeeContext {
 
     private final TransactionBody body;
     private final FeeTopicStore topicStore;
-    private final FeeTokenStore tokenStore;
     private final int throttleUtilization;
+    private final ReadableTokenStore cachedTokenStore;
+
+    FeeEstimationFeeContext(
+            final TransactionBody body,
+            final FeeTopicStore topicStore,
+            final FeeTokenStore tokenStore,
+            final int throttleUtilization) {
+        this.body = body;
+        this.topicStore = topicStore;
+        this.throttleUtilization = throttleUtilization;
+        this.cachedTokenStore = new CachedReadableTokenStore(tokenStore);
+    }
 
     @Override
     @SuppressWarnings("unchecked")
@@ -197,10 +228,13 @@ final class FeeEstimationFeeContext implements FeeContext {
             return (T) topicStore;
         }
         if (storeInterface == ReadableTokenStore.class) {
-            return (T) tokenStore;
+            return (T) cachedTokenStore;
         }
         if (storeInterface == ReadableAccountStore.class) {
             return (T) EMPTY_ACCOUNT_STORE;
+        }
+        if (storeInterface == ReadableAirdropStore.class) {
+            return (T) EMPTY_AIRDROP_STORE;
         }
         if (storeInterface == ContractStateStore.class) {
             return (T) EMPTY_CONTRACT_STATE_STORE;
@@ -244,12 +278,6 @@ final class FeeEstimationFeeContext implements FeeContext {
     @NonNull
     public TransactionBody body() {
         return body;
-    }
-
-    @Override
-    @NonNull
-    public FeeCalculatorFactory feeCalculatorFactory() {
-        throw new UnsupportedOperationException();
     }
 
     @Override
@@ -304,5 +332,33 @@ final class FeeEstimationFeeContext implements FeeContext {
     @Override
     public int getHighVolumeThrottleUtilization(@NonNull final HederaFunctionality functionality) {
         return throttleUtilization;
+    }
+
+    @RequiredArgsConstructor
+    private static final class CachedReadableTokenStore implements ReadableTokenStore {
+
+        private final ReadableTokenStore delegate;
+        private final Map<TokenID, Token> cache = new HashMap<>();
+
+        @Override
+        @Nullable
+        public Token get(@NonNull final TokenID id) {
+            final var result = cache.computeIfAbsent(id, tokenID -> {
+                final var t = delegate.get(tokenID);
+                return t != null ? t : Token.DEFAULT;
+            });
+            return result == Token.DEFAULT ? null : result;
+        }
+
+        @Override
+        @Nullable
+        public TokenMetadata getTokenMeta(@NonNull final TokenID id) {
+            return delegate.getTokenMeta(id);
+        }
+
+        @Override
+        public long sizeOfState() {
+            return delegate.sizeOfState();
+        }
     }
 }

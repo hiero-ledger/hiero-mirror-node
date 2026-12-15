@@ -2,6 +2,12 @@
 
 package org.hiero.mirror.common.domain;
 
+import static com.hedera.hapi.services.auxiliary.clpr.legacy.ClprMaintenanceReason.ENDPOINT_MANIFEST_RECONCILIATION_VALUE;
+import static com.hederahashgraph.api.proto.java.ClprChannelStatus.ACTIVE_VALUE;
+import static com.hederahashgraph.api.proto.java.ClprMessagePayload.CONTROL_FIELD_NUMBER;
+import static com.hederahashgraph.api.proto.java.ClprMessagePayload.MESSAGE_FIELD_NUMBER;
+import static com.hederahashgraph.api.proto.java.ClprMessagePayload.MESSAGE_REPLY_FIELD_NUMBER;
+import static com.hederahashgraph.api.proto.java.ClprMessageReplyStatus.SUCCESS_VALUE;
 import static org.hiero.mirror.common.domain.entity.EntityType.ACCOUNT;
 import static org.hiero.mirror.common.domain.entity.EntityType.CONTRACT;
 import static org.hiero.mirror.common.domain.entity.EntityType.TOPIC;
@@ -34,7 +40,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
@@ -59,6 +64,20 @@ import org.hiero.mirror.common.domain.addressbook.NodeStake;
 import org.hiero.mirror.common.domain.balance.AccountBalance;
 import org.hiero.mirror.common.domain.balance.AccountBalanceFile;
 import org.hiero.mirror.common.domain.balance.TokenBalance;
+import org.hiero.mirror.common.domain.clpr.ClprChannel;
+import org.hiero.mirror.common.domain.clpr.ClprChannelHistory;
+import org.hiero.mirror.common.domain.clpr.ClprConfigUpdate;
+import org.hiero.mirror.common.domain.clpr.ClprConnector;
+import org.hiero.mirror.common.domain.clpr.ClprConnectorHistory;
+import org.hiero.mirror.common.domain.clpr.ClprControlConfiguration;
+import org.hiero.mirror.common.domain.clpr.ClprControlMessage;
+import org.hiero.mirror.common.domain.clpr.ClprEndpoint;
+import org.hiero.mirror.common.domain.clpr.ClprEndpointManifest;
+import org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration;
+import org.hiero.mirror.common.domain.clpr.ClprMaintenance;
+import org.hiero.mirror.common.domain.clpr.ClprMessage;
+import org.hiero.mirror.common.domain.clpr.ClprServiceEndpoint;
+import org.hiero.mirror.common.domain.clpr.ClprThrottle;
 import org.hiero.mirror.common.domain.contract.Contract;
 import org.hiero.mirror.common.domain.contract.ContractAction;
 import org.hiero.mirror.common.domain.contract.ContractLog;
@@ -91,6 +110,7 @@ import org.hiero.mirror.common.domain.job.ReconciliationStatus;
 import org.hiero.mirror.common.domain.node.Node;
 import org.hiero.mirror.common.domain.node.NodeHistory;
 import org.hiero.mirror.common.domain.node.RegisteredNode;
+import org.hiero.mirror.common.domain.node.RegisteredNodeHistory;
 import org.hiero.mirror.common.domain.node.RegisteredServiceEndpoint;
 import org.hiero.mirror.common.domain.node.RegisteredServiceEndpoint.BlockNodeEndpoint;
 import org.hiero.mirror.common.domain.node.ServiceEndpoint;
@@ -138,6 +158,7 @@ import org.hiero.mirror.common.domain.transaction.TransactionHash;
 import org.hiero.mirror.common.domain.transaction.TransactionSignature;
 import org.hiero.mirror.common.domain.transaction.TransactionType;
 import org.hiero.mirror.common.domain.tss.Ledger;
+import org.hiero.mirror.common.domain.tss.LedgerHistory;
 import org.hiero.mirror.common.domain.tss.LedgerNodeContribution;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.common.util.LogsBloomFilter;
@@ -265,6 +286,214 @@ public class DomainBuilder {
         return new DomainWrapperImpl<>(builder, builder::build);
     }
 
+    public DomainWrapper<ClprChannel, ClprChannel.ClprChannelBuilder<?, ?>> clprChannel() {
+        var createdTimestamp = timestamp();
+        var builder = ClprChannel.builder()
+                .ackedMessageId(0L)
+                .chainId("hedera:mainnet")
+                .channelContext(bytes(16))
+                .channelId(bytes(32))
+                .configProofBytes(bytes(16))
+                .createdTimestamp(createdTimestamp)
+                .endpointManifest(List.of(ClprEndpoint.builder()
+                        .accountId(bytes(20))
+                        .serviceEndpoint(ClprServiceEndpoint.builder()
+                                .ipAddress("127.0.0.1")
+                                .port(50211)
+                                .build())
+                        .tlsCertificate(bytes(256))
+                        .build()))
+                .endpointManifestProofBytes(bytes(16))
+                .endpointManifestProofTimestamp(timestamp())
+                .endpointManifestVersion(0L)
+                .lastConfigTimestamp(timestamp())
+                .nextMessageId(1L)
+                .peerConfigTimestamp(timestamp())
+                .peerManifestRecovered(false)
+                .peerVerifier(bytes(20))
+                .receivedMessageId(0L)
+                .receivedRunningHash(bytes(32))
+                .salt(bytes(32))
+                .sentRunningHash(bytes(32))
+                .status(ACTIVE_VALUE)
+                .timestampRange(Range.atLeast(createdTimestamp))
+                .trustAnchor(bytes(32))
+                .trustAnchorId(bytes(32))
+                .verifierContractId(entityId())
+                .verifierFingerprint(bytes(32));
+        return new DomainWrapperImpl<>(builder, builder::build);
+    }
+
+    public DomainWrapper<ClprChannelHistory, ClprChannelHistory.ClprChannelHistoryBuilder<?, ?>> clprChannelHistory() {
+        var createdTimestamp = timestamp();
+        var builder = ClprChannelHistory.builder()
+                .ackedMessageId(0L)
+                .chainId("hedera:mainnet")
+                .channelContext(bytes(16))
+                .channelId(bytes(32))
+                .configProofBytes(bytes(16))
+                .createdTimestamp(createdTimestamp)
+                .endpointManifest(List.of(ClprEndpoint.builder()
+                        .accountId(bytes(20))
+                        .serviceEndpoint(ClprServiceEndpoint.builder()
+                                .ipAddress("127.0.0.1")
+                                .port(50211)
+                                .build())
+                        .tlsCertificate(bytes(256))
+                        .build()))
+                .endpointManifestProofBytes(bytes(16))
+                .endpointManifestProofTimestamp(timestamp())
+                .endpointManifestVersion(0L)
+                .nextMessageId(1L)
+                .peerManifestRecovered(false)
+                .peerVerifier(bytes(20))
+                .receivedMessageId(0L)
+                .receivedRunningHash(bytes(32))
+                .salt(bytes(32))
+                .sentRunningHash(bytes(32))
+                .status(ACTIVE_VALUE)
+                .timestampRange(Range.closedOpen(createdTimestamp, createdTimestamp + 10))
+                .trustAnchor(bytes(32))
+                .trustAnchorId(bytes(32))
+                .verifierContractId(entityId())
+                .verifierFingerprint(bytes(32));
+        return new DomainWrapperImpl<>(builder, builder::build);
+    }
+
+    public DomainWrapper<ClprConnector, ClprConnector.ClprConnectorBuilder<?, ?>> clprConnector() {
+        var createdTimestamp = timestamp();
+        var builder = ClprConnector.builder()
+                .adminKey(key())
+                .channelId(bytes(32))
+                .connectorContractId(entityId())
+                .connectorId(bytes(32))
+                .createdTimestamp(createdTimestamp)
+                .identityKey(key())
+                .inFlightMessageCount(0L)
+                .lockedStake(100_000_000L)
+                .salt(bytes(32))
+                .slashCount(0L)
+                .deleted(false)
+                .timestampRange(Range.atLeast(createdTimestamp));
+        return new DomainWrapperImpl<>(builder, builder::build);
+    }
+
+    public DomainWrapper<ClprConnectorHistory, ClprConnectorHistory.ClprConnectorHistoryBuilder<?, ?>>
+            clprConnectorHistory() {
+        var createdTimestamp = timestamp();
+        var builder = ClprConnectorHistory.builder()
+                .adminKey(key())
+                .channelId(bytes(32))
+                .connectorContractId(entityId())
+                .connectorId(bytes(32))
+                .createdTimestamp(createdTimestamp)
+                .identityKey(key())
+                .inFlightMessageCount(0L)
+                .lockedStake(100_000_000L)
+                .salt(bytes(32))
+                .slashCount(0L)
+                .deleted(false)
+                .timestampRange(Range.closedOpen(createdTimestamp, createdTimestamp + 10));
+        return new DomainWrapperImpl<>(builder, builder::build);
+    }
+
+    // Shape mirrors ClprStateChangeHandler#toMessage's CONTROL case: only controlMessage set, connectorId stays null
+    // since ClprControlMessage has no connector_id field on the wire.
+    public DomainWrapper<ClprMessage, ClprMessage.ClprMessageBuilder> clprControlMessage() {
+        var builder = clprMessageBuilder()
+                .controlMessage(ClprControlMessage.builder()
+                        .configUpdate(ClprConfigUpdate.builder()
+                                .configuration(ClprControlConfiguration.builder()
+                                        .chainId("hedera:mainnet")
+                                        .initialTrustAnchor(bytes(32))
+                                        .initialTrustAnchorId(bytes(32))
+                                        .protocolVersion(1L)
+                                        .serviceAddress(bytes(20))
+                                        .throttle(ClprThrottle.builder()
+                                                .maxGasPerMessage(1_000_000L)
+                                                .maxLocalEndpoints(10L)
+                                                .maxMessagePayloadBytes(6_000L)
+                                                .maxMessagesPerBundle(100L)
+                                                .maxPeerEndpoints(10L)
+                                                .maxQueueDepth(1_000L)
+                                                .maxSyncBytes(6_000_000L)
+                                                .build())
+                                        .build())
+                                .build())
+                        .build())
+                .messageType(CONTROL_FIELD_NUMBER);
+        return new DomainWrapperImpl<>(builder, builder::build);
+    }
+
+    public DomainWrapper<ClprEndpointManifest, ClprEndpointManifest.ClprEndpointManifestBuilder>
+            clprEndpointManifest() {
+        var builder = ClprEndpointManifest.builder()
+                .consensusTimestamp(timestamp())
+                .endpoints(List.of(ClprEndpoint.builder()
+                        .accountId(bytes(20))
+                        .serviceEndpoint(ClprServiceEndpoint.builder()
+                                .ipAddress("127.0.0.1")
+                                .port(50211)
+                                .build())
+                        .tlsCertificate(bytes(256))
+                        .build()))
+                .serviceAddress(bytes(20))
+                .version(1L);
+        return new DomainWrapperImpl<>(builder, builder::build);
+    }
+
+    public DomainWrapper<ClprLedgerConfiguration, ClprLedgerConfiguration.ClprLedgerConfigurationBuilder>
+            clprLedgerConfiguration() {
+        var builder = ClprLedgerConfiguration.builder()
+                .chainId("hedera:mainnet")
+                .configurationTimestamp(timestamp())
+                .consensusTimestamp(timestamp())
+                .initialTrustAnchor(bytes(32))
+                .initialTrustAnchorId(bytes(32))
+                .protocolVersion(1L)
+                .serviceAddress(bytes(20))
+                .throttle(ClprThrottle.builder()
+                        .maxGasPerMessage(1_000_000L)
+                        .maxLocalEndpoints(10L)
+                        .maxMessagePayloadBytes(6_000L)
+                        .maxMessagesPerBundle(100L)
+                        .maxPeerEndpoints(10L)
+                        .maxQueueDepth(1_000L)
+                        .maxSyncBytes(6_000_000L)
+                        .build());
+        return new DomainWrapperImpl<>(builder, builder::build);
+    }
+
+    public DomainWrapper<ClprMaintenance, ClprMaintenance.ClprMaintenanceBuilder> clprMaintenance() {
+        var builder = ClprMaintenance.builder()
+                .consensusTimestamp(timestamp())
+                .reason(ENDPOINT_MANIFEST_RECONCILIATION_VALUE);
+        return new DomainWrapperImpl<>(builder, builder::build);
+    }
+
+    // Shape mirrors ClprStateChangeHandler#toMessage's MESSAGE case: connectorId/sender/targetApplication/messageData
+    // set, no controlMessage or reply fields.
+    public DomainWrapper<ClprMessage, ClprMessage.ClprMessageBuilder> clprMessage() {
+        var builder = clprMessageBuilder()
+                .connectorId(bytes(32))
+                .messageData(bytes(256))
+                .messageType(MESSAGE_FIELD_NUMBER)
+                .sender(bytes(20))
+                .targetApplication(bytes(20));
+        return new DomainWrapperImpl<>(builder, builder::build);
+    }
+
+    // Shape mirrors ClprStateChangeHandler#toMessage's MESSAGE_REPLY case: replyToMessageId/replyStatus/messageData
+    // set, connectorId stays null since ClprMessageReply has no connector_id field on the wire.
+    public DomainWrapper<ClprMessage, ClprMessage.ClprMessageBuilder> clprResponseMessage() {
+        var builder = clprMessageBuilder()
+                .messageData(bytes(256))
+                .messageType(MESSAGE_REPLY_FIELD_NUMBER)
+                .replyStatus(SUCCESS_VALUE)
+                .replyToMessageId(number());
+        return new DomainWrapperImpl<>(builder, builder::build);
+    }
+
     public DomainWrapper<Contract, Contract.ContractBuilder<?, ?>> contract() {
         var builder = Contract.builder()
                 .fileId(entityId())
@@ -317,9 +546,11 @@ public class DomainBuilder {
                 .amount(1000L)
                 .bloom(bytes(256))
                 .callResult(bytes(512))
+                .child(false)
                 .consensusTimestamp(timestamp())
                 .contractId(entityId().getId())
                 .createdContractIds(List.of(entityId().getId()))
+                .errorDetails(text(32))
                 .errorMessage("")
                 .functionParameters(bytes(64))
                 .functionResult(bytes(128))
@@ -656,22 +887,19 @@ public class DomainBuilder {
     }
 
     public DomainWrapper<Ledger, Ledger.LedgerBuilder<?, ?>> ledger() {
-        final var nodeContributions = new ArrayList<LedgerNodeContribution>(List.of(
-                LedgerNodeContribution.builder()
-                        .historyProofKey(bytes(48))
-                        .nodeId(number())
-                        .weight(number())
-                        .build(),
-                LedgerNodeContribution.builder()
-                        .historyProofKey(bytes(48))
-                        .nodeId(number())
-                        .weight(number())
-                        .build()));
         final var builder = Ledger.builder()
-                .consensusTimestamp(timestamp())
-                .historyProofVerificationKey(bytes(64))
-                .ledgerId(bytes(32))
-                .nodeContributions(nodeContributions);
+                .ledgerId(bytes(64))
+                .nodeContributions(ledgerNodeContributions())
+                .timestampRange(Range.atLeast(timestamp()));
+        return new DomainWrapperImpl<>(builder, builder::build);
+    }
+
+    public DomainWrapper<LedgerHistory, LedgerHistory.LedgerHistoryBuilder<?, ?>> ledgerHistory() {
+        final long lowerTimestamp = timestamp();
+        final var builder = LedgerHistory.builder()
+                .ledgerId(bytes(64))
+                .nodeContributions(ledgerNodeContributions())
+                .timestampRange(Range.closedOpen(lowerTimestamp, lowerTimestamp + 1));
         return new DomainWrapperImpl<>(builder, builder::build);
     }
 
@@ -827,6 +1055,29 @@ public class DomainBuilder {
                         .requiresTls(true)
                         .build()))
                 .timestampRange(Range.atLeast(timestamp))
+                .type(List.of(BLOCK_NODE.getId()));
+        return new DomainWrapperImpl<>(builder, builder::build);
+    }
+
+    public DomainWrapper<RegisteredNodeHistory, RegisteredNodeHistory.RegisteredNodeHistoryBuilder<?, ?>>
+            registeredNodeHistory() {
+        final long timestamp = timestamp();
+        final long nodeId = number();
+        final var builder = RegisteredNodeHistory.builder()
+                .adminKey(key())
+                .createdTimestamp(timestamp)
+                .deleted(false)
+                .description("node-" + nodeId)
+                .registeredNodeId(nodeId)
+                .serviceEndpoints(List.of(RegisteredServiceEndpoint.builder()
+                        .blockNode(BlockNodeEndpoint.builder()
+                                .endpointApis(List.of(RegisteredServiceEndpoint.BlockNodeApi.STATUS))
+                                .build())
+                        .ipAddress("127.0.0.1")
+                        .port(443)
+                        .requiresTls(true)
+                        .build()))
+                .timestampRange(Range.closedOpen(timestamp, timestamp + 10))
                 .type(List.of(BLOCK_NODE.getId()));
         return new DomainWrapperImpl<>(builder, builder::build);
     }
@@ -1408,6 +1659,14 @@ public class DomainBuilder {
         return number() * TINYBARS_IN_ONE_HBAR;
     }
 
+    private ClprMessage.ClprMessageBuilder clprMessageBuilder() {
+        return ClprMessage.builder()
+                .channelId(bytes(32))
+                .consensusTimestamp(timestamp())
+                .messageId(number())
+                .runningHash(bytes(32));
+    }
+
     private FallbackFee fallbackFee() {
         return FallbackFee.builder()
                 .amount(number())
@@ -1463,6 +1722,18 @@ public class DomainBuilder {
     // SQL timestamp type only supports up to microsecond granularity
     private Instant instant() {
         return now.truncatedTo(ChronoUnit.MILLIS).plusMillis(number());
+    }
+
+    private LedgerNodeContribution ledgerNodeContribution() {
+        return LedgerNodeContribution.builder()
+                .historyProofKey(bytes(48))
+                .nodeId(number())
+                .weight(number())
+                .build();
+    }
+
+    private List<LedgerNodeContribution> ledgerNodeContributions() {
+        return List.of(ledgerNodeContribution(), ledgerNodeContribution());
     }
 
     private RoyaltyFee royaltyFee() {

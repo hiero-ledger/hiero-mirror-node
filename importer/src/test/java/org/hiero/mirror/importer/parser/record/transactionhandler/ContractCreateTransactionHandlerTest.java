@@ -19,6 +19,7 @@ import com.hederahashgraph.api.proto.java.AccountID;
 import com.hederahashgraph.api.proto.java.ContractCreateTransactionBody;
 import com.hederahashgraph.api.proto.java.ContractFunctionResult;
 import com.hederahashgraph.api.proto.java.EthereumTransactionBody.Builder;
+import com.hederahashgraph.api.proto.java.FileID;
 import com.hederahashgraph.api.proto.java.Key;
 import com.hederahashgraph.api.proto.java.ResponseCodeEnum;
 import com.hederahashgraph.api.proto.java.TransactionBody;
@@ -298,6 +299,31 @@ final class ContractCreateTransactionHandlerTest extends AbstractTransactionHand
                 .containsExactlyInAnyOrderEntriesOf(getExpectedEntityTransactions(recordItem, transaction));
     }
 
+    @SuppressWarnings("deprecation")
+    @Test
+    void updateTransactionInvalidProxyAccountId() {
+        var invalidProxy =
+                AccountID.newBuilder().setShardNum(5000).setAccountNum(1).build();
+        var recordItem = recordItemBuilder
+                .contractCreate()
+                .transactionBody(b -> b.clearAutoRenewAccountId().setProxyAccountID(invalidProxy))
+                .build();
+        var contractId =
+                EntityId.of(recordItem.getTransactionRecord().getReceipt().getContractID());
+        var timestamp = recordItem.getConsensusTimestamp();
+        var transaction = domainBuilder
+                .transaction()
+                .customize(t -> t.consensusTimestamp(timestamp).entityId(contractId))
+                .get();
+
+        transactionHandler.updateTransaction(transaction, recordItem);
+
+        verify(entityListener).onEntity(entityCaptor.capture());
+        assertThat(entityCaptor.getValue()).isNotNull().returns(null, Entity::getProxyAccountId);
+        assertThat(recordItem.getEntityTransactions())
+                .containsExactlyInAnyOrderEntriesOf(getExpectedEntityTransactions(recordItem, transaction));
+    }
+
     @Test
     void updateTransactionMissingKey() {
         // given
@@ -344,8 +370,9 @@ final class ContractCreateTransactionHandlerTest extends AbstractTransactionHand
         assertEntity(contractEntityId, timestamp)
                 .returns(null, Entity::getAutoRenewAccountId)
                 .satisfies(c -> assertThat(c.getEvmAddress()).hasSize(20));
-        assertContract(contractEntityId).returns(null, Contract::getFileId).satisfies(c -> assertThat(c.getInitcode())
-                .hasSize(2048));
+        assertContract(contractEntityId)
+                .returns(null, Contract::getFileId)
+                .satisfies(c -> assertThat(c.getInitcode()).hasSize(2048));
         assertThat(recordItem.getEntityTransactions())
                 .containsExactlyInAnyOrderEntriesOf(getExpectedEntityTransactions(recordItem, transaction));
     }
@@ -609,8 +636,9 @@ final class ContractCreateTransactionHandlerTest extends AbstractTransactionHand
                 .get();
         transactionHandler.updateTransaction(transaction, recordItem);
         assertEntity(contractId, timestamp).returns(null, Entity::getAutoRenewAccountId);
-        assertContract(contractId).returns(null, Contract::getFileId).satisfies(c -> assertThat(c.getInitcode())
-                .isNotEmpty());
+        assertContract(contractId)
+                .returns(null, Contract::getFileId)
+                .satisfies(c -> assertThat(c.getInitcode()).isNotEmpty());
         assertThat(recordItem.getEntityTransactions())
                 .containsExactlyInAnyOrderEntriesOf(getExpectedEntityTransactions(recordItem, transaction));
     }
@@ -646,8 +674,9 @@ final class ContractCreateTransactionHandlerTest extends AbstractTransactionHand
                 .getInitcode());
         transactionHandler.updateTransaction(transaction, recordItem);
         assertEntity(contractId, timestamp).returns(null, Entity::getAutoRenewAccountId);
-        assertContract(contractId).returns(initCode, Contract::getInitcode).satisfies(c -> assertThat(c.getFileId())
-                .isNotNull());
+        assertContract(contractId)
+                .returns(initCode, Contract::getInitcode)
+                .satisfies(c -> assertThat(c.getFileId()).isNotNull());
         assertThat(recordItem.getEntityTransactions())
                 .containsExactlyInAnyOrderEntriesOf(getExpectedEntityTransactions(recordItem, transaction));
     }
@@ -683,8 +712,51 @@ final class ContractCreateTransactionHandlerTest extends AbstractTransactionHand
                 .get();
         transactionHandler.updateTransaction(transaction, recordItem);
         assertEntity(contractId, timestamp).returns(null, Entity::getAutoRenewAccountId);
-        assertContract(contractId).returns(null, Contract::getFileId).satisfies(c -> assertThat(c.getInitcode())
-                .isNotEmpty());
+        assertContract(contractId)
+                .returns(null, Contract::getFileId)
+                .satisfies(c -> assertThat(c.getInitcode()).isNotEmpty());
+        assertThat(recordItem.getEntityTransactions())
+                .containsExactlyInAnyOrderEntriesOf(getExpectedEntityTransactions(recordItem, transaction));
+    }
+
+    @Test
+    void updateContractFromEthereumCreateWithEmptySidecarInitcode() {
+        // given
+        final var callData = domainBuilder.bytes(64);
+        final var ethereumTransaction = domainBuilder
+                .ethereumTransaction(true)
+                .customize(x -> x.callData(callData).callDataId(null))
+                .get();
+        final var parentRecordItem = recordItemBuilder
+                .ethereumTransaction(true)
+                .transactionBody(Builder::clearCallData)
+                .recordItem(r -> r.ethereumTransaction(ethereumTransaction))
+                .build();
+        final var recordItem = recordItemBuilder
+                .contractCreate()
+                .transactionBody(
+                        b -> b.clearAutoRenewAccountId().clearInitcode().clearFileID())
+                .record(x -> x.setParentConsensusTimestamp(
+                        parentRecordItem.getTransactionRecord().getConsensusTimestamp()))
+                .recordItem(r -> r.parent(parentRecordItem))
+                .sidecarRecords(sidecars -> sidecars.get(DEFAULT_BYTECODE_SIDECAR_INDEX)
+                        .getBytecodeBuilder()
+                        .clearInitcode())
+                .build();
+        final var contractId =
+                EntityId.of(recordItem.getTransactionRecord().getReceipt().getContractID());
+        final var timestamp = recordItem.getConsensusTimestamp();
+        final var transaction = domainBuilder
+                .transaction()
+                .customize(t -> t.consensusTimestamp(timestamp).entityId(contractId))
+                .get();
+
+        // when
+        transactionHandler.updateTransaction(transaction, recordItem);
+
+        // then
+        assertEntity(contractId, timestamp).returns(null, Entity::getAutoRenewAccountId);
+        assertContract(contractId).returns(null, Contract::getFileId).returns(callData, Contract::getInitcode);
         assertThat(recordItem.getEntityTransactions())
                 .containsExactlyInAnyOrderEntriesOf(getExpectedEntityTransactions(recordItem, transaction));
     }
@@ -693,22 +765,25 @@ final class ContractCreateTransactionHandlerTest extends AbstractTransactionHand
     void updateContractFromEthereumCreateWFileIDParent() {
         // given
         // parent item
-        var parentRecordItem = recordItemBuilder.ethereumTransaction(true).build();
-
-        var ethereumTransaction = domainBuilder
+        final var ethereumTransaction = domainBuilder
                 .ethereumTransaction(false)
-                .customize(x -> x.callDataId(null))
+                .customize(x -> x.callDataId(null).callData(null))
                 .get();
 
+        final var parentRecordItem = recordItemBuilder
+                .ethereumTransaction(true)
+                .recordItem(r -> r.ethereumTransaction(ethereumTransaction))
+                .build();
+
         // child item
-        var recordItem = recordItemBuilder
+        final var recordItem = recordItemBuilder
                 .contractCreate()
                 .transactionBody(b -> b.clearAutoRenewAccountId().clearFileID().clearInitcode())
                 .record(x -> x.setParentConsensusTimestamp(
                         parentRecordItem.getTransactionRecord().getConsensusTimestamp()))
-                .recordItem(r -> r.ethereumTransaction(ethereumTransaction).parent(parentRecordItem))
+                .recordItem(r -> r.parent(parentRecordItem))
                 .build();
-        var contractId =
+        final var contractId =
                 EntityId.of(recordItem.getTransactionRecord().getReceipt().getContractID());
         var timestamp = recordItem.getConsensusTimestamp();
         var transaction = domainBuilder
@@ -725,11 +800,56 @@ final class ContractCreateTransactionHandlerTest extends AbstractTransactionHand
         transactionHandler.updateTransaction(transaction, recordItem);
 
         // then
+        final var callDataId =
+                parentRecordItem.getTransactionBody().getEthereumTransaction().getCallData();
         assertEntity(contractId, timestamp).returns(null, Entity::getAutoRenewAccountId);
-        assertContract(contractId).returns(initCode, Contract::getInitcode).satisfies(c -> assertThat(c.getFileId())
-                .isNotNull());
+        assertContract(contractId)
+                .returns(initCode, Contract::getInitcode)
+                .satisfies(c -> assertThat(c.getFileId()).isNotNull());
         assertThat(recordItem.getEntityTransactions())
                 .containsExactlyInAnyOrderEntriesOf(getExpectedEntityTransactions(recordItem, transaction));
+        assertThat(parentRecordItem.getEntityTransactions().keySet())
+                .containsExactlyInAnyOrder(EntityId.of(callDataId).getId());
+    }
+
+    @Test
+    void updateContractFromEthereumCreateWithFileIDAndCallData() {
+        // given
+        // parent item
+        final var ethereumTransaction = domainBuilder
+                .ethereumTransaction(true)
+                .customize(x -> x.callDataId(null))
+                .get();
+
+        final var parentRecordItem = recordItemBuilder
+                .ethereumTransaction(true)
+                .transactionBody(b -> b.setCallData(FileID.newBuilder().setFileNum(-1L)))
+                .recordItem(r -> r.ethereumTransaction(ethereumTransaction))
+                .build();
+
+        // child item
+        final var recordItem = recordItemBuilder
+                .contractCreate()
+                .transactionBody(b -> b.clearFileID().clearInitcode())
+                .record(x -> x.setParentConsensusTimestamp(
+                        parentRecordItem.getTransactionRecord().getConsensusTimestamp()))
+                .recordItem(r -> r.parent(parentRecordItem))
+                .build();
+        final var contractId =
+                EntityId.of(recordItem.getTransactionRecord().getReceipt().getContractID());
+        final var timestamp = recordItem.getConsensusTimestamp();
+        final var transaction = domainBuilder
+                .transaction()
+                .customize(t -> t.consensusTimestamp(timestamp).entityId(contractId))
+                .get();
+
+        // when
+        transactionHandler.updateTransaction(transaction, recordItem);
+
+        // then
+        assertEntity(contractId, timestamp).returns(null, Entity::getAutoRenewAccountId);
+        assertContract(contractId).satisfies(c -> assertThat(c.getFileId()).isNull());
+        assertThat(parentRecordItem.getEntityTransactions()).isEmpty();
     }
 
     @Test
@@ -760,8 +880,9 @@ final class ContractCreateTransactionHandlerTest extends AbstractTransactionHand
                 .get();
         transactionHandler.updateTransaction(transaction, recordItem);
         assertEntity(contractId, timestamp).returns(null, Entity::getAutoRenewAccountId);
-        assertContract(contractId).returns(null, Contract::getFileId).satisfies(c -> assertThat(c.getInitcode())
-                .isNotEmpty());
+        assertContract(contractId)
+                .returns(null, Contract::getFileId)
+                .satisfies(c -> assertThat(c.getInitcode()).isNotEmpty());
         assertThat(recordItem.getEntityTransactions())
                 .containsExactlyInAnyOrderEntriesOf(getExpectedEntityTransactions(recordItem, transaction));
     }
@@ -828,7 +949,7 @@ final class ContractCreateTransactionHandlerTest extends AbstractTransactionHand
                 transaction,
                 autoRenewAccountId,
                 EntityId.of(body.getFileID()),
-                EntityId.of(body.getProxyAccountID()),
+                EntityId.tryOf(body.getProxyAccountID()),
                 EntityId.of(body.getStakedAccountId()));
     }
 

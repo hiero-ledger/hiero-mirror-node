@@ -14,6 +14,7 @@ const AUTO_RENEW_PERIOD_MULTIPLE = BigInt(1e9);
 const WEIBARS_TO_TINYBARS = 10_000_000_000n;
 const EMPTY_STRING = '';
 const EVM_ADDRESS_LENGTH = 20;
+const EVM_SLOT_LENGTH = 32;
 const ZERO_EVM_ADDRESS = `${HEX_PREFIX}0000000000000000000000000000000000000000`;
 const ETH_HASH_LENGTH = 32;
 
@@ -91,6 +92,7 @@ const keyTypes = {
   PROTOBUF: 'ProtobufEncoded',
 };
 
+const clusterIdHeader = 'x-cluster-id';
 const contentTypeHeader = 'content-type';
 const requestIdLabel = 'requestId';
 const requestPathLabel = 'requestPath';
@@ -131,6 +133,13 @@ const tokenTypeFilter = {
 
 const zeroRandomPageCostQueryHint = 'set local random_page_cost = 0';
 
+// keccak256 of Transfer(address,address,uint256) — used as topic0 for ERC Transfer events
+const TRANSFER_EVENT_TOPIC0 = Buffer.from('ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef', 'hex');
+
+// Synthetic NFT transfer logs use -1 as a sentinel serial number for treasury changes
+// This gets stored as 0xffffffffffffffff (8 bytes) in the topic3 field
+const SYNTHETIC_NFT_SERIAL_TOPIC3 = Buffer.from('ffffffffffffffff', 'hex');
+
 export class StatusCode {
   constructor(code, message) {
     this.code = code;
@@ -155,6 +164,7 @@ const httpStatusCodes = {
   OK: new StatusCode(200, 'OK'),
   PARTIAL_CONTENT: new StatusCode(206, 'Partial mirror node'),
   SERVICE_UNAVAILABLE: new StatusCode(503, 'Service unavailable'),
+  TOO_MANY_REQUESTS: new StatusCode(429, 'Too many requests'),
   UNAUTHORIZED: new StatusCode(401, 'Unauthorized'),
   UNMODIFIED: new StatusCode(304, 'Not Modified'),
   isSuccess: (code) => code >= 200 && code < 300,
@@ -173,6 +183,7 @@ export {
   AUTO_RENEW_PERIOD_MULTIPLE,
   EMPTY_STRING,
   EVM_ADDRESS_LENGTH,
+  EVM_SLOT_LENGTH,
   ETH_HASH_LENGTH,
   HEX_PREFIX,
   NANOSECONDS_PER_MILLISECOND,
@@ -186,8 +197,11 @@ export {
   WEIBARS_TO_TINYBARS,
   ZERO_EVM_ADDRESS,
   ZERO_UINT256,
+  TRANSFER_EVENT_TOPIC0,
+  SYNTHETIC_NFT_SERIAL_TOPIC3,
   apiPrefix,
   characterEncoding,
+  clusterIdHeader,
   contentTypeHeader,
   cryptoTransferType,
   entityTypes,

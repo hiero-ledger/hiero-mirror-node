@@ -22,6 +22,7 @@ import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.rest.model.Opcode;
 import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.common.TransactionIdParameter;
+import org.hiero.mirror.web3.controller.OpcodesProperties;
 import org.hiero.mirror.web3.convert.BytesDecoder;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.OpcodeContext;
 import org.hiero.mirror.web3.repository.ContractActionRepository;
@@ -86,18 +87,22 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
     void processOpcodeCallMapsRevertedActionsToCorrectDepths() {
         // Given – one unique revert message per action, 8 total
         final var timestamp = domainBuilder.timestamp();
+        final long payerAccountId = domainBuilder.id();
         final var revertedActions = buildRevertedActions(timestamp);
 
-        when(contractActionRepository.findFailedSystemActionsByConsensusTimestamp(timestamp))
+        when(contractActionRepository.findFailedSystemActionsByConsensusTimestamp(timestamp, payerAccountId))
                 .thenReturn(revertedActions);
 
         final var opcodeContext = new OpcodeContext(
-                new OpcodeRequest(new TransactionIdParameter(EntityId.EMPTY, Instant.EPOCH), false, false, false), 0);
+                new OpcodeRequest(new TransactionIdParameter(EntityId.EMPTY, Instant.EPOCH), false, false, false),
+                0,
+                new OpcodesProperties());
 
         final var params = ContractDebugParameters.builder()
                 .block(BlockType.LATEST)
                 .callData(new byte[0])
                 .consensusTimestamp(timestamp)
+                .payerAccountId(payerAccountId)
                 .gas(TRANSACTION_GAS_LIMIT)
                 .receiver(Address.ZERO)
                 .sender(Address.ZERO)

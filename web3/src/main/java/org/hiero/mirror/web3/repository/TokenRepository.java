@@ -2,6 +2,7 @@
 
 package org.hiero.mirror.web3.repository;
 
+import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_HISTORICAL_TOKEN;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_TOKEN;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_TOKEN_TYPE;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME;
@@ -17,14 +18,20 @@ import org.springframework.data.repository.CrudRepository;
 public interface TokenRepository extends CrudRepository<Token, Long> {
 
     @Override
-    @Cacheable(cacheNames = CACHE_NAME_TOKEN, cacheManager = CACHE_MANAGER_TOKEN, unless = "#result == null")
+    @Cacheable(
+            cacheNames = CACHE_NAME_TOKEN,
+            cacheManager = CACHE_MANAGER_TOKEN,
+            unless = "@spelHelper.isNullOrEmpty(#result)")
     Optional<Token> findById(Long tokenId);
 
-    @Cacheable(cacheNames = CACHE_NAME, cacheManager = CACHE_MANAGER_TOKEN_TYPE, unless = "#result == null")
+    @Cacheable(
+            cacheNames = CACHE_NAME,
+            cacheManager = CACHE_MANAGER_TOKEN_TYPE,
+            unless = "@spelHelper.isNullOrEmpty(#result)")
     @Query(value = """
             select t.type
             from token t
-            where token_id = ?1
+            where token_id = :tokenId
             """, nativeQuery = true)
     Optional<TokenTypeEnum> findTypeByTokenId(Long tokenId);
 
@@ -41,17 +48,18 @@ public interface TokenRepository extends CrudRepository<Token, Long> {
      * @return an Optional containing the token's state at the specified timestamp.
      *         If there is no record found for the given criteria, an empty Optional is returned.
      */
+    @Cacheable(cacheNames = CACHE_NAME, cacheManager = CACHE_MANAGER_HISTORICAL_TOKEN, sync = true)
     @Query(value = """
                     (
                         select *
                         from token
-                        where token_id = ?1 and lower(timestamp_range) <= ?2
+                        where token_id = :tokenId and lower(timestamp_range) <= :blockTimestamp
                     )
                     union all
                     (
                         select *
                         from token_history
-                        where token_id = ?1 and lower(timestamp_range) <= ?2
+                        where token_id = :tokenId and lower(timestamp_range) <= :blockTimestamp
                         order by lower(timestamp_range) desc
                         limit 1
                     )
@@ -73,26 +81,26 @@ public interface TokenRepository extends CrudRepository<Token, Long> {
                     with snapshot_timestamp as (
                       select consensus_timestamp
                       from account_balance
-                      where account_id = ?3 and
-                        consensus_timestamp <= ?2 and
-                        consensus_timestamp > ?2 - 2678400000000000
+                      where account_id = :treasuryAccountId and
+                        consensus_timestamp <= :blockTimestamp and
+                        consensus_timestamp > :blockTimestamp - 2678400000000000
                       order by consensus_timestamp desc
                       limit 1
                     ), snapshot as (
                       select distinct on (account_id) balance
                       from token_balance
-                      where token_id = ?1 and
+                      where token_id = :tokenId and
                         consensus_timestamp <= (select consensus_timestamp from snapshot_timestamp) and
-                        consensus_timestamp <= ?2 and
-                        consensus_timestamp > ?2 - 2678400000000000
+                        consensus_timestamp <= :blockTimestamp and
+                        consensus_timestamp > :blockTimestamp - 2678400000000000
                       order by account_id, consensus_timestamp desc
                     ), change as (
                       select amount
                       from token_transfer
-                      where token_id = ?1 and
+                      where token_id = :tokenId and
                         consensus_timestamp >= (select consensus_timestamp from snapshot_timestamp) and
-                        consensus_timestamp <= ?2 and
-                        consensus_timestamp > ?2 - 2678400000000000
+                        consensus_timestamp <= :blockTimestamp and
+                        consensus_timestamp > :blockTimestamp - 2678400000000000
                     )
                     select coalesce((select sum(balance) from snapshot), 0) + coalesce((select sum(amount) from change), 0)
                     """, nativeQuery = true)

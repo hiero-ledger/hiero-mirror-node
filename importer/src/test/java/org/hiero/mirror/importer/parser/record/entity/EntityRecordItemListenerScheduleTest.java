@@ -19,6 +19,7 @@ import com.hederahashgraph.api.proto.java.ScheduleDeleteTransactionBody;
 import com.hederahashgraph.api.proto.java.ScheduleID;
 import com.hederahashgraph.api.proto.java.SignatureMap;
 import com.hederahashgraph.api.proto.java.SignaturePair;
+import com.hederahashgraph.api.proto.java.Timestamp;
 import com.hederahashgraph.api.proto.java.Transaction;
 import com.hederahashgraph.api.proto.java.TransactionBody;
 import com.hederahashgraph.api.proto.java.TransactionReceipt;
@@ -42,6 +43,7 @@ import org.hiero.mirror.importer.parser.domain.BlockTransactionBuilder;
 import org.hiero.mirror.importer.repository.ScheduleRepository;
 import org.hiero.mirror.importer.repository.TransactionRepository;
 import org.hiero.mirror.importer.repository.TransactionSignatureRepository;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -182,6 +184,53 @@ final class EntityRecordItemListenerScheduleTest extends AbstractEntityRecordIte
         assertThat(scheduleRepository.findAll()).containsOnly(expectedSchedule);
         assertThat(transactionSignatureRepository.findAll()).containsOnly(expectedTransactionSignature);
         assertTransactionInRepository(recordItem.getCongestionPricingMultiplier(), timestamp, false, SUCCESS);
+    }
+
+    @Test
+    void scheduleCreateInvalidValidStart() {
+        final var payer = recordItemBuilder.accountId();
+        final var validStart = Timestamp.newBuilder()
+                .setSeconds(Long.MAX_VALUE)
+                .setNanos(Integer.MAX_VALUE)
+                .build();
+        final var recordItem = recordItemBuilder
+                .scheduleCreate()
+                .transactionBodyWrapper(
+                        t -> t.getTransactionIDBuilder().setAccountID(payer).setTransactionValidStart(validStart))
+                .build();
+
+        // when
+        parseRecordItemAndCommit(recordItem);
+
+        // then
+        assertThat(transactionRepository.findAll())
+                .hasSize(1)
+                .first()
+                .extracting(org.hiero.mirror.common.domain.transaction.Transaction::getValidStartNs)
+                .isEqualTo(Long.MAX_VALUE);
+    }
+
+    @Test
+    void scheduleCreateInvalidSignature() {
+        final var signature = recordItemBuilder.bytes(32);
+        final var unknownFields = UnknownFieldSet.newBuilder()
+                .addField(
+                        Integer.MAX_VALUE,
+                        UnknownFieldSet.Field.newBuilder()
+                                .addLengthDelimited(signature)
+                                .build())
+                .build();
+        final var recordItem = recordItemBuilder
+                .scheduleCreate()
+                .signatureMap(
+                        s -> s.clear().addSigPair(SignaturePair.newBuilder().setUnknownFields(unknownFields)))
+                .build();
+
+        // when
+        parseRecordItemAndCommit(recordItem);
+
+        // then
+        assertThat(transactionSignatureRepository.findAll()).isEmpty();
     }
 
     @ValueSource(booleans = {true, false})
@@ -404,6 +453,49 @@ final class EntityRecordItemListenerScheduleTest extends AbstractEntityRecordIte
         scheduleExecute(ResponseCodeEnum.INVALID_CHUNK_TRANSACTION_ID, useBlockTransformer);
     }
 
+    @ValueSource(booleans = {true, false})
+    @ParameterizedTest
+    void scheduleExecuteOnRevertedSuccess(final boolean useBlockTransformer) {
+        insertScheduleCreateTransaction(CREATE_TIMESTAMP, null, scheduleId, useBlockTransformer);
+        insertScheduleSign(SIGN_TIMESTAMP, getSigMap(3, true), scheduleId, useBlockTransformer);
+
+        // Scheduled record rolled back by an outer EVM revert: REVERTED_SUCCESS with scheduleRef still set
+        insertScheduledTransaction(EXECUTE_TIMESTAMP, scheduleId, ResponseCodeEnum.REVERTED_SUCCESS);
+
+        assertScheduleInRepository(scheduleId, CREATE_TIMESTAMP, PAYER, null);
+    }
+
+    @ValueSource(booleans = {true, false})
+    @ParameterizedTest
+    void scheduleExecuteFailedAfterRevertedTrigger(final boolean useBlockTransformer) {
+        insertScheduleCreateTransaction(CREATE_TIMESTAMP, null, scheduleId, useBlockTransformer);
+
+        // The scheduled transaction failed on its own, then its ScheduleSign trigger was rolled back by an EVM revert
+        final var trigger = insertScheduleSign(
+                EXECUTE_TIMESTAMP - 1,
+                getSigMap(1, true),
+                scheduleId,
+                useBlockTransformer,
+                ResponseCodeEnum.REVERTED_SUCCESS);
+        insertScheduledTransaction(
+                EXECUTE_TIMESTAMP, scheduleId, ResponseCodeEnum.INSUFFICIENT_ACCOUNT_BALANCE, trigger);
+
+        assertScheduleInRepository(scheduleId, CREATE_TIMESTAMP, PAYER, null);
+    }
+
+    @ValueSource(booleans = {true, false})
+    @ParameterizedTest
+    void scheduleExecuteFailedAfterSuccessfulTrigger(final boolean useBlockTransformer) {
+        insertScheduleCreateTransaction(CREATE_TIMESTAMP, null, scheduleId, useBlockTransformer);
+
+        final var trigger =
+                insertScheduleSign(EXECUTE_TIMESTAMP - 1, getSigMap(1, true), scheduleId, useBlockTransformer);
+        insertScheduledTransaction(
+                EXECUTE_TIMESTAMP, scheduleId, ResponseCodeEnum.INSUFFICIENT_ACCOUNT_BALANCE, trigger);
+
+        assertScheduleInRepository(scheduleId, CREATE_TIMESTAMP, PAYER, EXECUTE_TIMESTAMP);
+    }
+
     private ByteString byteString(int length) {
         return ByteString.copyFrom(domainBuilder.bytes(length));
     }
@@ -574,10 +666,19 @@ final class EntityRecordItemListenerScheduleTest extends AbstractEntityRecordIte
             final SignatureMap signatureMap,
             final ScheduleID scheduleId,
             final boolean useBlockTransformer) {
+        return insertScheduleSign(signTimestamp, signatureMap, scheduleId, useBlockTransformer, SUCCESS);
+    }
+
+    private RecordItem insertScheduleSign(
+            final long signTimestamp,
+            final SignatureMap signatureMap,
+            final ScheduleID scheduleId,
+            final boolean useBlockTransformer,
+            final ResponseCodeEnum responseCodeEnum) {
         final var signTransaction = scheduleSignTransaction(scheduleId, signatureMap);
         final var signTransactionBody = getTransactionBody(signTransaction);
         final var signTransactionRecord =
-                createTransactionRecord(signTimestamp, scheduleId, signTransactionBody, SUCCESS, false);
+                createTransactionRecord(signTimestamp, scheduleId, signTransactionBody, responseCodeEnum, false);
         final var recordItem = getRecordItem(
                 blockTransactionBuilder::scheduleSign, signTransaction, signTransactionRecord, useBlockTransformer);
 
@@ -587,11 +688,20 @@ final class EntityRecordItemListenerScheduleTest extends AbstractEntityRecordIte
 
     private RecordItem insertScheduledTransaction(
             final long signTimestamp, final ScheduleID scheduleId, final ResponseCodeEnum responseCodeEnum) {
+        return insertScheduledTransaction(signTimestamp, scheduleId, responseCodeEnum, null);
+    }
+
+    private RecordItem insertScheduledTransaction(
+            final long signTimestamp,
+            final ScheduleID scheduleId,
+            final ResponseCodeEnum responseCodeEnum,
+            @Nullable final RecordItem previous) {
         final var transaction = scheduledTransaction();
         final var transactionBody = getTransactionBody(transaction);
         final var txnRecord =
                 createTransactionRecord(signTimestamp, scheduleId, transactionBody, responseCodeEnum, true);
         var recordItem = RecordItem.builder()
+                .previous(previous)
                 .transactionRecord(txnRecord)
                 .transaction(transaction)
                 .build();

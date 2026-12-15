@@ -5,6 +5,9 @@ global:
   security:
     allowInsecureImages: true
 
+hyperdiskStorageClass:
+  enabled: true  # Non-default hyperdisk-balanced StorageClass for GKE machine families that only support Hyperdisk
+
 labels: {}
 
 loki:
@@ -323,6 +326,13 @@ promtail:
     - effect: NoSchedule
       operator: Exists
 
+psc:  # Publishes traefik's web entrypoint through GKE Private Service Connect
+  enabled: false
+  connectionPreference: ACCEPT_MANUAL
+  consumerAllowList: []
+  natSubnets: []
+  proxyProtocol: false
+
 stackgres:
   cert:
     collectorSecretName: stackgres-collector
@@ -375,10 +385,13 @@ stackgres:
       requests:
         cpu: "500m"
         memory: "2Gi"
+  deploy:
+    restapi: false
   enabled: false
   operator:
     image:
       name: gcr.io/mirrornode/stackgres-operator
+
 testkube:
   enabled: false
   executor:
@@ -402,6 +415,7 @@ testkube:
         K6_PROMETHEUS_RW_TREND_AS_NATIVE_HISTOGRAM: "true"
     delay: 600s  # Delay duration between test suite steps. This needs to be at least 600s to match the pgbouncer server
                  # connection idle timeout, so that connections will be freed up for the next set of tests
+    artifactStorageClassName: standard
     extraExecutionRequestVariables: {}
     gitBranch: ""  # Default to .Chart.AppVersion
     schedule: ""  # Cron schedule of the test suite, default to no schedule
@@ -410,6 +424,12 @@ testkube:
     #    release: mirror
 
 traefik:
+  accessLog:
+    enabled: true
+    filters:
+      minDuration: 2s
+      retryAttempts: true
+      statusCodes: 500-599
   affinity:
     podAntiAffinity:
       preferredDuringSchedulingIgnoredDuringExecution:
@@ -422,17 +442,12 @@ traefik:
   deployment:
     kind: DaemonSet
   enabled: true
-  globalArguments:
-    - --api.insecure=true
-  logs:
-    access:
-      enabled: true
-      filters:
-        minduration: 2s
-        retryattempts: true
-        statuscodes: 500-599
+  global:
+    checkNewVersion: false
+    sendAnonymousUsage: false
   metrics:
     prometheus:
+      addRoutersLabels: true
       addServicesLabels: true
   podDisruptionBudget:
     enabled: true
@@ -450,28 +465,35 @@ traefik:
       transport:
         respondingTimeouts:
           idleTimeout: 610s
-      tls:
-        enabled: true
+      http:
+        tls:
+          enabled: true
   priorityClassName: critical
   resources:
     limits:
       cpu: 1500m
-      memory: 2000Mi
+      memory: 3Gi
     requests:
       cpu: 1000m
       memory: 500Mi
   service:
-    spec: {}
-    type: ClusterIP
+    spec:
+      type: ClusterIP
+
+traefikDashboard:
+  enabled: false
+  password: ""  # Default to a randomly generated password
+  username: admin
 
 zfs:
   alloy:
     enabled: false
   autoGrow:
     growPercent: 10
+    headroomGb: 20
     intervalSeconds: 120
-    maxStepGb: 50
-    thresholdPercent: 80
+    maxStepGb: 200
+    thresholdPercent: 90
   coordinator:
     initialDiskSize: 300GB
   enabled: false
@@ -487,6 +509,16 @@ zfs:
   # ZFS daemonset bootstrap configuration
   init:
     arcSizeGb: 2
+    disk:
+      coordinator:
+        provisionedIops: ""
+        provisionedThroughput: ""
+      deviceName: sdb  # GCE device name the disk is attached with, not the kernel name. Existing disks use sdb
+      nodes: {}  # Per node ID overrides of the role values, e.g. worker-us-central1-a-0: {provisionedIops: 6000}
+      type: pd-balanced
+      worker:
+        provisionedIops: ""
+        provisionedThroughput: ""
     diskPrefix: citus
     image:
       pullPolicy: IfNotPresent

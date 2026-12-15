@@ -1,6 +1,7 @@
 {
   "allowScripts": {
-    "unrs-resolver@1.12.2": true
+    "unrs-resolver@1.12.2": true,
+    "@parcel/watcher@2.6.0": true
   },
   "author": "Mirror Node Team",
   "bin": {
@@ -10,16 +11,16 @@
     "url": "https://github.com/hiero-ledger/hiero-mirror-node/issues"
   },
   "dependencies": {
-    "commander": "15.0.0",
+    "commander": "15.1.0",
     "json-bigint": "1.0.0"
   },
   "description": "Generates a report showing an account's hbar transfers",
   "devDependencies": {
     "@fetch-mock/jest": "0.2.20",
-    "jest": "30.4.2"
+    "jest": "30.5.2"
   },
   "engines": {
-    "node": ">=24.18.1 <25"
+    "node": ">=26.15.0 <27"
   },
   "homepage": "https://github.com/hiero-ledger/hiero-mirror-node/tree/main/tools/mirror-report",
   "jest": {
@@ -36,9 +37,10 @@
   "main": "index.js",
   "name": "@hiero-ledger/mirror-report",
   "overrides": {
-    "brace-expansion": "5.0.8",
-    "glob": "13.0.6",
-    "js-yaml": "5.2.2"
+    "brace-expansion": "5.1.4",
+    "glob": "15.0.2",
+    "js-yaml": "5.5.0",
+    "minimatch": "11.0.11"
   },
   "repository": {
     "type": "git",

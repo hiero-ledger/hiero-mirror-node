@@ -7,15 +7,19 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hiero.mirror.common.domain.RecordItemBuilder.LONDON_RAW_TX;
 import static org.hiero.mirror.common.util.DomainUtils.EMPTY_BYTE_ARRAY;
 import static org.hiero.mirror.importer.parser.record.ethereum.AbstractEthereumTransactionParser.HEX_PREFIX;
+import static org.hiero.mirror.importer.parser.record.ethereum.Eip7702EthereumTransactionParser.MAX_AUTHORIZATION_LIST_SIZE;
 import static org.hiero.mirror.importer.parser.record.ethereum.EthereumTransactionTestUtility.ACCESS_LIST_ADDRESS;
 import static org.hiero.mirror.importer.parser.record.ethereum.EthereumTransactionTestUtility.ACCESS_LIST_ADDRESS_RAW;
 import static org.hiero.mirror.importer.parser.record.ethereum.EthereumTransactionTestUtility.ACCESS_LIST_STORAGE_KEY;
 import static org.hiero.mirror.importer.parser.record.ethereum.EthereumTransactionTestUtility.ACCESS_LIST_STORAGE_KEY_RAW;
+import static org.hiero.mirror.importer.parser.record.ethereum.EthereumTransactionTestUtility.withEmptyStringAccessList;
 
 import com.esaulpaugh.headlong.rlp.RLPEncoder;
 import com.esaulpaugh.headlong.util.Integers;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.stream.Stream;
 import org.bouncycastle.util.encoders.Hex;
 import org.hiero.mirror.common.domain.transaction.AccessList;
 import org.hiero.mirror.common.domain.transaction.Authorization;
@@ -23,6 +27,10 @@ import org.hiero.mirror.common.domain.transaction.EthereumTransaction;
 import org.hiero.mirror.importer.exception.InvalidEthereumBytesException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
@@ -54,6 +62,10 @@ class Eip7702EthereumTransactionParserTest extends AbstractEthereumTransactionPa
             HexFormat.of().parseHex(SIGNATURE_S_HEX)));
 
     static final byte[] EIP7702_RAW_TX = encodeEip7702Transaction(DEFAULT_ACCESS_LIST, DEFAULT_AUTHORIZATION_LIST);
+    static final byte[] EIP7702_RAW_TX_EMPTY_ACCESS_LIST =
+            encodeEip7702Transaction(List.of(), DEFAULT_AUTHORIZATION_LIST);
+    static final byte[] EIP7702_RAW_TX_EMPTY_ACCESS_LIST_CALL_DATA_OFFLOADED =
+            encodeEip7702Transaction(List.of(), DEFAULT_AUTHORIZATION_LIST, new byte[0]);
 
     public Eip7702EthereumTransactionParserTest(Eip7702EthereumTransactionParser ethereumTransactionParser) {
         super(ethereumTransactionParser);
@@ -69,6 +81,107 @@ class Eip7702EthereumTransactionParserTest extends AbstractEthereumTransactionPa
         final var ethereumTransaction =
                 ethereumTransactionParser.decode(encodeEip7702Transaction(List.of(), DEFAULT_AUTHORIZATION_LIST));
         validateEthereumTransaction(ethereumTransaction, List.of(), true);
+    }
+
+    @Test
+    void decodeEmptyStringAccessList() {
+        final var ethereumTransaction =
+                ethereumTransactionParser.decode(withEmptyStringAccessList(EIP7702_RAW_TX_EMPTY_ACCESS_LIST));
+        validateEthereumTransaction(ethereumTransaction, List.of(), true);
+    }
+
+    @Test
+    void encodePreservesHashWithAccessList() {
+        assertEncodeProducesOriginalHash(EIP7702_RAW_TX);
+    }
+
+    @Test
+    void encodePreservesHashWithEmptyAccessList() {
+        assertEncodeProducesOriginalHash(encodeEip7702Transaction(List.of(), DEFAULT_AUTHORIZATION_LIST));
+    }
+
+    @Test
+    void emptyListAndEmptyStringAccessListProduceSameHash() {
+        assertEmptyAccessListFormatsProduceSameHash(
+                EIP7702_RAW_TX_EMPTY_ACCESS_LIST, withEmptyStringAccessList(EIP7702_RAW_TX_EMPTY_ACCESS_LIST));
+    }
+
+    @Test
+    void getHashWithOffloadedCallDataAndAccessList() {
+        assertGetHashWithOffloadedCallData(
+                EIP7702_RAW_TX,
+                encodeEip7702Transaction(DEFAULT_ACCESS_LIST, DEFAULT_AUTHORIZATION_LIST, new byte[0]),
+                CALL_DATA_HEX);
+    }
+
+    @ParameterizedTest
+    @MethodSource("shortAuthorizationFields")
+    void encodePreservesHashWithShortAuthorizationFields(String addressHex, String rHex, String sHex) {
+        assertEncodeProducesOriginalHash(
+                encodeEip7702Transaction(List.of(), authorizationList(addressHex, rHex, sHex)));
+    }
+
+    @ParameterizedTest
+    @MethodSource("chainIdEncodings")
+    void encodePreservesEmptyAndZeroChainId(byte[] transactionChainId, byte[] authorizationChainId) {
+        final var authorizationList = List.of(List.of(
+                authorizationChainId,
+                HexFormat.of().parseHex(TO_ADDRESS_HEX),
+                Integers.toBytes(AUTH_NONCE),
+                Integers.toBytes(0),
+                HexFormat.of().parseHex(SIGNATURE_R_HEX),
+                HexFormat.of().parseHex(SIGNATURE_S_HEX)));
+        final var original =
+                encodeEip7702Transaction(transactionChainId, List.of(), authorizationList, Hex.decode(CALL_DATA_HEX));
+        assertEncodeProducesOriginalHash(original);
+        assertGetHashWithOffloadedCallData(
+                original,
+                encodeEip7702Transaction(transactionChainId, List.of(), authorizationList, new byte[0]),
+                CALL_DATA_HEX);
+
+        final var decoded = ethereumTransactionParser.decode(original);
+        assertThat(decoded.getChainId()).isEqualTo(transactionChainId);
+        assertThat(decoded.getAuthorizationList().getFirst().getChainId())
+                .isEqualTo(authorizationChainId.length == 0 ? "0x0" : "0x00");
+    }
+
+    @ParameterizedTest
+    @MethodSource("authorizationEncodingEdges")
+    void getHashWithOffloadedCallDataPreservesAuthorizationEncoding(
+            byte[] chainId, byte[] nonce, byte[] yParity, byte[] r, byte[] s) {
+        final var authorizationList =
+                List.of(List.of(chainId, HexFormat.of().parseHex(TO_ADDRESS_HEX), nonce, yParity, r, s));
+        final var original = encodeEip7702Transaction(DEFAULT_ACCESS_LIST, authorizationList);
+        assertEncodeProducesOriginalHash(original);
+        assertGetHashWithOffloadedCallData(
+                original, encodeEip7702Transaction(DEFAULT_ACCESS_LIST, authorizationList, new byte[0]), CALL_DATA_HEX);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"address", "r", "s"})
+    void encodeRejectsOddLengthAuthorizationByteString(String field) {
+        final var decoded = ethereumTransactionParser.decode(EIP7702_RAW_TX);
+        final var authorization = decoded.getAuthorizationList().getFirst();
+        switch (field) {
+            case "address" -> authorization.setAddress("0x1");
+            case "r" -> authorization.setR("0x1");
+            case "s" -> authorization.setS("0x1");
+            default -> throw new IllegalArgumentException(field);
+        }
+
+        assertThatThrownBy(() -> ((AbstractEthereumTransactionParser) ethereumTransactionParser).encode(decoded))
+                .isInstanceOf(InvalidEthereumBytesException.class)
+                .hasMessage("Unable to decode EIP7702 ethereum transaction bytes, Invalid hex string: 0x1");
+    }
+
+    @ParameterizedTest
+    @MethodSource("shortAuthorizationFields")
+    void getHashWithOffloadedCallDataAndShortAuthorizationFields(String addressHex, String rHex, String sHex) {
+        final var authorizationList = authorizationList(addressHex, rHex, sHex);
+        assertGetHashWithOffloadedCallData(
+                encodeEip7702Transaction(List.of(), authorizationList),
+                encodeEip7702Transaction(List.of(), authorizationList, new byte[0]),
+                CALL_DATA_HEX);
     }
 
     @Test
@@ -127,6 +240,29 @@ class Eip7702EthereumTransactionParserTest extends AbstractEthereumTransactionPa
                 ethereumTransactionParser.decode(encodeEip7702Transaction(DEFAULT_ACCESS_LIST, List.of()));
 
         validateEthereumTransaction(ethereumTransaction, expectedAccessList(), false);
+    }
+
+    @Test
+    void decodeAuthorizationListAtMaxSize() {
+        final var authorizationList =
+                Collections.nCopies(MAX_AUTHORIZATION_LIST_SIZE, DEFAULT_AUTHORIZATION_LIST.getFirst());
+        final var ethereumTransaction =
+                ethereumTransactionParser.decode(encodeEip7702Transaction(List.of(), authorizationList));
+
+        assertThat(ethereumTransaction.getAuthorizationList()).hasSize(MAX_AUTHORIZATION_LIST_SIZE);
+    }
+
+    @Test
+    void decodeAuthorizationListExceedsMaxSize() {
+        final var authorizationList =
+                Collections.nCopies(MAX_AUTHORIZATION_LIST_SIZE + 1, DEFAULT_AUTHORIZATION_LIST.getFirst());
+        final var transactionBytes = encodeEip7702Transaction(List.of(), authorizationList);
+
+        assertThatThrownBy(() -> ethereumTransactionParser.decode(transactionBytes))
+                .isInstanceOf(InvalidEthereumBytesException.class)
+                .hasMessage(
+                        "Unable to decode EIP7702 ethereum transaction bytes, Authorization list size was %d but expected at most %d"
+                                .formatted(MAX_AUTHORIZATION_LIST_SIZE + 1, MAX_AUTHORIZATION_LIST_SIZE));
     }
 
     @Test
@@ -234,13 +370,13 @@ class Eip7702EthereumTransactionParserTest extends AbstractEthereumTransactionPa
 
         assertThat(authorization)
                 .returns("0x127", Authorization::getChainId)
-                .returns("0x0000000000000000000000000000000000000001", Authorization::getAddress)
-                .returns("0x00000000000000000000000000000000000000000000000000000000000000ab", Authorization::getR)
+                .returns("0x01", Authorization::getAddress)
+                .returns("0x00ab", Authorization::getR)
                 .returns(HEX_PREFIX + SIGNATURE_S_HEX, Authorization::getS);
     }
 
     @Test
-    void decodeAuthorizationListPadsShortSBytes() {
+    void decodeAuthorizationListPreservesShortSBytes() {
         final var authorizationList = List.of(List.of(
                 HexFormat.of().parseHex("0127"),
                 new byte[] {0x01},
@@ -255,8 +391,38 @@ class Eip7702EthereumTransactionParserTest extends AbstractEthereumTransactionPa
                 .getAuthorizationList()
                 .getFirst();
 
-        assertThat(authorization)
-                .returns("0x00000000000000000000000000000000000000000000000000000000000000cd", Authorization::getS);
+        assertThat(authorization).returns("0x00cd", Authorization::getS);
+    }
+
+    @ParameterizedTest
+    @MethodSource("nonCanonicalAuthorizationNonces")
+    void decodeAuthorizationNonceRejectsNonCanonicalInteger(byte[] nonce) {
+        final var authorizationList = List.of(List.of(
+                HexFormat.of().parseHex(AUTH_CHAIN_ID_HEX_RAW),
+                HexFormat.of().parseHex(TO_ADDRESS_HEX),
+                nonce,
+                Integers.toBytes(0),
+                HexFormat.of().parseHex(SIGNATURE_R_HEX),
+                HexFormat.of().parseHex(SIGNATURE_S_HEX)));
+
+        assertThatThrownBy(
+                        () -> ethereumTransactionParser.decode(encodeEip7702Transaction(List.of(), authorizationList)))
+                .isInstanceOf(InvalidEthereumBytesException.class)
+                .hasMessage(
+                        "Unable to decode EIP7702 ethereum transaction bytes, Authorization nonce is not a canonical integer");
+    }
+
+    @Test
+    void encodePreservesCanonicalZeroAuthorizationNonce() {
+        final var authorizationList = List.of(List.of(
+                HexFormat.of().parseHex(AUTH_CHAIN_ID_HEX_RAW),
+                HexFormat.of().parseHex(TO_ADDRESS_HEX),
+                new byte[0],
+                Integers.toBytes(0),
+                HexFormat.of().parseHex(SIGNATURE_R_HEX),
+                HexFormat.of().parseHex(SIGNATURE_S_HEX)));
+
+        assertEncodeProducesOriginalHash(encodeEip7702Transaction(List.of(), authorizationList));
     }
 
     @Test
@@ -324,18 +490,84 @@ class Eip7702EthereumTransactionParserTest extends AbstractEthereumTransactionPa
         }
     }
 
-    private static byte[] encodeEip7702Transaction(List<?> accessList, List<?> authorizationList) {
+    private static Stream<Arguments> authorizationEncodingEdges() {
+        final var signatureR = HexFormat.of().parseHex(SIGNATURE_R_HEX);
+        final var signatureS = HexFormat.of().parseHex(SIGNATURE_S_HEX);
+        final var canonicalChainId = HexFormat.of().parseHex(AUTH_CHAIN_ID_HEX_RAW);
+        final var canonicalNonce = Integers.toBytes(AUTH_NONCE);
+        final var canonicalYParity = Integers.toBytes(0);
+        return Stream.of(
+                Arguments.of(new byte[0], canonicalNonce, canonicalYParity, signatureR, signatureS),
+                Arguments.of(new byte[] {0x00}, canonicalNonce, canonicalYParity, signatureR, signatureS),
+                Arguments.of(new byte[] {0x00, 0x01}, canonicalNonce, canonicalYParity, signatureR, signatureS),
+                Arguments.of(canonicalChainId, canonicalNonce, Integers.toBytes(2), signatureR, signatureS),
+                Arguments.of(canonicalChainId, canonicalNonce, new byte[] {(byte) 0x80}, signatureR, signatureS),
+                Arguments.of(canonicalChainId, canonicalNonce, new byte[] {0x00}, signatureR, signatureS),
+                Arguments.of(
+                        new byte[0],
+                        canonicalNonce,
+                        new byte[] {(byte) 0x80},
+                        HexFormat.of().parseHex("00ab"),
+                        HexFormat.of().parseHex("cd")));
+    }
+
+    private static Stream<Arguments> nonCanonicalAuthorizationNonces() {
+        return Stream.of(
+                Arguments.of(new byte[] {0x00}),
+                Arguments.of(new byte[] {0x00, 0x02}),
+                Arguments.of(new byte[] {1, 2, 3, 4, 5, 6, 7, 8, 9}));
+    }
+
+    private static Stream<Arguments> chainIdEncodings() {
+        final var empty = new byte[0];
+        final var zero = new byte[] {0x00};
+        return Stream.of(
+                Arguments.of(empty, empty),
+                Arguments.of(empty, zero),
+                Arguments.of(zero, empty),
+                Arguments.of(zero, zero));
+    }
+
+    private static Stream<Arguments> shortAuthorizationFields() {
+        return Stream.of(
+                Arguments.of("01", SIGNATURE_R_HEX, SIGNATURE_S_HEX),
+                Arguments.of(TO_ADDRESS_HEX, "00ab", SIGNATURE_S_HEX),
+                Arguments.of(TO_ADDRESS_HEX, SIGNATURE_R_HEX, "00cd"),
+                Arguments.of(TO_ADDRESS_HEX, "ab", SIGNATURE_S_HEX),
+                Arguments.of("01", "00ab", "00cd"));
+    }
+
+    private static List<?> authorizationList(String addressHex, String rHex, String sHex) {
+        return List.of(List.of(
+                HexFormat.of().parseHex(AUTH_CHAIN_ID_HEX_RAW),
+                HexFormat.of().parseHex(addressHex),
+                Integers.toBytes(AUTH_NONCE),
+                Integers.toBytes(0),
+                HexFormat.of().parseHex(rHex),
+                HexFormat.of().parseHex(sHex)));
+    }
+
+    private static byte[] encodeEip7702Transaction(Object accessList, List<?> authorizationList) {
+        return encodeEip7702Transaction(accessList, authorizationList, Hex.decode(CALL_DATA_HEX));
+    }
+
+    private static byte[] encodeEip7702Transaction(Object accessList, List<?> authorizationList, byte[] callData) {
+        return encodeEip7702Transaction(Hex.decode(CHAIN_ID_HEX), accessList, authorizationList, callData);
+    }
+
+    private static byte[] encodeEip7702Transaction(
+            byte[] chainId, Object accessList, List<?> authorizationList, byte[] callData) {
         return RLPEncoder.sequence(
                 Integers.toBytes(4),
                 List.of(
-                        Hex.decode(CHAIN_ID_HEX),
+                        chainId,
                         Integers.toBytes(NONCE),
                         Hex.decode(FEE_HEX),
                         Hex.decode(FEE_HEX),
                         Integers.toBytes(GAS_LIMIT),
                         Hex.decode(TO_ADDRESS_HEX),
                         Hex.decode(VALUE_HEX),
-                        Hex.decode(CALL_DATA_HEX),
+                        callData,
                         accessList,
                         authorizationList,
                         Integers.toBytes(1),

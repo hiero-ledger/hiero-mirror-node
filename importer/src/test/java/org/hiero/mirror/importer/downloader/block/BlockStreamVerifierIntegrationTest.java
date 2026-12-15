@@ -5,6 +5,7 @@ package org.hiero.mirror.importer.downloader.block;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatCode;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
+import static org.hiero.mirror.importer.reader.block.BlockStreamTestUtils.BLOCK_STREAM_HASH_SIZE;
 
 import com.hedera.hapi.block.stream.protoc.BlockProof;
 import com.hedera.hapi.block.stream.protoc.RecordFileSignature;
@@ -15,6 +16,7 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.SneakyThrows;
 import org.apache.commons.io.FileUtils;
+import org.hiero.mirror.common.domain.contract.Contract;
 import org.hiero.mirror.common.domain.transaction.BlockFile;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.common.util.DomainUtils;
@@ -30,6 +32,7 @@ import org.hiero.mirror.importer.downloader.record.RecordDownloaderProperties;
 import org.hiero.mirror.importer.exception.HashMismatchException;
 import org.hiero.mirror.importer.exception.InvalidStreamFileException;
 import org.hiero.mirror.importer.exception.SignatureVerificationException;
+import org.hiero.mirror.importer.reader.block.BlockStreamReader;
 import org.hiero.mirror.importer.reader.block.hash.BlockStateProofHasher;
 import org.hiero.mirror.importer.repository.RecordFileRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -56,11 +59,12 @@ final class BlockStreamVerifierIntegrationTest extends ImporterIntegrationTest {
     private final RecordFileRepository recordFileRepository;
     private final TssVerifier tssVerifier;
 
+    private CutoverServiceImpl cutoverService;
     private BlockStreamVerifier verifier;
 
     @BeforeEach
     void setup() {
-        final var cutoverService = new CutoverServiceImpl(
+        cutoverService = new CutoverServiceImpl(
                 blockProperties, cutoverProperties, recordDownloaderProperties, recordFileRepository);
         verifier = new BlockStreamVerifier(
                 blockFileTransformer,
@@ -94,7 +98,7 @@ final class BlockStreamVerifierIntegrationTest extends ImporterIntegrationTest {
                         r.hash(recordFile.getPreviousHash()).index(recordFile.getIndex() - 1);
                         if (hasPreviousWrappedRecordBlockHash) {
                             r.wrappedRecordBlockHash(recordFile.getPreviousWrappedRecordBlockHash())
-                                    .previousWrappedRecordBlockHash(domainBuilder.bytes(48));
+                                    .previousWrappedRecordBlockHash(domainBuilder.bytes(BLOCK_STREAM_HASH_SIZE));
                         }
                     })
                     .persist();
@@ -124,6 +128,52 @@ final class BlockStreamVerifierIntegrationTest extends ImporterIntegrationTest {
                 .hasMessageStartingWith("Previous hash mismatch");
     }
 
+    @Test
+    void verifyWithWrappedRecordBlockAfterBlock() {
+        // given the last verified file is a block well past the wrapped record file
+        final long lastBlockNumber = 30_000_000L;
+        final var lastBlock = domainBuilder
+                .recordFile()
+                .customize(r -> r.index(lastBlockNumber).version(BlockStreamReader.VERSION))
+                .persist();
+
+        // a genuinely signed historical record file wrapped in a block claiming the next block number and chaining
+        // to the last block via the unsigned footer
+        final long blockNumber = lastBlockNumber + 1;
+        final var blockFile = createBlockFileWithWrb();
+        blockFile.setIndex(blockNumber);
+        blockFile.setName(BlockFile.getFilename(blockNumber, true));
+        blockFile.setPreviousHash(lastBlock.getHash());
+        blockFile.getRecordFile().setIndex(blockNumber);
+
+        // when, then
+        assertThatThrownBy(() -> verifier.verify(blockFile))
+                .isInstanceOf(InvalidStreamFileException.class)
+                .hasMessage("Wrapped record block %s is not allowed after a block", blockFile.getName());
+        assertThat(cutoverService.getLastRecordFile())
+                .get()
+                .returns(lastBlockNumber, RecordFile::getIndex)
+                .returns(BlockStreamReader.VERSION, RecordFile::getVersion);
+        assertThat(cutoverService.getNextBlockNumber()).isEqualTo(blockNumber);
+    }
+
+    @Test
+    void verifyWithWrappedRecordBlockNumberMismatch() {
+        // given the block header claims a different block number than the signed wrapped record file
+        final var blockFile = createBlockFileWithWrb();
+        final long blockNumber = blockFile.getIndex() + 1;
+        blockFile.setIndex(blockNumber);
+        blockFile.setName(BlockFile.getFilename(blockNumber, true));
+
+        // when, then
+        assertThatThrownBy(() -> verifier.verify(blockFile))
+                .isInstanceOf(InvalidStreamFileException.class)
+                .hasMessage(
+                        "Block number mismatch, from block header = %d, from wrapped record file = %d",
+                        blockNumber, blockNumber - 1);
+        assertThat(cutoverService.getLastRecordFile()).isEmpty();
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void verifyWithWrappedRecordBlockHashMismatch(final boolean stateProof) {
@@ -142,7 +192,7 @@ final class BlockStreamVerifierIntegrationTest extends ImporterIntegrationTest {
                 .recordFile()
                 .customize(r -> r.hash(recordFile.getPreviousHash())
                         .index(recordFile.getIndex() - 1)
-                        .wrappedRecordBlockHash(domainBuilder.bytes(48)))
+                        .wrappedRecordBlockHash(domainBuilder.bytes(BLOCK_STREAM_HASH_SIZE)))
                 .persist();
 
         // when, then
@@ -160,7 +210,7 @@ final class BlockStreamVerifierIntegrationTest extends ImporterIntegrationTest {
                 .recordFile()
                 .customize(r -> r.hash(recordFile.getPreviousHash())
                         .index(recordFile.getIndex() - 1)
-                        .wrappedRecordBlockHash(domainBuilder.bytes(48)))
+                        .wrappedRecordBlockHash(domainBuilder.bytes(BLOCK_STREAM_HASH_SIZE)))
                 .persist();
 
         // when, then
@@ -214,6 +264,47 @@ final class BlockStreamVerifierIntegrationTest extends ImporterIntegrationTest {
                         "No record file signatures for the wrapped record block 2025-06-01T00_00_10.207594022Z.rcd with block number 20346052");
     }
 
+    @Test
+    void verifyWithAmendments() {
+        // given
+        final var blockFile = createBlockFileWithWrb();
+        blockFile.getRecordFile().setAmended(true);
+
+        // when, then
+        assertThatThrownBy(() -> verifier.verify(blockFile))
+                .isInstanceOf(InvalidStreamFileException.class)
+                .hasMessage(
+                        "Verification of amendments in wrapped record block 2025-06-01T00_00_10.207594022Z.rcd with block number 20346052 is not supported");
+    }
+
+    @Test
+    void verifyWithInitialState() {
+        // given
+        final var blockFile = createBlockFileWithWrb();
+        final var initialState = new RecordFile.InitialState();
+        initialState.contracts().add(new Contract());
+        blockFile.getRecordFile().setInitialState(initialState);
+
+        // when, then
+        assertThatThrownBy(() -> verifier.verify(blockFile))
+                .isInstanceOf(InvalidStreamFileException.class)
+                .hasMessage(
+                        "Verification of initial state in wrapped record block 2025-06-01T00_00_10.207594022Z.rcd with block number 20346052 is not supported");
+    }
+
+    @Test
+    void verifyWithPreV6Version() {
+        // given
+        final var blockFile = createBlockFileWithWrb();
+        blockFile.getRecordFile().setVersion(5);
+
+        // when, then
+        assertThatThrownBy(() -> verifier.verify(blockFile))
+                .isInstanceOf(InvalidStreamFileException.class)
+                .hasMessage(
+                        "Verification of pre-v6 wrapped record block 2025-06-01T00_00_10.207594022Z.rcd with block number 20346052 is not supported");
+    }
+
     private void persistNodeStakes() {
         for (int i = 0; i < 4; i++) {
             final long nodeId = i;
@@ -249,8 +340,8 @@ final class BlockStreamVerifierIntegrationTest extends ImporterIntegrationTest {
                         .name("2025-06-01T00_00_10.207594022Z.rcd")
                         .previousHash(
                                 "da6ee1fdd0aedd8dd61275daf05441bfb1a4bbc39c65621eb18f0ab9e7aa02a9039f29f21f658a9cea62e18877740c00")
-                        .previousWrappedRecordBlockHash(TestUtils.generateRandomByteArray(48))
-                        .wrappedRecordBlockHash(TestUtils.generateRandomByteArray(48))
+                        .previousWrappedRecordBlockHash(TestUtils.generateRandomByteArray(BLOCK_STREAM_HASH_SIZE))
+                        .wrappedRecordBlockHash(TestUtils.generateRandomByteArray(BLOCK_STREAM_HASH_SIZE))
                         .version(6)
                         .build())
                 .build();

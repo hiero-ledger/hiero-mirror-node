@@ -2,8 +2,9 @@
 
 package org.hiero.mirror.importer.migration;
 
+import static org.hiero.mirror.common.util.DomainUtils.parseProtobuf;
+
 import com.hederahashgraph.api.proto.java.TransactionRecord;
-import io.hypersistence.utils.hibernate.type.range.guava.PostgreSQLGuavaRangeType;
 import jakarta.inject.Named;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -16,6 +17,7 @@ import org.flywaydb.core.api.MigrationVersion;
 import org.hiero.mirror.common.domain.node.Node;
 import org.hiero.mirror.common.domain.transaction.RecordItem;
 import org.hiero.mirror.common.domain.transaction.TransactionType;
+import org.hiero.mirror.common.util.RangeUtils;
 import org.hiero.mirror.importer.ImporterProperties;
 import org.hiero.mirror.importer.config.Owner;
 import org.hiero.mirror.importer.parser.record.transactionhandler.AbstractNodeTransactionHandler;
@@ -99,7 +101,7 @@ public class FixNodeTransactionsMigration extends ConfigurableJavaMigration {
             ps.setObject(2, node.getCreatedTimestamp(), java.sql.Types.BIGINT);
             ps.setBoolean(3, node.isDeleted());
             ps.setBytes(4, node.getAdminKey());
-            ps.setString(5, PostgreSQLGuavaRangeType.INSTANCE.asString(node.getTimestampRange()));
+            ps.setString(5, RangeUtils.rangeToString(node.getTimestampRange()));
         };
 
         final var jdbcOperations = jdbcOperationsProvider.getObject();
@@ -117,18 +119,22 @@ public class FixNodeTransactionsMigration extends ConfigurableJavaMigration {
 
     private Node recordItemToNode(RecordItem recordItem) {
         var type = TransactionType.of(recordItem.getTransactionType());
-        var handler = nodeTransactionHandlerMap.computeIfAbsent(type, t -> nodeTransactionHandlers.stream()
-                .filter(h -> h.getType().equals(type))
-                .findFirst()
-                .orElseThrow(() -> new IllegalArgumentException("No handler found for transaction type: " + t)));
+        var handler = nodeTransactionHandlerMap.computeIfAbsent(
+                type,
+                t -> nodeTransactionHandlers.stream()
+                        .filter(h -> h.getType().equals(type))
+                        .findFirst()
+                        .orElseThrow(
+                                () -> new IllegalArgumentException("No handler found for transaction type: " + t)));
 
         return handler.parseNode(recordItem);
     }
 
     @SneakyThrows
     private RecordItem toRecordItem(NodeTransaction transaction) {
-        var protoTransaction = com.hederahashgraph.api.proto.java.Transaction.parseFrom(transaction.transactionBytes());
-        var protoRecord = TransactionRecord.parseFrom(transaction.transactionRecordBytes());
+        final var protoTransaction =
+                parseProtobuf(transaction.transactionBytes, com.hederahashgraph.api.proto.java.Transaction::parseFrom);
+        final var protoRecord = parseProtobuf(transaction.transactionRecordBytes(), TransactionRecord::parseFrom);
         return RecordItem.builder()
                 .transaction(protoTransaction)
                 .transactionRecord(protoRecord)

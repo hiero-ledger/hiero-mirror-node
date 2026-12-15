@@ -3,6 +3,7 @@
 package org.hiero.mirror.importer.repository;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hiero.mirror.importer.reader.block.BlockStreamTestUtils.BLOCK_STREAM_HASH_SIZE;
 
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
@@ -26,8 +27,9 @@ final class RecordFileRepositoryTest extends ImporterIntegrationTest {
         var first = domainBuilder
                 .recordFile()
                 .customize(rf -> {
+                    rf.wrappedRecordBlockHash(domainBuilder.bytes(BLOCK_STREAM_HASH_SIZE));
                     if (hasPreviousWrappedRecordBlockHash) {
-                        rf.previousWrappedRecordBlockHash(domainBuilder.bytes(48));
+                        rf.previousWrappedRecordBlockHash(domainBuilder.bytes(BLOCK_STREAM_HASH_SIZE));
                     }
                 })
                 .persist();
@@ -44,7 +46,12 @@ final class RecordFileRepositoryTest extends ImporterIntegrationTest {
 
         domainBuilder.recordFile().persist();
         domainBuilder.recordFile().persist();
-        var recordFile3 = domainBuilder.recordFile().persist();
+        // DomainBuilder leaves the wrapped record block hashes null
+        var recordFile3 = domainBuilder
+                .recordFile()
+                .customize(rf -> rf.previousWrappedRecordBlockHash(domainBuilder.bytes(BLOCK_STREAM_HASH_SIZE))
+                        .wrappedRecordBlockHash(domainBuilder.bytes(BLOCK_STREAM_HASH_SIZE)))
+                .persist();
 
         assertThat(recordFileRepository.findLatest()).get().isEqualTo(recordFile3);
     }

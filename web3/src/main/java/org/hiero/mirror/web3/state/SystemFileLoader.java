@@ -9,8 +9,13 @@ import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME;
 
 import com.google.protobuf.ByteString;
 import com.hedera.hapi.node.base.CurrentAndNextFeeSchedule;
+import com.hedera.hapi.node.base.FeeComponents;
+import com.hedera.hapi.node.base.FeeData;
+import com.hedera.hapi.node.base.FeeSchedule;
 import com.hedera.hapi.node.base.FileID;
+import com.hedera.hapi.node.base.HederaFunctionality;
 import com.hedera.hapi.node.base.NodeAddressBook;
+import com.hedera.hapi.node.base.TransactionFeeSchedule;
 import com.hedera.hapi.node.state.file.File;
 import com.hedera.hapi.node.transaction.ExchangeRateSet;
 import com.hedera.hapi.node.transaction.ThrottleDefinitions;
@@ -18,6 +23,7 @@ import com.hedera.node.app.service.file.impl.schemas.V0490FileSchema;
 import com.hedera.node.config.data.EntitiesConfig;
 import com.hedera.pbj.runtime.Codec;
 import com.hedera.pbj.runtime.ParseException;
+import com.hedera.pbj.runtime.io.ReadableSequentialData;
 import com.hedera.pbj.runtime.io.buffer.Bytes;
 import com.hederahashgraph.api.proto.java.AccountID;
 import com.hederahashgraph.api.proto.java.NodeAddress;
@@ -27,6 +33,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
@@ -35,8 +42,11 @@ import lombok.AccessLevel;
 import lombok.CustomLog;
 import lombok.Getter;
 import org.apache.commons.lang3.ArrayUtils;
-import org.hiero.hapi.support.fees.FeeSchedule;
+import org.hiero.hapi.fees.FeeScheduleUtils;
+import org.hiero.hapi.support.fees.Extra;
+import org.hiero.hapi.support.fees.ExtraFeeDefinition;
 import org.hiero.mirror.common.CommonProperties;
+import org.hiero.mirror.common.HederaNetwork;
 import org.hiero.mirror.common.domain.SystemEntity;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.util.DomainUtils;
@@ -50,13 +60,28 @@ import org.springframework.cache.CacheManager;
 import org.springframework.core.retry.RetryException;
 import org.springframework.core.retry.RetryPolicy;
 import org.springframework.core.retry.RetryTemplate;
+import org.springframework.util.function.ThrowingFunction;
 
 @Named
 @NullMarked
 @CustomLog
 public final class SystemFileLoader {
 
+    private static final long FEE_DIVISOR_FACTOR = 1000L;
+    private static final long GENESIS_SERVICE_GAS = 852_000L;
     private static final long NANOS_PER_HOUR = 3600L * DomainUtils.NANOS_PER_SECOND;
+    private static final CurrentAndNextFeeSchedule GENESIS_FEE_SCHEDULE = CurrentAndNextFeeSchedule.newBuilder()
+            .currentFeeSchedule(FeeSchedule.newBuilder()
+                    .transactionFeeSchedule(List.of(
+                            genesisTransactionFeeSchedule(HederaFunctionality.CONTRACT_CALL),
+                            genesisTransactionFeeSchedule(HederaFunctionality.CONTRACT_CREATE),
+                            genesisTransactionFeeSchedule(HederaFunctionality.ETHEREUM_TRANSACTION)))
+                    .build())
+            .build();
+    private static final Set<HederaFunctionality> GAS_PRICED_FUNCTIONALITIES = Set.of(
+            HederaFunctionality.CONTRACT_CALL,
+            HederaFunctionality.CONTRACT_CREATE,
+            HederaFunctionality.ETHEREUM_TRANSACTION);
 
     private final EvmProperties properties;
     private final FileDataRepository fileDataRepository;
@@ -76,9 +101,6 @@ public final class SystemFileLoader {
             .maxRetries(properties.getMaxFileAttempts() - 1)
             .predicate(e -> e instanceof InvalidFileException)
             .build());
-
-    @Getter(lazy = true, value = AccessLevel.PRIVATE)
-    private final byte[] mockAddressBook = createMockAddressBook();
 
     @Getter(lazy = true, value = AccessLevel.PRIVATE)
     private final Map<FileID, SystemFile> systemFiles = loadAll();
@@ -112,45 +134,107 @@ public final class SystemFileLoader {
         }
 
         var cacheManager = defaultSystemFileCacheManager;
-
         if (fileId.equals(exchangeRateFileId)
                 || fileId.equals(feeSchedulesFileId)
                 || fileId.equals(simpleFeeSchedulesFileId)) {
             cacheManager = exchangeRatesCacheManager;
-            consensusTimestamp = roundDownToHour(consensusTimestamp);
+            consensusTimestamp = feeFileCacheTimestamp(fileId, consensusTimestamp);
         }
 
         final var cacheKey = new CacheKey(fileId, consensusTimestamp);
         log.debug("Looking up {}", cacheKey);
         final var cache = cacheManager.getCache(CACHE_NAME);
-
         if (cache == null) {
             return loadFromDB(fileId, consensusTimestamp);
         }
-
-        // Try to return the value from the cache
-        var file = cache.get(cacheKey, File.class);
-        if (file != null) {
-            return file;
-        }
-
-        // The value was not in cache -> try to load from DB
-        var result = loadFromDB(fileId, consensusTimestamp);
-        if (result != null) {
-            log.info("Updating cache for key {}", cacheKey);
-            cache.put(cacheKey, result);
-        }
-
-        return result;
+        return cache.get(cacheKey, () -> loadFromDB(fileId, cacheKey.timestamp()));
     }
 
     private @Nullable File loadFromDB(FileID fileId, long consensusTimestamp) {
-        var systemFile = getSystemFiles().get(fileId);
+        // Consensus nodes only read the simple fee file. Before simple fees were enabled, load the legacy file and
+        // present it in the simple fee format.
+        final boolean legacyFeeFile =
+                fileId.equals(simpleFeeSchedulesFileId) && consensusTimestamp < simpleFeesTimestamp();
+        final var resolvedFileId = legacyFeeFile ? feeSchedulesFileId : fileId;
+        var systemFile = getSystemFiles().get(resolvedFileId);
         if (systemFile == null) {
             return null;
         }
 
-        return loadWithRetry(fileId, consensusTimestamp, systemFile);
+        final var result = loadWithRetry(resolvedFileId, consensusTimestamp, systemFile);
+        if (!legacyFeeFile) {
+            return result;
+        }
+
+        final var contents = result.contents();
+        final var converted = toSimpleFeeSchedule(contents, consensusTimestamp);
+        if (converted != null) {
+            return File.newBuilder()
+                    .contents(converted)
+                    .fileId(simpleFeeSchedulesFileId)
+                    .build();
+        }
+
+        final var simpleFeeSchedule = getSystemFiles().get(simpleFeeSchedulesFileId);
+        return simpleFeeSchedule == null ? null : simpleFeeSchedule.genesisFile();
+    }
+
+    private @Nullable Bytes toSimpleFeeSchedule(Bytes legacyBytes, long consensusTimestamp) {
+        try {
+            final var legacy = CurrentAndNextFeeSchedule.PROTOBUF.parse(legacyBytes);
+            var schedule = legacy.currentFeeScheduleOrElse(FeeSchedule.DEFAULT);
+            final long expirySeconds =
+                    schedule.hasExpiryTime() ? schedule.expiryTimeOrThrow().seconds() : 0L;
+            if (consensusTimestamp > expirySeconds * DomainUtils.NANOS_PER_SECOND && legacy.hasNextFeeSchedule()) {
+                schedule = legacy.nextFeeScheduleOrThrow();
+            }
+
+            for (final var transactionFee : schedule.transactionFeeSchedule()) {
+                final var functionality = transactionFee.hederaFunctionality();
+                if (functionality == null
+                        || !GAS_PRICED_FUNCTIONALITIES.contains(functionality)
+                        || transactionFee.fees().isEmpty()) {
+                    continue;
+                }
+                final var feeData = transactionFee.fees().getFirst();
+                // The consensus node prices one unit of gas from the service component only.
+                // Node and network gas values are not part of that price.
+                if (!feeData.hasServicedata()) {
+                    continue;
+                }
+                final long gasTinycents = feeData.servicedataOrThrow().gas() / FEE_DIVISOR_FACTOR;
+                final var simple = org.hiero.hapi.support.fees.FeeSchedule.newBuilder()
+                        .extras(ExtraFeeDefinition.newBuilder()
+                                .name(Extra.GAS)
+                                .fee(gasTinycents)
+                                .build())
+                        .build();
+                return org.hiero.hapi.support.fees.FeeSchedule.PROTOBUF.toBytes(simple);
+            }
+        } catch (ParseException ex) {
+            log.warn("Unable to convert legacy fee schedule at {}", consensusTimestamp, ex);
+        }
+        return null;
+    }
+
+    private long simpleFeesTimestamp() {
+        return HederaNetwork.valueOf(properties.getNetwork().name()).getSimpleFeesTimestamp();
+    }
+
+    /**
+     * Fee files are cached by the hour. A request before the simple-fees switchover and one after it can fall in the
+     * same hour, so that hour uses two cache keys.
+     */
+    private long feeFileCacheTimestamp(FileID fileId, long consensusTimestamp) {
+        final long hour = roundDownToHour(consensusTimestamp);
+        if (!fileId.equals(simpleFeeSchedulesFileId)) {
+            return hour;
+        }
+        final long switchover = simpleFeesTimestamp();
+        if (switchover == 0L || hour != roundDownToHour(switchover)) {
+            return hour;
+        }
+        return consensusTimestamp < switchover ? hour : switchover;
     }
 
     public boolean isSystemFile(final FileID fileId) {
@@ -159,7 +243,9 @@ public final class SystemFileLoader {
 
     /**
      * Load file data with retry logic and parsing. This method will attempt to load and parse file data, retrying with
-     * earlier versions if parsing fails.
+     * earlier versions if parsing fails. A simple fee schedule that parses but fails {@link FeeScheduleUtils#isValid}
+     * throws {@link ParseException}, including when two unknown transaction types collapse to the same name. The
+     * genesis schedule is the last resort.
      *
      * @param key              The FileID object representing the file
      * @param currentTimestamp The current timestamp to start loading from
@@ -172,53 +258,79 @@ public final class SystemFileLoader {
         final var attempt = new AtomicInteger(0);
 
         try {
-            return getRetryTemplate().execute(() -> fileDataRepository
-                    .getFileAtTimestamp(fileId, nanoSeconds.get())
-                    .filter(fileData -> ArrayUtils.isNotEmpty(fileData.getFileData()))
-                    .map(fileData -> {
-                        try {
-                            var bytes = Bytes.wrap(fileData.getFileData());
-                            var codec = systemFile.codec;
-                            if (codec != null) {
-                                codec.parse(bytes.toReadableSequentialData());
-                            }
-                            return File.newBuilder().contents(bytes).fileId(key).build();
-                        } catch (ParseException e) {
-                            log.warn(
-                                    "Attempt {} failed to load file {} at {}, falling back to previous file: {}",
-                                    attempt.incrementAndGet(),
-                                    fileId,
-                                    nanoSeconds.get(),
-                                    e.getMessage());
-                            nanoSeconds.set(fileData.getConsensusTimestamp() - 1);
-                            throw new InvalidFileException(e);
-                        }
-                    })
-                    .orElse(systemFile.genesisFile()));
+            return getRetryTemplate()
+                    .execute(() -> fileDataRepository
+                            .getFileAtTimestamp(fileId, nanoSeconds.get())
+                            .filter(fileData -> ArrayUtils.isNotEmpty(fileData.getFileData()))
+                            .map(fileData -> {
+                                try {
+                                    final var bytes = Bytes.wrap(fileData.getFileData());
+                                    parseSystemFile(systemFile, bytes);
+                                    return File.newBuilder()
+                                            .contents(bytes)
+                                            .fileId(key)
+                                            .build();
+                                } catch (ParseException e) {
+                                    log.warn(
+                                            "Attempt {} failed to load file {} at {}, falling back to previous file: {}",
+                                            attempt.incrementAndGet(),
+                                            fileId,
+                                            nanoSeconds.get(),
+                                            e.getMessage());
+                                    nanoSeconds.set(fileData.getConsensusTimestamp() - 1);
+                                    throw new InvalidFileException(e);
+                                }
+                            })
+                            .orElse(systemFile.genesisFile()));
         } catch (RetryException e) {
             return systemFile.genesisFile();
         }
     }
 
+    private void parseSystemFile(final SystemFile systemFile, final Bytes bytes) throws ParseException {
+        final var parser = systemFile.parser();
+        if (parser == null) {
+            return;
+        }
+        try {
+            parser.applyWithException(bytes.toReadableSequentialData());
+        } catch (final ParseException e) {
+            throw e;
+        } catch (final Exception e) {
+            throw new ParseException(e);
+        }
+    }
+
+    private static org.hiero.hapi.support.fees.FeeSchedule parseSimpleFeeSchedule(final ReadableSequentialData input)
+            throws ParseException {
+        final var schedule = org.hiero.hapi.support.fees.FeeSchedule.PROTOBUF.parseStrict(input);
+        if (!FeeScheduleUtils.isValid(schedule)) {
+            throw new ParseException("Simple fee schedule failed validation");
+        }
+        return schedule;
+    }
+
     private Map<FileID, SystemFile> loadAll() {
         var configuration = properties.getVersionedConfiguration();
-        var addressBookMock = Bytes.wrap(getMockAddressBook());
+        var addressBookMock = Bytes.wrap(createMockAddressBook());
         var files = List.of(
                 new SystemFile(load(systemEntity.addressBookFile101(), addressBookMock), NodeAddressBook.PROTOBUF),
                 new SystemFile(load(systemEntity.addressBookFile102(), addressBookMock), NodeAddressBook.PROTOBUF),
                 new SystemFile(
-                        load(systemEntity.feeScheduleFile(), fileSchema.genesisFeeSchedules(configuration)),
+                        load(
+                                systemEntity.feeScheduleFile(),
+                                CurrentAndNextFeeSchedule.PROTOBUF.toBytes(GENESIS_FEE_SCHEDULE)),
                         CurrentAndNextFeeSchedule.PROTOBUF),
                 new SystemFile(
                         load(
                                 systemEntity.simpleFeeScheduleFile(),
                                 fileSchema.genesisSimpleFeesSchedules(configuration)),
-                        FeeSchedule.PROTOBUF),
+                        SystemFileLoader::parseSimpleFeeSchedule),
                 new SystemFile(
                         load(systemEntity.exchangeRateFile(), fileSchema.genesisExchangeRatesBytes(configuration)),
                         ExchangeRateSet.PROTOBUF),
-                new SystemFile(genesisNetworkProperties, null),
-                new SystemFile(load(systemEntity.hapiPermissionFile(), Bytes.EMPTY), null),
+                new SystemFile(genesisNetworkProperties),
+                new SystemFile(load(systemEntity.hapiPermissionFile(), Bytes.EMPTY)),
                 new SystemFile(
                         load(
                                 systemEntity.throttleDefinitionFile(),
@@ -240,6 +352,17 @@ public final class SystemFileLoader {
                 .deleted(false)
                 .expirationSecond(maxExpiry())
                 .fileId(fileId)
+                .build();
+    }
+
+    private static TransactionFeeSchedule genesisTransactionFeeSchedule(HederaFunctionality functionality) {
+        return TransactionFeeSchedule.newBuilder()
+                .hederaFunctionality(functionality)
+                .fees(FeeData.newBuilder()
+                        .servicedata(FeeComponents.newBuilder()
+                                .gas(GENESIS_SERVICE_GAS)
+                                .build())
+                        .build())
                 .build();
     }
 
@@ -274,7 +397,16 @@ public final class SystemFileLoader {
         return (consensusTimestampNanos / NANOS_PER_HOUR) * NANOS_PER_HOUR;
     }
 
-    private record SystemFile(File genesisFile, @Nullable Codec<?> codec) {}
+    private record SystemFile(File genesisFile, @Nullable ThrowingFunction<ReadableSequentialData, ?> parser) {
+
+        private SystemFile(final File genesisFile) {
+            this(genesisFile, (ThrowingFunction<ReadableSequentialData, ?>) null);
+        }
+
+        private SystemFile(final File genesisFile, final Codec<?> codec) {
+            this(genesisFile, codec::parse);
+        }
+    }
 
     private record CacheKey(FileID fileId, long timestamp) {
 

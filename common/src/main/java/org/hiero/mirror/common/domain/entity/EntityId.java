@@ -21,6 +21,7 @@ import lombok.Value;
 import org.apache.commons.lang3.StringUtils;
 import org.hiero.mirror.common.exception.InvalidEntityException;
 import org.hiero.mirror.common.util.DomainUtils;
+import org.springframework.lang.Contract;
 
 /**
  * Common encapsulation for a Hedera entity identifier.
@@ -29,6 +30,7 @@ import org.hiero.mirror.common.util.DomainUtils;
 public final class EntityId implements Comparable<EntityId> {
 
     public static final EntityId EMPTY = new EntityId(0L);
+    public static final EntityId ZERO = new EntityId(0L);
     public static final String INVALID_ENTITY_EXCEPTION_PROPERTY = "HIERO_MIRROR_COMMON_INVALIDENTITYEXCEPTION";
 
     static final int NUM_BITS = 38;
@@ -100,8 +102,16 @@ public final class EntityId implements Comparable<EntityId> {
         return of(contractID.getShardNum(), contractID.getRealmNum(), contractID.getContractNum());
     }
 
+    public static EntityId tryOf(ContractID contractID) {
+        return tryOf(contractID.getShardNum(), contractID.getRealmNum(), contractID.getContractNum());
+    }
+
     public static EntityId of(FileID fileID) {
         return of(fileID.getShardNum(), fileID.getRealmNum(), fileID.getFileNum());
+    }
+
+    public static EntityId tryOf(FileID fileID) {
+        return tryOf(fileID.getShardNum(), fileID.getRealmNum(), fileID.getFileNum());
     }
 
     public static EntityId of(ScheduleID scheduleID) {
@@ -121,12 +131,13 @@ public final class EntityId implements Comparable<EntityId> {
     }
 
     public static EntityId of(String entityId) {
-        List<Long> parts = SPLITTER.splitToStream(Objects.requireNonNullElse(entityId, ""))
+        final var raw = Objects.requireNonNullElse(entityId, "");
+        List<Long> parts = SPLITTER.splitToStream(raw)
                 .map(Long::valueOf)
                 .filter(n -> n >= 0)
                 .toList();
 
-        if (parts.size() != 3) {
+        if (parts.size() != 3 || parts.size() != StringUtils.countMatches(raw, DOT) + 1) {
             throw new IllegalArgumentException("Invalid entity ID: " + entityId);
         }
 
@@ -164,6 +175,7 @@ public final class EntityId implements Comparable<EntityId> {
         return CACHE.get(id, k -> new EntityId(id));
     }
 
+    @Contract("null -> true")
     public static boolean isEmpty(EntityId entityId) {
         return entityId == null || EMPTY.equals(entityId);
     }

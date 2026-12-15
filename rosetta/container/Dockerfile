@@ -2,7 +2,7 @@
 # Importer, Rosetta and PostgreSQL into one image
 # and run the services using supervisord
 
-FROM ubuntu:noble AS builder
+FROM ubuntu:noble-20261120.1@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS builder
 ENV LANG=C.UTF-8
 ARG DEBIAN_FRONTEND=noninteractive
 RUN apt-get update -y --no-install-recommends && apt-get install -y gcc git openjdk-25-jdk-headless wget
@@ -28,7 +28,7 @@ RUN mkdir importer rosetta scripts \
 # --------------------------- Runner Container --------------------------- #
 # ######################################################################## #
 
-FROM ubuntu:noble AS runner
+FROM ubuntu:noble-20261120.1@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 AS runner
 
 # ---------------------- Install Deps & PostgreSQL ------------------------ #
 # Add the PostgreSQL PGP key to verify their Debian packages.
@@ -43,6 +43,9 @@ RUN apt-get update \
     && apt-get update -y --no-install-recommends \
     && apt-get install -y postgresql-${PG_VERSION} postgresql-client-${PG_VERSION} supervisor openjdk-25-jre-headless \
     && rm -rf /var/lib/apt/lists/*
+
+# postgresql-common 294+ creates these via systemd-tmpfiles, which can't resolve the postgres user during image builds
+RUN install -d -o postgres -g postgres -m 2775 /run/postgresql /var/log/postgresql
 
 # Create users for importer and rosetta
 RUN useradd -s /bin/bash importer && useradd -s /bin/bash rosetta

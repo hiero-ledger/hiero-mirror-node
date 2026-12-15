@@ -17,12 +17,20 @@ import static org.springframework.http.HttpStatus.NOT_IMPLEMENTED;
 import static org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE;
 import static org.springframework.http.HttpStatus.TOO_MANY_REQUESTS;
 import static org.springframework.web.context.request.RequestAttributes.SCOPE_REQUEST;
+import static org.springframework.web.servlet.HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE;
 
 import com.hedera.hapi.node.base.ResponseCodeEnum;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import java.util.EnumSet;
 import java.util.Set;
 import lombok.CustomLog;
+import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
+import org.hiero.mirror.common.CommonProperties;
+import org.hiero.mirror.web3.ApiEndpointName;
+import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.evm.exception.PrecompileNotSupportedException;
 import org.hiero.mirror.web3.exception.EntityNotFoundException;
 import org.hiero.mirror.web3.exception.InvalidInputException;
@@ -41,13 +49,16 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageConversionException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.ObjectError;
 import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
@@ -57,6 +68,7 @@ import org.springframework.web.util.WebUtils;
 @ControllerAdvice
 @CustomLog
 @Order(Ordered.HIGHEST_PRECEDENCE)
+@RequiredArgsConstructor
 class GenericControllerAdvice extends ResponseEntityExceptionHandler {
 
     static final Set<ResponseCodeEnum> SERVER_RESPONSE_CODES = EnumSet.of(
@@ -68,15 +80,29 @@ class GenericControllerAdvice extends ResponseEntityExceptionHandler {
             UNKNOWN,
             WAITING_FOR_LEDGER_ID);
 
+    private final Web3Properties properties;
+
     @Bean
     @SuppressWarnings("java:S5122") // Make sure that enabling CORS is safe here.
     public WebMvcConfigurer corsConfigurer() {
         return new WebMvcConfigurer() {
             @Override
             public void addCorsMappings(CorsRegistry registry) {
-                registry.addMapping("/api/v1/contracts/**").allowedOrigins("*");
+                registry.addMapping("/api/v1/contracts/**")
+                        .allowedOrigins("*")
+                        .exposedHeaders(CommonProperties.CLUSTER_ID_HEADER);
             }
         };
+    }
+
+    @ModelAttribute
+    private void responseHeaders(HttpServletRequest request, HttpServletResponse response) {
+        if (request.getAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE) instanceof String requestMapping) {
+            var endpoint = ApiEndpointName.fromPath(requestMapping);
+            if (endpoint != null) {
+                properties.getApi(endpoint).getResponse().getHeaders().forEach(response::setHeader);
+            }
+        }
     }
 
     @ExceptionHandler
@@ -92,6 +118,18 @@ class GenericControllerAdvice extends ResponseEntityExceptionHandler {
         return handleExceptionInternal(e, null, null, BAD_REQUEST, request);
     }
 
+    // A transaction obtains its connection when it begins, so a deadline that passes before then surfaces wrapped
+    @ExceptionHandler
+    private ResponseEntity<?> cannotCreateTransactionException(
+            final CannotCreateTransactionException e, final WebRequest request) {
+        final var queryTimeoutException = ExceptionUtils.throwableOfType(e, QueryTimeoutException.class);
+        if (queryTimeoutException != null) {
+            return queryTimeoutException(queryTimeoutException, request);
+        }
+
+        return defaultExceptionHandler(e, request);
+    }
+
     @ExceptionHandler
     private ResponseEntity<?> mirrorEvmTransactionError(
             final MirrorEvmTransactionException e, final WebRequest request) {
@@ -102,7 +140,7 @@ class GenericControllerAdvice extends ResponseEntityExceptionHandler {
 
         if (SERVER_RESPONSE_CODES.contains(e.getResponseCode())) {
             return new ResponseEntity<>(
-                    new GenericErrorResponse(e.getMessage(), e.getDetail(), e.getData(), childTransactionErrors),
+                    new GenericErrorResponse(e.getMessage(), StringUtils.EMPTY, StringUtils.EMPTY),
                     INTERNAL_SERVER_ERROR);
         } else {
             return new ResponseEntity<>(
@@ -166,7 +204,17 @@ class GenericControllerAdvice extends ResponseEntityExceptionHandler {
         var detail = !statusCode.is5xxServerError() ? ex.getMessage() : StringUtils.EMPTY; // Don't leak server errors
         var genericErrorResponse = new GenericErrorResponse(message, detail, StringUtils.EMPTY);
         request.setAttribute(WebUtils.ERROR_EXCEPTION_ATTRIBUTE, ex, SCOPE_REQUEST);
-        return new ResponseEntity<>(genericErrorResponse, headers, statusCode);
+        var responseHeaders = new HttpHeaders();
+        if (headers != null) {
+            responseHeaders.addAll(headers);
+        }
+        var servletResponse = request instanceof ServletWebRequest servletRequest ? servletRequest.getResponse() : null;
+        properties.getApi(ApiEndpointName.DEFAULT).getResponse().getHeaders().forEach((name, value) -> {
+            if (servletResponse == null || !servletResponse.containsHeader(name)) {
+                responseHeaders.set(name, value);
+            }
+        });
+        return new ResponseEntity<>(genericErrorResponse, responseHeaders, statusCode);
     }
 
     private ErrorMessage formatErrorMessage(ObjectError error) {

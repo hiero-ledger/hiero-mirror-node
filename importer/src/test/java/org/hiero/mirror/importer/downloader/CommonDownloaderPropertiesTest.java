@@ -27,18 +27,6 @@ class CommonDownloaderPropertiesTest {
         assertThat(properties.getBucketName()).isEqualTo(bucketName);
     }
 
-    @ParameterizedTest
-    @CsvSource(textBlock = """
-            mainnet, true
-            demo, false
-            other, false
-            testnet, true
-            previewnet, false
-            """)
-    void hasCutOver(final String network, final boolean expected) {
-        assertThat(HederaNetwork.hasCutover(network)).isEqualTo(expected);
-    }
-
     @Test
     void initNoNetworkDefaultBucketName() {
         var mirrorProperties = new ImporterProperties();
@@ -66,6 +54,23 @@ class CommonDownloaderPropertiesTest {
         assertThat(properties.isAnonymousCredentials()).isFalse();
         properties.setAllowAnonymousAccess(true);
         assertThat(properties.isAnonymousCredentials()).isTrue();
+    }
+
+    @CsvSource({
+        ", false, false",
+        ", true, true",
+        "false, true, false",
+        "true, false, true",
+    })
+    @ParameterizedTest
+    void isAnonymousCredentialsForSource(
+            final Boolean sourceAllowAnonymousAccess, final boolean allowAnonymousAccess, final boolean expected) {
+        final var properties = new CommonDownloaderProperties(new ImporterProperties());
+        properties.setAllowAnonymousAccess(allowAnonymousAccess);
+        final var sourceProperties = new StreamSourceProperties();
+        sourceProperties.setAllowAnonymousAccess(sourceAllowAnonymousAccess);
+
+        assertThat(properties.isAnonymousCredentials(sourceProperties)).isEqualTo(expected);
     }
 
     @Test

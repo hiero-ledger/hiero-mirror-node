@@ -33,6 +33,7 @@ import org.hiero.mirror.importer.exception.HashMismatchException;
 import org.hiero.mirror.importer.exception.InvalidStreamFileException;
 import org.hiero.mirror.importer.reader.block.BlockStreamReader;
 import org.hiero.mirror.importer.reader.block.hash.BlockStateProofHasher;
+import org.hiero.mirror.importer.reader.record.ProtoRecordFileReader;
 import org.hiero.mirror.importer.util.Utility;
 import org.jspecify.annotations.NullMarked;
 
@@ -160,6 +161,16 @@ final class BlockStreamVerifier {
 
     private void verifyBlockNumber(final BlockFile blockFile) {
         final var blockNumber = blockFile.getIndex();
+        // The block header is unsigned for a wrapped record block, bind its block number to the signed record file
+        if (blockFile.hasRecordFile()) {
+            final long recordFileBlockNumber = blockFile.getRecordFile().getIndex();
+            if (recordFileBlockNumber != blockNumber) {
+                throw new InvalidStreamFileException(String.format(
+                        "Block number mismatch, from block header = %d, from wrapped record file = %d",
+                        blockNumber, recordFileBlockNumber));
+            }
+        }
+
         cutoverService.getLastRecordFile().map(RecordFile::getIndex).ifPresent(lastBlockNumber -> {
             if (blockNumber != lastBlockNumber + 1) {
                 throw new InvalidStreamFileException(String.format(
@@ -189,6 +200,12 @@ final class BlockStreamVerifier {
         final boolean isLastRecordFile = last.getVersion() < BlockStreamReader.VERSION;
         final var previousHash = last.getHash();
         if (!isLastRecordFile) {
+            // Consensus nodes only produce pure blocks after cutover.
+            if (blockFile.hasRecordFile()) {
+                throw new InvalidStreamFileException(
+                        "Wrapped record block %s is not allowed after a block".formatted(blockFile.getName()));
+            }
+
             if (!blockFile.getPreviousHash().contentEquals(previousHash)) {
                 throw new HashMismatchException(
                         blockFile.getName(), previousHash, blockFile.getPreviousHash(), HASH_TYPE_PREVIOUS);
@@ -269,9 +286,28 @@ final class BlockStreamVerifier {
     }
 
     private void verifyWrappedRecordBlockSignature(final BlockFile blockFile) {
+        final var recordFile = blockFile.getRecordFile();
+        if (recordFile.isAmended()) {
+            throw new InvalidStreamFileException(
+                    "Verification of amendments in wrapped record block %s with block number %d is not supported"
+                            .formatted(recordFile.getName(), recordFile.getIndex()));
+        }
+
+        if (recordFile.getInitialState() != null
+                && !recordFile.getInitialState().isEmpty()) {
+            throw new InvalidStreamFileException(
+                    "Verification of initial state in wrapped record block %s with block number %d is not supported"
+                            .formatted(recordFile.getName(), recordFile.getIndex()));
+        }
+
+        if (recordFile.getVersion() < ProtoRecordFileReader.VERSION) {
+            throw new InvalidStreamFileException(
+                    "Verification of pre-v6 wrapped record block %s with block number %d is not supported"
+                            .formatted(recordFile.getName(), recordFile.getIndex()));
+        }
+
         final var recordFileSignatures =
                 blockFile.getBlockProof().getSignedRecordFileProof().getRecordFileSignaturesList();
-        final var recordFile = blockFile.getRecordFile();
         if (recordFileSignatures.isEmpty()) {
             throw new InvalidStreamFileException(
                     "No record file signatures for the wrapped record block %s with block number %d"

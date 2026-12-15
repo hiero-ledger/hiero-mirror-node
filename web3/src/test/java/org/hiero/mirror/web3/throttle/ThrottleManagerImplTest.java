@@ -10,6 +10,7 @@ import static org.hiero.mirror.web3.throttle.ThrottleManagerImpl.REQUEST_PER_SEC
 import io.github.bucket4j.Bandwidth;
 import io.github.bucket4j.Bucket;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import org.hiero.mirror.web3.exception.ThrottleException;
 import org.hiero.mirror.web3.throttle.RequestFilter.FilterField;
@@ -17,9 +18,13 @@ import org.hiero.mirror.web3.throttle.RequestFilter.FilterType;
 import org.hiero.mirror.web3.throttle.RequestProperties.ActionType;
 import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
+import org.hiero.mirror.web3.viewmodel.SimulateBlockStateCall;
+import org.hiero.mirror.web3.viewmodel.SimulateRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
@@ -48,7 +53,6 @@ final class ThrottleManagerImplTest {
         throttleProperties.setGasPerSecond(GAS_PER_SECOND);
         throttleProperties.setRequest(List.of(requestProperties));
         throttleProperties.setRequestsPerSecond(2);
-        throttleProperties.setOpcodeRequestsPerSecond(1);
 
         throttleManager = createThrottleManager();
     }
@@ -66,21 +70,6 @@ final class ThrottleManagerImplTest {
         throttleManager.throttle(request);
         throttleManager.throttle(request);
         assertThatThrownBy(() -> throttleManager.throttle(request))
-                .isInstanceOf(ThrottleException.class)
-                .hasMessageContaining(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
-    }
-
-    @Test
-    void opcodeRequestNotThrottled() {
-        throttleManager.throttleOpcodeRequest();
-    }
-
-    @Test
-    void throttleOpcodeRequestRateLimit() {
-        var request = request();
-        request.setGas(21_000L);
-        throttleManager.throttleOpcodeRequest();
-        assertThatThrownBy(() -> throttleManager.throttleOpcodeRequest())
                 .isInstanceOf(ThrottleException.class)
                 .hasMessageContaining(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
     }
@@ -105,6 +94,16 @@ final class ThrottleManagerImplTest {
     @Test
     void restoreZero() {
         throttleManager.restore(0);
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {0L, 200_000L, 1_000_000L})
+    void restoreAddsScaledGas(final long gas) {
+        final var gasLimitBucket = drainedBucket();
+
+        refundManager(gasLimitBucket).restore(gas);
+
+        assertThat(gasLimitBucket.getAvailableTokens()).isEqualTo(throttleProperties.scaleGas(gas));
     }
 
     @Test
@@ -182,11 +181,30 @@ final class ThrottleManagerImplTest {
     }
 
     @Test
-    void requestLimitReached() {
+    void requestLogLimitReached(CapturedOutput output) {
+        requestProperties.setAction(ActionType.LOG);
+        requestProperties.setLimit(1L);
+        var request = request();
+        request.setGas(21_000L);
+
+        throttleManager.throttle(request);
+        throttleManager.throttle(request);
+
+        assertThat(output.getAll()).containsOnlyOnce("ContractCallRequest(");
+    }
+
+    @Test
+    void requestRejectIgnoresLimit() {
         requestProperties.setAction(ActionType.REJECT);
         requestProperties.setLimit(0L);
         var request = request();
-        throttleManager.throttle(request);
+        request.setGas(21_000L);
+        assertThatThrownBy(() -> throttleManager.throttle(request))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining("Invalid request");
+        assertThatThrownBy(() -> throttleManager.throttle(request))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining("Invalid request");
     }
 
     @Test
@@ -267,6 +285,56 @@ final class ThrottleManagerImplTest {
         return Bucket.builder().addLimit(limit).build();
     }
 
+    @Test
+    void rejectedRequestConsumesNoGas() {
+        requestProperties.setAction(ActionType.REJECT);
+        final var request = request();
+        assertThatThrownBy(() -> throttleManager.throttle(request)).isInstanceOf(ThrottleException.class);
+        requestProperties.setAction(ActionType.LOG);
+        throttleManager.throttle(request);
+    }
+
+    @Test
+    void simulateConsumesOneRequestAndTheTotalGas() {
+        final var request = simulateRequest(50_000L, 50_000L);
+        assertThat(throttleManager.throttle(request)).isEqualTo(100_000L);
+        assertThatThrownBy(() -> throttleManager.throttle(request))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining(GAS_PER_SECOND_LIMIT_EXCEEDED);
+    }
+
+    @Test
+    void simulateCountsAsOneRequest() {
+        final var request = simulateRequest(21_000L, 21_000L);
+        throttleManager.throttle(request);
+        throttleManager.throttle(request);
+        assertThatThrownBy(() -> throttleManager.throttle(request))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
+    }
+
+    @Test
+    void simulateOverTheGasLimitConsumesNoGas() {
+        assertThatThrownBy(() -> throttleManager.throttle(simulateRequest(GAS_PER_SECOND, 21_000L)))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining(GAS_PER_SECOND_LIMIT_EXCEEDED);
+        throttleManager.throttle(request());
+    }
+
+    @Test
+    void simulateAppliesTheRequestFiltersToEachCall() {
+        requestFilter.setExpression("cafe");
+        requestFilter.setField(FilterField.DATA);
+        requestFilter.setType(FilterType.CONTAINS);
+        requestProperties.setAction(ActionType.REJECT);
+        final var request = simulateRequest(21_000L, 21_000L);
+        request.getBlockStateCalls().getFirst().getCalls().getLast().setData("0xcafe");
+
+        assertThatThrownBy(() -> throttleManager.throttle(request))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining("Invalid request");
+    }
+
     private ContractCallRequest request() {
         var request = new ContractCallRequest();
         request.setBlock(BlockType.LATEST);
@@ -279,10 +347,38 @@ final class ThrottleManagerImplTest {
         return request;
     }
 
+    /** A gas bucket with no tokens left that does not refill during the test. */
+    private static Bucket drainedBucket() {
+        final var limit = Bandwidth.builder()
+                .capacity(1_000L)
+                .refillIntervally(1_000L, Duration.ofDays(1))
+                .build();
+        final var bucket = Bucket.builder().addLimit(limit).build();
+        bucket.tryConsumeAsMuchAsPossible();
+        return bucket;
+    }
+
+    private ThrottleManager refundManager(final Bucket gasLimitBucket) {
+        return new ThrottleManagerImpl(gasLimitBucket, createBucket(10L), throttleProperties);
+    }
+
     private ThrottleManager createThrottleManager() {
         var gasLimitBucket = createBucket(throttleProperties.getGasPerSecond());
         var rateLimitBucket = createBucket(throttleProperties.getRequestsPerSecond());
-        var opcodeRateLimitBucket = createBucket(throttleProperties.getOpcodeRequestsPerSecond());
-        return new ThrottleManagerImpl(gasLimitBucket, rateLimitBucket, opcodeRateLimitBucket, throttleProperties);
+        return new ThrottleManagerImpl(gasLimitBucket, rateLimitBucket, throttleProperties);
+    }
+
+    private SimulateRequest simulateRequest(final long... gas) {
+        final var calls = new ArrayList<ContractCallRequest>(gas.length);
+        for (final var callGas : gas) {
+            final var call = request();
+            call.setGas(callGas);
+            calls.add(call);
+        }
+        final var blockStateCall = new SimulateBlockStateCall();
+        blockStateCall.setCalls(calls);
+        final var request = new SimulateRequest();
+        request.setBlockStateCalls(List.of(blockStateCall));
+        return request;
     }
 }

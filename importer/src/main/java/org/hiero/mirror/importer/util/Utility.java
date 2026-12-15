@@ -2,6 +2,7 @@
 
 package org.hiero.mirror.importer.util;
 
+import static org.hiero.mirror.common.util.DomainUtils.parseProtobuf;
 import static org.hiero.mirror.common.util.SignatureUtils.ECDSA_SECP256K1_COMPRESSED_KEY_LENGTH;
 
 import com.google.common.base.CaseFormat;
@@ -64,7 +65,7 @@ public class Utility {
 
         byte[] evmAddress = null;
         try {
-            var key = Key.parseFrom(alias);
+            var key = parseProtobuf(alias, Key::parseFrom);
             if (key.getKeyCase() == Key.KeyCase.ECDSA_SECP256K1
                     && key.getECDSASecp256K1().size() == ECDSA_SECP256K1_COMPRESSED_KEY_LENGTH) {
                 byte[] rawCompressedKey = DomainUtils.toBytes(key.getECDSASecp256K1());
@@ -117,9 +118,13 @@ public class Utility {
     }
 
     public static void archiveFile(String filename, byte[] contents, Path destinationRoot) {
-        Path destination = destinationRoot.resolve(filename);
+        final var destination = destinationRoot.resolve(filename).normalize();
 
         try {
+            if (!destination.startsWith(destinationRoot.normalize())) {
+                throw new IllegalArgumentException(
+                        "Destination file " + destination + " does not start with " + destinationRoot);
+            }
             destination.getParent().toFile().mkdirs();
             Files.write(destination, contents, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING);
             log.trace("Archived file to {}", destination);
@@ -219,6 +224,38 @@ public class Utility {
         } else {
             DomainUtils.logRecoverableError(message, args);
         }
+    }
+
+    /**
+     * Clamps a raw protobuf enum/field-number wire value into {@code smallint} range, logging a recoverable error
+     * if clamping was needed -- mirrors how {@code RecordItem.parseTransactionType()} handles a raw transaction
+     * type too large to store.
+     */
+    public static int toSmallint(String description, int value) {
+        if (DomainUtils.isSmallint(value)) {
+            return value;
+        }
+
+        handleRecoverableError("{} {} exceeds smallint range", description, value);
+        return DomainUtils.toSmallint(value);
+    }
+
+    /**
+     * Maps a protobuf uint64, which Java reads as a signed long, onto a {@code bigint} column. A value of 2^63 or more
+     * reads as negative, so it's clamped to {@link Long#MAX_VALUE} and logged. Unlike {@link #handleRecoverableError},
+     * this only logs and never halts, even when halt-on-error is set, so it's safe for values that a peer controls.
+     */
+    public static long clampUint64(String description, long value) {
+        if (value >= 0) {
+            return value;
+        }
+
+        DomainUtils.logRecoverableError(
+                "{} {} exceeds the signed bigint range, storing {}",
+                description,
+                Long.toUnsignedString(value),
+                Long.MAX_VALUE);
+        return Long.MAX_VALUE;
     }
 
     private static byte[] stripHexPrefix(byte[] data) {

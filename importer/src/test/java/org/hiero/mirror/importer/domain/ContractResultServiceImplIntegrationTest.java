@@ -4,6 +4,7 @@ package org.hiero.mirror.importer.domain;
 
 import static com.hedera.services.stream.proto.ContractAction.RecipientCase.RECIPIENT_NOT_SET;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.hiero.mirror.common.converter.WeiBarTinyBarConverter.WEIBARS_TO_TINYBARS;
 import static org.hiero.mirror.common.domain.entity.EntityType.ACCOUNT;
 import static org.hiero.mirror.common.domain.entity.EntityType.CONTRACT;
@@ -161,6 +162,27 @@ final class ContractResultServiceImplIntegrationTest extends ImporterIntegration
                 .returns(EntityId.of(transactionBody.getProxyAccountID()), Entity::getProxyAccountId)
                 .returns(0, Entity::getMaxAutomaticTokenAssociations)
                 .returns(transactionBody.getMemo(), Entity::getMemo);
+    }
+
+    @SuppressWarnings("deprecation")
+    @Test
+    void processContractCreateInvalidProxyAccountId() {
+        var invalidProxy =
+                AccountID.newBuilder().setShardNum(5000).setAccountNum(1).build();
+        var childContractId = recordItemBuilder.contractId();
+        var recordItem = recordItemBuilder
+                .contractCreate()
+                .recordItem(r -> r.hapiVersion(new Version(0, 22, 0)))
+                .transactionBody(b -> b.setProxyAccountID(invalidProxy))
+                .record(r -> r.getContractCreateResultBuilder().addCreatedContractIDs(childContractId))
+                .build();
+
+        process(recordItem);
+
+        assertThat(entityRepository.findById(EntityId.of(childContractId).getId()))
+                .get()
+                .returns(null, Entity::getProxyAccountId)
+                .returns(CONTRACT, Entity::getType);
     }
 
     @Test
@@ -348,6 +370,25 @@ final class ContractResultServiceImplIntegrationTest extends ImporterIntegration
         process(recordItem);
 
         // then
+        assertThat(contractResultRepository.findAll()).isEmpty();
+        assertThat(contractLogRepository.count()).isZero();
+        assertThat(contractActionRepository.count()).isZero();
+        assertThat(contractStateChangeRepository.count()).isZero();
+        assertThat(contractRepository.count()).isZero();
+        assertThat(entityRepository.count()).isZero();
+    }
+
+    @Test
+    void processFailedEthereumTransactionWithoutDecodedTransaction() {
+        var recordItem = recordItemBuilder
+                .ethereumTransaction()
+                .record(r -> r.clearContractCallResult().clearContractCreateResult())
+                .receipt(r -> r.setStatus(ResponseCodeEnum.CONSENSUS_GAS_EXHAUSTED))
+                .sidecarRecords(List::clear)
+                .build();
+
+        process(recordItem);
+
         assertThat(contractResultRepository.findAll()).isEmpty();
         assertThat(contractLogRepository.count()).isZero();
         assertThat(contractActionRepository.count()).isZero();
@@ -557,10 +598,76 @@ final class ContractResultServiceImplIntegrationTest extends ImporterIntegration
         assertContractStateChanges(recordItem);
         assertThat(contractRepository.count()).isZero();
         assertThat(entityRepository.count()).isZero();
-        assertThat(contractActionRepository.findAll()).allSatisfy(a -> assertThat(a)
-                .returns(null, ContractAction::getRecipientAccount)
-                .returns(null, ContractAction::getRecipientContract)
-                .returns(null, ContractAction::getRecipientAddress));
+        assertThat(contractActionRepository.findAll())
+                .allSatisfy(a -> assertThat(a)
+                        .returns(null, ContractAction::getRecipientAccount)
+                        .returns(null, ContractAction::getRecipientContract)
+                        .returns(null, ContractAction::getRecipientAddress));
+    }
+
+    @Test
+    void processContractActionZeroAddressRecipient() {
+        final var recordItem = recordItemBuilder
+                .contractCall()
+                .sidecarRecords(s -> s.get(1)
+                        .getActionsBuilder()
+                        .getContractActionsBuilder(0)
+                        .setRecipientContract(ContractID.newBuilder().setContractNum(0L)))
+                .sidecarRecords(s -> s.get(1)
+                        .getActionsBuilder()
+                        .getContractActionsBuilder(1)
+                        .setRecipientAccount(AccountID.newBuilder()
+                                .setShardNum(1L)
+                                .setRealmNum(2L)
+                                .setAccountNum(0L)))
+                .build();
+        final var targetedAddress = recordItem
+                .getSidecarRecords()
+                .get(1)
+                .getActions()
+                .getContractActions(2)
+                .getTargetedAddress()
+                .toByteArray();
+
+        process(recordItem);
+
+        assertContractActions(recordItem);
+        assertThat(entityRepository.count()).isZero();
+        assertThat(contractActionRepository.findAll())
+                .extracting(
+                        ContractAction::getIndex,
+                        ContractAction::getRecipientAccount,
+                        ContractAction::getRecipientContract,
+                        ContractAction::getRecipientAddress)
+                .containsExactlyInAnyOrder(
+                        tuple(0, null, null, new byte[20]),
+                        tuple(1, null, null, new byte[20]),
+                        tuple(2, null, null, targetedAddress));
+    }
+
+    @Test
+    void processContractActionAliasRecipientNotZeroAddress() {
+        final var recordItem = recordItemBuilder
+                .contractCall()
+                .sidecarRecords(s -> s.get(1)
+                        .getActionsBuilder()
+                        .getContractActionsBuilder(0)
+                        .setRecipientContract(ContractID.newBuilder().setEvmAddress(recordItemBuilder.bytes(20))))
+                .sidecarRecords(s -> s.get(1)
+                        .getActionsBuilder()
+                        .removeContractActions(2)
+                        .getContractActionsBuilder(1)
+                        .setRecipientAccount(AccountID.newBuilder().setAlias(recordItemBuilder.bytes(20))))
+                .build();
+
+        process(recordItem);
+
+        assertThat(contractActionRepository.findAll())
+                .hasSize(2)
+                .allSatisfy(a -> assertThat(a)
+                        .returns(null, ContractAction::getRecipientAccount)
+                        .returns(null, ContractAction::getRecipientContract)
+                        .returns(null, ContractAction::getRecipientAddress));
     }
 
     @Test
@@ -680,6 +787,22 @@ final class ContractResultServiceImplIntegrationTest extends ImporterIntegration
         assertContractStateChanges(recordItem);
         assertThat(contractRepository.count()).isZero();
         assertThat(entityRepository.count()).isZero();
+    }
+
+    @Test
+    void processContractCallFailureWithErrorDetails() {
+        final var recordItem = recordItemBuilder
+                .contractCall()
+                .receipt(r -> r.setStatus(ResponseCodeEnum.CONTRACT_REVERT_EXECUTED))
+                .recordItem(r -> r.blockstream(true).errorDetails("custom error InsufficientBalance(uint256)"))
+                .build();
+
+        process(recordItem);
+
+        assertContractResult(recordItem);
+        assertContractLogs(recordItem);
+        assertContractActions(recordItem);
+        assertContractStateChanges(recordItem);
     }
 
     @Test
@@ -835,10 +958,12 @@ final class ContractResultServiceImplIntegrationTest extends ImporterIntegration
                 .returns(expectedBloom, ContractResult::getBloom)
                 .returns(toBytes(functionResult.getContractCallResult()), ContractResult::getCallResult)
                 .returns(createdIds, ContractResult::getCreatedContractIds)
+                .returns(recordItem.getErrorDetails(), ContractResult::getErrorDetails)
                 .returns(parseContractResultStrings(functionResult.getErrorMessage()), ContractResult::getErrorMessage)
                 .returns(parseContractResultLongs(functionResult.getGasUsed()), ContractResult::getGasUsed)
                 .returns(toBytes(failedInitcode), ContractResult::getFailedInitcode)
                 .returns(recordItem.getEvmTransactionIndex(), ContractResult::getTransactionIndex)
+                .returns(recordItem.isEvmChild(), ContractResult::isChild)
                 .returns(transaction.getNonce(), ContractResult::getTransactionNonce)
                 .returns(transaction.getResult(), ContractResult::getTransactionResult)
                 .extracting(ContractResult::getTransactionHash, InstanceOfAssertFactories.BYTE_ARRAY)
@@ -872,8 +997,9 @@ final class ContractResultServiceImplIntegrationTest extends ImporterIntegration
                         .returns(a.getGasUsed(), e -> e.getGasUsed())
                         .returns(a.getCallerType(), this::getExpectedCallerType)
                         .returns(a.getPayerAccountId(), e -> recordItem.getPayerAccountId())
-                        .returns(a.getResultDataType(), e -> e.getResultDataCase()
-                                .getNumber())
+                        .returns(
+                                a.getResultDataType(),
+                                e -> e.getResultDataCase().getNumber())
                         .returns(a.getValue(), e -> e.getValue())
                         .satisfiesAnyOf(
                                 e -> assertThat(a.getRecipientContract()).isNotNull(),

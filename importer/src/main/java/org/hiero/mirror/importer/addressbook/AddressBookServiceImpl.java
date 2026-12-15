@@ -2,6 +2,7 @@
 
 package org.hiero.mirror.importer.addressbook;
 
+import static org.hiero.mirror.common.util.DomainUtils.parseProtobuf;
 import static org.hiero.mirror.importer.config.CacheConfiguration.CACHE_ADDRESS_BOOK;
 import static org.hiero.mirror.importer.config.CacheConfiguration.CACHE_NAME;
 
@@ -26,7 +27,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 import lombok.AccessLevel;
 import lombok.CustomLog;
@@ -50,6 +50,7 @@ import org.hiero.mirror.importer.exception.InvalidDatasetException;
 import org.hiero.mirror.importer.repository.AddressBookRepository;
 import org.hiero.mirror.importer.repository.FileDataRepository;
 import org.hiero.mirror.importer.repository.NodeStakeRepository;
+import org.hiero.mirror.importer.util.Utility;
 import org.springframework.cache.annotation.CacheConfig;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
@@ -137,7 +138,7 @@ public class AddressBookServiceImpl implements AddressBookService {
     @Override
     public Collection<ConsensusNode> getNodes() {
         var addressBook = getCurrent();
-        var totalStake = new AtomicLong(0L);
+        long totalStake = 0L;
         var nodes = new TreeSet<ConsensusNode>();
         var nodeStakes = new HashMap<Long, NodeStake>();
         var consensusMode = importerProperties.getConsensusMode();
@@ -145,44 +146,41 @@ public class AddressBookServiceImpl implements AddressBookService {
                 .map(AddressBookEntry::getNodeId)
                 .collect(Collectors.toSet());
 
-        var nodeStakeTimestamp = new AtomicLong(0L);
-        nodeStakeRepository.findLatest().forEach(nodeStake -> {
+        for (final var nodeStake : nodeStakeRepository.findLatest()) {
             if (consensusMode == ConsensusMode.EQUAL) {
                 nodeStake.setStake(1L);
             }
 
             if (consensusMode != ConsensusMode.STAKE_IN_ADDRESS_BOOK
                     || nodesInAddressBook.contains(nodeStake.getNodeId())) {
-                totalStake.addAndGet(nodeStake.getStake());
+                totalStake = Math.addExact(totalStake, Math.max(0L, nodeStake.getStake()));
             }
             nodeStakes.put(nodeStake.getNodeId(), nodeStake);
-            // all the node stake rows have the same consensus timestamp
-            nodeStakeTimestamp.compareAndSet(0L, nodeStake.getConsensusTimestamp());
-        });
+        }
 
+        long nodeCountAddressBook = addressBook.getNodeCount() != null ? addressBook.getNodeCount() : 0L;
         long nodeCount = (consensusMode == ConsensusMode.STAKE_IN_ADDRESS_BOOK || nodeStakes.isEmpty())
-                ? addressBook.getNodeCount()
+                ? nodeCountAddressBook
                 : nodeStakes.size();
 
         // if only including address book nodes in stake count, warn if any nodes are excluded
         if (consensusMode == ConsensusMode.STAKE_IN_ADDRESS_BOOK
-                && addressBook.getNodeCount() != nodeStakes.size()
+                && nodeCountAddressBook != nodeStakes.size()
                 && !nodeStakes.isEmpty()) {
             log.warn(
-                    "Using address book {} with {} nodes and node stake {} with {} nodes",
+                    "Using address book {} with {} nodes and node stake with {} nodes",
                     addressBook.getStartConsensusTimestamp(),
-                    addressBook.getNodeCount(),
-                    nodeStakeTimestamp.get(),
+                    nodeCountAddressBook,
                     nodeStakes.size());
         }
 
-        addressBook.getEntries().forEach(e -> {
+        for (final var e : addressBook.getEntries()) {
             if (StringUtils.isNotBlank(importerProperties.getNodePublicKey())) {
                 e.setPublicKey(importerProperties.getNodePublicKey());
             }
             var nodeStake = nodeStakes.get(e.getNodeId());
-            nodes.add(new ConsensusNodeWrapper(e, nodeStake, nodeCount, totalStake.get()));
-        });
+            nodes.add(new ConsensusNodeWrapper(e, nodeStake, nodeCount, totalStake));
+        }
 
         if (nodes.isEmpty()) {
             throw new InvalidDatasetException("Unable to find a valid address book");
@@ -219,7 +217,7 @@ public class AddressBookServiceImpl implements AddressBookService {
                 .fileId(fileData.getEntityId());
 
         try {
-            var nodeAddressBook = NodeAddressBook.parseFrom(fileData.getFileData());
+            final var nodeAddressBook = parseProtobuf(fileData.getFileData(), NodeAddressBook::parseFrom);
 
             if (nodeAddressBook != null && nodeAddressBook.getNodeAddressCount() > 0) {
                 addressBookBuilder.nodeCount(nodeAddressBook.getNodeAddressCount());
@@ -233,7 +231,15 @@ public class AddressBookServiceImpl implements AddressBookService {
             return null;
         }
 
-        return addressBookBuilder.build();
+        final var addressBook = addressBookBuilder.build();
+
+        // Don't replace a valid address book with an invalid one that has no entries
+        if (CollectionUtils.isEmpty(addressBook.getEntries())) {
+            DomainUtils.logRecoverableError("No valid entries in address book {}", addressBook);
+            return null;
+        }
+
+        return addressBook;
     }
 
     private long getAddressBookStartConsensusTimestamp(FileData fileData) {
@@ -455,15 +461,30 @@ public class AddressBookServiceImpl implements AddressBookService {
                 .serviceEndpoints(Set.of())
                 .stake(nodeAddressProto.getStake());
 
-        if (!nodeAddressProto.getNodeCertHash().isEmpty()) {
-            builder.nodeCertHash(nodeAddressProto.getNodeCertHash().toByteArray());
+        final var nodeCertHash = nodeAddressProto.getNodeCertHash();
+        if (!nodeCertHash.isEmpty()) {
+            if (nodeCertHash.isValidUtf8()) {
+                builder.nodeCertHash(nodeCertHash.toByteArray());
+            } else {
+                Utility.handleRecoverableError(
+                        "Discarding malformed nodeCertHash for node {} at consensus timestamp {}: not valid UTF-8",
+                        nodeIds.getLeft(),
+                        consensusTimestamp);
+            }
         }
 
         if (!nodeAddressProto.getMemo().isEmpty()) {
             builder.memo(nodeAddressProto.getMemo().toStringUtf8());
         }
 
-        return builder.build();
+        var entry = builder.build();
+        if (entry.getPublicKeyObject() == null) {
+            log.warn(
+                    "Node {} at consensus timestamp {} has a public key that is missing or not supported.",
+                    nodeIds.getLeft(),
+                    consensusTimestamp);
+        }
+        return entry;
     }
 
     private Set<AddressBookServiceEndpoint> getAddressBookServiceEndpoints(

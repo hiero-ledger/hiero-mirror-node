@@ -6,7 +6,6 @@ import static org.hiero.mirror.importer.reader.record.ProtoRecordFileReader.VERS
 
 import com.google.common.base.Stopwatch;
 import com.google.common.collect.ImmutableMap;
-import com.hederahashgraph.api.proto.java.ResponseCodeEnum;
 import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -43,6 +42,7 @@ import org.hiero.mirror.importer.reader.block.BlockStreamReader;
 import org.hiero.mirror.importer.repository.RecordFileRepository;
 import org.hiero.mirror.importer.repository.StreamFileRepository;
 import org.hiero.mirror.importer.util.Utility;
+import org.jspecify.annotations.Nullable;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.resilience.annotation.Retryable;
 import org.springframework.transaction.annotation.Transactional;
@@ -245,24 +245,75 @@ public class RecordFileParser extends AbstractStreamFileParser<RecordFile> {
     }
 
     private void setEvmTransactionIndex(RecordItem recordItem) {
-        final var type = recordItem.getTransactionType();
-        if (type != TransactionType.CONTRACTCALL.getProtoId()
-                && type != TransactionType.CONTRACTCREATEINSTANCE.getProtoId()
-                && type != TransactionType.ETHEREUMTRANSACTION.getProtoId()) {
+        // Precompile calls (e.g. HTS operations) can embed a ContractFunctionResult on a non-EVM transaction type
+        if (!isEvmTransactionType(recordItem) && !recordItem.hasContractResult()) {
             return;
         }
 
-        // WRONG_NONCE transactions never entered EVM execution; no index slot should be assigned
-        if (recordItem.getTransactionStatus() == ResponseCodeEnum.WRONG_NONCE_VALUE) {
+        // A scheduled transaction is separate from its triggering transaction, even though in block stream its parent
+        // is set to the triggering transaction
+        if (recordItem.getTransactionRecord().hasScheduleRef()) {
+            if (hasPositiveGasUsed(recordItem)) {
+                recordItem.claimEvmTransactionIndex();
+            }
             return;
         }
 
-        final var contractRelatedParent = recordItem.getContractRelatedParent();
-        if (contractRelatedParent != null && contractRelatedParent.getEvmTransactionIndex() != null) {
+        final var scheduledExecution = findScheduledExecution(recordItem);
+        final var contractRelatedParent =
+                scheduledExecution != null ? scheduledExecution : recordItem.getContractRelatedParent();
+        final var parent = recordItem.getParent();
+        if (contractRelatedParent != null) {
+            // Effects of a contract call share its index, or none if the call itself didn't claim one
+            recordItem.setEvmChild(true);
             recordItem.setEvmTransactionIndex(contractRelatedParent.getEvmTransactionIndex());
-        } else if (recordItem.hasContractResult()) {
+        } else if (parent != null && isEvmTransactionType(parent)) {
+            // A failed EVM call's record can lack a ContractFunctionResult while its effects still have one
+            recordItem.setEvmChild(true);
+            recordItem.setEvmTransactionIndex(parent.getEvmTransactionIndex());
+        } else if (hasPositiveGasUsed(recordItem)) {
             recordItem.claimEvmTransactionIndex();
         }
+    }
+
+    // A scheduled call's effects are parented to its trigger, so walk back to the call the same way as for hooks
+    private @Nullable RecordItem findScheduledExecution(RecordItem recordItem) {
+        final var transactionRecord = recordItem.getTransactionRecord();
+        final var contractResult = recordItem.getContractResult();
+        if (!transactionRecord.hasParentConsensusTimestamp()
+                || transactionRecord.getTransactionID().getNonce() == 0
+                || contractResult == null
+                || contractResult.getContractID().getContractNum() == RecordItem.HOOK_CONTRACT_NUM) {
+            return null;
+        }
+
+        final long parentTimestamp = DomainUtils.timestampInNanosMax(transactionRecord.getParentConsensusTimestamp());
+        for (var candidate = recordItem.getPrevious();
+                candidate != null && candidate.getConsensusTimestamp() != parentTimestamp;
+                candidate = candidate.getPrevious()) {
+            final var candidateResult = candidate.getContractResult();
+            if (candidateResult == null
+                    || candidateResult.getContractID().getContractNum() == RecordItem.HOOK_CONTRACT_NUM) {
+                return null;
+            }
+            if (candidate.getTransactionRecord().getTransactionID().getScheduled()) {
+                return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private boolean hasPositiveGasUsed(RecordItem recordItem) {
+        final var contractResult = recordItem.getContractResult();
+        return contractResult != null && contractResult.getGasUsed() > 0;
+    }
+
+    private boolean isEvmTransactionType(RecordItem recordItem) {
+        final var type = recordItem.getTransactionType();
+        return type == TransactionType.CONTRACTCALL.getProtoId()
+                || type == TransactionType.CONTRACTCREATEINSTANCE.getProtoId()
+                || type == TransactionType.ETHEREUMTRANSACTION.getProtoId();
     }
 
     private final class RecordItemAggregator implements Consumer<RecordItem> {
@@ -293,7 +344,7 @@ public class RecordFileParser extends AbstractStreamFileParser<RecordFile> {
                 return;
             }
 
-            final var contractLogs = (List<ContractLog>) parserContext.get(ContractLog.class);
+            final var contractLogs = parserContext.get(ContractLog.class);
             final var transactionLogs = List.copyOf(contractLogs.subList(assignedContractLogs, contractLogs.size()));
             assignedContractLogs = contractLogs.size();
 

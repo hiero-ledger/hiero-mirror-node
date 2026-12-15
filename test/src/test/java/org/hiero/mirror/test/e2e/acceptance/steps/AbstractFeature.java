@@ -22,7 +22,6 @@ import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.rest.model.ContractCallRequest;
 import org.hiero.mirror.rest.model.NetworkExchangeRateSetResponse;
-import org.hiero.mirror.rest.model.TransactionByIdResponse;
 import org.hiero.mirror.rest.model.TransactionDetail;
 import org.hiero.mirror.test.e2e.acceptance.client.ContractClient;
 import org.hiero.mirror.test.e2e.acceptance.client.ContractClient.NodeNameEnum;
@@ -88,7 +87,10 @@ public abstract class AbstractFeature extends EncoderDecoderFacade {
 
     protected TransactionDetail verifyMirrorTransactionsResponse(MirrorNodeClient mirrorClient, int status) {
         String transactionId = networkTransactionResponse.getTransactionIdStringNoCheckSum();
-        TransactionByIdResponse mirrorTransactionsResponse = mirrorClient.getTransactions(transactionId);
+        var mirrorTransactionsResponse = networkTransactionResponse.getTransactions();
+        if (mirrorTransactionsResponse == null) {
+            mirrorTransactionsResponse = mirrorClient.getTransactions(transactionId);
+        }
 
         List<TransactionDetail> transactions = mirrorTransactionsResponse.getTransactions();
         assertNotNull(transactions);
@@ -112,7 +114,7 @@ public abstract class AbstractFeature extends EncoderDecoderFacade {
     }
 
     public DeployedContract getContract(ContractResource contractResource) {
-        return contractIdMap.computeIfAbsent(contractResource, x -> {
+        var deployed = contractIdMap.computeIfAbsent(contractResource, x -> {
             var resource = resourceLoader.getResource(contractResource.path);
             try (var in = resource.getInputStream()) {
                 CompiledSolidityArtifact compiledSolidityArtifact = readCompiledArtifact(in);
@@ -131,12 +133,20 @@ public abstract class AbstractFeature extends EncoderDecoderFacade {
                                 : Hbar.fromTinybars(contractResource.initialBalance),
                         null);
                 ContractId networkTransactionResponseContractId = verifyCreateContractNetworkResponse();
-                return new DeployedContract(fileId, networkTransactionResponseContractId, compiledSolidityArtifact);
+                return new DeployedContract(
+                        fileId,
+                        networkTransactionResponseContractId,
+                        compiledSolidityArtifact,
+                        networkTransactionResponse);
             } catch (IOException e) {
                 log.warn("Issue creating contract: {}, ex: {}", contractResource, e);
                 throw new RuntimeException(e);
             }
         });
+        if (deployed.createTransactionResponse() != null) {
+            networkTransactionResponse = deployed.createTransactionResponse();
+        }
+        return deployed;
     }
 
     protected FileId persistContractBytes(String contractContents) {
@@ -278,5 +288,8 @@ public abstract class AbstractFeature extends EncoderDecoderFacade {
     }
 
     public record DeployedContract(
-            FileId fileId, ContractId contractId, CompiledSolidityArtifact compiledSolidityArtifact) {}
+            FileId fileId,
+            ContractId contractId,
+            CompiledSolidityArtifact compiledSolidityArtifact,
+            NetworkTransactionResponse createTransactionResponse) {}
 }

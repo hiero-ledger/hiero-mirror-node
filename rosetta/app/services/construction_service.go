@@ -5,11 +5,9 @@ package services
 import (
 	"context"
 	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/hex"
 	"fmt"
 	"maps"
-	"math/big"
 	"strings"
 	"time"
 
@@ -38,16 +36,21 @@ const (
 	metadataKeyValidUntilNanos      = "valid_until_nanos"
 	optionKeyAccountAliases         = "account_aliases"
 	optionKeyOperationType          = "operation_type"
+	maxAccountAliases               = 10
+	maxAccountAliasesLength         = 2048
 )
 
 // constructionAPIService implements the server.ConstructionAPIServicer interface.
 type constructionAPIService struct {
 	BaseService
-	accountRepo        interfaces.AccountRepository
-	sdkClient          *hiero.Client
-	systemShard        int64
-	systemRealm        int64
-	transactionHandler construction.TransactionConstructor
+	accountRepo                  interfaces.AccountRepository
+	maxTransactionSize           int
+	nodeHealthMonitor            NodeHealthMonitor
+	sdkClient                    *hiero.Client
+	systemShard                  int64
+	systemRealm                  int64
+	transactionHandler           construction.TransactionConstructor
+	validateCryptoTransferFields bool
 }
 
 // ConstructionCombine implements the /construction/combine endpoint.
@@ -61,6 +64,10 @@ func (c *constructionAPIService) ConstructionCombine(
 
 	transaction, rErr := unmarshallTransactionFromHexString(request.UnsignedTransaction)
 	if rErr != nil {
+		return nil, rErr
+	}
+
+	if rErr = c.rejectUnsupportedCryptoTransferFields(transaction); rErr != nil {
 		return nil, rErr
 	}
 
@@ -79,7 +86,11 @@ func (c *constructionAPIService) ConstructionCombine(
 			return nil, errors.ErrInvalidPublicKey
 		}
 
-		if !ed25519.Verify(pubKey.Bytes(), frozenBodyBytes, signature.Bytes) {
+		if len(pubKey.Bytes()) != ed25519.PublicKeySize {
+			return nil, errors.ErrInvalidPublicKey
+		}
+
+		if !pubKey.VerifySignedMessage(frozenBodyBytes, signature.Bytes) {
 			return nil, errors.ErrInvalidSignatureVerification
 		}
 
@@ -162,8 +173,7 @@ func (c *constructionAPIService) ConstructionMetadata(
 		metadata[metadataKeyAccountMap] = resolved
 	}
 
-	// node account id
-	nodeAccountId, rErr := c.getRandomNodeAccountId()
+	nodeAccountId, rErr := c.nodeHealthMonitor.GetHealthyNode(ctx)
 	if rErr != nil {
 		return nil, rErr
 	}
@@ -342,6 +352,20 @@ func (c *constructionAPIService) ConstructionSubmit(
 		return nil, rErr
 	}
 
+	if rErr = c.rejectUnsupportedCryptoTransferFields(transaction); rErr != nil {
+		return nil, rErr
+	}
+
+	nodeAccountIds := transaction.GetNodeAccountIDs()
+	if len(nodeAccountIds) == 0 {
+		return nil, errors.AddErrorDetails(errors.ErrInvalidTransaction, "reason", "missing node account ID")
+	}
+
+	// Must run before TransactionExecute so an oversize transaction never reaches a node
+	if rErr = c.rejectOversizeTransaction(transaction); rErr != nil {
+		return nil, rErr
+	}
+
 	hashBytes, err := hiero.TransactionGetTransactionHash(transaction)
 	if err != nil {
 		return nil, errors.ErrTransactionHashFailed
@@ -349,11 +373,12 @@ func (c *constructionAPIService) ConstructionSubmit(
 
 	hash := tools.SafeAddHexPrefix(hex.EncodeToString(hashBytes))
 	transactionId, _ := hiero.TransactionGetTransactionID(transaction)
-	log.Infof("Submitting transaction %s (hash %s) to node %s", transactionId,
-		hash, transaction.GetNodeAccountIDs()[0])
+	nodeAccountId := nodeAccountIds[0]
+	log.Infof("Submitting transaction %s (hash %s) to node %s", transactionId, hash, nodeAccountId)
 
 	_, err = hiero.TransactionExecute(transaction, c.sdkClient)
 	if err != nil {
+		c.nodeHealthMonitor.RecordSubmitError(nodeAccountId, err)
 		log.Errorf("Failed to execute transaction %s (hash %s): %s", transactionId, hash, err)
 		return nil, errors.AddErrorDetails(
 			errors.ErrTransactionSubmissionFailed,
@@ -493,9 +518,13 @@ func (c *constructionAPIService) getSdkPayerAccountId(payerAccountId types.Accou
 			continue
 		}
 
+		_, accountId, found := strings.Cut(aliasMap, ":")
+		if !found {
+			return zero, errors.ErrInvalidAccount
+		}
+
 		var err error
-		mapping := strings.Split(aliasMap, ":")
-		if payer, err = hiero.AccountIDFromString(mapping[1]); err != nil {
+		if payer, err = hiero.AccountIDFromString(accountId); err != nil {
 			return zero, errors.ErrInvalidAccount
 		}
 		break
@@ -506,30 +535,6 @@ func (c *constructionAPIService) getSdkPayerAccountId(payerAccountId types.Accou
 	}
 
 	return payer, nil
-}
-
-func (c *constructionAPIService) getRandomNodeAccountId() (hiero.AccountID, *rTypes.Error) {
-	// Create a transfer transaction and freeze it with the client to get the list of healthy nodes from SDK
-	transaction, err := hiero.NewTransferTransaction().
-		SetTransactionID(hiero.TransactionIDGenerate(hiero.AccountID{Account: 2})).
-		FreezeWith(c.sdkClient)
-	if err != nil {
-		return hiero.AccountID{}, errors.ErrNodeAccountIdsEmpty
-	}
-
-	nodeAccountIds := transaction.GetNodeAccountIDs()
-	if len(nodeAccountIds) == 0 {
-		return hiero.AccountID{}, errors.ErrNodeAccountIdsEmpty
-	}
-
-	maxValue := big.NewInt(int64(len(nodeAccountIds)))
-	index, err := rand.Int(rand.Reader, maxValue)
-	if err != nil {
-		log.Errorf("Failed to get a random number, use 0 instead: %s", err)
-		return nodeAccountIds[0], nil
-	}
-
-	return nodeAccountIds[index.Int64()], nil
 }
 
 func (c *constructionAPIService) getIntMetadataValue(metadata map[string]any, metadataKey string) (int64, *rTypes.Error) {
@@ -566,12 +571,29 @@ func (c *constructionAPIService) resolveAccountAliases(
 		return emptyResult, errors.ErrInvalidOptions
 	}
 
+	if len(accountAliases) > maxAccountAliasesLength {
+		return emptyResult, errors.ErrInvalidOptions
+	}
+
+	aliases := strings.Split(accountAliases, ",")
+	if len(aliases) > maxAccountAliases {
+		return emptyResult, errors.ErrInvalidOptions
+	}
+
 	var accountMap []string
-	for accountAlias := range strings.SplitSeq(accountAliases, ",") {
+	seen := make(map[string]struct{}, len(aliases))
+	for _, accountAlias := range aliases {
 		accountId, err := types.NewAccountIdFromString(accountAlias, c.systemShard, c.systemRealm)
 		if err != nil {
 			return emptyResult, errors.ErrInvalidAccount
 		}
+
+		// hex.DecodeString treats mixed-case alias strings as the same account
+		key := accountId.String()
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
 
 		found, rErr := c.accountRepo.GetAccountId(ctx, accountId)
 		if rErr != nil {
@@ -594,6 +616,7 @@ func NewConstructionAPIService(
 	baseService BaseService,
 	config *config.Mirror,
 	transactionConstructor construction.TransactionConstructor,
+	serverContext context.Context,
 ) (server.ConstructionAPIServicer, error) {
 	var err error
 	var sdkClient *hiero.Client
@@ -630,14 +653,55 @@ func NewConstructionAPIService(
 	// disable SDK auto retry
 	sdkClient.SetMaxAttempts(1)
 
+	nodeHealthMonitor, err := NewNodeHealthMonitor(serverContext, sdkClient, config, baseService.IsOnline())
+	if err != nil {
+		return nil, err
+	}
+
 	return &constructionAPIService{
-		accountRepo:        accountRepo,
-		BaseService:        baseService,
-		sdkClient:          sdkClient,
-		systemShard:        config.Common.Shard,
-		systemRealm:        config.Common.Realm,
-		transactionHandler: transactionConstructor,
+		accountRepo:                  accountRepo,
+		BaseService:                  baseService,
+		maxTransactionSize:           config.Rosetta.MaxTransactionSize,
+		nodeHealthMonitor:            nodeHealthMonitor,
+		sdkClient:                    sdkClient,
+		systemShard:                  config.Common.Shard,
+		systemRealm:                  config.Common.Realm,
+		transactionHandler:           transactionConstructor,
+		validateCryptoTransferFields: config.Rosetta.Feature.ValidateCryptoTransferFields,
 	}, nil
+}
+
+// rejectOversizeTransaction rejects a transaction whose serialized Transaction sent to the node exceeds the max size.
+func (c *constructionAPIService) rejectOversizeTransaction(transaction hiero.TransactionInterface) *rTypes.Error {
+	sizedTransaction, ok := transaction.(interface{ GetTransactionSize() (int, error) })
+	if !ok {
+		return errors.ErrTransactionInvalidType
+	}
+
+	size, err := sizedTransaction.GetTransactionSize()
+	if err != nil {
+		return errors.ErrTransactionMarshallingFailed
+	}
+
+	if size > c.maxTransactionSize {
+		return errors.AddErrorDetails(
+			errors.ErrTransactionOversize,
+			"reason",
+			fmt.Sprintf("transaction size %d bytes exceeds the max %d bytes", size, c.maxTransactionSize),
+		)
+	}
+
+	return nil
+}
+
+func (c *constructionAPIService) rejectUnsupportedCryptoTransferFields(
+	transaction hiero.TransactionInterface,
+) *rTypes.Error {
+	if !c.validateCryptoTransferFields {
+		return nil
+	}
+
+	return construction.RejectUnsupportedCryptoTransferFields(transaction)
 }
 
 func getFrozenTransactionBodyBytes(transaction hiero.TransactionInterface) ([]byte, *rTypes.Error) {

@@ -17,12 +17,18 @@ import java.util.List;
 import lombok.Data;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
+import lombok.ToString;
 import org.apache.commons.lang3.StringUtils;
 import org.hibernate.validator.constraints.time.DurationMin;
+import org.hiero.mirror.common.validator.DataSizeMax;
+import org.hiero.mirror.common.validator.DataSizeMin;
 import org.hiero.mirror.importer.ImporterProperties;
 import org.hiero.mirror.importer.ImporterProperties.HederaNetwork;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.convert.DataSizeUnit;
+import org.springframework.util.unit.DataSize;
+import org.springframework.util.unit.DataUnit;
 import org.springframework.validation.annotation.Validated;
 
 @Data
@@ -35,6 +41,7 @@ public class CommonDownloaderProperties {
 
     private final ImporterProperties importerProperties;
 
+    @ToString.Exclude
     private String accessKey;
 
     private Boolean allowAnonymousAccess;
@@ -58,13 +65,19 @@ public class CommonDownloaderProperties {
 
     private String gcpProjectId;
 
-    @Min(2L)
-    private long maxSize = 50L * 1024L * 1024L; // 50 MiB
+    @DataSizeMax(Integer.MAX_VALUE)
+    @DataSizeMin(2L)
+    @DataSizeUnit(DataUnit.BYTES) // For backwards compatibility w/ switch to DataSize
+    @NotNull
+    private DataSize maxSize = DataSize.ofMegabytes(250L);
 
+    @NotNull
     private String pathPrefix = "";
 
+    @NotNull
     private String region = "us-east-1";
 
+    @ToString.Exclude
     private String secretKey;
 
     @NotNull
@@ -126,6 +139,15 @@ public class CommonDownloaderProperties {
         return allowAnonymousAccess != null
                 ? allowAnonymousAccess
                 : HederaNetwork.isAllowAnonymousAccess(importerProperties.getNetwork());
+    }
+
+    /**
+     * Whether the source allows anonymous access, falling back to the downloader wide setting when the source doesn't
+     * set it.
+     */
+    public boolean isAnonymousCredentials(final StreamSourceProperties source) {
+        final var sourceAllowAnonymousAccess = source.getAllowAnonymousAccess();
+        return sourceAllowAnonymousAccess != null ? sourceAllowAnonymousAccess : isAnonymousCredentials();
     }
 
     @Getter

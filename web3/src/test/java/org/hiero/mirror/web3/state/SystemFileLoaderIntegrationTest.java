@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 
 import com.google.protobuf.ByteString;
 import com.hedera.hapi.node.base.FileID;
+import com.hedera.hapi.node.base.HederaFunctionality;
 import com.hedera.pbj.runtime.io.buffer.Bytes;
 import com.hederahashgraph.api.proto.java.AccountID;
 import com.hederahashgraph.api.proto.java.CurrentAndNextFeeSchedule;
@@ -25,8 +26,15 @@ import com.hederahashgraph.api.proto.java.ServiceEndpoint;
 import com.hederahashgraph.api.proto.java.TimestampSeconds;
 import com.hederahashgraph.api.proto.java.TransactionFeeSchedule;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
+import org.hiero.hapi.support.fees.Extra;
+import org.hiero.hapi.support.fees.ExtraFeeDefinition;
+import org.hiero.hapi.support.fees.NetworkFee;
+import org.hiero.hapi.support.fees.NodeFee;
+import org.hiero.hapi.support.fees.ServiceFeeDefinition;
+import org.hiero.hapi.support.fees.ServiceFeeSchedule;
 import org.hiero.mirror.common.CommonProperties;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.web3.Web3IntegrationTest;
@@ -40,6 +48,11 @@ import org.junit.jupiter.params.provider.MethodSource;
 @RequiredArgsConstructor
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class SystemFileLoaderIntegrationTest extends Web3IntegrationTest {
+    // First hour boundary at or after the testnet simple-fees switchover. Fee files are cached by the hour, so a
+    // stored row is visible only when its consensus timestamp is at or before that hour key.
+    private static final long POST_SWITCHOVER_HOUR = 1_777_485_600_000_000_000L;
+    private static final long NANOS_PER_HOUR = 3_600_000_000_000L;
+
     private static final CommonProperties COMMON_PROPERTIES = CommonProperties.getInstance();
 
     private static final ExchangeRateSet EXCHANGE_RATES_SET = ExchangeRateSet.newBuilder()
@@ -102,13 +115,6 @@ class SystemFileLoaderIntegrationTest extends Web3IntegrationTest {
                             .build())
                     .build();
 
-    private static final com.hederahashgraph.api.proto.java.ThrottleDefinitions THROTTLE_DEFINITIONS_2 =
-            com.hederahashgraph.api.proto.java.ThrottleDefinitions.newBuilder()
-                    .addThrottleBuckets(com.hederahashgraph.api.proto.java.ThrottleBucket.newBuilder()
-                            .setName("throttleBucket2")
-                            .build())
-                    .build();
-
     private static final CurrentAndNextFeeSchedule FEE_SCHEDULE = CurrentAndNextFeeSchedule.newBuilder()
             .setCurrentFeeSchedule(FeeSchedule.newBuilder()
                     .addTransactionFeeSchedule(TransactionFeeSchedule.newBuilder()
@@ -131,25 +137,33 @@ class SystemFileLoaderIntegrationTest extends Web3IntegrationTest {
                     .build())
             .build();
 
-    // Simple fee schedule uses PBJ protobuf (org.hiero.hapi.support.fees.FeeSchedule)
-    // which doesn't have a Java protobuf equivalent, so we use raw bytes for testing
-    private static final byte[] SIMPLE_FEE_SCHEDULE = createSimpleFeeScheduleBytes(100000);
-    private static final byte[] SIMPLE_FEE_SCHEDULE_2 = createSimpleFeeScheduleBytes(200000);
+    // Simple fee schedule uses PBJ protobuf (org.hiero.hapi.support.fees.FeeSchedule), which has no Java protobuf
+    // equivalent. The bytes must pass the bundled FeeScheduleUtils.isValid, or the loader falls back.
+    private static final byte[] SIMPLE_FEE_SCHEDULE = createSimpleFeeScheduleBytes(100000, false);
+    private static final byte[] SIMPLE_FEE_SCHEDULE_2 = createSimpleFeeScheduleBytes(200000, false);
+    private static final byte[] REJECTED_SIMPLE_FEE_SCHEDULE = createSimpleFeeScheduleBytes(1, true);
 
-    private static byte[] createSimpleFeeScheduleBytes(long baseFee) {
-        // Create a minimal simple fee schedule by parsing JSON
-        final var json = String.format(
-                "{\"services\":[{\"name\":\"Crypto\",\"schedule\":[{\"name\":\"CryptoTransfer\",\"baseFee\":%d}]}]}",
-                baseFee);
-        try {
-            final var simpleFeeSchedule =
-                    org.hiero.hapi.support.fees.FeeSchedule.JSON.parse(Bytes.wrap(json.getBytes()));
-            return org.hiero.hapi.support.fees.FeeSchedule.PROTOBUF
-                    .toBytes(simpleFeeSchedule)
-                    .toByteArray();
-        } catch (final Exception e) {
-            throw new RuntimeException("Failed to create simple fee schedule", e);
-        }
+    private static byte[] createSimpleFeeScheduleBytes(final long baseFee, final boolean duplicateTransaction) {
+        final var transfer = ServiceFeeDefinition.newBuilder()
+                .name(HederaFunctionality.CRYPTO_TRANSFER)
+                .baseFee(baseFee)
+                .build();
+        final var service = ServiceFeeSchedule.newBuilder()
+                .name("Crypto")
+                .schedule(duplicateTransaction ? List.of(transfer, transfer) : List.of(transfer))
+                .build();
+        final var simpleFeeSchedule = org.hiero.hapi.support.fees.FeeSchedule.newBuilder()
+                .node(NodeFee.newBuilder().baseFee(0L).build())
+                .network(NetworkFee.newBuilder().multiplier(1).build())
+                .extras(ExtraFeeDefinition.newBuilder()
+                        .name(Extra.GAS)
+                        .fee(852L)
+                        .build())
+                .services(service)
+                .build();
+        return org.hiero.hapi.support.fees.FeeSchedule.PROTOBUF
+                .toBytes(simpleFeeSchedule)
+                .toByteArray();
     }
 
     private static final byte[] EMPTY_BYTES = new byte[0];
@@ -315,15 +329,17 @@ class SystemFileLoaderIntegrationTest extends Web3IntegrationTest {
         final var fileId = toFileID(systemEntity.simpleFeeScheduleFile());
         final var entityId = toEntityId(fileId);
 
+        final long timestamp = POST_SWITCHOVER_HOUR;
+
         domainBuilder
                 .fileData()
                 .customize(f -> f.transactionType(FILECREATE.getProtoId())
                         .fileData(SIMPLE_FEE_SCHEDULE)
                         .entityId(entityId)
-                        .consensusTimestamp(0L))
+                        .consensusTimestamp(timestamp))
                 .persist();
 
-        final var firstLoad = systemFileLoader.load(fileId, 350L);
+        final var firstLoad = systemFileLoader.load(fileId, timestamp + 350L);
         assertThat(firstLoad).isNotNull();
         assertThat(firstLoad.contents()).isEqualTo(Bytes.wrap(SIMPLE_FEE_SCHEDULE));
 
@@ -332,27 +348,28 @@ class SystemFileLoaderIntegrationTest extends Web3IntegrationTest {
                 .customize(f -> f.transactionType(FILEUPDATE.getProtoId())
                         .fileData(SIMPLE_FEE_SCHEDULE_2)
                         .entityId(entityId)
-                        .consensusTimestamp(300L))
+                        .consensusTimestamp(timestamp + 300L))
                 .persist();
 
-        final var secondLoad = systemFileLoader.load(fileId, 350L);
+        final var secondLoad = systemFileLoader.load(fileId, timestamp + 350L);
         assertThat(secondLoad).isNotNull();
         assertThat(secondLoad.contents()).isEqualTo(Bytes.wrap(SIMPLE_FEE_SCHEDULE));
-        assertThat(systemFileLoader.load(fileId, 351L)).isEqualTo(secondLoad);
+        assertThat(systemFileLoader.load(fileId, timestamp + 351L)).isEqualTo(secondLoad);
     }
 
     @Test
     void loadSimpleFeeScheduleWithDifferentTimestampsReturnsDifferentCachedResults() {
         final var fileId = toFileID(systemEntity.simpleFeeScheduleFile());
         final var entityId = toEntityId(fileId);
-        final var timestamp = 1773810000000000000L;
+        final long firstTimestamp = POST_SWITCHOVER_HOUR;
+        final long secondTimestamp = firstTimestamp + NANOS_PER_HOUR;
 
         domainBuilder
                 .fileData()
                 .customize(f -> f.transactionType(FILECREATE.getProtoId())
                         .fileData(SIMPLE_FEE_SCHEDULE)
                         .entityId(entityId)
-                        .consensusTimestamp(0L))
+                        .consensusTimestamp(firstTimestamp))
                 .persist();
 
         domainBuilder
@@ -360,22 +377,22 @@ class SystemFileLoaderIntegrationTest extends Web3IntegrationTest {
                 .customize(f -> f.transactionType(FILEUPDATE.getProtoId())
                         .fileData(SIMPLE_FEE_SCHEDULE_2)
                         .entityId(entityId)
-                        .consensusTimestamp(timestamp))
+                        .consensusTimestamp(secondTimestamp))
                 .persist();
 
-        final var resultAt150 = systemFileLoader.load(simpleFeeScheduleFileId, 150L);
-        final var resultAt350 = systemFileLoader.load(simpleFeeScheduleFileId, timestamp + 350L);
+        final var resultAtFirst = systemFileLoader.load(simpleFeeScheduleFileId, firstTimestamp + 150L);
+        final var resultAtSecond = systemFileLoader.load(simpleFeeScheduleFileId, secondTimestamp + 350L);
 
-        assertThat(resultAt150).isNotNull();
-        assertThat(resultAt150.contents()).isEqualTo(Bytes.wrap(SIMPLE_FEE_SCHEDULE));
-        assertThat(resultAt350).isNotNull();
-        assertThat(resultAt350.contents()).isEqualTo(Bytes.wrap(SIMPLE_FEE_SCHEDULE_2));
+        assertThat(resultAtFirst).isNotNull();
+        assertThat(resultAtFirst.contents()).isEqualTo(Bytes.wrap(SIMPLE_FEE_SCHEDULE));
+        assertThat(resultAtSecond).isNotNull();
+        assertThat(resultAtSecond.contents()).isEqualTo(Bytes.wrap(SIMPLE_FEE_SCHEDULE_2));
 
-        final var cachedResult1 = systemFileLoader.load(simpleFeeScheduleFileId, 150L);
-        final var cachedResult2 = systemFileLoader.load(simpleFeeScheduleFileId, timestamp + 350L);
+        final var cachedResult1 = systemFileLoader.load(simpleFeeScheduleFileId, firstTimestamp + 150L);
+        final var cachedResult2 = systemFileLoader.load(simpleFeeScheduleFileId, secondTimestamp + 350L);
 
-        assertThat(cachedResult1.contents()).isEqualTo(resultAt150.contents());
-        assertThat(cachedResult2.contents()).isEqualTo(resultAt350.contents());
+        assertThat(cachedResult1.contents()).isEqualTo(resultAtFirst.contents());
+        assertThat(cachedResult2.contents()).isEqualTo(resultAtSecond.contents());
         assertThat(cachedResult1.contents()).isNotEqualTo(cachedResult2.contents());
     }
 
@@ -389,12 +406,12 @@ class SystemFileLoaderIntegrationTest extends Web3IntegrationTest {
                 .customize(f -> f.transactionType(FILECREATE.getProtoId())
                         .fileData(SIMPLE_FEE_SCHEDULE)
                         .entityId(entityId)
-                        .consensusTimestamp(0L))
+                        .consensusTimestamp(POST_SWITCHOVER_HOUR))
                 .persist();
 
         assertThat(systemFileLoader.isSystemFile(fileId)).isTrue();
 
-        final var file = systemFileLoader.load(fileId, 350L);
+        final var file = systemFileLoader.load(fileId, POST_SWITCHOVER_HOUR + 350L);
         assertThat(file).isNotNull();
         assertThat(file.contents().length()).isGreaterThan(0);
 
@@ -403,6 +420,33 @@ class SystemFileLoaderIntegrationTest extends Web3IntegrationTest {
             assertThat(simpleFeeSchedule).isNotNull();
             assertThat(simpleFeeSchedule.services()).isNotEqualTo(new ArrayList<>());
         });
+    }
+
+    @Test
+    void rejectedSimpleFeeScheduleFallsBackToPreviousVersion() {
+        final var fileId = toFileID(systemEntity.simpleFeeScheduleFile());
+        final var entityId = toEntityId(fileId);
+        final long hour = POST_SWITCHOVER_HOUR;
+
+        domainBuilder
+                .fileData()
+                .customize(f -> f.transactionType(FILECREATE.getProtoId())
+                        .fileData(SIMPLE_FEE_SCHEDULE)
+                        .entityId(entityId)
+                        .consensusTimestamp(hour - 1_000L))
+                .persist();
+
+        domainBuilder
+                .fileData()
+                .customize(f -> f.transactionType(FILEUPDATE.getProtoId())
+                        .fileData(REJECTED_SIMPLE_FEE_SCHEDULE)
+                        .entityId(entityId)
+                        .consensusTimestamp(hour))
+                .persist();
+
+        final var loaded = systemFileLoader.load(fileId, hour + 350L);
+        assertThat(loaded).isNotNull();
+        assertThat(loaded.contents()).isEqualTo(Bytes.wrap(SIMPLE_FEE_SCHEDULE));
     }
 
     @ParameterizedTest
@@ -430,7 +474,8 @@ class SystemFileLoaderIntegrationTest extends Web3IntegrationTest {
     void loadFileReturnsCorrectWithEmptyAndValidFile(EntityId entityId, byte[] fileData) {
         // Setup
         final var fileId = toFileID(entityId);
-        final var timestamp = 1773810000000000000L;
+        // At or after the simple-fees switchover, so file 113 is read as stored rather than converted from file 111.
+        final var timestamp = POST_SWITCHOVER_HOUR;
 
         domainBuilder
                 .fileData()

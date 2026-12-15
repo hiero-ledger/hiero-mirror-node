@@ -7,6 +7,7 @@ import com.hedera.mirror.api.proto.AddressBookQuery;
 import com.hedera.mirror.api.proto.NetworkServiceGrpc;
 import com.hederahashgraph.api.proto.java.NodeAddress;
 import com.hederahashgraph.api.proto.java.ServiceEndpoint;
+import io.grpc.Status;
 import io.grpc.stub.ServerCallStreamObserver;
 import io.grpc.stub.StreamObserver;
 import java.net.InetAddress;
@@ -17,7 +18,9 @@ import org.apache.commons.lang3.StringUtils;
 import org.hiero.mirror.common.domain.addressbook.AddressBookEntry;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.grpc.domain.AddressBookFilter;
+import org.hiero.mirror.grpc.service.AddressBookProperties;
 import org.hiero.mirror.grpc.service.NetworkService;
+import org.hiero.mirror.grpc.util.GrpcFlowControlSubscriber;
 import org.hiero.mirror.grpc.util.ProtoUtil;
 import org.springframework.grpc.server.service.GrpcService;
 import reactor.core.publisher.Mono;
@@ -27,23 +30,38 @@ import reactor.core.publisher.Mono;
 @RequiredArgsConstructor
 final class NetworkController extends NetworkServiceGrpc.NetworkServiceImplBase {
 
+    private final AddressBookProperties addressBookProperties;
     private final NetworkService networkService;
 
     @Override
     public void getNodes(final AddressBookQuery request, final StreamObserver<NodeAddress> responseObserver) {
-        final var disposable = Mono.fromCallable(() -> toFilter(request))
+        if (!(responseObserver instanceof ServerCallStreamObserver<NodeAddress> serverCallStreamObserver)) {
+            log.warn("Expected a ServerCallStreamObserver but got {}", responseObserver.getClass());
+            responseObserver.onError(Status.INTERNAL.asRuntimeException());
+            return;
+        }
+
+        Mono.fromCallable(() -> toFilter(request))
                 .flatMapMany(networkService::getNodes)
                 .map(this::toNodeAddress)
                 .onErrorMap(ProtoUtil::toStatusRuntimeException)
-                .subscribe(responseObserver::onNext, responseObserver::onError, responseObserver::onCompleted);
+                .subscribe(new GrpcFlowControlSubscriber<>(serverCallStreamObserver));
+    }
 
-        if (responseObserver instanceof ServerCallStreamObserver serverCallStreamObserver) {
-            serverCallStreamObserver.setOnCancelHandler(disposable::dispose);
+    private int resolveLimit(final int requestedLimit) {
+        if (requestedLimit < 0) {
+            throw new IllegalArgumentException("limit: must be greater than or equal to 0");
         }
+
+        final int maxLimit = addressBookProperties.getMaxLimit();
+        if (requestedLimit == 0) {
+            return maxLimit;
+        }
+        return Math.min(requestedLimit, maxLimit);
     }
 
     private AddressBookFilter toFilter(final AddressBookQuery query) {
-        final var filter = AddressBookFilter.builder().limit(query.getLimit());
+        final var filter = AddressBookFilter.builder().limit(resolveLimit(query.getLimit()));
 
         if (query.hasFileId()) {
             filter.fileId(EntityId.of(query.getFileId()));

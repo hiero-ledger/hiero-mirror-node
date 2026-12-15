@@ -33,6 +33,8 @@ dependencies {
         exclude(group = "org.assertj")
         exclude("org.junit")
     }
+    // NoOpMetrics moved to consensus-fakes in hedera-app 0.79; app exposes it only at runtime
+    implementation("com.hedera.hashgraph:consensus-fakes")
     implementation("com.hedera.hashgraph:app-service-entity-id-impl") {
         exclude(group = "io.netty")
     }
@@ -46,8 +48,9 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-health")
     implementation("org.springframework.boot:spring-boot-starter-cache")
     implementation("org.springframework.boot:spring-boot-starter-web")
-    implementation("org.hyperledger.besu.internal:algorithms")
+    implementation("org.hyperledger.besu.internal:besu-crypto-algorithms")
     runtimeOnly("org.postgresql:postgresql")
+    testImplementation("com.hedera.cryptography:libsecp256k1")
     testImplementation(project(path = ":common", configuration = "testClasses"))
     testImplementation("org.flywaydb:flyway-database-postgresql")
     testImplementation("org.springframework.boot:spring-boot-starter-flyway-test")
@@ -127,7 +130,7 @@ if (!isNativeBuild) {
                 file.parentFile.mkdirs()
                 val url =
                     URI(
-                            "https://github.com/ethereum/solidity/releases/download/v$solcVersion/$solcAsset"
+                            "https://github.com/ethereum/solidity/releases/download/v$solcVersion/$solcAsset",
                         )
                         .toURL()
                 url.openStream().use { input ->
@@ -147,7 +150,7 @@ if (!isNativeBuild) {
         executable.set(
             layout.buildDirectory.file("solc/solc-$testSolidityVersion").map {
                 it.asFile.absolutePath
-            }
+            },
         )
     }
 
@@ -156,7 +159,7 @@ if (!isNativeBuild) {
         executable.set(
             layout.buildDirectory.file("solc/solc-$historicalSolidityVersion").map {
                 it.asFile.absolutePath
-            }
+            },
         )
 
         group = "historical"
@@ -166,7 +169,7 @@ if (!isNativeBuild) {
                     resolveSolidity.get().javaClass.methods.single { it.name == "getAllImports" }
                 val allImports = getAllImports.invoke(resolveSolidity.get()) as RegularFileProperty
                 allImports.get()
-            }
+            },
         )
 
         allowPaths = setOf("src/testHistorical/solidity/openzeppelin")
@@ -199,6 +202,8 @@ tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.removeIf { it == "-Werror" }
 }
 
-tasks.withType<JavaExec>().configureEach { jvmArgs = listOf("--enable-preview") }
+tasks.withType<JavaExec>().configureEach {
+    jvmArgs("--enable-preview", "--enable-native-access=ALL-UNNAMED")
+}
 
-tasks.test { jvmArgs = listOf("--enable-preview") }
+tasks.test { jvmArgs("--enable-preview", "--enable-native-access=ALL-UNNAMED") }

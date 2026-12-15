@@ -2,8 +2,9 @@
 
 package org.hiero.mirror.web3.repository;
 
-import java.util.Optional;
+import java.util.List;
 import org.hiero.mirror.common.domain.contract.ContractTransactionHash;
+import org.hiero.mirror.web3.repository.projections.ContractTransactionHashLookup;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.stereotype.Repository;
@@ -11,6 +12,9 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface ContractTransactionHashRepository extends CrudRepository<ContractTransactionHash, byte[]> {
 
-    @Query("select c from ContractTransactionHash c where c.hash = ?1 order by c.consensusTimestamp asc limit 1")
-    Optional<ContractTransactionHash> findByHash(byte[] hash);
+    @Query(
+            value = "select * from contract_transaction_hash where hash = :hash "
+                    + "order by (transaction_result = 22) desc, consensus_timestamp desc",
+            nativeQuery = true)
+    List<ContractTransactionHashLookup> findAllByHash(byte[] hash);
 }

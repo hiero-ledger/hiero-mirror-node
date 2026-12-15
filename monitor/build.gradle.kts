@@ -8,9 +8,11 @@ plugins {
 }
 
 dependencies {
+    val vertxVersion = "5.2.4"
     implementation(platform("io.fabric8:kubernetes-client-bom"))
     implementation(project(":common")) { isTransitive = false }
     implementation("com.fasterxml.jackson.core:jackson-databind")
+    implementation("com.fasterxml.jackson.datatype:jackson-datatype-jsr310")
     implementation("com.google.guava:guava")
     implementation("com.hedera.hashgraph:sdk")
     implementation("io.fabric8:kubernetes-client") {
@@ -22,6 +24,12 @@ dependencies {
     implementation("io.grpc:grpc-netty")
     implementation("io.grpc:grpc-stub")
     implementation("io.micrometer:micrometer-registry-prometheus")
+    // These vertx dependencies are temporary until next Fabric8 version
+    implementation("io.vertx:vertx-auth-common:$vertxVersion")
+    implementation("io.vertx:vertx-core:$vertxVersion")
+    implementation("io.vertx:vertx-uri-template:$vertxVersion")
+    implementation("io.vertx:vertx-web-client:$vertxVersion")
+    implementation("io.vertx:vertx-web-common:$vertxVersion")
     implementation("jakarta.inject:jakarta.inject-api")
     implementation("org.apache.commons:commons-lang3")
     implementation("org.apache.commons:commons-math3")
@@ -36,6 +44,7 @@ dependencies {
     testImplementation("com.github.meanbeanlib:meanbean")
     testImplementation("io.fabric8:kubernetes-server-mock")
     testImplementation("io.projectreactor:reactor-test")
+    testImplementation("io.vertx:vertx-web:$vertxVersion") // Temporary until next Fabric8 version
     testImplementation("uk.org.webcompere:system-stubs-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }

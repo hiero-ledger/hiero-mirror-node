@@ -22,6 +22,7 @@ import org.hiero.mirror.common.domain.entity.EntityType;
 import org.hiero.mirror.common.domain.node.RegisteredNode;
 import org.hiero.mirror.common.domain.node.RegisteredServiceEndpoint;
 import org.hiero.mirror.common.domain.transaction.TransactionType;
+import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.importer.parser.record.RegisteredNodeChangedEvent;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
@@ -73,21 +74,22 @@ final class RegisteredNodeCreateTransactionHandlerTest extends AbstractTransacti
         transactionHandler.updateTransaction(transaction, recordItem);
 
         // then
-        verify(entityListener, times(1)).onRegisteredNode(assertArg(registeredNode -> assertThat(registeredNode)
-                .returns(nodeCreate.getAdminKey().toByteArray(), RegisteredNode::getAdminKey)
-                .returns(false, RegisteredNode::isDeleted)
-                .returns(nodeCreate.getDescription(), RegisteredNode::getDescription)
-                .returns(receipt.getRegisteredNodeId(), RegisteredNode::getRegisteredNodeId)
-                .returns(consensusTimestamp, RegisteredNode::getCreatedTimestamp)
-                .returns(Range.atLeast(consensusTimestamp), RegisteredNode::getTimestampRange)
-                .returns(
-                        List.of(BLOCK_NODE.getId(), GENERAL_SERVICE.getId(), MIRROR_NODE.getId()),
-                        RegisteredNode::getType)
-                .extracting(
-                        RegisteredNode::getServiceEndpoints,
-                        InstanceOfAssertFactories.list(RegisteredServiceEndpoint.class))
-                .hasSize(4)
-                .allMatch(e -> e.getPort() > 0)));
+        verify(entityListener, times(1))
+                .onRegisteredNode(assertArg(registeredNode -> assertThat(registeredNode)
+                        .returns(nodeCreate.getAdminKey().toByteArray(), RegisteredNode::getAdminKey)
+                        .returns(false, RegisteredNode::isDeleted)
+                        .returns(nodeCreate.getDescription(), RegisteredNode::getDescription)
+                        .returns(receipt.getRegisteredNodeId(), RegisteredNode::getRegisteredNodeId)
+                        .returns(consensusTimestamp, RegisteredNode::getCreatedTimestamp)
+                        .returns(Range.atLeast(consensusTimestamp), RegisteredNode::getTimestampRange)
+                        .returns(
+                                List.of(BLOCK_NODE.getId(), GENERAL_SERVICE.getId(), MIRROR_NODE.getId()),
+                                RegisteredNode::getType)
+                        .extracting(
+                                RegisteredNode::getServiceEndpoints,
+                                InstanceOfAssertFactories.list(RegisteredServiceEndpoint.class))
+                        .hasSize(4)
+                        .allMatch(e -> e.getPort() > 0)));
         verify(applicationEventPublisher, times(1)).publishEvent(any(RegisteredNodeChangedEvent.class));
 
         assertThat(recordItem.getEntityTransactions())
@@ -153,5 +155,35 @@ final class RegisteredNodeCreateTransactionHandlerTest extends AbstractTransacti
         verifyNoInteractions(applicationEventPublisher);
         assertThat(recordItem.getEntityTransactions())
                 .containsExactlyInAnyOrderEntriesOf(getExpectedEntityTransactions(recordItem, transaction));
+    }
+
+    @Test
+    void updateTransactionInvalidDomainName() {
+        // given
+        final var domainName = "hedera.com" + DomainUtils.NULL_CHARACTER;
+        final var recordItem = recordItemBuilder
+                .registeredNodeCreate()
+                .transactionBody(b -> b.getServiceEndpointBuilder(0).setDomainName(domainName))
+                .build();
+        final long consensusTimestamp = recordItem.getConsensusTimestamp();
+        final var transaction = domainBuilder
+                .transaction()
+                .customize(t -> t.consensusTimestamp(consensusTimestamp).entityId(EntityId.EMPTY))
+                .get();
+
+        // when
+        transactionHandler.updateTransaction(transaction, recordItem);
+
+        // then
+        verify(entityListener, times(1))
+                .onRegisteredNode(assertArg(registeredNode -> assertThat(registeredNode)
+                        .extracting(RegisteredNode::getServiceEndpoints)
+                        .asInstanceOf(InstanceOfAssertFactories.list(RegisteredServiceEndpoint.class))
+                        .first()
+                        .extracting(RegisteredServiceEndpoint::getDomainName)
+                        .asString()
+                        .startsWith("hedera.com")
+                        .doesNotContain(String.valueOf(DomainUtils.NULL_CHARACTER))));
+        verify(applicationEventPublisher, times(1)).publishEvent(any(RegisteredNodeChangedEvent.class));
     }
 }

@@ -21,6 +21,9 @@ monitor:
   enabled: true
   env:
     HIERO_MIRROR_MONITOR_HEALTH_RELEASE_FAILWHENINACTIVE: "true"
+    # Solo sets the node's grpc_certificate_hash to the SHA-384 of the DER certificate instead of the PEM, so the
+    # SDK rejects the TLS endpoint
+    HIERO_MIRROR_MONITOR_NODEVALIDATION_TLS: "PLAINTEXT"
   resources:
     limits:
       cpu: 500m
@@ -30,6 +33,8 @@ monitor:
 pinger:
   enabled: false
 restjava:
+  env:
+    HIERO_MIRROR_RESTJAVA_FEE_REFRESHINTERVAL: "5s"
   image:
     repository: mirrornode/hedera-mirror-rest-java
   resources:
@@ -38,7 +43,6 @@ restjava:
       memory: 2048Mi
 test:
   env:
-    HIERO_MIRROR_TEST_ACCEPTANCE_FEATURE_CONTRACTCALLLOCALESTIMATE: "true"
     HIERO_MIRROR_TEST_ACCEPTANCE_NETWORK: OTHER
     HIERO_MIRROR_TEST_ACCEPTANCE_SKIPENTITIESCLEANUP: "true"
   enabled: true
@@ -48,6 +52,8 @@ test:
       memory: 4096Mi
 web3:
   env:
+    HIERO_MIRROR_WEB3_API_PRESTATE_ENABLED: "true"
+    HIERO_MIRROR_WEB3_ENABLE_STATE_OVERRIDES: "true"
     HIERO_MIRROR_WEB3_OPCODE_TRACER_ENABLED: "true"
   image:
     repository: mirrornode/hedera-mirror-web3

@@ -29,8 +29,14 @@ spec:
               value: "{{ .Values.zfs.init.arcSizeGb }}"
             - name: ROOT_MOUNT_DIR
               value: /node
+            - name: DISK_DEVICE_NAME
+              value: "{{ .Values.zfs.init.disk.deviceName }}"
             - name: DISK_PREFIX
               value: {{ .Values.zfs.init.diskPrefix }}
+            - name: DISK_PERFORMANCE
+              value: {{ include "hedera-mirror-common.zfsDiskPerformance" . | quote }}
+            - name: DISK_TYPE
+              value: "{{ .Values.zfs.init.disk.type }}"
             - name: DEFAULT_DISK_SIZE_COORDINATOR
               value: {{ .Values.zfs.coordinator.initialDiskSize }}
             - name: DEFAULT_DISK_SIZE_WORKER
@@ -41,6 +47,8 @@ spec:
                   fieldPath: metadata.namespace
             - name: L2_ARC_NVME_DEVICE_ID
               value: "{{ .Values.zfs.init.l2ArcNvmeDeviceId }}"
+            - name: DISK_AUTOGROW_HEADROOM_GB
+              value: "{{ .Values.zfs.autoGrow.headroomGb }}"
             - name: DISK_AUTOGROW_INTERVAL_SECONDS
               value: "{{ .Values.zfs.autoGrow.intervalSeconds }}"
             - name: DISK_AUTOGROW_MAX_STEP_GB

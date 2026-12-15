@@ -2,6 +2,9 @@
 
 package org.hiero.mirror.importer.downloader.block;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hiero.mirror.importer.downloader.block.BlockSource.FAILOVER_METRIC_NAME;
+import static org.hiero.mirror.importer.downloader.block.BlockSource.FAILOVER_TYPE_TAG;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mock.Strictness.LENIENT;
@@ -14,18 +17,25 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import org.hiero.mirror.common.domain.StreamType;
 import org.hiero.mirror.common.domain.transaction.BlockSourceType;
 import org.hiero.mirror.importer.ImporterProperties;
+import org.hiero.mirror.importer.ImporterProperties.HederaNetwork;
+import org.hiero.mirror.importer.downloader.CommonDownloaderProperties;
+import org.hiero.mirror.importer.downloader.CommonDownloaderProperties.SourceType;
+import org.hiero.mirror.importer.downloader.StreamSourceProperties;
 import org.hiero.mirror.importer.downloader.block.cutover.CutoverService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -44,18 +54,23 @@ final class CompositeBlockSourceTest {
     @Mock(strictness = LENIENT)
     private BlockNodeDiscoveryService blockNodeDiscoveryService;
 
+    private CommonDownloaderProperties commonDownloaderProperties;
+    private ImporterProperties importerProperties;
+    private final MeterRegistry meterRegistry = new SimpleMeterRegistry();
+
     private BlockProperties properties;
     private CompositeBlockSource source;
     private Map<BlockSourceType, BlockSource> sources;
 
     @BeforeEach
     void setup() {
-        properties = new BlockProperties(new ImporterProperties());
+        importerProperties = new ImporterProperties();
+        commonDownloaderProperties = new CommonDownloaderProperties(importerProperties);
+        properties = new BlockProperties(importerProperties);
         properties.setEnabled(true);
         properties.setNodes(List.of(new BlockNodeProperties()));
         when(blockNodeDiscoveryService.getBlockNodes()).thenReturn(List.of(new BlockNodeProperties()));
-        source = new CompositeBlockSource(
-                blockFileSource, blockNodeDiscoveryService, blockNodeSubscriber, cutoverService, properties);
+        source = newCompositeBlockSource();
         sources = Map.of(
                 BlockSourceType.AUTO,
                 blockNodeSubscriber,
@@ -101,6 +116,7 @@ final class CompositeBlockSourceTest {
         // then
         verify(delegate).get();
         verifyNoInteractions(other);
+        assertThat(failovers()).isZero();
     }
 
     @ParameterizedTest
@@ -122,6 +138,7 @@ final class CompositeBlockSourceTest {
         // then
         verify(delegate, times(4)).get();
         verifyNoInteractions(other);
+        assertThat(failovers()).isZero();
     }
 
     @Test
@@ -135,6 +152,64 @@ final class CompositeBlockSourceTest {
         // then
         verify(blockFileSource).get();
         verify(blockNodeSubscriber, never()).get();
+        assertThat(failovers()).isZero();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void getAutoNoBlockFileSource(final boolean hasBlockNodes) {
+        // given
+        importerProperties.setNetwork(HederaNetwork.OTHER);
+        source = newCompositeBlockSource();
+        if (!hasBlockNodes) {
+            when(blockNodeDiscoveryService.getBlockNodes()).thenReturn(Collections.emptyList());
+        }
+        doThrow(new RuntimeException()).when(blockNodeSubscriber).get();
+
+        // when
+        for (int i = 0; i < 5; i++) {
+            source.get();
+        }
+
+        // then
+        verify(blockNodeSubscriber, times(5)).get();
+        verifyNoInteractions(blockFileSource);
+        assertThat(failovers()).isZero();
+    }
+
+    @Test
+    void getAutoNoBucketWithLocalSource() {
+        // given
+        importerProperties.setNetwork(HederaNetwork.OTHER);
+        final var localSource = new StreamSourceProperties();
+        localSource.setType(SourceType.LOCAL);
+        commonDownloaderProperties.getSources().add(localSource);
+        source = newCompositeBlockSource();
+        when(blockNodeDiscoveryService.getBlockNodes()).thenReturn(Collections.emptyList());
+
+        // when
+        source.get();
+
+        // then
+        verify(blockFileSource).get();
+        verifyNoInteractions(blockNodeSubscriber);
+        assertThat(failovers()).isZero();
+    }
+
+    @Test
+    void getFileNoBucket() {
+        // given
+        importerProperties.setNetwork(HederaNetwork.OTHER);
+        properties.setSourceType(BlockSourceType.FILE);
+        source = newCompositeBlockSource();
+
+        // when
+        source.get();
+
+        // then
+        verify(blockFileSource).get();
+        verifyNoInteractions(blockNodeSubscriber);
+        assertThat(failovers()).isZero();
     }
 
     @Test
@@ -151,6 +226,7 @@ final class CompositeBlockSourceTest {
         // then
         verifyNoInteractions(blockFileSource);
         verify(blockNodeSubscriber, times(3)).get();
+        assertThat(failovers()).isZero();
 
         // when
         source.get();
@@ -158,6 +234,7 @@ final class CompositeBlockSourceTest {
         // then
         verify(blockFileSource).get();
         verify(blockNodeSubscriber, times(3)).get();
+        assertThat(failovers()).isOne();
 
         // when
         source.get();
@@ -173,6 +250,7 @@ final class CompositeBlockSourceTest {
         // then
         verify(blockFileSource, times(3)).get();
         verify(blockNodeSubscriber, times(4)).get();
+        assertThat(failovers()).isOne();
 
         // when
         source.get();
@@ -180,6 +258,7 @@ final class CompositeBlockSourceTest {
         // then
         verify(blockFileSource, times(4)).get();
         verify(blockNodeSubscriber, times(4)).get();
+        assertThat(failovers()).isEqualTo(2);
 
         // when blockNodeSubscriber.get() succeeds then keeps throwing
         // the successful get() should clear the unhealthy state
@@ -198,5 +277,25 @@ final class CompositeBlockSourceTest {
         // then
         verify(blockFileSource, times(5)).get();
         verify(blockNodeSubscriber, times(8)).get();
+        assertThat(failovers()).isEqualTo(3);
+    }
+
+    private double failovers() {
+        return meterRegistry
+                .get(FAILOVER_METRIC_NAME)
+                .tag(FAILOVER_TYPE_TAG, BlockSource.FailoverType.CLOUD_STORAGE.name())
+                .counter()
+                .count();
+    }
+
+    private CompositeBlockSource newCompositeBlockSource() {
+        return new CompositeBlockSource(
+                blockFileSource,
+                blockNodeDiscoveryService,
+                blockNodeSubscriber,
+                commonDownloaderProperties,
+                cutoverService,
+                meterRegistry,
+                properties);
     }
 }

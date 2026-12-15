@@ -19,6 +19,7 @@ import org.apache.commons.lang3.ArrayUtils;
 import org.hiero.mirror.common.converter.EntityIdConverter;
 import org.hiero.mirror.common.converter.ListToStringSerializer;
 import org.hiero.mirror.common.domain.entity.EntityId;
+import org.hiero.mirror.common.util.DomainUtils;
 import org.springframework.data.domain.Persistable;
 
 @Data
@@ -37,6 +38,8 @@ public class ContractResult implements Persistable<Long> {
     @ToString.Exclude
     private byte[] callResult;
 
+    private boolean child;
+
     @Id
     private Long consensusTimestamp;
 
@@ -45,6 +48,8 @@ public class ContractResult implements Persistable<Long> {
     @Builder.Default
     @JsonSerialize(using = ListToStringSerializer.class)
     private List<Long> createdContractIds = Collections.emptyList();
+
+    private String errorDetails;
 
     private String errorMessage;
 
@@ -92,6 +97,14 @@ public class ContractResult implements Persistable<Long> {
         return true; // Since we never update and use a natural ID, avoid Hibernate querying before insert
     }
 
+    public void setErrorDetails(String errorDetails) {
+        this.errorDetails = DomainUtils.sanitize(errorDetails);
+    }
+
+    public void setErrorMessage(String errorMessage) {
+        this.errorMessage = DomainUtils.sanitize(errorMessage);
+    }
+
     public ContractTransactionHash toContractTransactionHash() {
         return ContractTransactionHash.builder()
                 .consensusTimestamp(consensusTimestamp)
@@ -100,5 +113,18 @@ public class ContractResult implements Persistable<Long> {
                 .payerAccountId(payerAccountId.getId())
                 .transactionResult(transactionResult)
                 .build();
+    }
+
+    public abstract static class ContractResultBuilder<
+            C extends ContractResult, B extends ContractResultBuilder<C, B>> {
+        public B errorDetails(String errorDetails) {
+            this.errorDetails = DomainUtils.sanitize(errorDetails);
+            return self();
+        }
+
+        public B errorMessage(String errorMessage) {
+            this.errorMessage = DomainUtils.sanitize(errorMessage);
+            return self();
+        }
     }
 }

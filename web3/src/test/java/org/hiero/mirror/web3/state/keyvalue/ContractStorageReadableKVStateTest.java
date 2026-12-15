@@ -48,7 +48,7 @@ class ContractStorageReadableKVStateTest {
     private static final ContractID CONTRACT_ID =
             new ContractID(1L, 0L, new OneOf<>(ContractOneOfType.CONTRACT_NUM, 1L));
     private static final String CONTRACT_ID_WITH_NUM_ADDRESS =
-            toAddress(CONTRACT_ID.contractNum()).toUnprefixedHexString();
+            toAddress(CONTRACT_ID.contractNum()).getBytes().toUnprefixedHexString();
     private static final String MISSING_CONTRACT_ADDRESS = "0x00000000000000000000000000000000000000aa";
     private static final ContractID MISSING_CONTRACT_ID = new ContractID(
             1L, 0L, new OneOf<>(ContractOneOfType.EVM_ADDRESS, Bytes.fromHex(MISSING_CONTRACT_ADDRESS.substring(2))));
@@ -116,6 +116,7 @@ class ContractStorageReadableKVStateTest {
                 .thenReturn(Optional.of(BYTES.toByteArray()));
         assertThat(contractStorageReadableKVState.get(SLOT_KEY))
                 .satisfies(slotValue -> assertThat(slotValue).returns(BYTES, SlotValue::value));
+        verify(contractStateService, never()).findStorage(any(), any());
     }
 
     @Test
@@ -134,6 +135,7 @@ class ContractStorageReadableKVStateTest {
                 .thenReturn(Optional.empty());
         assertThat(contractStorageReadableKVState.get(SLOT_KEY))
                 .satisfies(slotValue -> assertThat(slotValue).isNull());
+        verify(contractStateService, never()).findStorage(any(), any());
     }
 
     @Test
@@ -168,7 +170,7 @@ class ContractStorageReadableKVStateTest {
     void whenAliasFoundInDBReturnsOverride() {
         // The override is keyed by the contract's non-long-zero EVM alias even though the lookup uses contractNum.
         contractCallContext.setStateOverrides(Map.of(
-                Bytes.wrap(EVM_ALIAS_ADDRESS.toArrayUnsafe()),
+                Bytes.wrap(EVM_ALIAS_ADDRESS.getBytes().toArrayUnsafe()),
                 stateOverrideWithState(SLOT_KEY_HEX, OVERRIDE_VALUE_HEX)));
         when(commonEntityAccessor.evmAddressFromId(ENTITY_ID, Optional.empty())).thenReturn(EVM_ALIAS_ADDRESS);
 
@@ -236,7 +238,7 @@ class ContractStorageReadableKVStateTest {
     @Test
     void whenStateOverrideExistsButNoStorageFieldsFallsThroughToDatabase() {
         contractCallContext.setStateOverrides(
-                Map.of(Bytes.fromHex(CONTRACT_ID_WITH_NUM_ADDRESS), stateOverrideWithBalance("0x1")));
+                Map.of(Bytes.fromHex(CONTRACT_ID_WITH_NUM_ADDRESS), stateOverrideWithBalance(1L)));
         when(contractCallContext.getTimestamp()).thenReturn(Optional.empty());
         when(contractStateService.findStorage(ENTITY_ID, BYTES.toByteArray()))
                 .thenReturn(Optional.of(BYTES.toByteArray()));
@@ -279,9 +281,21 @@ class ContractStorageReadableKVStateTest {
         return override;
     }
 
-    private StateOverride stateOverrideWithBalance(String balanceHex) {
+    private StateOverride stateOverrideWithBalance(long balance) {
         final var override = new StateOverride();
-        override.setBalance(balanceHex);
+        override.setBalance(balance);
         return override;
+    }
+
+    @Test
+    void touchedStorageNotUpdatedWhenContextIsNull() {
+        when(contractCallContext.getTimestamp()).thenReturn(Optional.empty());
+        when(contractStateService.findStorage(ENTITY_ID, BYTES.toByteArray()))
+                .thenReturn(Optional.of(BYTES.toByteArray()));
+
+        final var result = contractStorageReadableKVState.get(SLOT_KEY);
+
+        assertThat(result).isNotNull();
+        assertThat(result).returns(BYTES, SlotValue::value);
     }
 }

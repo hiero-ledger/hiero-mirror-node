@@ -164,4 +164,15 @@ class CompositeStreamFileProviderTest {
                 .expectComplete()
                 .verify(WAIT);
     }
+
+    @Test
+    void listSourcesExhaustedWithOnErrorContinue() {
+        when(streamFileProvider1.list(NODE, FILENAME)).thenReturn(Flux.error(new IllegalStateException("error")));
+        when(streamFileProvider2.list(NODE, FILENAME)).thenReturn(Flux.error(new IllegalStateException("error")));
+        StepVerifier.withVirtualTime(
+                        () -> compositeStreamFileProvider.list(NODE, FILENAME).onErrorContinue((e, o) -> {}))
+                .thenAwait(WAIT)
+                .expectError(IllegalStateException.class)
+                .verify(WAIT);
+    }
 }

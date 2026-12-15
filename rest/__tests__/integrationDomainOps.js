@@ -792,7 +792,7 @@ const addEthereumTransaction = async (ethereumTransaction) => {
   await insertDomainObject('ethereum_transaction', Object.keys(ethTx), ethTx);
 };
 
-const hexEncodedFileIds = [111, 112];
+const hexEncodedFileIds = [111, 112, 113];
 
 const addFileData = async (fileDataInput) => {
   const encoding = hexEncodedFileIds.includes(fileDataInput.entity_id) ? 'hex' : 'utf8';
@@ -1226,6 +1226,7 @@ const contractResultDefaults = {
   amount: 0,
   bloom: null,
   call_result: null,
+  child: false,
   consensus_timestamp: 1234510001,
   contract_id: 0,
   created_contract_ids: [],

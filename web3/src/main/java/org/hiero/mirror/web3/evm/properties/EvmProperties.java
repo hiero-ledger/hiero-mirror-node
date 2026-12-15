@@ -13,11 +13,13 @@ import static org.hiero.mirror.web3.evm.config.EvmConfiguration.EVM_VERSION_0_51
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.EVM_VERSION_0_65;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.EVM_VERSION_0_66;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.EVM_VERSION_0_67;
+import static org.hiero.mirror.web3.evm.config.EvmConfiguration.EVM_VERSION_0_70;
 
 import com.google.common.collect.ImmutableSortedMap;
 import com.hedera.hapi.node.base.SemanticVersion;
 import com.hedera.node.app.config.ConfigProviderImpl;
 import com.hedera.node.config.VersionedConfiguration;
+import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
@@ -52,11 +54,15 @@ public class EvmProperties {
     @Positive
     private long blockHashWindow = 256L;
 
-    @Positive
+    // Must cover the maximum number of state overrides per request (ContractCallRequest.STATE_OVERRIDES_MAX_SIZE),
+    // since synthetic accounts for overridden missing addresses take numbers counting down from the buffer's top.
+    @Min(10)
     private long entityNumBuffer = 1000L;
 
+    // Stop the gas estimate search once (high - low) / high is below this ratio, before the 5% safety margin is added.
+    @DecimalMax(value = "1", inclusive = false)
     @Positive
-    private double estimateGasIterationThresholdPercent = 0.10d;
+    private double estimateGasErrorRatio = 0.015d;
 
     @NotNull
     private SemanticVersion evmVersion = EVM_VERSION;
@@ -66,6 +72,11 @@ public class EvmProperties {
 
     @Min(1)
     private int maxFileAttempts = 12;
+
+    // Maximum tinybars the simulated Ethereum transaction payer will cover for gas.
+    @Min(1)
+    @Max(100_000_000_000_000L)
+    private long maxGasAllowance = 100_000_000_000_000L;
 
     @NotNull
     @Min(21_000L)
@@ -92,6 +103,8 @@ public class EvmProperties {
 
     private boolean sharedWritableState = false;
 
+    private boolean simulateMultipleBlocks = false;
+
     // Contains the default properties merged with the user defined properties to pass to the consensus node library
     @EqualsAndHashCode.Exclude
     @Getter(lazy = true)
@@ -112,6 +125,14 @@ public class EvmProperties {
             return getEvmVersionForBlock(context.getRecordFile().getIndex());
         }
         return evmVersion;
+    }
+
+    /**
+     * EVM 0.70 is the Pectra version used by hedera-app 0.77.0.
+     */
+    public boolean isPectraEvm() {
+        var version = getSemanticEvmVersion();
+        return version.minor() >= EVM_VERSION_0_70.minor();
     }
 
     /**
@@ -160,6 +181,7 @@ public class EvmProperties {
         props.put("blockStream.writerMode", "FILE");
         props.put("contracts.chainId", network.getChainId().toBigInteger().toString());
         props.put("contracts.evm.version", "v" + evmVersion.major() + "." + evmVersion.minor());
+        props.put("contracts.maxExternalizedRevertReasonBytes", String.valueOf(2097152));
         props.put("contracts.maxRefundPercentOfGasLimit", String.valueOf(maxGasRefundPercentage));
         props.put("contracts.sidecars", "");
         props.put("contracts.throttle.throttleByOpsDuration", "false");

@@ -15,6 +15,7 @@ import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.entity.EntityType;
 import org.hiero.mirror.common.domain.node.Node;
 import org.hiero.mirror.common.domain.node.ServiceEndpoint;
+import org.hiero.mirror.common.util.DomainUtils;
 import org.junit.jupiter.api.Test;
 
 class NodeCreateTransactionHandlerTest extends AbstractTransactionHandlerTest {
@@ -57,18 +58,19 @@ class NodeCreateTransactionHandlerTest extends AbstractTransactionHandlerTest {
         assertThat(transaction.getTransactionBytes()).containsExactly(transactionBytes);
         assertThat(transaction.getTransactionRecordBytes()).containsExactly(transactionRecordBytes);
 
-        verify(entityListener, times(1)).onNode(assertArg(t -> assertThat(t)
-                .isNotNull()
-                .returns(accountId, Node::getAccountId)
-                .returns(recordItem.getConsensusTimestamp(), Node::getCreatedTimestamp)
-                .returns(recordItem.getTransactionRecord().getReceipt().getNodeId(), Node::getNodeId)
-                .returns(nodeCreate.getAdminKey().toByteArray(), Node::getAdminKey)
-                .returns(nodeCreate.getDeclineReward(), Node::getDeclineReward)
-                .returns(recordItem.getConsensusTimestamp(), Node::getTimestampLower)
-                .returns(
-                        new ServiceEndpoint(endpoint.getDomainName(), "", endpoint.getPort()),
-                        Node::getGrpcProxyEndpoint)
-                .returns(false, Node::isDeleted)));
+        verify(entityListener, times(1))
+                .onNode(assertArg(t -> assertThat(t)
+                        .isNotNull()
+                        .returns(accountId, Node::getAccountId)
+                        .returns(recordItem.getConsensusTimestamp(), Node::getCreatedTimestamp)
+                        .returns(recordItem.getTransactionRecord().getReceipt().getNodeId(), Node::getNodeId)
+                        .returns(nodeCreate.getAdminKey().toByteArray(), Node::getAdminKey)
+                        .returns(nodeCreate.getDeclineReward(), Node::getDeclineReward)
+                        .returns(recordItem.getConsensusTimestamp(), Node::getTimestampLower)
+                        .returns(
+                                new ServiceEndpoint(endpoint.getDomainName(), "", endpoint.getPort()),
+                                Node::getGrpcProxyEndpoint)
+                        .returns(false, Node::isDeleted)));
     }
 
     @Test
@@ -87,9 +89,10 @@ class NodeCreateTransactionHandlerTest extends AbstractTransactionHandlerTest {
         transactionHandler.updateTransaction(transaction, recordItem);
 
         // then
-        verify(entityListener, times(1)).onNode(assertArg(t -> assertThat(t)
-                .isNotNull()
-                .returns(new ServiceEndpoint("", "1.2.3.4", endpoint.getPort()), Node::getGrpcProxyEndpoint)));
+        verify(entityListener, times(1))
+                .onNode(assertArg(t -> assertThat(t)
+                        .isNotNull()
+                        .returns(new ServiceEndpoint("", "1.2.3.4", endpoint.getPort()), Node::getGrpcProxyEndpoint)));
     }
 
     @Test
@@ -108,9 +111,34 @@ class NodeCreateTransactionHandlerTest extends AbstractTransactionHandlerTest {
         transactionHandler.updateTransaction(transaction, recordItem);
 
         // then
-        verify(entityListener, times(1)).onNode(assertArg(t -> assertThat(t)
-                .isNotNull()
-                .returns(new ServiceEndpoint("", "", endpoint.getPort()), Node::getGrpcProxyEndpoint)));
+        verify(entityListener, times(1))
+                .onNode(assertArg(t -> assertThat(t)
+                        .isNotNull()
+                        .returns(new ServiceEndpoint("", "", endpoint.getPort()), Node::getGrpcProxyEndpoint)));
+    }
+
+    @Test
+    void nodeCreateInvalidDomainName() {
+        // given
+        final var domainName = "hedera.com" + DomainUtils.NULL_CHARACTER;
+        final var recordItem = recordItemBuilder
+                .nodeCreate()
+                .transactionBody(b -> b.getGrpcProxyEndpointBuilder().setDomainName(domainName))
+                .build();
+        final var transaction = domainBuilder.transaction().get();
+
+        // when
+        transactionHandler.updateTransaction(transaction, recordItem);
+
+        // then
+        verify(entityListener, times(1))
+                .onNode(assertArg(t -> assertThat(t)
+                        .isNotNull()
+                        .extracting(Node::getGrpcProxyEndpoint)
+                        .extracting(ServiceEndpoint::domainName)
+                        .asString()
+                        .startsWith("hedera.com")
+                        .doesNotContain(String.valueOf(DomainUtils.NULL_CHARACTER))));
     }
 
     @Test
@@ -126,9 +154,10 @@ class NodeCreateTransactionHandlerTest extends AbstractTransactionHandlerTest {
         transactionHandler.updateTransaction(transaction, recordItem);
 
         // then
-        verify(entityListener, times(1)).onNode(assertArg(t -> assertThat(t)
-                .isNotNull()
-                .returns(null, Node::getAdminKey)
-                .returns(null, Node::getGrpcProxyEndpoint)));
+        verify(entityListener, times(1))
+                .onNode(assertArg(t -> assertThat(t)
+                        .isNotNull()
+                        .returns(null, Node::getAdminKey)
+                        .returns(null, Node::getGrpcProxyEndpoint)));
     }
 }

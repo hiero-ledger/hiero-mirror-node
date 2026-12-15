@@ -201,7 +201,7 @@ const isValidEthHashOrHederaHash = (hash) => {
   return ethHashOrHederaHashPattern.test(hash);
 };
 
-const slotPattern = /^(0x)?[0-9A-Fa-f]{1,64}$/;
+const slotPattern = new RegExp(`^(0x)?[0-9A-Fa-f]{1,${constants.EVM_SLOT_LENGTH * 2}}$`);
 const isValidSlot = (slot) => slotPattern.test(slot);
 
 const isValidValueIgnoreCase = (value, validValues) => validValues.includes(value.toLowerCase());
@@ -242,7 +242,9 @@ const paramValidityChecks = (param, opAndVal, filterValidator = filterValidityCh
   let val = null;
   let op = null;
 
-  if (opAndVal === undefined) {
+  // A non-string value, e.g. an object produced by the qs query string parser (see middleware/requestHandler.js) from a
+  // nested key like account.balance[$ne]=0, is never valid and must not reach the string operations below.
+  if (typeof opAndVal !== 'string') {
     return ret;
   }
 
@@ -807,7 +809,6 @@ const getPaginationLink = (req, isEnd, lastValueMap, order) => {
     return null;
   }
 
-  const urlPrefix = config.response.includeHostInLink ? `${req.protocol}://${req.hostname}:${config.port}` : '';
   const nextParamQueries = getNextParamQueries(order, req.query, lastValueMap);
   if (nextParamQueries === null) {
     return null;
@@ -815,7 +816,7 @@ const getPaginationLink = (req, isEnd, lastValueMap, order) => {
 
   // remove the '/' at the end of req.path
   const path = req.path.endsWith('/') ? req.path.slice(0, -1) : req.path;
-  return urlPrefix + req.baseUrl + path + nextParamQueries;
+  return req.baseUrl + path + nextParamQueries;
 };
 
 /**
@@ -1053,7 +1054,7 @@ const toUint256 = (val) => {
   return toHexString(val, true, 64);
 };
 
-const hexStrPattern = /^([0-9a-fA-F]{2})+$/;
+const hexStrPattern = /^(0x)?[0-9a-fA-F]+$/;
 
 /**
  * Converts a value into hex string, the value can be a number, a bigint, a hex string, an array of numbers, a Buffer, or a Uint8Array
@@ -1068,7 +1069,7 @@ const toHexString = (value, addPrefix = false, padLength = undefined) => {
   if (Number.isInteger(value) || typeof value === 'bigint') {
     encoded = value.toString(16);
   } else if (typeof value === 'string' && hexStrPattern.test(value)) {
-    encoded = value;
+    encoded = stripHexPrefix(value);
   } else if (isEmpty(value)) {
     return constants.HEX_PREFIX;
   } else if (Array.isArray(value)) {
@@ -1260,6 +1261,17 @@ const buildFilters = (query) => {
 };
 
 const buildComparatorFilter = (name, filter) => {
+  // An object produced by the qs query string parser (see middleware/requestHandler.js) from a nested key like
+  // timestamp[$ne]=0, is never valid and must not reach the string operations below. Return a comparator with
+  // no operator so validation rejects it with a 400.
+  if (typeof filter !== 'string') {
+    return {
+      key: name,
+      operator: undefined,
+      value: filter,
+    };
+  }
+
   const splitVal = filter.split(':');
   const value = splitVal.pop();
   const operator = splitVal.pop() ?? 'eq';
@@ -1327,7 +1339,7 @@ const zeroPaddingRegex = /^0+/;
  */
 const formatSlot = (slot, leftPad = false) => {
   if (leftPad) {
-    return Buffer.from(stripHexPrefix(slot).padStart(64, 0), 'hex');
+    return Buffer.from(toHexString(slot, false, constants.EVM_SLOT_LENGTH * 2), 'hex');
   }
 
   let formattedSlot = stripHexPrefix(slot).replace(zeroPaddingRegex, '');
@@ -1857,6 +1869,7 @@ export {
   parseTimestampParam,
   parseTimestampQueryParam,
   parseTokenBalances,
+  paramValidityChecks,
   randomString,
   resultSuccess,
   toHexString,

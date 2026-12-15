@@ -6,8 +6,10 @@ import static com.hedera.services.utils.EntityIdUtils.toAccountId;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -105,7 +107,6 @@ class TokenReadableKVStateTest {
     private DomainBuilder domainBuilder;
     private Entity entity;
     private Entity account;
-    private Entity collector;
     private EntityId treasuryAccountId;
 
     @Spy
@@ -130,18 +131,6 @@ class TokenReadableKVStateTest {
                     e.id(TOKEN_ID_FOR_NEGATIVE_TEST.tokenNum());
                     e.num(TOKEN_ID_FOR_NEGATIVE_TEST.tokenNum());
                     e.type(EntityType.ACCOUNT);
-                })
-                .get();
-        collector = domainBuilder
-                .entity()
-                .customize(e -> {
-                    e.id(collectorId.getId());
-                    e.shard(collectorId.getShard());
-                    e.realm(collectorId.getRealm());
-                    e.num(collectorId.getNum());
-                    e.type(EntityType.ACCOUNT);
-                    e.evmAddress(null);
-                    e.alias(null);
                 })
                 .get();
         customFee = new CustomFee();
@@ -374,14 +363,15 @@ class TokenReadableKVStateTest {
         setupToken(Optional.empty());
         when(commonEntityAccessor.get(TOKEN_ID, Optional.empty())).thenReturn(Optional.ofNullable(entity));
 
-        assertThat(tokenReadableKVState.readFromDataSource(TOKEN_ID)).satisfies(token -> assertThat(token)
-                .returns(Utils.parseKey(entity.getKey()), Token::adminKey)
-                .returns(Utils.parseKey(databaseToken.getKycKey()), Token::kycKey)
-                .returns(Utils.parseKey(databaseToken.getPauseKey()), Token::pauseKey)
-                .returns(Utils.parseKey(databaseToken.getFreezeKey()), Token::freezeKey)
-                .returns(Utils.parseKey(databaseToken.getWipeKey()), Token::wipeKey)
-                .returns(Utils.parseKey(databaseToken.getSupplyKey()), Token::supplyKey)
-                .returns(Utils.parseKey(databaseToken.getFeeScheduleKey()), Token::feeScheduleKey));
+        assertThat(tokenReadableKVState.readFromDataSource(TOKEN_ID))
+                .satisfies(token -> assertThat(token)
+                        .returns(Utils.parseKey(entity.getKey()), Token::adminKey)
+                        .returns(Utils.parseKey(databaseToken.getKycKey()), Token::kycKey)
+                        .returns(Utils.parseKey(databaseToken.getPauseKey()), Token::pauseKey)
+                        .returns(Utils.parseKey(databaseToken.getFreezeKey()), Token::freezeKey)
+                        .returns(Utils.parseKey(databaseToken.getWipeKey()), Token::wipeKey)
+                        .returns(Utils.parseKey(databaseToken.getSupplyKey()), Token::supplyKey)
+                        .returns(Utils.parseKey(databaseToken.getFeeScheduleKey()), Token::feeScheduleKey));
     }
 
     @Test
@@ -390,14 +380,15 @@ class TokenReadableKVStateTest {
         setupToken(timestamp);
         when(commonEntityAccessor.get(TOKEN_ID, timestamp)).thenReturn(Optional.ofNullable(entity));
 
-        assertThat(tokenReadableKVState.readFromDataSource(TOKEN_ID)).satisfies(token -> assertThat(token)
-                .returns(Utils.parseKey(entity.getKey()), com.hedera.hapi.node.state.token.Token::adminKey)
-                .returns(Utils.parseKey(databaseToken.getKycKey()), Token::kycKey)
-                .returns(Utils.parseKey(databaseToken.getPauseKey()), Token::pauseKey)
-                .returns(Utils.parseKey(databaseToken.getFreezeKey()), Token::freezeKey)
-                .returns(Utils.parseKey(databaseToken.getWipeKey()), Token::wipeKey)
-                .returns(Utils.parseKey(databaseToken.getSupplyKey()), Token::supplyKey)
-                .returns(Utils.parseKey(databaseToken.getFeeScheduleKey()), Token::feeScheduleKey));
+        assertThat(tokenReadableKVState.readFromDataSource(TOKEN_ID))
+                .satisfies(token -> assertThat(token)
+                        .returns(Utils.parseKey(entity.getKey()), com.hedera.hapi.node.state.token.Token::adminKey)
+                        .returns(Utils.parseKey(databaseToken.getKycKey()), Token::kycKey)
+                        .returns(Utils.parseKey(databaseToken.getPauseKey()), Token::pauseKey)
+                        .returns(Utils.parseKey(databaseToken.getFreezeKey()), Token::freezeKey)
+                        .returns(Utils.parseKey(databaseToken.getWipeKey()), Token::wipeKey)
+                        .returns(Utils.parseKey(databaseToken.getSupplyKey()), Token::supplyKey)
+                        .returns(Utils.parseKey(databaseToken.getFeeScheduleKey()), Token::feeScheduleKey));
     }
 
     @Test
@@ -417,6 +408,7 @@ class TokenReadableKVStateTest {
                 .thenReturn(Optional.empty());
 
         assertThat(tokenReadableKVState.readFromDataSource(TOKEN_ID)).isNull();
+        verify(tokenRepository, never()).findById(entity.getId());
     }
 
     @Test
@@ -450,7 +442,6 @@ class TokenReadableKVStateTest {
         customFee.setRoyaltyFees(royaltyFees);
 
         when(customFeeRepository.findById(TOKEN_ENCODED_ID)).thenReturn(Optional.of(customFee));
-        when(commonEntityAccessor.get(collectorId, Optional.empty())).thenReturn(Optional.of(collector));
 
         final var token = tokenReadableKVState.readFromDataSource(TOKEN_ID);
         var results = token.customFeesSupplier().get();
@@ -494,7 +485,6 @@ class TokenReadableKVStateTest {
 
         when(customFeeRepository.findByTokenIdAndTimestamp(TOKEN_ENCODED_ID, timestamp.get()))
                 .thenReturn(Optional.of(customFee));
-        when(commonEntityAccessor.get(collectorId, timestamp)).thenReturn(Optional.of(collector));
 
         final var token = tokenReadableKVState.readFromDataSource(TOKEN_ID);
         var results = token.customFeesSupplier().get();
@@ -533,7 +523,6 @@ class TokenReadableKVStateTest {
         customFee.setRoyaltyFees(royaltyFees);
 
         when(customFeeRepository.findById(TOKEN_ENCODED_ID)).thenReturn(Optional.of(customFee));
-        when(commonEntityAccessor.get(collectorId, Optional.empty())).thenReturn(Optional.of(collector));
 
         final var token = tokenReadableKVState.readFromDataSource(TOKEN_ID);
         var results = token.customFeesSupplier().get();
@@ -568,7 +557,6 @@ class TokenReadableKVStateTest {
 
         when(customFeeRepository.findByTokenIdAndTimestamp(TOKEN_ENCODED_ID, timestamp.get()))
                 .thenReturn(Optional.of(customFee));
-        when(commonEntityAccessor.get(collectorId, timestamp)).thenReturn(Optional.of(collector));
 
         final var token = tokenReadableKVState.readFromDataSource(TOKEN_ID);
         var results = token.customFeesSupplier().get();
@@ -611,7 +599,6 @@ class TokenReadableKVStateTest {
         customFee.setFractionalFees(fractionalFees);
 
         when(customFeeRepository.findById(TOKEN_ENCODED_ID)).thenReturn(Optional.of(customFee));
-        when(commonEntityAccessor.get(collectorId, Optional.empty())).thenReturn(Optional.of(collector));
 
         final var token = tokenReadableKVState.readFromDataSource(TOKEN_ID);
         var results = token.customFeesSupplier().get();
@@ -659,7 +646,6 @@ class TokenReadableKVStateTest {
 
         when(customFeeRepository.findByTokenIdAndTimestamp(TOKEN_ENCODED_ID, timestamp.get()))
                 .thenReturn(Optional.of(customFee));
-        when(commonEntityAccessor.get(collectorId, timestamp)).thenReturn(Optional.of(collector));
 
         final var token = tokenReadableKVState.readFromDataSource(TOKEN_ID);
         var results = token.customFeesSupplier().get();
@@ -695,7 +681,6 @@ class TokenReadableKVStateTest {
         customFee.setFixedFees(fixedFees);
 
         when(customFeeRepository.findById(TOKEN_ENCODED_ID)).thenReturn(Optional.of(customFee));
-        when(commonEntityAccessor.get(collectorId, Optional.empty())).thenReturn(Optional.of(collector));
 
         final var token = tokenReadableKVState.readFromDataSource(TOKEN_ID);
         var results = token.customFeesSupplier().get();
@@ -728,7 +713,6 @@ class TokenReadableKVStateTest {
 
         when(customFeeRepository.findByTokenIdAndTimestamp(TOKEN_ENCODED_ID, timestamp.get()))
                 .thenReturn(Optional.of(customFee));
-        when(commonEntityAccessor.get(collectorId, timestamp)).thenReturn(Optional.of(collector));
 
         final var token = tokenReadableKVState.readFromDataSource(TOKEN_ID);
         var results = token.customFeesSupplier().get();
@@ -747,7 +731,7 @@ class TokenReadableKVStateTest {
     }
 
     @Test
-    void fixedFeeWhenCollectorEntityNotFound() {
+    void fixedFeeCollectorIsAlwaysNumericId() {
         when(contractCallContext.getTimestamp()).thenReturn(Optional.empty());
         setupToken(Optional.empty());
         when(commonEntityAccessor.get(TOKEN_ID, Optional.empty())).thenReturn(Optional.ofNullable(entity));
@@ -760,15 +744,18 @@ class TokenReadableKVStateTest {
         customFee.setFixedFees(List.of(fixedFee));
 
         when(customFeeRepository.findById(TOKEN_ENCODED_ID)).thenReturn(Optional.of(customFee));
-        // The collector entity cannot be resolved (e.g. created after the simulated block or never persisted).
-        when(commonEntityAccessor.get(collectorId, Optional.empty())).thenReturn(Optional.empty());
 
         final var token = tokenReadableKVState.readFromDataSource(TOKEN_ID);
-        // Must not throw; the absent collector falls back to the numeric id from the fee itself (0.0.<num>),
         final var results = token.customFeesSupplier().get();
-        Assertions.assertThat(results).hasSize(1).first().satisfies(fee -> Assertions.assertThat(
-                        fee.feeCollectorAccountId())
-                .isEqualTo(collectorAccountId));
+
+        // Consensus nodes store collectors by account number even when the account has an EVM address, so the
+        // collector entity is never looked up to render an alias
+        Assertions.assertThat(results)
+                .hasSize(1)
+                .first()
+                .satisfies(fee ->
+                        Assertions.assertThat(fee.feeCollectorAccountId()).isEqualTo(collectorAccountId));
+        verify(commonEntityAccessor, never()).get(eq(collectorId), any());
     }
 
     @Test
@@ -788,9 +775,11 @@ class TokenReadableKVStateTest {
 
         final var token = tokenReadableKVState.readFromDataSource(TOKEN_ID);
         final var results = token.customFeesSupplier().get();
-        Assertions.assertThat(results).hasSize(1).first().satisfies(fee -> Assertions.assertThat(
-                        fee.feeCollectorAccountId())
-                .isEqualTo(AccountID.DEFAULT));
+        Assertions.assertThat(results)
+                .hasSize(1)
+                .first()
+                .satisfies(fee ->
+                        Assertions.assertThat(fee.feeCollectorAccountId()).isEqualTo(AccountID.DEFAULT));
     }
 
     @Test

@@ -81,7 +81,7 @@ func newBlockchainOnlineRouter(
 		accountRepo,
 		baseService,
 		mirrorConfig.Rosetta.Cache[config.EntityCacheKey],
-		mirrorConfig.Rosetta.Response.MaxTransactionsInBlock,
+		mirrorConfig.Rosetta.Response,
 		serverContext,
 	)
 	blockAPIController := server.NewBlockAPIController(blockAPIService, asserter)
@@ -93,7 +93,11 @@ func newBlockchainOnlineRouter(
 		accountRepo,
 		baseService,
 		mirrorConfig,
-		construction.NewTransactionConstructor(),
+		construction.NewTransactionConstructor(
+			mirrorConfig.Rosetta.Feature.ValidateAccountCreateFields,
+			mirrorConfig.Rosetta.Feature.ValidateCryptoTransferFields,
+		),
+		serverContext,
 	)
 	if err != nil {
 		return nil, err
@@ -134,7 +138,11 @@ func newBlockchainOfflineRouter(
 		nil,
 		baseService,
 		mirrorConfig,
-		construction.NewTransactionConstructor(),
+		construction.NewTransactionConstructor(
+			mirrorConfig.Rosetta.Feature.ValidateAccountCreateFields,
+			mirrorConfig.Rosetta.Feature.ValidateCryptoTransferFields,
+		),
+		context.Background(),
 	)
 	if err != nil {
 		return nil, err
@@ -221,7 +229,8 @@ func main() {
 	}
 
 	metricsMiddleware := middleware.MetricsMiddleware(router)
-	tracingMiddleware := middleware.TracingMiddleware(metricsMiddleware)
+	bodyLimitMiddleware := middleware.BodyLimitMiddleware(metricsMiddleware, rosettaConfig.Http.MaxRequestBodySize)
+	tracingMiddleware := middleware.TracingMiddleware(bodyLimitMiddleware)
 	corsMiddleware := server.CorsMiddleware(tracingMiddleware)
 	httpServer := &http.Server{
 		Addr:              fmt.Sprintf(":%d", rosettaConfig.Port),

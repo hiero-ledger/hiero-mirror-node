@@ -3,6 +3,7 @@
 package org.hiero.mirror.importer.parser.domain;
 
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_ACCOUNTS_VALUE;
+import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_ALIASES_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_BYTECODE_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_NFTS_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_NODES_VALUE;
@@ -52,9 +53,11 @@ import com.hederahashgraph.api.proto.java.Account;
 import com.hederahashgraph.api.proto.java.AccountID;
 import com.hederahashgraph.api.proto.java.AccountPendingAirdrop;
 import com.hederahashgraph.api.proto.java.Bytecode;
+import com.hederahashgraph.api.proto.java.ClprConnectorKey;
 import com.hederahashgraph.api.proto.java.ContractFunctionResult;
 import com.hederahashgraph.api.proto.java.ContractID;
 import com.hederahashgraph.api.proto.java.ContractLoginfo;
+import com.hederahashgraph.api.proto.java.CreatedContractIds;
 import com.hederahashgraph.api.proto.java.EvmTransactionResult;
 import com.hederahashgraph.api.proto.java.InternalCallContext;
 import com.hederahashgraph.api.proto.java.NftID;
@@ -90,11 +93,13 @@ import lombok.SneakyThrows;
 import org.apache.commons.codec.binary.Hex;
 import org.hiero.mirror.common.domain.RecordItemBuilder;
 import org.hiero.mirror.common.domain.transaction.BlockTransaction;
+import org.hiero.mirror.common.domain.transaction.ClprContext;
 import org.hiero.mirror.common.domain.transaction.RecordItem;
 import org.hiero.mirror.common.domain.transaction.TransactionType;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.importer.util.Utility;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.context.annotation.Scope;
 import org.springframework.util.CollectionUtils;
@@ -168,7 +173,8 @@ public class BlockTransactionBuilder {
         return StateChanges.newBuilder().addAllStateChanges(changes).build();
     }
 
-    private static EvmTransactionResult fromContractResult(ContractFunctionResult contractResult) {
+    @SuppressWarnings("deprecation")
+    public static EvmTransactionResult fromContractResult(ContractFunctionResult contractResult) {
         var builder = EvmTransactionResult.newBuilder()
                 .setErrorMessage(contractResult.getErrorMessage())
                 .setGasUsed(contractResult.getGasUsed())
@@ -190,6 +196,11 @@ public class BlockTransactionBuilder {
             builder.setSignerNonce(contractResult.getSignerNonce());
         }
 
+        if (contractResult.getCreatedContractIDsCount() > 0) {
+            builder.setCreatedContractIds(
+                    CreatedContractIds.newBuilder().addAllContractIds(contractResult.getCreatedContractIDsList()));
+        }
+
         return builder.build();
     }
 
@@ -200,6 +211,188 @@ public class BlockTransactionBuilder {
                 Collections.emptyMap(),
                 Collections.emptyList(),
                 Collections.emptyList());
+    }
+
+    public BlockTransactionBuilder.Builder clprDeleteChannel(RecordItem recordItem) {
+        final var clprContext = recordItem.getClprContext();
+        final var clprChannelEntry = Optional.ofNullable(clprContext)
+                .map(ClprContext::getClprChannel)
+                .orElse(null);
+        if (clprChannelEntry == null) {
+            return defaultBlockItem(recordItem);
+        }
+
+        final var channelId =
+                recordItem.getTransactionBody().getClprDeleteChannel().getChannelId();
+        final var stateChange = clprChannelStateChange(channelId, clprChannelEntry.mapUpdate());
+        return new BlockTransactionBuilder.Builder(
+                recordItem.getTransaction(),
+                transactionResult(recordItem),
+                Map.of(),
+                List.of(StateChanges.newBuilder().addStateChanges(stateChange).build()),
+                Collections.emptyList());
+    }
+
+    public BlockTransactionBuilder.Builder clprCreateChannel(RecordItem recordItem) {
+        final var clprContext = recordItem.getClprContext();
+        final var clprChannelEntry = Optional.ofNullable(clprContext)
+                .map(ClprContext::getClprChannel)
+                .orElse(null);
+        if (clprChannelEntry == null) {
+            return defaultBlockItem(recordItem);
+        }
+
+        final var channelId =
+                recordItem.getTransactionBody().getClprCreateChannel().getChannelId();
+        final var stateChange = clprChannelStateChange(channelId, clprChannelEntry.mapUpdate());
+        return new BlockTransactionBuilder.Builder(
+                recordItem.getTransaction(),
+                transactionResult(recordItem),
+                Map.of(),
+                List.of(StateChanges.newBuilder().addStateChanges(stateChange).build()),
+                Collections.emptyList());
+    }
+
+    public BlockTransactionBuilder.Builder clprDeleteConnector(RecordItem recordItem) {
+        final var body = recordItem.getTransactionBody().getClprDeleteConnector();
+        final var key = ClprConnectorKey.newBuilder()
+                .setChannelId(body.getChannelId())
+                .setConnectorId(body.getConnectorId())
+                .build();
+        final var stateChange = StateChange.newBuilder()
+                .setStateId(StateIdentifier.STATE_ID_CLPR_CONNECTORS_VALUE)
+                .setMapDelete(MapDeleteChange.newBuilder()
+                        .setKey(MapChangeKey.newBuilder().setClprConnectorKey(key)))
+                .build();
+        return new BlockTransactionBuilder.Builder(
+                recordItem.getTransaction(),
+                transactionResult(recordItem),
+                Map.of(),
+                List.of(StateChanges.newBuilder().addStateChanges(stateChange).build()),
+                Collections.emptyList());
+    }
+
+    public BlockTransactionBuilder.Builder clprMaintenance(RecordItem recordItem) {
+        final var clprContext = recordItem.getClprContext();
+        final var stateChangesBuilder =
+                StateChanges.newBuilder().setConsensusTimestamp(timestamp(recordItem.getConsensusTimestamp()));
+
+        final var endpointManifestUpdate = clprContext.getClprEndpointManifestUpdate();
+        if (endpointManifestUpdate != null) {
+            stateChangesBuilder.addStateChanges(StateChange.newBuilder()
+                    .setStateId(StateIdentifier.STATE_ID_CLPR_ENDPOINT_MANIFEST_VALUE)
+                    .setSingletonUpdate(endpointManifestUpdate));
+        }
+
+        final var ledgerConfigurationUpdate = clprContext.getClprLedgerConfigurationUpdate();
+        if (ledgerConfigurationUpdate != null) {
+            stateChangesBuilder.addStateChanges(StateChange.newBuilder()
+                    .setStateId(StateIdentifier.STATE_ID_CLPR_LEDGER_CONFIGURATION_VALUE)
+                    .setSingletonUpdate(ledgerConfigurationUpdate));
+        }
+
+        return new BlockTransactionBuilder.Builder(
+                recordItem.getTransaction(),
+                transactionResult(recordItem),
+                Map.of(),
+                List.of(stateChangesBuilder.build()),
+                Collections.emptyList());
+    }
+
+    public BlockTransactionBuilder.Builder clprCreateConnector(RecordItem recordItem) {
+        final var clprContext = recordItem.getClprContext();
+        final var clprConnectorEntry = Optional.ofNullable(clprContext)
+                .map(ClprContext::getClprConnector)
+                .orElse(null);
+        if (clprConnectorEntry == null) {
+            return defaultBlockItem(recordItem);
+        }
+
+        final var body = recordItem.getTransactionBody().getClprCreateConnector();
+        final var key = ClprConnectorKey.newBuilder()
+                .setChannelId(body.getChannelId())
+                .setConnectorId(body.getConnectorId())
+                .build();
+        final var registrationKey = key.getChannelId().concat(key.getConnectorId());
+        final var stateChanges = StateChanges.newBuilder()
+                .addStateChanges(StateChange.newBuilder()
+                        .setStateId(StateIdentifier.STATE_ID_CLPR_CONNECTORS_VALUE)
+                        .setMapUpdate(clprConnectorEntry.mapUpdate().toBuilder()
+                                .setKey(MapChangeKey.newBuilder().setClprConnectorKey(key))))
+                .addStateChanges(StateChange.newBuilder()
+                        .setStateId(StateIdentifier.STATE_ID_CLPR_CONNECTOR_REGISTRATION_HISTORY_VALUE)
+                        .setMapUpdate(MapUpdateChange.newBuilder()
+                                .setKey(MapChangeKey.newBuilder().setProtoBytesKey(BytesValue.of(registrationKey)))
+                                .setValue(MapChangeValue.newBuilder()
+                                        .setProtoBytesValue(BytesValue.getDefaultInstance()))))
+                .build();
+        return new BlockTransactionBuilder.Builder(
+                recordItem.getTransaction(),
+                transactionResult(recordItem),
+                Map.of(),
+                List.of(stateChanges),
+                Collections.emptyList());
+    }
+
+    public BlockTransactionBuilder.Builder clprSubmitBundle(RecordItem recordItem) {
+        final var channelId =
+                recordItem.getTransactionBody().getClprSubmitBundle().getChannelId();
+        final var stateChangesBuilder = StateChanges.newBuilder()
+                .addStateChanges(clprChannelStateChange(
+                        channelId, recordItem.getClprContext().getClprChannel().mapUpdate()));
+        for (final var entry : recordItem.getClprContext().getClprMessages()) {
+            stateChangesBuilder.addStateChanges(StateChange.newBuilder()
+                    .setStateId(StateIdentifier.STATE_ID_CLPR_MESSAGE_QUEUE_VALUE)
+                    .setMapUpdate(MapUpdateChange.newBuilder()
+                            .setKey(MapChangeKey.newBuilder().setClprMessageKey(entry.key()))
+                            .setValue(MapChangeValue.newBuilder().setClprMessageValue(entry.value()))));
+        }
+        for (final var entry : recordItem.getClprContext().getClprConnectors()) {
+            stateChangesBuilder.addStateChanges(StateChange.newBuilder()
+                    .setStateId(StateIdentifier.STATE_ID_CLPR_CONNECTORS_VALUE)
+                    .setMapUpdate(entry.mapUpdate().toBuilder()
+                            .setKey(MapChangeKey.newBuilder().setClprConnectorKey(entry.key()))));
+        }
+        for (final var key : recordItem.getClprContext().getClprConnectorsRemoved()) {
+            stateChangesBuilder.addStateChanges(StateChange.newBuilder()
+                    .setStateId(StateIdentifier.STATE_ID_CLPR_CONNECTORS_VALUE)
+                    .setMapDelete(MapDeleteChange.newBuilder()
+                            .setKey(MapChangeKey.newBuilder().setClprConnectorKey(key))));
+        }
+
+        return new BlockTransactionBuilder.Builder(
+                recordItem.getTransaction(),
+                transactionResult(recordItem),
+                Map.of(),
+                List.of(stateChangesBuilder.build()),
+                Collections.emptyList());
+    }
+
+    public BlockTransactionBuilder.Builder clprUpdateLedgerConfiguration(RecordItem recordItem) {
+        final var stateChange = StateChange.newBuilder()
+                .setStateId(StateIdentifier.STATE_ID_CLPR_LEDGER_CONFIGURATION_VALUE)
+                .setSingletonUpdate(
+                        recordItem.getClprContext() == null
+                                ? null
+                                : recordItem.getClprContext().getClprLedgerConfigurationUpdate())
+                .build();
+        return new BlockTransactionBuilder.Builder(
+                recordItem.getTransaction(),
+                transactionResult(recordItem),
+                Map.of(),
+                List.of(StateChanges.newBuilder()
+                        .setConsensusTimestamp(timestamp(recordItem.getConsensusTimestamp()))
+                        .addStateChanges(stateChange)
+                        .build()),
+                Collections.emptyList());
+    }
+
+    private StateChange clprChannelStateChange(ByteString channelId, MapUpdateChange mapUpdate) {
+        return StateChange.newBuilder()
+                .setStateId(StateIdentifier.STATE_ID_CLPR_CHANNELS_VALUE)
+                .setMapUpdate(mapUpdate.toBuilder()
+                        .setKey(MapChangeKey.newBuilder().setProtoBytesKey(BytesValue.of(channelId))))
+                .build();
     }
 
     public Builder consensusCreateTopic(RecordItem recordItem) {
@@ -283,8 +476,11 @@ public class BlockTransactionBuilder {
                                         .setAccountValue(Account.newBuilder()
                                                 .setAccountId(accountId)
                                                 .setSmartContract(true)))));
-        var evmTraceDataBuilder =
-                new EvmTraceDataBuilder(contractCallResult.getLogInfoList(), recordItem.getSidecarRecords()).partial();
+        var evmTraceDataBuilder = new EvmTraceDataBuilder(
+                        contractCallResult.getLogInfoList(),
+                        recordItem.getSidecarRecords(),
+                        recordItem.getErrorDetails())
+                .partial();
         if (!skipStorageChange) {
             convertContractStateChanges(evmTraceDataBuilder, recordItem.getSidecarRecords(), stateChangesBuilder);
         }
@@ -332,7 +528,9 @@ public class BlockTransactionBuilder {
                                                 .setAlias(evmAddress)
                                                 .setSmartContract(true)))));
         var evmTraceDataBuilder = new EvmTraceDataBuilder(
-                        contractCreateResult.getLogInfoList(), recordItem.getSidecarRecords())
+                        contractCreateResult.getLogInfoList(),
+                        recordItem.getSidecarRecords(),
+                        recordItem.getErrorDetails())
                 .partial();
         convertContractBytecode(
                 evmTraceDataBuilder, recordItem.getSidecarRecords(), stateChangesBuilder, recordItem.isTopLevel());
@@ -353,25 +551,25 @@ public class BlockTransactionBuilder {
     }
 
     public BlockTransactionBuilder.Builder contractDeleteOrUpdate(RecordItem recordItem) {
+        return contractDeleteOrUpdate(
+                recordItem, recordItem.getTransactionRecord().getReceipt().getContractID());
+    }
+
+    public BlockTransactionBuilder.Builder contractDeleteOrUpdate(
+            final RecordItem recordItem, final ContractID contractId) {
         if (!recordItem.isSuccessful()) {
             return unsuccessfulTransaction(recordItem);
         }
 
-        var contractId = recordItem.getTransactionRecord().getReceipt().getContractID();
-        ContractID contractIdInBody;
-        boolean deleted = false;
-        if (recordItem.getTransactionType() == TransactionType.CONTRACTDELETEINSTANCE.getProtoId()) {
-            contractIdInBody =
-                    recordItem.getTransactionBody().getContractDeleteInstance().getContractID();
-            deleted = true;
-        } else {
-            contractIdInBody =
-                    recordItem.getTransactionBody().getContractUpdateInstance().getContractID();
-        }
-
-        var accountId = toAccountId(contractId);
-        var evmAddress = getEvmAddress(contractIdInBody);
-        var stateChanges = StateChanges.newBuilder()
+        final boolean deleted = recordItem.getTransactionType() == TransactionType.CONTRACTDELETEINSTANCE.getProtoId();
+        final var transactionBody = recordItem.getTransactionBody();
+        final var contractIdInBody = deleted
+                ? transactionBody.getContractDeleteInstance().getContractID()
+                : transactionBody.getContractUpdateInstance().getContractID();
+        final var accountId = toAccountId(contractId);
+        final var evmAddress = getEvmAddress(contractIdInBody);
+        // Consensus node clears the alias of a deleted contract and removes its alias mapping
+        final var stateChanges = StateChanges.newBuilder()
                 .addStateChanges(StateChange.newBuilder()
                         .setStateId(STATE_ID_ACCOUNTS_VALUE)
                         .setMapUpdate(MapUpdateChange.newBuilder()
@@ -379,15 +577,21 @@ public class BlockTransactionBuilder {
                                 .setValue(MapChangeValue.newBuilder()
                                         .setAccountValue(Account.newBuilder()
                                                 .setAccountId(accountId)
-                                                .setAlias(evmAddress)
+                                                .setAlias(deleted ? ByteString.EMPTY : evmAddress)
                                                 .setDeleted(deleted)
-                                                .setSmartContract(true)))))
-                .build();
+                                                .setSmartContract(true)))));
+        if (deleted && !evmAddress.isEmpty()) {
+            stateChanges.addStateChanges(StateChange.newBuilder()
+                    .setStateId(STATE_ID_ALIASES_VALUE)
+                    .setMapDelete(MapDeleteChange.newBuilder()
+                            .setKey(MapChangeKey.newBuilder().setProtoBytesKey(BytesValue.of(evmAddress)))));
+        }
+
         return new BlockTransactionBuilder.Builder(
                 recordItem.getTransaction(),
                 transactionResult(recordItem),
                 Collections.emptyMap(),
-                List.of(stateChanges),
+                List.of(stateChanges.build()),
                 Collections.emptyList());
     }
 
@@ -445,15 +649,10 @@ public class BlockTransactionBuilder {
     }
 
     public BlockTransactionBuilder.Builder cryptoUpdate(RecordItem recordItem) {
-        final var accountIdToUpdate =
-                recordItem.getTransactionBody().getCryptoUpdateAccount().getAccountIDToUpdate();
         final var accountId = recordItem.getTransactionRecord().getReceipt().getAccountID();
         final var account = Account.newBuilder().setAccountId(accountId);
         if (recordItem.getAccountEthereumNonce() != null) {
             account.setEthereumNonce(recordItem.getAccountEthereumNonce());
-        }
-        if (accountIdToUpdate.hasAlias()) {
-            account.setAlias(accountIdToUpdate.getAlias());
         }
 
         final var stateChanges = StateChanges.newBuilder()
@@ -507,8 +706,11 @@ public class BlockTransactionBuilder {
             setter.apply(evmTransactionResult);
 
             // TraceData
-            var evmTraceDataBuilder =
-                    new EvmTraceDataBuilder(contractResult.getLogInfoList(), recordItem.getSidecarRecords()).partial();
+            var evmTraceDataBuilder = new EvmTraceDataBuilder(
+                            contractResult.getLogInfoList(),
+                            recordItem.getSidecarRecords(),
+                            recordItem.getErrorDetails())
+                    .partial();
             var stateChangesBuilder = StateChanges.newBuilder();
             convertContractStateChanges(evmTraceDataBuilder, recordItem.getSidecarRecords(), stateChangesBuilder);
             traceDataList.add(
@@ -1031,7 +1233,7 @@ public class BlockTransactionBuilder {
                 .setHighVolumePricingMultiplier(transactionRecord.getHighVolumePricingMultiplier())
                 .setTransferList(transactionRecord.getTransferList())
                 .setTransactionFeeCharged(transactionRecord.getTransactionFee())
-                .setStatus(transactionRecord.getReceipt().getStatus())
+                .setStatusValue(transactionRecord.getReceipt().getStatusValue())
                 .build();
     }
 
@@ -1115,10 +1317,16 @@ public class BlockTransactionBuilder {
     }
 
     private record EvmTraceDataBuilder(
-            List<ContractLoginfo> contractLoginfos, List<TransactionSidecarRecord> transactionSidecarRecords) {
+            List<ContractLoginfo> contractLoginfos,
+            List<TransactionSidecarRecord> transactionSidecarRecords,
+            @Nullable String errorDetails) {
 
         EvmTraceData.Builder partial() {
             var builder = EvmTraceData.newBuilder();
+            if (errorDetails != null) {
+                builder.setErrorDetails(errorDetails);
+            }
+
             addContractActions(builder);
             addLogs(builder);
             return builder;

@@ -8,6 +8,7 @@ import com.google.common.primitives.Longs;
 import com.google.protobuf.ByteOutput;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.BytesValue;
+import com.google.protobuf.CodedInputStream;
 import com.google.protobuf.Internal;
 import com.google.protobuf.UnsafeByteOperations;
 import com.hedera.services.stream.proto.HashObject;
@@ -18,11 +19,14 @@ import com.hederahashgraph.api.proto.java.KeyList;
 import com.hederahashgraph.api.proto.java.Timestamp;
 import com.hederahashgraph.api.proto.java.TokenID;
 import java.io.IOException;
+import java.io.InputStream;
+import java.math.BigInteger;
 import java.nio.ByteBuffer;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.List;
 import lombok.CustomLog;
 import lombok.experimental.UtilityClass;
@@ -37,6 +41,7 @@ import org.hiero.mirror.common.domain.transaction.ContractSlotKey;
 import org.hiero.mirror.common.exception.InvalidEntityException;
 import org.hiero.mirror.common.exception.ProtobufException;
 import org.jspecify.annotations.Nullable;
+import org.springframework.util.function.ThrowingFunction;
 
 @CustomLog
 @UtilityClass
@@ -44,27 +49,28 @@ public class DomainUtils {
 
     public static final byte[] EMPTY_BYTE_ARRAY = new byte[0];
     public static final ByteString EMPTY_BYTE_STRING = ByteString.EMPTY;
+    public static final String HEX_PREFIX = "0x";
     public static final int EVM_ADDRESS_LENGTH = 20;
     public static final long NANOS_PER_SECOND = 1_000_000_000L;
+    public static final char NULL_CHARACTER = (char) 0;
     public static final String RECOVERABLE_ERROR = "Recoverable error. ";
     public static final long TINYBARS_IN_ONE_HBAR = 100_000_000L;
+
+    // CN's transaction.maxProtoMessageDepth plus a buffer for PBJ depth accounting and block stream wrapper messages.
+    public static final int CONSENSUS_MAX_DEPTH = 50;
+    public static final int MAX_DEPTH = CONSENSUS_MAX_DEPTH + 10;
+    // This should match the default value in CN so MN doesn't reject protobuf that CN accepts.
+    public static final int MAX_SIZE_ITEM = 2 * 1024 * 1024;
 
     private static final long MAX_SYSTEM_ENTITY_NUM = 999;
     private static final byte[] MIRROR_PREFIX = new byte[12];
     private static final int NANO_DIGITS = 9;
-    private static final char NULL_CHARACTER = (char) 0;
     private static final char NULL_REPLACEMENT = '�'; // Standard replacement character 0xFFFD
     private static final String TIMESTAMP_ZERO = "0.0";
 
     static {
-        try {
-            // Ensure it's eagerly instantiated since it is used for the conversion of JSONB data into domain objects.
-            ObjectToStringSerializer.init();
-        } catch (NoClassDefFoundError e) {
-            log.warn(
-                    "Unable to initialize ObjectToStringSerializer possibly due to lack of Hibernate dependencies: {}",
-                    e.getMessage());
-        }
+        // Ensure it's eagerly instantiated since it is used for the conversion of JSONB data into domain objects.
+        ObjectToStringSerializer.init();
     }
 
     /**
@@ -99,7 +105,7 @@ public class DomainUtils {
                 return null;
             }
 
-            final var key = Key.parseFrom(protobufKey);
+            final var key = parseProtobuf(protobufKey, Key::parseFrom);
             byte[] primitiveKey = getPublicKey(key, 1);
             return bytesToHex(primitiveKey);
         } catch (Exception e) {
@@ -172,10 +178,18 @@ public class DomainUtils {
         return convertToNanosMax(instant.getEpochSecond(), instant.getNano());
     }
 
+    public static MessageDigest createSha256Digest() {
+        try {
+            return MessageDigest.getInstance(DigestAlgorithm.SHA_256.getName());
+        } catch (final NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 algorithm not found", e);
+        }
+    }
+
     public static MessageDigest createSha384Digest() {
         try {
             return MessageDigest.getInstance(DigestAlgorithm.SHA_384.getName());
-        } catch (NoSuchAlgorithmException e) {
+        } catch (final NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-384 algorithm not found", e);
         }
     }
@@ -232,6 +246,24 @@ public class DomainUtils {
             return null;
         }
         return convertToNanosMax(timestamp.getSeconds(), timestamp.getNanos());
+    }
+
+    public static boolean isSmallint(int value) {
+        return value >= Short.MIN_VALUE && value <= Short.MAX_VALUE;
+    }
+
+    public static int toSmallint(int value) {
+        if (value > Short.MAX_VALUE) {
+            return Short.MAX_VALUE;
+        }
+        if (value < Short.MIN_VALUE) {
+            return Short.MIN_VALUE;
+        }
+        return value;
+    }
+
+    public static Integer toSmallint(Integer value) {
+        return value == null ? null : toSmallint(value.intValue());
     }
 
     /**
@@ -323,6 +355,45 @@ public class DomainUtils {
         return new ContractSlotKey(slotKey.slotId(), DomainUtils.fromBytes(normalizedBytes));
     }
 
+    /**
+     * Parses protobuf-encoded data with hardened limits on nesting depth and total size.
+     *
+     * @param protobufBytes the encoded data; must be a {@code byte[]}, {@link ByteString}, {@link InputStream},
+     *                      or {@code null}
+     * @param parser        the parsing function to apply to the configured stream, usually a method reference such as
+     *                      {@code MyMessage::parseFrom}
+     * @param <T>           the type of the parsed message
+     * @return the parsed protobuf message
+     */
+    public static <T> T parseProtobuf(Object protobufBytes, ThrowingFunction<CodedInputStream, T> parser) {
+        return parseProtobuf(protobufBytes, parser, MAX_SIZE_ITEM);
+    }
+
+    /**
+     * Parses protobuf-encoded data with hardened limits on nesting depth and total size.
+     *
+     * @param protobufBytes the encoded data; must be a {@code byte[]}, {@link ByteString}, {@link InputStream},
+     *                      or {@code null}
+     * @param parser        the parsing function to apply to the configured stream, usually a method reference such as
+     *                      {@code MyMessage::parseFrom}
+     * @param maxSize       the maximum number of bytes to parse before throwing an error
+     * @param <T>           the type of the parsed message
+     * @return the parsed protobuf message
+     */
+    public static <T> T parseProtobuf(Object protobufBytes, ThrowingFunction<CodedInputStream, T> parser, int maxSize) {
+        final var codedInputStream = switch (protobufBytes) {
+            case null -> ByteString.EMPTY.newCodedInput();
+            case byte[] bytes -> CodedInputStream.newInstance(bytes);
+            case ByteString bytes -> bytes.newCodedInput();
+            case InputStream inputStream -> CodedInputStream.newInstance(inputStream);
+            default -> throw new IllegalStateException("Unexpected type: " + protobufBytes.getClass());
+        };
+
+        codedInputStream.setRecursionLimit(MAX_DEPTH);
+        codedInputStream.setSizeLimit(maxSize);
+        return parser.apply(codedInputStream, ProtobufException::new);
+    }
+
     public static byte[] trim(final byte[] data) {
         if (ArrayUtils.isEmpty(data)) {
             return data;
@@ -396,7 +467,7 @@ public class DomainUtils {
     }
 
     public static byte[] toEvmAddress(EntityId contractId) {
-        if (EntityId.isEmpty(contractId)) {
+        if (contractId != EntityId.ZERO && EntityId.isEmpty(contractId)) {
             throw new InvalidEntityException("Empty contractId");
         }
 
@@ -405,6 +476,36 @@ public class DomainUtils {
 
     public static byte[] toEvmAddress(long num) {
         return Bytes.concat(MIRROR_PREFIX, Longs.toByteArray(num));
+    }
+
+    /**
+     * Canonical integer 0 is {@code "0x0"} and encodes as an empty RLP string. A payload that starts with {@code 0x00}
+     * keeps those bytes, so an empty chain id and a chain id of {@code 0x00} do not collapse.
+     */
+    public static String toHexQuantity(final byte[] data) {
+        if (ArrayUtils.isEmpty(data)) {
+            return HEX_PREFIX + "0";
+        }
+        if (data[0] == 0) {
+            return toHex(data);
+        }
+        return HEX_PREFIX + new BigInteger(1, data).toString(16);
+    }
+
+    private static String toHex(final byte[] data) {
+        return HEX_PREFIX + HexFormat.of().formatHex(data);
+    }
+
+    public static byte[] fromHexQuantity(final String hex) {
+        final var stripped = stripHexPrefix(hex);
+        if (stripped.isEmpty() || stripped.equals("0")) {
+            return ArrayUtils.EMPTY_BYTE_ARRAY;
+        }
+        return HexFormat.of().parseHex(stripped.length() % 2 != 0 ? "0" + stripped : stripped);
+    }
+
+    private static String stripHexPrefix(final String hex) {
+        return hex.startsWith(HEX_PREFIX) ? hex.substring(HEX_PREFIX.length()) : hex;
     }
 
     public static boolean isLongZeroAddress(byte[] evmAddress) {

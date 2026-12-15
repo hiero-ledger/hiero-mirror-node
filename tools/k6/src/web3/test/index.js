@@ -60,81 +60,105 @@ import * as contractCallPrecompileMintToken from './modificationTests/contractCa
 import * as contractCallPrecompileNestedAssociate from './modificationTests/contractCallPrecompileNestedAssociate.js';
 import * as contractCallPrecompileTransferFungibleToken from './modificationTests/contractCallPrecompileTransferFungibleToken.js';
 import * as contractCallRedirectApprove from './modificationTests/contractCallRedirectApprove.js';
+import * as contractCallRedirectApproveStateOverrides from './modificationTests/contractCallRedirectApproveStateOverrides.js';
 import * as contractCallComplexFunctionTokenLifecycle from './complex-functions/contractCallComplexFunctionsTokenLifecycle.js';
 import * as contractCallComplexFunctionNFTLifecycle from './complex-functions/contractCallComplexFunctionsNFTLifecycle.js';
 import * as opcodesAllDisabled from './opcodes/opcodesAllDisabled.js';
 import * as opcodesAllEnabled from './opcodes/opcodesAllEnabled.js';
+import * as prestateAllDisabled from './prestate/prestateAllDisabled.js';
+import * as prestateAllEnabled from './prestate/prestateAllEnabled.js';
 import * as trafficReplay from './traffic-replay/trafficReplay.js';
 import * as rampUp from './rampUp.js';
 
 // add test modules here
 const tests = {
   contractCallAllowance,
-  contractCallApproved,
   contractCallApprovedForAll,
   contractCallBalance,
-  contractCallBalanceOf,
-  contractCallDecimals,
-  contractCallFungibleTokenInfo,
-  contractCallIdentifier,
   contractCallIsFrozen,
-  contractCallIsKyc,
-  contractCallIsToken,
-  contractCallMultiply,
-  contractCallName,
   contractCallNonFungibleTokenInfo,
-  contractCallOwnerOf,
-  contractCallReceive,
-  contractCallSender,
-  contractCallSymbol,
-  contractCallTokenCustomFees,
-  contractCallTokenDefaultFreezeStatus,
-  contractCallTokenDefaultKycStatus,
-  contractCallTokenExpiryInfo,
   contractCallTokenInfo,
-  contractCallTokenKey,
-  contractCallTokenType,
-  contractCallTokenURI,
-  contractCallTotalSupply,
   rampUp,
 };
+
+if (__ENV.RUN_FULL_COVERAGE_TESTS === 'true') {
+  Object.assign(tests, {
+    contractCallApproved,
+    contractCallBalanceOf,
+    contractCallDecimals,
+    contractCallFungibleTokenInfo,
+    contractCallIdentifier,
+    contractCallIsKyc,
+    contractCallIsToken,
+    contractCallMultiply,
+    contractCallName,
+    contractCallOwnerOf,
+    contractCallReceive,
+    contractCallSender,
+    contractCallSymbol,
+    contractCallTokenCustomFees,
+    contractCallTokenDefaultFreezeStatus,
+    contractCallTokenDefaultKycStatus,
+    contractCallTokenExpiryInfo,
+    contractCallTokenKey,
+    contractCallTokenType,
+    contractCallTokenURI,
+    contractCallTotalSupply,
+  });
+}
 
 if (__ENV.RUN_ESTIMATE_TESTS !== 'false') {
   Object.assign(tests, {
     contractCallEstimateFungibleTokenCustomFees,
     contractCallEstimateNftCustomFees,
-    contractCallEstimateCreateNft,
-    contractCallEstimateCreateFungibleToken,
     contractCallEstimateTokenDissociate,
     contractCallEstimateApprove,
     contractCallEstimateApproveNft,
     contractCallEstimateAssociateTokens,
-    contractCallEstimateDissociateTokens,
-    contractCallEstimateERCApprove,
     contractCallEstimateMintNft,
     contractCallEstimateReadStorage,
     contractCallEstimateSetApprovalForAll,
     contractCallEstimateFreezeToken,
-    contractCallEstimateFreezeNft,
-    contractCallEstimateUnfreezeToken,
     contractCallEstimateUnfreezeNft,
     contractCallEstimateTransferToken,
     contractCallEstimateTransferNft,
   });
+
+  if (__ENV.RUN_FULL_COVERAGE_TESTS === 'true') {
+    Object.assign(tests, {
+      contractCallEstimateCreateNft,
+      contractCallEstimateCreateFungibleToken,
+      contractCallEstimateDissociateTokens,
+      contractCallEstimateERCApprove,
+      contractCallEstimateFreezeNft,
+      contractCallEstimateUnfreezeToken,
+    });
+  }
 }
 
 if (__ENV.RUN_MODIFICATION_TESTS !== 'false') {
   Object.assign(tests, {
-    contractCallPrecompileApprove,
-    contractCallPrecompileAssociate,
     contractCallPrecompileCryptoTransferHbars,
     contractCallPrecompileCryptoTransferToken,
     contractCallPrecompileDeleteToken,
-    contractCallPrecompileDissociate,
-    contractCallPrecompileMintToken,
     contractCallPrecompileNestedAssociate,
-    contractCallPrecompileTransferFungibleToken,
     contractCallRedirectApprove,
+  });
+
+  if (__ENV.RUN_FULL_COVERAGE_TESTS === 'true') {
+    Object.assign(tests, {
+      contractCallPrecompileApprove,
+      contractCallPrecompileAssociate,
+      contractCallPrecompileDissociate,
+      contractCallPrecompileMintToken,
+      contractCallPrecompileTransferFungibleToken,
+    });
+  }
+}
+
+if (__ENV.RUN_STATE_OVERRIDES_TESTS !== 'false') {
+  Object.assign(tests, {
+    contractCallRedirectApproveStateOverrides,
   });
 }
 
@@ -149,6 +173,13 @@ if (__ENV.RUN_OPCODE_TESTS !== 'false' && __ENV.TRANSACTION_IDS) {
   Object.assign(tests, {
     opcodesAllDisabled,
     opcodesAllEnabled,
+  });
+}
+
+if (__ENV.RUN_PRESTATE_TESTS !== 'false' && __ENV.TRANSACTION_IDS) {
+  Object.assign(tests, {
+    prestateAllDisabled,
+    prestateAllEnabled,
   });
 }
 

@@ -49,6 +49,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -1166,6 +1167,69 @@ class EntityRecordItemListenerTokenTest extends AbstractEntityRecordItemListener
     }
 
     @Test
+    void tokenUpdateWithEmptyTreasury() {
+        final var tokenCreate = recordItemBuilder.tokenCreate().build();
+        final var tokenId = tokenCreate.getTransactionRecord().getReceipt().getTokenID();
+        final var tokenUpdate = recordItemBuilder
+                .tokenUpdate()
+                .transactionBody(b -> b.setToken(tokenId).setTreasury(AccountID.getDefaultInstance()))
+                .build();
+
+        parseRecordItemsAndCommit(List.of(tokenCreate, tokenUpdate));
+
+        assertThat(tokenRepository.findAll())
+                .hasSize(1)
+                .first()
+                .extracting(Token::getTreasuryAccountId)
+                .isNotNull()
+                .isNotEqualTo(EntityId.EMPTY)
+                .isEqualTo(EntityId.of(
+                        tokenCreate.getTransactionBody().getTokenCreation().getTreasury()));
+    }
+
+    @ParameterizedTest
+    @CsvSource(textBlock = """
+            false, '', ''
+            false, ' ', ' '
+            true, '',
+            true, ' ',
+            """)
+    void tokenUpdateWithEmptyOrBlankMemo(boolean fromPrecompile, String memo, String expectedOrNoChange) {
+        // given
+        final var tokenCreate = recordItemBuilder.tokenCreate().build();
+        final var tokenId = tokenCreate.getTransactionRecord().getReceipt().getTokenID();
+        final var tokenUpdate = recordItemBuilder
+                .tokenUpdate()
+                .transactionBody(b -> b.setToken(tokenId).setMemo(StringValue.of(memo)))
+                .record(r -> {
+                    if (fromPrecompile) {
+                        r.setContractCallResult(ContractFunctionResult.newBuilder()
+                                .setContractID(systemEntity
+                                        .hederaTokenServiceContract()
+                                        .toContractID())
+                                .build());
+                    }
+                })
+                .build();
+
+        // when
+        parseRecordItemsAndCommit(List.of(tokenCreate, tokenUpdate));
+
+        // then
+        final var expectedMemo = expectedOrNoChange != null
+                ? expectedOrNoChange
+                : tokenCreate.getTransactionBody().getTokenCreation().getMemo();
+        final var expectedTokenId = EntityId.of(tokenId).getId();
+        assertThat(entityRepository.findById(expectedTokenId))
+                .get()
+                .returns(expectedTokenId, Entity::getId)
+                .returns(expectedMemo, Entity::getMemo)
+                .returns(tokenUpdate.getConsensusTimestamp(), Entity::getTimestampLower)
+                .returns(TOKEN, Entity::getType);
+        assertThat(tokenRepository.findAll()).hasSize(1).first().returns(expectedTokenId, Token::getTokenId);
+    }
+
+    @Test
     void tokenPause() {
         createAndAssociateToken(
                 TOKEN_ID,
@@ -1308,6 +1372,65 @@ class EntityRecordItemListenerTokenTest extends AbstractEntityRecordItemListener
         var expectedNftHistory = expectedNft.toBuilder()
                 .accountId(PAYER_ACCOUNT_ID)
                 .timestampRange(Range.closedOpen(mintTimestamp, updateTimestamp))
+                .build();
+        assertThat(nftRepository.findAll()).containsExactly(expectedNft);
+        assertThat(findHistory(Nft.class)).containsExactly(expectedNftHistory);
+    }
+
+    @Test
+    void nftUpdateTreasuryPreservesSpender() {
+        // given
+        createAndAssociateToken(
+                TOKEN_ID,
+                NON_FUNGIBLE_UNIQUE,
+                SYMBOL,
+                CREATE_TIMESTAMP,
+                ASSOCIATE_TIMESTAMP,
+                PAYER2,
+                false,
+                false,
+                false,
+                TokenFreezeStatusEnum.NOT_APPLICABLE,
+                TokenKycStatusEnum.NOT_APPLICABLE,
+                TokenPauseStatusEnum.NOT_APPLICABLE,
+                0);
+
+        var delegatingSpender = domainBuilder.entityId();
+        var spender = domainBuilder.entityId();
+        var nft = domainBuilder
+                .nft()
+                .customize(n -> n.accountId(PAYER_ACCOUNT_ID)
+                        .createdTimestamp(CREATE_TIMESTAMP)
+                        .delegatingSpender(delegatingSpender.getId())
+                        .serialNumber(SERIAL_NUMBER_1)
+                        .spender(spender.getId())
+                        .timestampRange(Range.atLeast(CREATE_TIMESTAMP))
+                        .tokenId(DOMAIN_TOKEN_ID.getId()))
+                .persist();
+
+        var updateRecordItem = recordItemBuilder
+                .tokenUpdate()
+                .transactionBody(b -> b.clear().setToken(TOKEN_ID).setTreasury(PAYER2))
+                .record(r -> r.clearTokenTransferLists()
+                        .addTokenTransferLists(TokenTransferList.newBuilder()
+                                .setToken(TOKEN_ID)
+                                .addNftTransfers(NftTransfer.newBuilder()
+                                        .setReceiverAccountID(PAYER2)
+                                        .setSenderAccountID(PAYER)
+                                        .setSerialNumber(WILDCARD_SERIAL_NUMBER))))
+                .build();
+
+        // when
+        parseRecordItemAndCommit(updateRecordItem);
+
+        // then
+        long updateTimestamp = updateRecordItem.getConsensusTimestamp();
+        var expectedNft = nft.toBuilder()
+                .accountId(EntityId.of(PAYER2))
+                .timestampRange(Range.atLeast(updateTimestamp))
+                .build();
+        var expectedNftHistory = nft.toBuilder()
+                .timestampRange(Range.closedOpen(CREATE_TIMESTAMP, updateTimestamp))
                 .build();
         assertThat(nftRepository.findAll()).containsExactly(expectedNft);
         assertThat(findHistory(Nft.class)).containsExactly(expectedNftHistory);
@@ -1497,6 +1620,8 @@ class EntityRecordItemListenerTokenTest extends AbstractEntityRecordItemListener
                 .balance(0L)
                 .balanceTimestamp(updateTimestamp)
                 .createdTimestamp(tokenCreateRecordItem.getConsensusTimestamp())
+                .freezeStatus(TokenFreezeStatusEnum.NOT_APPLICABLE)
+                .kycStatus(TokenKycStatusEnum.NOT_APPLICABLE)
                 .timestampRange(Range.atLeast(tokenCreateRecordItem.getConsensusTimestamp()))
                 .tokenId(tokenId.getId())
                 .build();
@@ -1507,11 +1632,12 @@ class EntityRecordItemListenerTokenTest extends AbstractEntityRecordItemListener
                 .balance(2L)
                 .balanceTimestamp(updateTimestamp)
                 .createdTimestamp(newTreasuryAssociationTimestamp)
-                .timestampRange(Range.atLeast(newTreasuryAssociationTimestamp))
+                .freezeStatus(TokenFreezeStatusEnum.UNFROZEN)
+                .kycStatus(TokenKycStatusEnum.GRANTED)
+                .timestampRange(Range.atLeast(updateTimestamp))
                 .tokenId(tokenId.getId())
                 .build();
         assertThat(tokenAccountRepository.findAll())
-                .usingRecursiveFieldByFieldElementComparatorIgnoringFields("freezeStatus", "kycStatus")
                 .containsExactlyInAnyOrder(tokenAccountOldTreasury, tokenAccountNewTreasury);
     }
 
@@ -1961,7 +2087,8 @@ class EntityRecordItemListenerTokenTest extends AbstractEntityRecordItemListener
                 .returns(TRANSFER_SIGNATURE, from(ContractLog::getTopic0))
                 .returns(ArrayUtils.EMPTY_BYTE_ARRAY, from(ContractLog::getTopic1))
                 .returns(toTrimmedBytes(EntityId.of(PAYER2)), from(ContractLog::getTopic2))
-                .returns(toTrimmedBytes(amount), from(ContractLog::getData));
+                .returns(toTrimmedBytes(amount), from(ContractLog::getData))
+                .returns(true, from(ContractLog::isSynthetic));
 
         assertThat(contractResultRepository.findAll())
                 .filteredOn(c -> c.getConsensusTimestamp().equals(mintTimestamp))
@@ -2094,7 +2221,8 @@ class EntityRecordItemListenerTokenTest extends AbstractEntityRecordItemListener
                 .returns(TRANSFER_SIGNATURE, from(ContractLog::getTopic0))
                 .returns(ArrayUtils.EMPTY_BYTE_ARRAY, from(ContractLog::getTopic1))
                 .returns(toTrimmedBytes(PAYER_ACCOUNT_ID), from(ContractLog::getTopic2))
-                .returns(toTrimmedBytes(SERIAL_NUMBER_1), from(ContractLog::getTopic3));
+                .returns(toTrimmedBytes(SERIAL_NUMBER_1), from(ContractLog::getTopic3))
+                .returns(true, from(ContractLog::isSynthetic));
 
         assertThat(contractResultRepository.findAll())
                 .filteredOn(c -> c.getConsensusTimestamp().equals(mintTimestamp))
@@ -2891,6 +3019,73 @@ class EntityRecordItemListenerTokenTest extends AbstractEntityRecordItemListener
     }
 
     @Test
+    void nftTransferWithAliasSenderHasCorrectIsApprovalValue() {
+        // given: the NFT's owner (sender of the approved transfer) is alias-identified in the body
+        createAndAssociateToken(
+                TOKEN_ID,
+                NON_FUNGIBLE_UNIQUE,
+                SYMBOL,
+                CREATE_TIMESTAMP,
+                ASSOCIATE_TIMESTAMP,
+                PAYER2,
+                false,
+                false,
+                false,
+                TokenFreezeStatusEnum.NOT_APPLICABLE,
+                TokenKycStatusEnum.NOT_APPLICABLE,
+                TokenPauseStatusEnum.NOT_APPLICABLE,
+                0);
+
+        Entity owner = domainBuilder.entity().persist();
+        var ownerAccountId = owner.toEntityId().toAccountID();
+        var ownerAlias = DomainUtils.fromBytes(owner.getAlias());
+
+        long mintTimestamp = 20L;
+        TokenTransferList mintTransfer =
+                nftTransfer(TOKEN_ID, ownerAccountId, DEFAULT_ACCOUNT_ID, List.of(SERIAL_NUMBER_1));
+        Transaction mintTransaction =
+                tokenSupplyTransaction(TOKEN_ID, NON_FUNGIBLE_UNIQUE, true, 0, List.of(SERIAL_NUMBER_1));
+        insertAndParseTransaction(mintTimestamp, mintTransaction, builder -> {
+            builder.getReceiptBuilder().setNewTotalSupply(1L).addSerialNumbers(SERIAL_NUMBER_1);
+            builder.addTokenTransferLists(mintTransfer);
+        });
+
+        // when
+        Transaction transaction = buildTransaction(builder -> {
+            TokenTransferList bodyTransferList = TokenTransferList.newBuilder()
+                    .setToken(TOKEN_ID)
+                    .addNftTransfers(NftTransfer.newBuilder()
+                            .setReceiverAccountID(RECEIVER)
+                            .setSenderAccountID(AccountID.newBuilder()
+                                    .setShardNum(ownerAccountId.getShardNum())
+                                    .setRealmNum(ownerAccountId.getRealmNum())
+                                    .setAlias(ownerAlias))
+                            .setSerialNumber(SERIAL_NUMBER_1)
+                            .setIsApproval(true)
+                            .build())
+                    .build();
+            builder.getCryptoTransferBuilder().addTokenTransfers(bodyTransferList);
+        });
+
+        long transferTimestamp = 40L;
+        insertAndParseTransaction(
+                transferTimestamp,
+                transaction,
+                builder -> builder.addTokenTransferLists(TokenTransferList.newBuilder()
+                        .setToken(TOKEN_ID)
+                        .addNftTransfers(NftTransfer.newBuilder()
+                                .setReceiverAccountID(RECEIVER)
+                                .setSenderAccountID(ownerAccountId)
+                                .setSerialNumber(SERIAL_NUMBER_1)
+                                .build())
+                        .build()));
+
+        // then
+        assertNftTransferInRepository(
+                transferTimestamp, domainNftTransfer(RECEIVER, ownerAccountId, SERIAL_NUMBER_1, TOKEN_ID, true));
+    }
+
+    @Test
     void nftTransferMissingNft() {
         createAndAssociateToken(
                 TOKEN_ID,
@@ -3049,6 +3244,207 @@ class EntityRecordItemListenerTokenTest extends AbstractEntityRecordItemListener
     }
 
     @Test
+    void tokenTransferWithAliasOwnerHasCorrectIsApprovalValue() {
+        // given
+        entityProperties.getPersist().setTrackAllowance(true);
+
+        Entity owner = domainBuilder.entity().persist();
+        var ownerAccountId = owner.toEntityId().toAccountID();
+        var ownerAlias = DomainUtils.fromBytes(owner.getAlias());
+
+        createAndAssociateToken(
+                TOKEN_ID,
+                FUNGIBLE_COMMON,
+                SYMBOL,
+                CREATE_TIMESTAMP,
+                ASSOCIATE_TIMESTAMP,
+                ownerAccountId,
+                false,
+                false,
+                false,
+                TokenFreezeStatusEnum.NOT_APPLICABLE,
+                TokenKycStatusEnum.NOT_APPLICABLE,
+                TokenPauseStatusEnum.NOT_APPLICABLE,
+                INITIAL_SUPPLY);
+
+        // approve allowance for fungible token
+        var allowanceAmount = INITIAL_SUPPLY / 4L;
+        var cryptoApproveAllowanceTransaction = buildTransaction(b -> b.getCryptoApproveAllowanceBuilder()
+                .addTokenAllowances(TokenAllowance.newBuilder()
+                        .setTokenId(TOKEN_ID)
+                        .setOwner(ownerAccountId)
+                        .setSpender(PAYER)
+                        .setAmount(allowanceAmount)));
+        insertAndParseTransaction(ALLOWANCE_TIMESTAMP, cryptoApproveAllowanceTransaction);
+
+        // fund the owner so it has tokens to debit
+        TokenTransferList fundingTransferList = TokenTransferList.newBuilder()
+                .setToken(TOKEN_ID)
+                .addTransfers(AccountAmount.newBuilder()
+                        .setAccountID(PAYER2)
+                        .setAmount(-100)
+                        .build())
+                .addTransfers(AccountAmount.newBuilder()
+                        .setAccountID(ownerAccountId)
+                        .setAmount(100)
+                        .build())
+                .build();
+        Transaction fundingTransaction =
+                buildTransaction(builder -> builder.getCryptoTransferBuilder().addTokenTransfers(fundingTransferList));
+        insertAndParseTransaction(
+                CREATE_TIMESTAMP + 2,
+                fundingTransaction,
+                builder -> builder.addTokenTransferLists(fundingTransferList));
+
+        // when
+        long transferAmount = -50L;
+        Transaction transaction = buildTransaction(builder -> {
+            TokenTransferList bodyTransferList = TokenTransferList.newBuilder()
+                    .setToken(TOKEN_ID)
+                    .addTransfers(AccountAmount.newBuilder()
+                            .setAccountID(AccountID.newBuilder()
+                                    .setShardNum(ownerAccountId.getShardNum())
+                                    .setRealmNum(ownerAccountId.getRealmNum())
+                                    .setAlias(ownerAlias))
+                            .setAmount(transferAmount)
+                            .setIsApproval(true)
+                            .build())
+                    .addTransfers(AccountAmount.newBuilder()
+                            .setAccountID(PAYER2)
+                            .setAmount(-transferAmount)
+                            .build())
+                    .build();
+            builder.getCryptoTransferBuilder().addTokenTransfers(bodyTransferList);
+        });
+        TokenTransferList recordTransferList = TokenTransferList.newBuilder()
+                .setToken(TOKEN_ID)
+                .addTransfers(AccountAmount.newBuilder()
+                        .setAccountID(ownerAccountId)
+                        .setAmount(transferAmount)
+                        .build())
+                .addTransfers(AccountAmount.newBuilder()
+                        .setAccountID(PAYER2)
+                        .setAmount(-transferAmount)
+                        .build())
+                .build();
+        insertAndParseTransaction(
+                TRANSFER_TIMESTAMP, transaction, builder -> builder.addTokenTransferLists(recordTransferList));
+
+        // then
+        assertTokenTransferInRepository(TOKEN_ID, ownerAccountId, TRANSFER_TIMESTAMP, transferAmount, true);
+        assertTokenAllowanceInRepository(
+                TOKEN_ID,
+                ownerAccountId,
+                PAYER,
+                allowanceAmount,
+                allowanceAmount + transferAmount,
+                ALLOWANCE_TIMESTAMP);
+    }
+
+    @Test
+    void tokenTransferWithAliasOwnerAndAssessedFeeHasCorrectIsApprovalValue() {
+        // given: alias-identified owner plus an assessed fee, so neither alias nor amount can match body to
+        // record; only identity resolution can.
+        entityProperties.getPersist().setTrackAllowance(true);
+
+        Entity owner = domainBuilder.entity().persist();
+        var ownerAccountId = owner.toEntityId().toAccountID();
+        var ownerAlias = DomainUtils.fromBytes(owner.getAlias());
+
+        createAndAssociateToken(
+                TOKEN_ID,
+                FUNGIBLE_COMMON,
+                SYMBOL,
+                CREATE_TIMESTAMP,
+                ASSOCIATE_TIMESTAMP,
+                ownerAccountId,
+                false,
+                false,
+                false,
+                TokenFreezeStatusEnum.NOT_APPLICABLE,
+                TokenKycStatusEnum.NOT_APPLICABLE,
+                TokenPauseStatusEnum.NOT_APPLICABLE,
+                INITIAL_SUPPLY);
+
+        var allowanceAmount = INITIAL_SUPPLY / 4L;
+        var cryptoApproveAllowanceTransaction = buildTransaction(b -> b.getCryptoApproveAllowanceBuilder()
+                .addTokenAllowances(TokenAllowance.newBuilder()
+                        .setTokenId(TOKEN_ID)
+                        .setOwner(ownerAccountId)
+                        .setSpender(PAYER)
+                        .setAmount(allowanceAmount)));
+        insertAndParseTransaction(ALLOWANCE_TIMESTAMP, cryptoApproveAllowanceTransaction);
+
+        TokenTransferList fundingTransferList = TokenTransferList.newBuilder()
+                .setToken(TOKEN_ID)
+                .addTransfers(AccountAmount.newBuilder()
+                        .setAccountID(PAYER2)
+                        .setAmount(-100)
+                        .build())
+                .addTransfers(AccountAmount.newBuilder()
+                        .setAccountID(ownerAccountId)
+                        .setAmount(100)
+                        .build())
+                .build();
+        Transaction fundingTransaction =
+                buildTransaction(builder -> builder.getCryptoTransferBuilder().addTokenTransfers(fundingTransferList));
+        insertAndParseTransaction(
+                CREATE_TIMESTAMP + 2,
+                fundingTransaction,
+                builder -> builder.addTokenTransferLists(fundingTransferList));
+
+        // when: body approves -50, consensus assesses an additional -10 fee, so the record nets -60
+        long approvedAmount = -50L;
+        long assessedFee = -10L;
+        long recordAmount = approvedAmount + assessedFee;
+        Transaction transaction = buildTransaction(builder -> {
+            TokenTransferList bodyTransferList = TokenTransferList.newBuilder()
+                    .setToken(TOKEN_ID)
+                    .addTransfers(AccountAmount.newBuilder()
+                            .setAccountID(AccountID.newBuilder()
+                                    .setShardNum(ownerAccountId.getShardNum())
+                                    .setRealmNum(ownerAccountId.getRealmNum())
+                                    .setAlias(ownerAlias))
+                            .setAmount(approvedAmount)
+                            .setIsApproval(true)
+                            .build())
+                    .addTransfers(AccountAmount.newBuilder()
+                            .setAccountID(PAYER2)
+                            .setAmount(-approvedAmount)
+                            .build())
+                    .build();
+            builder.getCryptoTransferBuilder().addTokenTransfers(bodyTransferList);
+        });
+        TokenTransferList recordTransferList = TokenTransferList.newBuilder()
+                .setToken(TOKEN_ID)
+                .addTransfers(AccountAmount.newBuilder()
+                        .setAccountID(ownerAccountId)
+                        .setAmount(recordAmount)
+                        .build())
+                .addTransfers(AccountAmount.newBuilder()
+                        .setAccountID(PAYER2)
+                        .setAmount(-approvedAmount)
+                        .build())
+                .addTransfers(AccountAmount.newBuilder()
+                        .setAccountID(FEE_COLLECTOR_ACCOUNT_ID_1.toAccountID())
+                        .setAmount(-assessedFee)
+                        .build())
+                .build();
+        insertAndParseTransaction(
+                TRANSFER_TIMESTAMP, transaction, builder -> builder.addTokenTransferLists(recordTransferList));
+
+        // then: allowance is decremented by the body's approved amount, not the record's fee-inclusive net
+        assertTokenTransferInRepository(TOKEN_ID, ownerAccountId, TRANSFER_TIMESTAMP, recordAmount, true);
+        assertTokenAllowanceInRepository(
+                TOKEN_ID,
+                ownerAccountId,
+                PAYER,
+                allowanceAmount,
+                allowanceAmount + approvedAmount,
+                ALLOWANCE_TIMESTAMP);
+    }
+
+    @Test
     void tokenTransferWithApprovalViaContract() {
         entityProperties.getPersist().setTrackAllowance(true);
         // given
@@ -3107,6 +3503,86 @@ class EntityRecordItemListenerTokenTest extends AbstractEntityRecordItemListener
         assertTokenTransferInRepository(TOKEN_ID, accountId, TRANSFER_TIMESTAMP, 1000);
         assertTokenAllowanceInRepository(
                 TOKEN_ID, PAYER2, PAYER, allowanceAmount, allowanceAmount - 1000L, ALLOWANCE_TIMESTAMP);
+    }
+
+    @Test
+    void tokenTransferWithApprovalViaContractAndAliasOwner() {
+        // given: same shape as tokenTransferWithApprovalViaContract, but the owner is alias-identified
+        entityProperties.getPersist().setTrackAllowance(true);
+
+        Entity owner = domainBuilder.entity().persist();
+        var ownerAccountId = owner.toEntityId().toAccountID();
+        var ownerAlias = DomainUtils.fromBytes(owner.getAlias());
+
+        createAndAssociateToken(
+                TOKEN_ID,
+                FUNGIBLE_COMMON,
+                SYMBOL,
+                CREATE_TIMESTAMP,
+                ASSOCIATE_TIMESTAMP,
+                ownerAccountId,
+                false,
+                false,
+                false,
+                TokenFreezeStatusEnum.NOT_APPLICABLE,
+                TokenKycStatusEnum.NOT_APPLICABLE,
+                TokenPauseStatusEnum.NOT_APPLICABLE,
+                INITIAL_SUPPLY);
+
+        var allowanceAmount = INITIAL_SUPPLY / 4L;
+        var cryptoApproveAllowanceTransaction = buildTransaction(b -> b.getCryptoApproveAllowanceBuilder()
+                .addTokenAllowances(TokenAllowance.newBuilder()
+                        .setTokenId(TOKEN_ID)
+                        .setOwner(ownerAccountId)
+                        .setSpender(PAYER)
+                        .setAmount(allowanceAmount)));
+        insertAndParseTransaction(ALLOWANCE_TIMESTAMP, cryptoApproveAllowanceTransaction);
+
+        AccountID receiverAccountId = AccountID.newBuilder().setAccountNum(1).build();
+
+        // when: a contract-dispatched transfer debits the alias-identified owner via the allowance
+        TokenTransferList transferList1 = TokenTransferList.newBuilder()
+                .setToken(TOKEN_ID)
+                .addTransfers(AccountAmount.newBuilder()
+                        .setAccountID(receiverAccountId)
+                        .setAmount(1000)
+                        .build())
+                .addTransfers(AccountAmount.newBuilder()
+                        .setAccountID(ownerAccountId)
+                        .setAmount(-1000)
+                        .build())
+                .build();
+
+        Transaction transaction = buildTransaction(builder -> {
+            TokenTransferList bodyTransferList = TokenTransferList.newBuilder()
+                    .setToken(TOKEN_ID)
+                    .addTransfers(AccountAmount.newBuilder()
+                            .setAccountID(receiverAccountId)
+                            .setAmount(1000)
+                            .build())
+                    .addTransfers(AccountAmount.newBuilder()
+                            .setAccountID(AccountID.newBuilder()
+                                    .setShardNum(ownerAccountId.getShardNum())
+                                    .setRealmNum(ownerAccountId.getRealmNum())
+                                    .setAlias(ownerAlias))
+                            .setAmount(-1000)
+                            .setIsApproval(true)
+                            .build())
+                    .build();
+            builder.getCryptoTransferBuilder().addTokenTransfers(bodyTransferList);
+        });
+
+        List<TokenTransferList> transferLists = List.of(transferList1);
+        insertAndParseTransaction(TRANSFER_TIMESTAMP, transaction, builder -> {
+            builder.addAllTokenTransferLists(transferLists);
+            buildContractFunctionResult(builder.getContractCallResultBuilder().setSenderId(PAYER));
+        });
+
+        // then
+        assertTokenTransferInRepository(TOKEN_ID, ownerAccountId, TRANSFER_TIMESTAMP, -1000, true);
+        assertTokenTransferInRepository(TOKEN_ID, receiverAccountId, TRANSFER_TIMESTAMP, 1000);
+        assertTokenAllowanceInRepository(
+                TOKEN_ID, ownerAccountId, PAYER, allowanceAmount, allowanceAmount - 1000L, ALLOWANCE_TIMESTAMP);
     }
 
     @Test
@@ -3817,6 +4293,87 @@ class EntityRecordItemListenerTokenTest extends AbstractEntityRecordItemListener
         tokenAccount.setTimestampLower(consensusTimestamp);
         tokenAccount.setTokenId(EntityId.of(tokenId).getId());
         return tokenAccount;
+    }
+
+    private TokenAirdrop tokenAirdrop(
+            TokenAirdrop existing, TokenAirdropStateEnum state, long amount, Range<Long> timestampRange) {
+        return existing.toBuilder()
+                .amount(amount)
+                .state(state)
+                .timestampRange(timestampRange)
+                .build();
+    }
+
+    private RecordItem tokenAirdropAmountAbsent(PendingAirdropId pendingAirdropId, long amount, long timestamp) {
+        return recordItemBuilder
+                .tokenAirdrop()
+                .record(r -> r.setConsensusTimestamp(TestUtils.toTimestamp(timestamp))
+                        .clearNewPendingAirdrops()
+                        .addNewPendingAirdrops(PendingAirdropRecord.newBuilder()
+                                .setPendingAirdropId(pendingAirdropId)
+                                .setPendingAirdropValue(
+                                        PendingAirdropValue.newBuilder().setAmount(amount))))
+                .recordItem(r -> r.pendingAirdropAmountAbsent(Set.of(pendingAirdropId)))
+                .build();
+    }
+
+    private RecordItem tokenAirdropStateUpdate(
+            PendingAirdropId pendingAirdropId, TokenAirdropStateEnum state, long timestamp) {
+        final var builder = state == TokenAirdropStateEnum.CLAIMED
+                ? recordItemBuilder
+                        .tokenClaimAirdrop()
+                        .transactionBody(b -> b.clearPendingAirdrops().addPendingAirdrops(pendingAirdropId))
+                : recordItemBuilder
+                        .tokenCancelAirdrop()
+                        .transactionBody(b -> b.clearPendingAirdrops().addPendingAirdrops(pendingAirdropId));
+        return builder.record(r -> r.setConsensusTimestamp(TestUtils.toTimestamp(timestamp)))
+                .build();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(
+            value = TokenAirdropStateEnum.class,
+            names = {"CANCELLED", "CLAIMED"})
+    void tokenAirdropAmountAbsentAccumulated(TokenAirdropStateEnum updateState) {
+        // given
+        final var pendingAirdropId = PendingAirdropId.newBuilder()
+                .setReceiverId(RECEIVER)
+                .setSenderId(PAYER)
+                .setFungibleTokenType(TOKEN_ID)
+                .build();
+        final var existing = domainBuilder
+                .tokenAirdrop(TokenTypeEnum.FUNGIBLE_COMMON)
+                .customize(t -> t.amount(100L)
+                        .receiverAccountId(EntityId.of(RECEIVER).getId())
+                        .senderAccountId(PAYER_ACCOUNT_ID.getId())
+                        .timestampRange(Range.atLeast(10L))
+                        .tokenId(DOMAIN_TOKEN_ID.getId()))
+                .persist();
+
+        // when one transactional unit airdrops and cancels / claims, and the block stream has none of the totals
+        final var recordItems = List.of(
+                tokenAirdropAmountAbsent(pendingAirdropId, 25, 20L),
+                tokenAirdropStateUpdate(pendingAirdropId, updateState, 21L),
+                tokenAirdropAmountAbsent(pendingAirdropId, 10, 22L),
+                tokenAirdropAmountAbsent(pendingAirdropId, 55, 23L),
+                tokenAirdropStateUpdate(pendingAirdropId, updateState, 24L),
+                tokenAirdropAmountAbsent(pendingAirdropId, 15, 25L),
+                tokenAirdropAmountAbsent(pendingAirdropId, 85, 26L));
+        parseRecordItemsAndCommit(recordItems);
+
+        // then
+        final var pending = TokenAirdropStateEnum.PENDING;
+        assertThat(findHistory(TokenAirdrop.class))
+                .containsExactlyInAnyOrder(
+                        tokenAirdrop(existing, pending, 100L, Range.closedOpen(10L, 20L)),
+                        tokenAirdrop(existing, pending, 125L, Range.closedOpen(20L, 21L)),
+                        tokenAirdrop(existing, updateState, 125L, Range.closedOpen(21L, 22L)),
+                        tokenAirdrop(existing, pending, 10L, Range.closedOpen(22L, 23L)),
+                        tokenAirdrop(existing, pending, 65L, Range.closedOpen(23L, 24L)),
+                        tokenAirdrop(existing, updateState, 65L, Range.closedOpen(24L, 25L)),
+                        tokenAirdrop(existing, pending, 15L, Range.closedOpen(25L, 26L)));
+        assertThat(tokenAirdropRepository.findAll())
+                .containsExactly(tokenAirdrop(existing, pending, 100L, Range.atLeast(26L)));
     }
 
     @ParameterizedTest(name = "{0}")

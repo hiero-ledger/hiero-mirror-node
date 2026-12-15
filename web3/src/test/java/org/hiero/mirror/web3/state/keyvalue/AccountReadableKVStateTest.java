@@ -57,10 +57,13 @@ import org.hiero.mirror.web3.repository.projections.TokenAccountAssociationsCoun
 import org.hiero.mirror.web3.state.AliasedAccountCacheManager;
 import org.hiero.mirror.web3.state.CommonEntityAccessor;
 import org.hiero.mirror.web3.viewmodel.StateOverride;
+import org.hiero.mirror.web3.viewmodel.StorageEntry;
 import org.junit.jupiter.api.AutoClose;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.Spy;
@@ -74,16 +77,14 @@ class AccountReadableKVStateTest {
     private static final long TOKEN_NUM = 1253L;
     private static final AccountID ACCOUNT_ID =
             new AccountID(SHARD, REALM, new OneOf<>(AccountOneOfType.ACCOUNT_NUM, NUM));
-    private static final String LONG_ZERO_ADDRESS = toAddress(NUM).toUnprefixedHexString();
+    private static final String LONG_ZERO_ADDRESS = toAddress(NUM).getBytes().toUnprefixedHexString();
     private static final Bytes LONG_ZERO_ADDRESS_BYTES = Bytes.fromHex(LONG_ZERO_ADDRESS);
     private static final AccountID ACCOUNT_ID_TOKEN =
             new AccountID(SHARD, REALM, new OneOf<>(AccountOneOfType.ACCOUNT_NUM, TOKEN_NUM));
     private static final EntityId AUTO_RENEW_ACCOUNT_ID = EntityId.of(SHARD, REALM, NUM + 1);
     private static final long EXPIRATION_TIMESTAMP = 2_000_000_000L;
     private static final long BALANCE = 3L;
-    private static final String OVERRIDE_BALANCE_HEX = "0x64";
     private static final long OVERRIDE_BALANCE = 100L;
-    private static final String OVERRIDE_NONCE_HEX = "0x2a";
     private static final long OVERRIDE_NONCE = 42L;
     private static final long AUTO_RENEW_PERIOD = 4_000_000_000L;
     private static final EntityId PROXY_ACCOUNT_ID = EntityId.of(SHARD, REALM, 5L);
@@ -206,61 +207,94 @@ class AccountReadableKVStateTest {
     void accountFieldsMatchEntityFields() {
         when(contractCallContext.getTimestamp()).thenReturn(Optional.empty());
         when(commonEntityAccessor.get(ACCOUNT_ID, Optional.empty())).thenReturn(Optional.ofNullable(entity));
-        assertThat(accountReadableKVState.get(ACCOUNT_ID)).satisfies(account -> assertThat(account)
-                .returns(
-                        new AccountID(
-                                entity.getShard(),
-                                entity.getRealm(),
-                                new OneOf<>(AccountOneOfType.ACCOUNT_NUM, entity.getNum())),
-                        com.hedera.hapi.node.state.token.Account::accountId)
-                .returns(
-                        TimeUnit.SECONDS.convert(entity.getEffectiveExpiration(), TimeUnit.NANOSECONDS),
-                        Account::expirationSecond)
-                .returns(entity.getBalance(), Account::tinybarBalance)
-                .returns(entity.getAutoRenewPeriod(), Account::autoRenewSeconds)
-                .returns(entity.getMaxAutomaticTokenAssociations(), Account::maxAutoAssociations));
+        assertThat(accountReadableKVState.get(ACCOUNT_ID))
+                .satisfies(account -> assertThat(account)
+                        .returns(
+                                new AccountID(
+                                        entity.getShard(),
+                                        entity.getRealm(),
+                                        new OneOf<>(AccountOneOfType.ACCOUNT_NUM, entity.getNum())),
+                                com.hedera.hapi.node.state.token.Account::accountId)
+                        .returns(
+                                TimeUnit.SECONDS.convert(entity.getEffectiveExpiration(), TimeUnit.NANOSECONDS),
+                                Account::expirationSecond)
+                        .returns(entity.getBalance(), Account::tinybarBalance)
+                        .returns(entity.getAutoRenewPeriod(), Account::autoRenewSeconds)
+                        .returns(entity.getMaxAutomaticTokenAssociations(), Account::maxAutoAssociations));
+    }
+
+    @Test
+    void doesNotApplyDelegationAddressBeforePectra() {
+        final var delegation = new byte[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20};
+        entity.setDelegationAddress(delegation);
+        when(contractCallContext.getTimestamp()).thenReturn(Optional.empty());
+        when(commonEntityAccessor.get(ACCOUNT_ID, Optional.empty())).thenReturn(Optional.ofNullable(entity));
+        when(evmProperties.isPectraEvm()).thenReturn(false);
+        assertThat(accountReadableKVState.get(ACCOUNT_ID))
+                .satisfies(account -> assertThat(account).returns(Bytes.EMPTY, Account::delegationAddress));
+    }
+
+    @Test
+    void appliesDelegationAddressOnPectra() {
+        final var delegation = new byte[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20};
+        entity.setDelegationAddress(delegation);
+        when(contractCallContext.getTimestamp()).thenReturn(Optional.empty());
+        when(commonEntityAccessor.get(ACCOUNT_ID, Optional.empty())).thenReturn(Optional.ofNullable(entity));
+        when(evmProperties.isPectraEvm()).thenReturn(true);
+        assertThat(accountReadableKVState.get(ACCOUNT_ID))
+                .satisfies(account -> assertThat(account).returns(Bytes.wrap(delegation), Account::delegationAddress));
     }
 
     @Test
     void missingAccountKeyMatchesDefaultValues() {
         when(contractCallContext.getTimestamp()).thenReturn(Optional.empty());
         when(commonEntityAccessor.get(ACCOUNT_ID, Optional.empty())).thenReturn(Optional.ofNullable(entity));
-        assertThat(accountReadableKVState.get(ACCOUNT_ID)).satisfies(account -> assertThat(account)
-                .returns(
-                        new AccountID(
-                                entity.getShard(),
-                                entity.getRealm(),
-                                new OneOf<>(AccountOneOfType.ACCOUNT_NUM, entity.getNum())),
-                        com.hedera.hapi.node.state.token.Account::accountId)
-                .returns(EMPTY_KEY_LIST, Account::key));
+        assertThat(accountReadableKVState.get(ACCOUNT_ID))
+                .satisfies(account -> assertThat(account)
+                        .returns(
+                                new AccountID(
+                                        entity.getShard(),
+                                        entity.getRealm(),
+                                        new OneOf<>(AccountOneOfType.ACCOUNT_NUM, entity.getNum())),
+                                com.hedera.hapi.node.state.token.Account::accountId)
+                        .returns(EMPTY_KEY_LIST, Account::key));
     }
 
-    @Test
-    void missingContractKeyMatchesDefaultValues() {
-        final var contractEntity = entity.toBuilder().type(EntityType.CONTRACT).build();
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void contractWithoutAdminKeyUsesContractIdKey(final boolean emptyKeyList) {
+        final byte[] key = emptyKeyList
+                ? com.hederahashgraph.api.proto.java.Key.newBuilder()
+                        .setKeyList(com.hederahashgraph.api.proto.java.KeyList.getDefaultInstance())
+                        .build()
+                        .toByteArray()
+                : null;
+        final var contractEntity =
+                entity.toBuilder().type(EntityType.CONTRACT).key(key).build();
         when(contractCallContext.getTimestamp()).thenReturn(Optional.empty());
-        when(commonEntityAccessor.get(ACCOUNT_ID, Optional.empty())).thenReturn(Optional.ofNullable(contractEntity));
+        when(commonEntityAccessor.get(ACCOUNT_ID, Optional.empty())).thenReturn(Optional.of(contractEntity));
         final var mockedConfiguration = mock(VersionedConfiguration.class);
         final var mockedContractsConfig = mock(ContractsConfig.class);
         when(evmProperties.getVersionedConfiguration()).thenReturn(mockedConfiguration);
         when(mockedConfiguration.getConfigData(ContractsConfig.class)).thenReturn(mockedContractsConfig);
         when(mockedContractsConfig.maxKvPairsIndividual()).thenReturn(1);
-        assertThat(accountReadableKVState.get(ACCOUNT_ID)).satisfies(account -> assertThat(account)
-                .returns(
-                        new AccountID(
-                                contractEntity.getShard(),
-                                contractEntity.getRealm(),
-                                new OneOf<>(AccountOneOfType.ACCOUNT_NUM, contractEntity.getNum())),
-                        com.hedera.hapi.node.state.token.Account::accountId)
-                .returns(
-                        Key.newBuilder()
-                                .contractID(ContractID.newBuilder()
-                                        .shardNum(contractEntity.getShard())
-                                        .realmNum(contractEntity.getRealm())
-                                        .contractNum(contractEntity.getNum())
-                                        .build())
-                                .build(),
-                        Account::key));
+        assertThat(accountReadableKVState.get(ACCOUNT_ID))
+                .satisfies(account -> assertThat(account)
+                        .returns(
+                                new AccountID(
+                                        contractEntity.getShard(),
+                                        contractEntity.getRealm(),
+                                        new OneOf<>(AccountOneOfType.ACCOUNT_NUM, contractEntity.getNum())),
+                                com.hedera.hapi.node.state.token.Account::accountId)
+                        .returns(
+                                Key.newBuilder()
+                                        .contractID(ContractID.newBuilder()
+                                                .shardNum(contractEntity.getShard())
+                                                .realmNum(contractEntity.getRealm())
+                                                .contractNum(contractEntity.getNum())
+                                                .build())
+                                        .build(),
+                                Account::key));
     }
 
     @Test
@@ -276,20 +310,21 @@ class AccountReadableKVStateTest {
         when(contractCallContext.getTimestamp()).thenReturn(Optional.empty());
         entity.setEvmAddress(Bytes.wrap(evmAddress).toByteArray());
         when(commonEntityAccessor.get(ACCOUNT_ID, Optional.empty())).thenReturn(Optional.ofNullable(entity));
-        assertThat(accountReadableKVState.get(ACCOUNT_ID)).satisfies(account -> assertThat(account)
-                .returns(
-                        new AccountID(
-                                entity.getShard(),
-                                entity.getRealm(),
-                                new OneOf<>(AccountOneOfType.ACCOUNT_NUM, entity.getNum())),
-                        com.hedera.hapi.node.state.token.Account::accountId)
-                .returns(
-                        TimeUnit.SECONDS.convert(entity.getEffectiveExpiration(), TimeUnit.NANOSECONDS),
-                        Account::expirationSecond)
-                .returns(entity.getBalance(), Account::tinybarBalance)
-                .returns(entity.getAutoRenewPeriod(), Account::autoRenewSeconds)
-                .returns(entity.getMaxAutomaticTokenAssociations(), Account::maxAutoAssociations)
-                .returns(Bytes.wrap(entity.getEvmAddress()), Account::alias));
+        assertThat(accountReadableKVState.get(ACCOUNT_ID))
+                .satisfies(account -> assertThat(account)
+                        .returns(
+                                new AccountID(
+                                        entity.getShard(),
+                                        entity.getRealm(),
+                                        new OneOf<>(AccountOneOfType.ACCOUNT_NUM, entity.getNum())),
+                                com.hedera.hapi.node.state.token.Account::accountId)
+                        .returns(
+                                TimeUnit.SECONDS.convert(entity.getEffectiveExpiration(), TimeUnit.NANOSECONDS),
+                                Account::expirationSecond)
+                        .returns(entity.getBalance(), Account::tinybarBalance)
+                        .returns(entity.getAutoRenewPeriod(), Account::autoRenewSeconds)
+                        .returns(entity.getMaxAutomaticTokenAssociations(), Account::maxAutoAssociations)
+                        .returns(Bytes.wrap(entity.getEvmAddress()), Account::alias));
     }
 
     @Test
@@ -299,20 +334,21 @@ class AccountReadableKVStateTest {
         entity.setEvmAddress(null);
         entity.setAlias(Bytes.wrap(ecdsaPublicKey).toByteArray());
         when(commonEntityAccessor.get(ACCOUNT_ID, Optional.empty())).thenReturn(Optional.ofNullable(entity));
-        assertThat(accountReadableKVState.get(ACCOUNT_ID)).satisfies(account -> assertThat(account)
-                .returns(
-                        new AccountID(
-                                entity.getShard(),
-                                entity.getRealm(),
-                                new OneOf<>(AccountOneOfType.ACCOUNT_NUM, entity.getNum())),
-                        com.hedera.hapi.node.state.token.Account::accountId)
-                .returns(
-                        TimeUnit.SECONDS.convert(entity.getEffectiveExpiration(), TimeUnit.NANOSECONDS),
-                        Account::expirationSecond)
-                .returns(entity.getBalance(), Account::tinybarBalance)
-                .returns(entity.getAutoRenewPeriod(), Account::autoRenewSeconds)
-                .returns(entity.getMaxAutomaticTokenAssociations(), Account::maxAutoAssociations)
-                .returns(Bytes.wrap(entity.getAlias()), Account::alias));
+        assertThat(accountReadableKVState.get(ACCOUNT_ID))
+                .satisfies(account -> assertThat(account)
+                        .returns(
+                                new AccountID(
+                                        entity.getShard(),
+                                        entity.getRealm(),
+                                        new OneOf<>(AccountOneOfType.ACCOUNT_NUM, entity.getNum())),
+                                com.hedera.hapi.node.state.token.Account::accountId)
+                        .returns(
+                                TimeUnit.SECONDS.convert(entity.getEffectiveExpiration(), TimeUnit.NANOSECONDS),
+                                Account::expirationSecond)
+                        .returns(entity.getBalance(), Account::tinybarBalance)
+                        .returns(entity.getAutoRenewPeriod(), Account::autoRenewSeconds)
+                        .returns(entity.getMaxAutomaticTokenAssociations(), Account::maxAutoAssociations)
+                        .returns(Bytes.wrap(entity.getAlias()), Account::alias));
     }
 
     @Test
@@ -340,15 +376,16 @@ class AccountReadableKVStateTest {
         entity.setDeleted(null);
         entity.setProxyAccountId(null);
 
-        assertThat(accountReadableKVState.get(ACCOUNT_ID)).satisfies(account -> assertThat(account)
-                .returns(
-                        TimeUnit.SECONDS.convert(AbstractEntity.DEFAULT_EXPIRY_TIMESTAMP, TimeUnit.NANOSECONDS),
-                        Account::expirationSecond)
-                .returns(0L, Account::numberOwnedNfts)
-                .returns(false, Account::deleted)
-                .returns(DEFAULT_AUTO_RENEW_PERIOD, Account::autoRenewSeconds)
-                .returns(0, Account::maxAutoAssociations)
-                .returns(0, Account::usedAutoAssociations));
+        assertThat(accountReadableKVState.get(ACCOUNT_ID))
+                .satisfies(account -> assertThat(account)
+                        .returns(
+                                TimeUnit.SECONDS.convert(AbstractEntity.DEFAULT_EXPIRY_TIMESTAMP, TimeUnit.NANOSECONDS),
+                                Account::expirationSecond)
+                        .returns(0L, Account::numberOwnedNfts)
+                        .returns(false, Account::deleted)
+                        .returns(DEFAULT_AUTO_RENEW_PERIOD, Account::autoRenewSeconds)
+                        .returns(0, Account::maxAutoAssociations)
+                        .returns(0, Account::usedAutoAssociations));
     }
 
     @Test
@@ -602,8 +639,9 @@ class AccountReadableKVStateTest {
 
         verify(nftAllowanceRepository, never()).findByOwnerAndApprovedForAllIsTrue(entity.getId());
 
-        assertThat(accountReadableKVState.get(ACCOUNT_ID)).satisfies(account -> assertThat(account)
-                .returns(approveForAllAllowances, Account::approveForAllNftAllowances));
+        assertThat(accountReadableKVState.get(ACCOUNT_ID))
+                .satisfies(account ->
+                        assertThat(account).returns(approveForAllAllowances, Account::approveForAllNftAllowances));
 
         verify(nftAllowanceRepository).findByOwnerAndApprovedForAllIsTrue(entity.getId());
     }
@@ -617,9 +655,10 @@ class AccountReadableKVStateTest {
 
         verify(tokenAccountRepository, never()).countByAccountIdAndAssociatedGroupedByBalanceIsPositive(entity.getId());
 
-        assertThat(accountReadableKVState.get(ACCOUNT_ID)).satisfies(account -> assertThat(account)
-                .returns(POSITIVE_BALANCES + NEGATIVE_BALANCES, Account::numberAssociations)
-                .returns(POSITIVE_BALANCES, Account::numberPositiveBalances));
+        assertThat(accountReadableKVState.get(ACCOUNT_ID))
+                .satisfies(account -> assertThat(account)
+                        .returns(POSITIVE_BALANCES + NEGATIVE_BALANCES, Account::numberAssociations)
+                        .returns(POSITIVE_BALANCES, Account::numberPositiveBalances));
 
         verify(tokenAccountRepository, times(1))
                 .countByAccountIdAndAssociatedGroupedByBalanceIsPositive(entity.getId());
@@ -633,9 +672,10 @@ class AccountReadableKVStateTest {
                         .getReadCacheState(AliasesReadableKVState.STATE_ID)
                         .containsKey(EVM_ADDRESS_BYTES))
                 .isFalse();
-        assertThat(accountReadableKVState.get(ACCOUNT_ID)).satisfies(account -> assertThat(account)
-                .returns(ACCOUNT_ID, Account::accountId)
-                .returns(EVM_ADDRESS_BYTES.value(), Account::alias));
+        assertThat(accountReadableKVState.get(ACCOUNT_ID))
+                .satisfies(account -> assertThat(account)
+                        .returns(ACCOUNT_ID, Account::accountId)
+                        .returns(EVM_ADDRESS_BYTES.value(), Account::alias));
         assertThat(contractCallContext
                         .getReadCacheState(AliasesReadableKVState.STATE_ID)
                         .containsKey(EVM_ADDRESS_BYTES))
@@ -660,11 +700,25 @@ class AccountReadableKVStateTest {
         final var systemAccount = new AccountID(0, 0, new OneOf<>(AccountOneOfType.ACCOUNT_NUM, 50L));
         when(commonEntityAccessor.get(systemAccount, Optional.empty())).thenReturn(Optional.empty());
 
-        assertThat(accountReadableKVState.readFromDataSource(systemAccount)).satisfies(account -> assertThat(account)
-                .isNotNull()
-                .returns(systemAccount, Account::accountId)
-                .returns(0L, Account::tinybarBalance)
-                .returns(EMPTY_KEY_LIST, Account::key));
+        assertThat(accountReadableKVState.readFromDataSource(systemAccount))
+                .satisfies(account -> assertThat(account)
+                        .isNotNull()
+                        .returns(systemAccount, Account::accountId)
+                        .returns(0L, Account::tinybarBalance)
+                        .returns(EMPTY_KEY_LIST, Account::key));
+    }
+
+    @Test
+    void returnsNonEmptyDummyAccountForRewardAccount() {
+        final var rewardAccount = EntityIdUtils.toAccountId(systemEntity.stakingRewardAccount());
+
+        assertThat(accountReadableKVState.readFromDataSource(rewardAccount))
+                .satisfies(account -> assertThat(account)
+                        .isNotNull()
+                        .returns(rewardAccount, Account::accountId)
+                        .returns(1L, Account::tinybarBalance)
+                        .returns(EMPTY_KEY_LIST, Account::key));
+        verify(commonEntityAccessor, never()).get(eq(rewardAccount), any());
     }
 
     @Test
@@ -680,18 +734,20 @@ class AccountReadableKVStateTest {
     @Test
     void whenAccountMissingAndStateOverridePresentCreatesSyntheticAccount() {
         final var missingAccount = new AccountID(0, 0, new OneOf<>(AccountOneOfType.ACCOUNT_NUM, 4001L));
-        final var missingAccountAddress = toAddress(missingAccount.accountNum()).toUnprefixedHexString();
+        final var missingAccountAddress =
+                toAddress(missingAccount.accountNum()).getBytes().toUnprefixedHexString();
         final var missingAccountBytes = Bytes.fromHex(missingAccountAddress);
         when(contractCallContext.getTimestamp()).thenReturn(Optional.empty());
         when(commonEntityAccessor.get(missingAccount, Optional.empty())).thenReturn(Optional.empty());
         contractCallContext.setStateOverrides(Map.of(
                 missingAccountBytes,
-                stateOverride(missingAccountBytes.toHex(), OVERRIDE_BALANCE_HEX, OVERRIDE_NONCE_HEX, null)));
+                stateOverride(missingAccountBytes.toHex(), OVERRIDE_BALANCE, OVERRIDE_NONCE, null)));
 
-        assertThat(accountReadableKVState.get(missingAccount)).satisfies(account -> assertThat(account)
-                .returns(missingAccount, Account::accountId)
-                .returns(OVERRIDE_BALANCE, Account::tinybarBalance)
-                .returns(OVERRIDE_NONCE, Account::ethereumNonce));
+        assertThat(accountReadableKVState.get(missingAccount))
+                .satisfies(account -> assertThat(account)
+                        .returns(missingAccount, Account::accountId)
+                        .returns(OVERRIDE_BALANCE, Account::tinybarBalance)
+                        .returns(OVERRIDE_NONCE, Account::ethereumNonce));
     }
 
     @Test
@@ -700,8 +756,7 @@ class AccountReadableKVStateTest {
         when(contractCallContext.getTimestamp()).thenReturn(Optional.empty());
         when(commonEntityAccessor.get(ACCOUNT_ID, Optional.empty())).thenReturn(Optional.ofNullable(entity));
         contractCallContext.setStateOverrides(Map.of(
-                LONG_ZERO_ADDRESS_BYTES,
-                stateOverride(LONG_ZERO_ADDRESS_BYTES.toHex(), null, OVERRIDE_NONCE_HEX, null)));
+                LONG_ZERO_ADDRESS_BYTES, stateOverride(LONG_ZERO_ADDRESS_BYTES.toHex(), null, OVERRIDE_NONCE, null)));
 
         assertThat(accountReadableKVState.get(ACCOUNT_ID))
                 .satisfies(account -> assertThat(account).returns(OVERRIDE_NONCE, Account::ethereumNonce));
@@ -714,11 +769,12 @@ class AccountReadableKVStateTest {
         when(commonEntityAccessor.get(ACCOUNT_ID, Optional.empty())).thenReturn(Optional.ofNullable(entity));
         contractCallContext.setStateOverrides(Map.of(
                 LONG_ZERO_ADDRESS_BYTES,
-                stateOverride(LONG_ZERO_ADDRESS_BYTES.toHex(), OVERRIDE_BALANCE_HEX, OVERRIDE_NONCE_HEX, null)));
+                stateOverride(LONG_ZERO_ADDRESS_BYTES.toHex(), OVERRIDE_BALANCE, OVERRIDE_NONCE, null)));
 
-        assertThat(accountReadableKVState.get(ACCOUNT_ID)).satisfies(account -> assertThat(account)
-                .returns(OVERRIDE_BALANCE, Account::tinybarBalance)
-                .returns(OVERRIDE_NONCE, Account::ethereumNonce));
+        assertThat(accountReadableKVState.get(ACCOUNT_ID))
+                .satisfies(account -> assertThat(account)
+                        .returns(OVERRIDE_BALANCE, Account::tinybarBalance)
+                        .returns(OVERRIDE_NONCE, Account::ethereumNonce));
     }
 
     @Test
@@ -727,12 +783,12 @@ class AccountReadableKVStateTest {
         when(contractCallContext.getTimestamp()).thenReturn(Optional.empty());
         when(commonEntityAccessor.get(ACCOUNT_ID, Optional.empty())).thenReturn(Optional.ofNullable(entity));
         contractCallContext.setStateOverrides(Map.of(
-                LONG_ZERO_ADDRESS_BYTES,
-                stateOverride(LONG_ZERO_ADDRESS_BYTES.toHex(), OVERRIDE_BALANCE_HEX, null, null)));
+                LONG_ZERO_ADDRESS_BYTES, stateOverride(LONG_ZERO_ADDRESS_BYTES.toHex(), OVERRIDE_BALANCE, null, null)));
 
-        assertThat(accountReadableKVState.get(ACCOUNT_ID)).satisfies(account -> assertThat(account)
-                .returns(OVERRIDE_BALANCE, Account::tinybarBalance)
-                .doesNotReturn(BALANCE, Account::tinybarBalance));
+        assertThat(accountReadableKVState.get(ACCOUNT_ID))
+                .satisfies(account -> assertThat(account)
+                        .returns(OVERRIDE_BALANCE, Account::tinybarBalance)
+                        .doesNotReturn(BALANCE, Account::tinybarBalance));
     }
 
     @Test
@@ -742,9 +798,85 @@ class AccountReadableKVStateTest {
         contractCallContext.setStateOverrides(Map.of(
                 LONG_ZERO_ADDRESS_BYTES, stateOverride(LONG_ZERO_ADDRESS_BYTES.toHex(), null, null, "0x6080604052")));
 
-        assertThat(accountReadableKVState.get(ACCOUNT_ID)).satisfies(account -> assertThat(account)
-                .returns(BALANCE, Account::tinybarBalance)
-                .returns(0L, Account::ethereumNonce));
+        assertThat(accountReadableKVState.get(ACCOUNT_ID))
+                .satisfies(account -> assertThat(account)
+                        .returns(BALANCE, Account::tinybarBalance)
+                        .returns(0L, Account::ethereumNonce));
+    }
+
+    @Test
+    void whenStateOverrideHasCodeMarksAccountAsSmartContract() {
+        entity.setEvmAddress(null);
+        when(contractCallContext.getTimestamp()).thenReturn(Optional.empty());
+        when(commonEntityAccessor.get(ACCOUNT_ID, Optional.empty())).thenReturn(Optional.ofNullable(entity));
+        contractCallContext.setStateOverrides(Map.of(
+                LONG_ZERO_ADDRESS_BYTES, stateOverride(LONG_ZERO_ADDRESS_BYTES.toHex(), null, null, "0x6080604052")));
+
+        assertThat(accountReadableKVState.get(ACCOUNT_ID))
+                .satisfies(account -> assertThat(account).returns(true, Account::smartContract));
+    }
+
+    @Test
+    void whenStateOverrideHasStorageMarksNonDelegatedAccountAsSmartContract() {
+        entity.setEvmAddress(null);
+        when(contractCallContext.getTimestamp()).thenReturn(Optional.empty());
+        when(commonEntityAccessor.get(ACCOUNT_ID, Optional.empty())).thenReturn(Optional.ofNullable(entity));
+        contractCallContext.setStateOverrides(
+                Map.of(LONG_ZERO_ADDRESS_BYTES, stateOverrideWithStorage(LONG_ZERO_ADDRESS_BYTES.toHex(), false)));
+
+        assertThat(accountReadableKVState.get(ACCOUNT_ID))
+                .satisfies(account -> assertThat(account).returns(true, Account::smartContract));
+    }
+
+    @Test
+    void whenStateOverrideHasStorageDoesNotMarkDelegatedAccountAsSmartContract() {
+        final var delegation = new byte[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20};
+        entity.setEvmAddress(null);
+        entity.setDelegationAddress(delegation);
+        when(contractCallContext.getTimestamp()).thenReturn(Optional.empty());
+        when(commonEntityAccessor.get(ACCOUNT_ID, Optional.empty())).thenReturn(Optional.ofNullable(entity));
+        when(evmProperties.isPectraEvm()).thenReturn(true);
+        contractCallContext.setStateOverrides(
+                Map.of(LONG_ZERO_ADDRESS_BYTES, stateOverrideWithStorage(LONG_ZERO_ADDRESS_BYTES.toHex(), false)));
+
+        assertThat(accountReadableKVState.get(ACCOUNT_ID))
+                .satisfies(account -> assertThat(account)
+                        .returns(false, Account::smartContract)
+                        .returns(Bytes.wrap(delegation), Account::delegationAddress));
+    }
+
+    @Test
+    void whenStateOverrideHasStateDiffDoesNotMarkDelegatedAccountAsSmartContract() {
+        final var delegation = new byte[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20};
+        entity.setEvmAddress(null);
+        entity.setDelegationAddress(delegation);
+        when(contractCallContext.getTimestamp()).thenReturn(Optional.empty());
+        when(commonEntityAccessor.get(ACCOUNT_ID, Optional.empty())).thenReturn(Optional.ofNullable(entity));
+        when(evmProperties.isPectraEvm()).thenReturn(true);
+        contractCallContext.setStateOverrides(
+                Map.of(LONG_ZERO_ADDRESS_BYTES, stateOverrideWithStorage(LONG_ZERO_ADDRESS_BYTES.toHex(), true)));
+
+        assertThat(accountReadableKVState.get(ACCOUNT_ID))
+                .satisfies(account -> assertThat(account)
+                        .returns(false, Account::smartContract)
+                        .returns(Bytes.wrap(delegation), Account::delegationAddress));
+    }
+
+    @Test
+    void whenStateOverrideHasCodeMarksDelegatedAccountAsSmartContract() {
+        final var delegation = new byte[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20};
+        entity.setEvmAddress(null);
+        entity.setDelegationAddress(delegation);
+        when(contractCallContext.getTimestamp()).thenReturn(Optional.empty());
+        when(commonEntityAccessor.get(ACCOUNT_ID, Optional.empty())).thenReturn(Optional.ofNullable(entity));
+        when(evmProperties.isPectraEvm()).thenReturn(true);
+        contractCallContext.setStateOverrides(Map.of(
+                LONG_ZERO_ADDRESS_BYTES, stateOverride(LONG_ZERO_ADDRESS_BYTES.toHex(), null, null, "0x6080604052")));
+
+        assertThat(accountReadableKVState.get(ACCOUNT_ID))
+                .satisfies(account -> assertThat(account)
+                        .returns(true, Account::smartContract)
+                        .returns(Bytes.wrap(delegation), Account::delegationAddress));
     }
 
     @Test
@@ -752,8 +884,8 @@ class AccountReadableKVStateTest {
         when(contractCallContext.getTimestamp()).thenReturn(Optional.empty());
         when(commonEntityAccessor.get(ACCOUNT_ID, Optional.empty())).thenReturn(Optional.ofNullable(entity));
         final var nonExistingAddress = Bytes.fromHex("000000000000000000000000000000000000dead");
-        contractCallContext.setStateOverrides(Map.of(
-                nonExistingAddress, stateOverride(nonExistingAddress.toHex(), OVERRIDE_BALANCE_HEX, null, null)));
+        contractCallContext.setStateOverrides(
+                Map.of(nonExistingAddress, stateOverride(nonExistingAddress.toHex(), OVERRIDE_BALANCE, null, null)));
 
         assertThat(accountReadableKVState.get(ACCOUNT_ID))
                 .satisfies(account -> assertThat(account).returns(BALANCE, Account::tinybarBalance));
@@ -763,12 +895,25 @@ class AccountReadableKVStateTest {
         return new AccountID(0L, 0L, new OneOf<>(AccountOneOfType.ACCOUNT_NUM, num));
     }
 
-    private StateOverride stateOverride(String address, String balance, String nonce, String code) {
+    private StateOverride stateOverride(String address, Long balance, Long nonce, String code) {
         final var override = new StateOverride();
         override.setAddress(address);
         override.setBalance(balance);
         override.setNonce(nonce);
         override.setCode(code);
+        return override;
+    }
+
+    private StateOverride stateOverrideWithStorage(String address, boolean useStateDiff) {
+        final var entry = new StorageEntry();
+        entry.setKey("0x" + "00".repeat(32));
+        entry.setValue("0x" + "11".repeat(32));
+        final var override = stateOverride(address, null, null, null);
+        if (useStateDiff) {
+            override.setStateDiff(List.of(entry));
+        } else {
+            override.setState(List.of(entry));
+        }
         return override;
     }
 }

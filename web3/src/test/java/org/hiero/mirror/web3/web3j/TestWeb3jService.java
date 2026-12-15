@@ -180,7 +180,9 @@ public class TestWeb3jService implements Web3jService {
         if (useContractCallDeploy) {
             var serviceParameters =
                     serviceParametersForTopLevelContractCreate(rawTransaction.getData(), ETH_CALL, sender);
-            runtimeCode = contractExecutionService.processCall(serviceParameters);
+            runtimeCode = contractExecutionService
+                    .processCall(serviceParameters, _ -> {})
+                    .result();
         } else {
             runtimeCode = BytecodeUtils.extractRuntimeBytecode(rawTransaction.getData());
         }
@@ -211,7 +213,8 @@ public class TestWeb3jService implements Web3jService {
                 TRANSACTION_GAS_LIMIT,
                 sender);
 
-        final var mirrorNodeResult = contractExecutionService.processCall(serviceParameters);
+        final var mirrorNodeResult =
+                contractExecutionService.processCall(serviceParameters, _ -> {}).result();
         res.setResult(transactionHash);
         res.setRawResponse(mirrorNodeResult);
         res.setId(request.getId());
@@ -227,7 +230,9 @@ public class TestWeb3jService implements Web3jService {
 
         // First get the transaction result
         final var serviceParametersForCall = serviceParametersForExecutionSingle(transaction, ETH_CALL, blockType);
-        final var result = contractExecutionService.processCall(serviceParametersForCall);
+        final var result = contractExecutionService
+                .processCall(serviceParametersForCall, _ -> {})
+                .result();
         transactionResult = result;
 
         // estimate gas is not supported for historical blocks so we ignore the estimate gas logic in historical context
@@ -235,7 +240,9 @@ public class TestWeb3jService implements Web3jService {
             // Then get the estimated gas
             final var serviceParametersForEstimate =
                     serviceParametersForExecutionSingle(transaction, ETH_ESTIMATE_GAS, blockType);
-            estimatedGas = () -> contractExecutionService.processCall(serviceParametersForEstimate);
+            estimatedGas = () -> contractExecutionService
+                    .processCall(serviceParametersForEstimate, _ -> {})
+                    .result();
         }
 
         final var ethCall = new EthCall();
@@ -370,8 +377,9 @@ public class TestWeb3jService implements Web3jService {
         final var contractBytes = Hex.decode(binary.replace(HEX_PREFIX, ""));
         final var entity = domainBuilder
                 .entity(entityId)
-                .customize(e ->
-                        e.type(CONTRACT).evmAddress(contractAddress.toArray()).timestampRange(historicalRange))
+                .customize(e -> e.type(CONTRACT)
+                        .evmAddress(contractAddress.getBytes().toArray())
+                        .timestampRange(historicalRange))
                 .persist();
 
         domainBuilder

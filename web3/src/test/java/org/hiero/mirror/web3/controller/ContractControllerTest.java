@@ -4,12 +4,20 @@ package org.hiero.mirror.web3.controller;
 
 import static com.hedera.hapi.node.base.ResponseCodeEnum.CONTRACT_REVERT_EXECUTED;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.nullValue;
+import static org.hiero.mirror.web3.ApiEndpointName.CALL;
+import static org.hiero.mirror.web3.ApiEndpointName.SIMULATE;
 import static org.hiero.mirror.web3.validation.HexValidator.HEX_PREFIX;
 import static org.hiero.mirror.web3.validation.HexValidator.MESSAGE;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.BDDMockito.given;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
 import static org.springframework.http.HttpStatus.NOT_FOUND;
@@ -19,19 +27,31 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hedera.hapi.node.base.ResponseCodeEnum;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.annotation.Resource;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
-import java.util.Map;
+import java.util.function.LongConsumer;
+import java.util.stream.Stream;
 import lombok.SneakyThrows;
+import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.hamcrest.core.StringContains;
+import org.hiero.mirror.common.CommonProperties;
+import org.hiero.mirror.rest.model.SimulateCallError;
+import org.hiero.mirror.rest.model.SimulateCallResult;
+import org.hiero.mirror.rest.model.SimulateLog;
+import org.hiero.mirror.rest.model.SimulateResponse;
+import org.hiero.mirror.web3.ApiProperties;
 import org.hiero.mirror.web3.Web3Properties;
+import org.hiero.mirror.web3.config.JacksonConfiguration;
 import org.hiero.mirror.web3.evm.exception.PrecompileNotSupportedException;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.exception.BlockNumberNotFoundException;
@@ -40,11 +60,16 @@ import org.hiero.mirror.web3.exception.InvalidParametersException;
 import org.hiero.mirror.web3.exception.MirrorEvmTransactionException;
 import org.hiero.mirror.web3.exception.ThrottleException;
 import org.hiero.mirror.web3.service.ContractExecutionService;
+import org.hiero.mirror.web3.service.ContractSimulateService;
+import org.hiero.mirror.web3.service.model.ContractExecutionResult;
 import org.hiero.mirror.web3.throttle.ThrottleManager;
 import org.hiero.mirror.web3.throttle.ThrottleProperties;
+import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
 import org.hiero.mirror.web3.viewmodel.GenericErrorResponse;
+import org.hiero.mirror.web3.viewmodel.SimulateBlockStateCall;
+import org.hiero.mirror.web3.viewmodel.SimulateRequest;
 import org.hiero.mirror.web3.viewmodel.StateOverride;
 import org.hiero.mirror.web3.viewmodel.StorageEntry;
 import org.hiero.mirror.web3.web3j.generated.DynamicEthCalls;
@@ -56,10 +81,12 @@ import org.hiero.mirror.web3.web3j.generated.ExchangeRatePrecompileHistorical;
 import org.hiero.mirror.web3.web3j.generated.NestedCallsHistorical;
 import org.hiero.mirror.web3.web3j.generated.PrecompileTestContractHistorical;
 import org.hiero.mirror.web3.web3j.generated.TestAddressThis;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EmptySource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
@@ -71,18 +98,22 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.CannotCreateTransactionException;
+import tools.jackson.databind.json.JsonMapper;
 
 @ExtendWith({MockitoExtension.class, SpringExtension.class, OutputCaptureExtension.class})
 @WebMvcTest(controllers = ContractController.class)
 final class ContractControllerTest {
 
     private static final String CALL_URI = "/api/v1/contracts/call";
+    private static final String SIMULATE_URI = "/api/v1/contracts/simulate";
     private static final long THROTTLE_GAS_LIMIT = 10_000_000L;
     private static final String INIT_CODE = "0x6080604052348015600f57600080fd5b5060a38061001c6000396000f3";
 
@@ -90,13 +121,19 @@ final class ContractControllerTest {
     private MockMvc mockMvc;
 
     @Resource
-    private ObjectMapper objectMapper;
+    private JsonMapper jsonMapper;
+
+    @Resource
+    private EvmProperties evmProperties;
 
     @Resource
     private Web3Properties web3Properties;
 
     @MockitoBean
     private ContractExecutionService service;
+
+    @MockitoBean
+    private ContractSimulateService contractSimulateService;
 
     @MockitoBean
     private ThrottleManager throttleManager;
@@ -107,12 +144,16 @@ final class ContractControllerTest {
 
     @BeforeEach
     void setUp() {
+        web3Properties.setEnableBlockOverrides(true);
+        web3Properties.setEnableStateOverrides(true);
         throttleManager.throttle(any(ContractCallRequest.class));
+        web3Properties.getApi(CALL).setEnabled(true);
+        given(service.processCall(any(), any())).willReturn(new ContractExecutionResult(HEX_PREFIX, 0L));
     }
 
     @SneakyThrows
     private String convert(Object object) {
-        return objectMapper.writeValueAsString(object);
+        return jsonMapper.writeValueAsString(object);
     }
 
     @SneakyThrows
@@ -121,19 +162,6 @@ final class ContractControllerTest {
                 .accept(MediaType.APPLICATION_JSON)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(convert(request)));
-    }
-
-    @SneakyThrows
-    private ResultActions contractCall(ContractCallRequest request, final Map<String, String> headers) {
-        final var requestBuilder = post(CALL_URI)
-                .accept(MediaType.APPLICATION_JSON)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(convert(request));
-
-        // Add headers dynamically
-        headers.forEach(requestBuilder::header);
-
-        return mockMvc.perform(requestBuilder);
     }
 
     @ParameterizedTest
@@ -172,6 +200,7 @@ final class ContractControllerTest {
     @ValueSource(longs = {2000, -2000, 16_000_000L, 0})
     @ParameterizedTest
     void estimateGasWithInvalidGasParameter(long gas) throws Exception {
+        clearInvocations(throttleManager);
         final var errorString = gas < 21000L
                 ? numberErrorString("gas", "greater", 21000L)
                 : numberErrorString("gas", "less", 15_000_000L);
@@ -182,6 +211,8 @@ final class ContractControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(content()
                         .string(convert(new GenericErrorResponse(BAD_REQUEST.getReasonPhrase(), errorString))));
+        verify(throttleManager, never()).throttle(any(ContractCallRequest.class));
+        verify(throttleManager, never()).restore(anyLong());
     }
 
     @Test
@@ -225,7 +256,7 @@ final class ContractControllerTest {
         final var exceptionMessage = "No such contract or token";
         final var request = request();
 
-        given(service.processCall(any())).willThrow(new EntityNotFoundException(exceptionMessage));
+        given(service.processCall(any(), any())).willThrow(new EntityNotFoundException(exceptionMessage));
 
         contractCall(request)
                 .andExpect(status().isNotFound())
@@ -297,7 +328,7 @@ final class ContractControllerTest {
                 .andExpect(status().isOk());
 
         // Verify that the value field defaults to 0 when explicitly set to null
-        verify(service).processCall(argThat(params -> params.getValue() == 0L));
+        verify(service).processCall(argThat(params -> params.getValue() == 0L), any());
     }
 
     @Test
@@ -337,7 +368,7 @@ final class ContractControllerTest {
         final var request = request();
         request.setData("0xa26388bb");
 
-        given(service.processCall(any()))
+        given(service.processCall(any(), any()))
                 .willThrow(new MirrorEvmTransactionException(
                         CONTRACT_REVERT_EXECUTED, detailedErrorMessage, hexDataErrorMessage));
 
@@ -353,17 +384,59 @@ final class ContractControllerTest {
         final var error = "No such contract or token";
         final var request = request();
 
-        given(service.processCall(any())).willThrow(new InvalidParametersException(error));
+        given(service.processCall(any(), any())).willThrow(new InvalidParametersException(error));
         contractCall(request)
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string(convert(new GenericErrorResponse(BAD_REQUEST.getReasonPhrase(), error))));
     }
 
     @Test
+    void callWithIllegalArgumentExceptionAfterExecutionRestoresRefundableGas() throws Exception {
+        final var request = request();
+        final long refundableGas = 21_000L;
+
+        given(service.processCall(any(), any())).willAnswer(invocation -> {
+            invocation.<LongConsumer>getArgument(1).accept(refundableGas);
+            throw new IllegalArgumentException("Invalid hex value");
+        });
+        contractCall(request).andExpect(status().isBadRequest());
+        verify(throttleManager).restore(refundableGas);
+        verify(throttleManager).restore(anyLong());
+    }
+
+    @Test
+    void callRestoresRefundableGas() throws Exception {
+        final var request = request();
+        final long refundableGas = 21_000L;
+
+        given(service.processCall(any(), any())).willAnswer(invocation -> {
+            invocation.<LongConsumer>getArgument(1).accept(refundableGas);
+            return new ContractExecutionResult(HEX_PREFIX, 0L);
+        });
+        contractCall(request).andExpect(status().isOk());
+        verify(throttleManager).restore(refundableGas);
+        verify(throttleManager).restore(anyLong());
+    }
+
+    @Test
+    void callWithRevertRestoresRefundableGas() throws Exception {
+        final var request = request();
+        final long refundableGas = 21_000L;
+
+        given(service.processCall(any(), any())).willAnswer(invocation -> {
+            invocation.<LongConsumer>getArgument(1).accept(refundableGas);
+            throw new MirrorEvmTransactionException(CONTRACT_REVERT_EXECUTED, "detail", HEX_PREFIX);
+        });
+        contractCall(request).andExpect(status().isBadRequest());
+        verify(throttleManager).restore(refundableGas);
+        verify(throttleManager).restore(anyLong());
+    }
+
+    @Test
     void callWithNotSupportedPrecompile() throws Exception {
         final var request = request();
 
-        given(service.processCall(any())).willThrow(new PrecompileNotSupportedException(StringUtils.EMPTY));
+        given(service.processCall(any(), any())).willThrow(new PrecompileNotSupportedException(StringUtils.EMPTY));
         contractCall(request)
                 .andExpect(status().isNotImplemented())
                 .andExpect(content()
@@ -432,7 +505,7 @@ final class ContractControllerTest {
     @Test
     void callWithBlockNumberNotFoundExceptionTest() throws Exception {
         final var request = request();
-        given(service.processCall(any())).willThrow(new BlockNumberNotFoundException());
+        given(service.processCall(any(), any())).willThrow(new BlockNumberNotFoundException());
 
         contractCall(request)
                 .andExpect(status().isBadRequest())
@@ -443,15 +516,19 @@ final class ContractControllerTest {
 
     @ParameterizedTest
     @MethodSource("serverResponseCodes")
-    void callWithErrorStatusesProducesInternalServerErrorTest(ResponseCodeEnum responseCode) throws Exception {
+    void serverErrorStatusesDoNotLeakErrorDetailsToClient(ResponseCodeEnum responseCode) throws Exception {
         final var request = request();
         request.setData("0xa26388bb");
 
-        given(service.processCall(any())).willThrow(new MirrorEvmTransactionException(responseCode, null, null));
+        given(service.processCall(any(), any()))
+                .willThrow(new MirrorEvmTransactionException(responseCode, "internal detail", "0xdeadbeef"));
 
+        // On 5xx the detail and data must be redacted so internal server-side state is never leaked to the client.
         contractCall(request)
                 .andExpect(status().isInternalServerError())
-                .andExpect(content().string(convert(new GenericErrorResponse(responseCode.name(), null, null))));
+                .andExpect(content()
+                        .string(convert(
+                                new GenericErrorResponse(responseCode.name(), StringUtils.EMPTY, StringUtils.EMPTY))));
     }
 
     @Test
@@ -488,6 +565,7 @@ final class ContractControllerTest {
     @ParameterizedTest
     @ValueSource(strings = {"1", "1aa"})
     void callBadRequestWithInvalidHexData(String data) throws Exception {
+        clearInvocations(throttleManager);
         final var request = request();
         request.setData(data);
         request.setValue(0);
@@ -495,6 +573,38 @@ final class ContractControllerTest {
         contractCall(request)
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string(new StringContains("Odd number of characters")));
+
+        verify(throttleManager, never()).throttle(any(ContractCallRequest.class));
+        verify(throttleManager, never()).restore(anyLong());
+        verify(service, never()).processCall(any(), any());
+    }
+
+    @Test
+    void callFromWithUpperCaseHexPrefixDoesNotThrottle() throws Exception {
+        clearInvocations(throttleManager);
+        final var request = request();
+        request.setFrom("0X00000000000000000000000000000000000004e2");
+        request.setValue(0);
+
+        contractCall(request).andExpect(status().isBadRequest());
+
+        verify(throttleManager, never()).throttle(any(ContractCallRequest.class));
+        verify(throttleManager, never()).restore(anyLong());
+        verify(service, never()).processCall(any(), any());
+    }
+
+    @Test
+    void callToWithUpperCaseHexPrefixDoesNotThrottle() throws Exception {
+        clearInvocations(throttleManager);
+        final var request = request();
+        request.setTo("0X00000000000000000000000000000000000004e4");
+        request.setValue(0);
+
+        contractCall(request).andExpect(status().isBadRequest());
+
+        verify(throttleManager, never()).throttle(any(ContractCallRequest.class));
+        verify(throttleManager, never()).restore(anyLong());
+        verify(service, never()).processCall(any(), any());
     }
 
     @Test
@@ -539,14 +649,27 @@ final class ContractControllerTest {
                         .header("Origin", "http://example.com")
                         .header("Access-Control-Request-Method", "POST"))
                 .andExpect(header().string("Access-Control-Allow-Origin", "*"))
-                .andExpect(header().string("Access-Control-Allow-Methods", "GET,HEAD,POST"));
+                .andExpect(header().string("Access-Control-Allow-Methods", "GET,HEAD,POST"))
+                .andExpect(header().string("Access-Control-Expose-Headers", CommonProperties.CLUSTER_ID_HEADER));
+    }
+
+    @Test
+    void callSuccessReturnsClusterIdHeader() throws Exception {
+        contractCall(request())
+                .andExpect(status().isOk())
+                .andExpect(header().string(
+                                CommonProperties.CLUSTER_ID_HEADER,
+                                CommonProperties.getInstance().getClusterId()));
     }
 
     @Test
     @SneakyThrows
-    void handlesQueryTimeoutException(CapturedOutput capturedOutput) {
+    void handlesQueryTimeoutBeginningTransaction(final CapturedOutput capturedOutput) {
         final var request = request();
-        given(service.processCall(any())).willThrow(new QueryTimeoutException("Query timeout"));
+        given(service.processCall(any(), any()))
+                .willThrow(new CannotCreateTransactionException(
+                        "Could not open JPA EntityManager for transaction",
+                        new QueryTimeoutException("Query timeout")));
 
         contractCall(request)
                 .andExpect(status().isServiceUnavailable())
@@ -554,30 +677,93 @@ final class ContractControllerTest {
         assertThat(capturedOutput.getOut()).contains("503 Query timeout");
     }
 
+    @Test
+    @SneakyThrows
+    void handlesQueryTimeoutException(CapturedOutput capturedOutput) {
+        final var request = request();
+        given(service.processCall(any(), any())).willThrow(new QueryTimeoutException("Query timeout"));
+
+        contractCall(request)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string(
+                                CommonProperties.CLUSTER_ID_HEADER,
+                                CommonProperties.getInstance().getClusterId()))
+                .andExpect(content().string(convert(new GenericErrorResponse("Service Unavailable"))));
+        assertThat(capturedOutput.getOut()).contains("503 Query timeout");
+    }
+
+    @Test
+    @SneakyThrows
+    void handlesQueryTimeoutWithCauseBeginningTransaction(final CapturedOutput capturedOutput) {
+        final var request = request();
+        given(service.processCall(any(), any()))
+                .willThrow(new CannotCreateTransactionException(
+                        "Could not open JPA EntityManager for transaction",
+                        new QueryTimeoutException("Query timeout", new SQLException("canceling statement", "57014"))));
+
+        contractCall(request)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(content().string(convert(new GenericErrorResponse("Service Unavailable"))));
+        assertThat(capturedOutput.getOut()).contains("503 Query timeout");
+    }
+
+    @Test
+    @SneakyThrows
+    void handlesUnrelatedTransactionFailure() {
+        final var request = request();
+        given(service.processCall(any(), any()))
+                .willThrow(new CannotCreateTransactionException(
+                        "Could not open JPA EntityManager for transaction", new IllegalStateException("Pool closed")));
+
+        contractCall(request).andExpect(status().isInternalServerError());
+    }
+
     // ── State override tests ──────────────────────────────────────────────────
+
+    @Test
+    void callWithStateOverrideDisabled() throws Exception {
+        web3Properties.setEnableStateOverrides(false);
+        final var override = new StateOverride();
+        override.setAddress("0x00000000000000000000000000000000000004e4");
+        override.setCode("0x6080604052");
+        final var request = request();
+        request.setStateOverrides(List.of(override));
+        contractCall(request).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void callWithMaxStateOverrides() throws Exception {
+        final var overrides = new ArrayList<StateOverride>();
+        for (int i = 0; i < 11; i++) {
+            final var override = new StateOverride();
+            override.setAddress("0x00000000000000000000000000000000000004e4");
+            overrides.add(override);
+        }
+        final var request = request();
+        request.setStateOverrides(overrides);
+        contractCall(request)
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(new StringContains("stateOverrides field size must be between 0 and 10")));
+    }
 
     @Test
     void callWithStateOverrideBalance() throws Exception {
         final var override = new StateOverride();
         override.setAddress("0x00000000000000000000000000000000000004e2");
-        override.setBalance("0xde0b6b3a7640000"); // 1 HBAR in tinybars hex
+        override.setBalance(100_000_000L); // 1 HBAR in tinybars
         final var request = request();
         request.setStateOverrides(List.of(override));
-
-        contractCall(request)
-                .andExpect(web3Properties.isEnableStateOverrides() ? status().isOk() : status().isBadRequest());
+        contractCall(request).andExpect(status().isOk());
     }
 
     @Test
     void callWithStateOverrideNonce() throws Exception {
         final var override = new StateOverride();
         override.setAddress("0x00000000000000000000000000000000000004e2");
-        override.setNonce("0x2a");
+        override.setNonce(42L);
         final var request = request();
         request.setStateOverrides(List.of(override));
-
-        contractCall(request)
-                .andExpect(web3Properties.isEnableStateOverrides() ? status().isOk() : status().isBadRequest());
+        contractCall(request).andExpect(status().isOk());
     }
 
     @Test
@@ -587,9 +773,19 @@ final class ContractControllerTest {
         override.setCode("0x6080604052");
         final var request = request();
         request.setStateOverrides(List.of(override));
+        contractCall(request).andExpect(status().isOk());
+    }
 
+    @Test
+    void callWithStateOverrideCodeExceedsMax() throws Exception {
+        final var override = new StateOverride();
+        override.setAddress("0x00000000000000000000000000000000000004e4");
+        override.setCode("0x" + RandomStringUtils.secure().next(StateOverride.CODE_MAX_LENGTH + 1, "0123456789abcdef"));
+        final var request = request();
+        request.setStateOverrides(List.of(override));
         contractCall(request)
-                .andExpect(web3Properties.isEnableStateOverrides() ? status().isOk() : status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(new StringContains("code field invalid hexadecimal string")));
     }
 
     @Test
@@ -602,9 +798,7 @@ final class ContractControllerTest {
         override.setStateDiff(List.of(entry));
         final var request = request();
         request.setStateOverrides(List.of(override));
-
-        contractCall(request)
-                .andExpect(web3Properties.isEnableStateOverrides() ? status().isOk() : status().isBadRequest());
+        contractCall(request).andExpect(status().isOk());
     }
 
     @Test
@@ -617,9 +811,7 @@ final class ContractControllerTest {
         override.setState(List.of(entry));
         final var request = request();
         request.setStateOverrides(List.of(override));
-
-        contractCall(request)
-                .andExpect(web3Properties.isEnableStateOverrides() ? status().isOk() : status().isBadRequest());
+        contractCall(request).andExpect(status().isOk());
     }
 
     @Test
@@ -646,7 +838,7 @@ final class ContractControllerTest {
     void callWithStateOverrideInvalidAddressKey() throws Exception {
         final var override = new StateOverride();
         override.setAddress("0x1234"); // too short (not 40 hex chars)
-        override.setBalance("0x1");
+        override.setBalance(1L);
         final var request = request();
         request.setStateOverrides(List.of(override));
 
@@ -655,11 +847,9 @@ final class ContractControllerTest {
 
     @Test
     void callWithStateOverrideUpperCaseAddressPrefix() throws Exception {
-        web3Properties.setEnableStateOverrides(true);
-
         final var override = new StateOverride();
         override.setAddress("0X00000000000000000000000000000000000004e4");
-        override.setBalance("0x1");
+        override.setBalance(1L);
         final var request = request();
         request.setStateOverrides(List.of(override));
 
@@ -668,16 +858,353 @@ final class ContractControllerTest {
         web3Properties.setEnableStateOverrides(false);
     }
 
-    @Test
-    void callWithStateOverrideInvalidNonce() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"balance", "nonce"})
+    void callWithStateOverrideNegativeNumber(final String field) throws Exception {
+        final var override = new StateOverride();
+        override.setAddress("0x00000000000000000000000000000000000004e2");
+        if ("balance".equals(field)) {
+            override.setBalance(-1L);
+        } else {
+            override.setNonce(-1L);
+        }
+        final var request = request();
+        request.setStateOverrides(List.of(override));
+
+        contractCall(request)
+                .andExpect(status().isBadRequest())
+                .andExpect(content()
+                        .string(new StringContains(
+                                "stateOverrides[0]." + field + " field must be greater than or equal to 0")));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "balance, \"0x1\"",
+        "balance, \"abc\"",
+        "balance, 9223372036854775808",
+        "balance, 18446744073709551615",
+        "balance, true",
+        "balance, []",
+        "nonce, \"0x2a\"",
+        "nonce, \"abc\"",
+        "nonce, 9223372036854775808",
+        "nonce, 18446744073709551615",
+        "nonce, true",
+        "nonce, {}"
+    })
+    void callWithStateOverrideInvalidNumber(final String field, final String value) throws Exception {
         mockMvc.perform(post(CALL_URI)
                         .accept(MediaType.APPLICATION_JSON)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"to\": \"0x00000000000000000000000000000000000004e4\","
-                                + "\"state_overrides\": [{\"address\":"
-                                + "\"0x00000000000000000000000000000000000004e2\","
-                                + "\"nonce\": \"-1\"}]}"))
+                        .content(stateOverrideJson(field, value)))
                 .andExpect(status().isBadRequest());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"balance, 0", "balance, 9223372036854775807", "nonce, 0", "nonce, 9223372036854775807"})
+    void callWithStateOverrideBoundaryNumber(final String field, final String value) throws Exception {
+        mockMvc.perform(post(CALL_URI)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(stateOverrideJson(field, value)))
+                .andExpect(status().isOk());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"balance", "nonce"})
+    void callWithStateOverrideNullNumber(final String field) throws Exception {
+        mockMvc.perform(post(CALL_URI)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(stateOverrideJson(field, "null")))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void callRejectsBlockOverrideWhenDisabled() throws Exception {
+        web3Properties.setEnableBlockOverrides(false);
+        final var request = request();
+        final var override = BlockOverride.builder().blockNumber(256L).build();
+        request.setBlockOverride(override);
+
+        contractCall(request)
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(new StringContains("Block overrides are not supported.")));
+        verify(service, never()).processCall(any(), any());
+    }
+
+    @Test
+    void callWithoutBlockOverrideSucceedsWhenBlockOverridesDisabled() throws Exception {
+        web3Properties.setEnableBlockOverrides(false);
+        given(service.processCall(any(), any())).willReturn(new ContractExecutionResult("0x0", 0L));
+
+        contractCall(request()).andExpect(status().isOk());
+        verify(service).processCall(argThat(params -> params.getBlockOverride().isEmpty()), any());
+    }
+
+    @Test
+    void callAcceptsBlockOverrideNumber() throws Exception {
+        given(service.processCall(any(), any())).willReturn(new ContractExecutionResult("0x0", 0L));
+        final var request = request();
+        final var override = BlockOverride.builder().blockNumber(256L).build();
+        request.setBlockOverride(override);
+
+        contractCall(request).andExpect(status().isOk());
+        verify(service)
+                .processCall(
+                        argThat(params -> {
+                            final var blockOverride = params.getBlockOverride();
+                            return Long.valueOf(256L).equals(blockOverride.blockNumber())
+                                    && blockOverride.time() == null;
+                        }),
+                        any());
+    }
+
+    @Test
+    void callAcceptsBlockOverrideTime() throws Exception {
+        given(service.processCall(any(), any())).willReturn(new ContractExecutionResult("0x0", 0L));
+        final var request = request();
+        final var override = BlockOverride.builder().time(1710874816L).build();
+        request.setBlockOverride(override);
+
+        contractCall(request).andExpect(status().isOk());
+        verify(service)
+                .processCall(
+                        argThat(params -> {
+                            final var blockOverride = params.getBlockOverride();
+                            return Long.valueOf(1710874816L).equals(blockOverride.time())
+                                    && blockOverride.blockNumber() == null;
+                        }),
+                        any());
+    }
+
+    @Test
+    void callAcceptsBlockOverrideNumberAndTime() throws Exception {
+        given(service.processCall(any(), any())).willReturn(new ContractExecutionResult("0x0", 0L));
+        final var request = request();
+        final var override =
+                BlockOverride.builder().blockNumber(256L).time(1710874816L).build();
+        request.setBlockOverride(override);
+
+        contractCall(request).andExpect(status().isOk());
+        verify(service)
+                .processCall(
+                        argThat(params -> {
+                            final var blockOverride = params.getBlockOverride();
+                            return Long.valueOf(256L).equals(blockOverride.blockNumber())
+                                    && Long.valueOf(1710874816L).equals(blockOverride.time());
+                        }),
+                        any());
+    }
+
+    @Test
+    void callAcceptsEveryBlockOverrideField() throws Exception {
+        given(service.processCall(any(), any())).willReturn(new ContractExecutionResult("0x0", 0L));
+        mockMvc.perform(post(CALL_URI)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"to":"0x00000000000000000000000000000000000004e4",
+                                 "block_override":{"base_fee_per_gas":0,"blob_base_fee":1,"block_number":80,
+                                 "fee_recipient":"0x0000000000000000000000000000000000000062","gas_limit":15000000,
+                                 "prev_randao":123456789,"time":1793619195}}
+                                """))
+                .andExpect(status().isOk());
+        verify(service)
+                .processCall(
+                        argThat(params -> {
+                            final var blockOverride = params.getBlockOverride();
+                            return Long.valueOf(0L).equals(blockOverride.baseFeePerGas())
+                                    && Long.valueOf(1L).equals(blockOverride.blobBaseFee())
+                                    && Long.valueOf(80L).equals(blockOverride.blockNumber())
+                                    && "0x0000000000000000000000000000000000000062".equals(blockOverride.feeRecipient())
+                                    && Long.valueOf(15_000_000L).equals(blockOverride.gasLimit())
+                                    && Long.valueOf(123_456_789L).equals(blockOverride.prevRandao())
+                                    && Long.valueOf(1_793_619_195L).equals(blockOverride.time());
+                        }),
+                        any());
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            value = {
+                "base_fee_per_gas | -1",
+                "base_fee_per_gas | \"abc\"",
+                "base_fee_per_gas | 9223372036854775808",
+                "blob_base_fee    | 0",
+                "blob_base_fee    | -1",
+                "block_number     | -1",
+                "block_number     | true",
+                "block_number     | \"80\"",
+                "block_number     | 80.0",
+                "fee_recipient    | \"0x62\"",
+                "fee_recipient    | \"0x00000000000000000000000000000000000000zz\"",
+                "gas_limit        | 0",
+                "gas_limit        | -1",
+                "prev_randao      | -1",
+                "prev_randao      | 18446744073709551615",
+                "time             | -1",
+                "time             | []",
+                "time             | 1.5",
+                "time             | 1e2",
+            })
+    void callRejectsInvalidBlockOverrideField(final String field, final String value) throws Exception {
+        mockMvc.perform(post(CALL_URI)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"to":"0x00000000000000000000000000000000000004e4","block_override":{"%s":%s}}
+                                """.formatted(field, value)))
+                .andExpect(status().isBadRequest());
+        verify(service, never()).processCall(any(), any());
+    }
+
+    // Only the snake_case name is bound; the camelCase name is accepted but ignored as an unknown property
+    @ParameterizedTest
+    @CsvSource({"block_override, true", "blockOverride, false"})
+    void callAcceptsBlockOverrideFieldName(final String field, final boolean applied) throws Exception {
+        mockMvc.perform(post(CALL_URI)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"to":"0x00000000000000000000000000000000000004e4","%s":{"block_number":80,"time":1}}
+                                """.formatted(field)))
+                .andExpect(status().isOk());
+        verify(service)
+                .processCall(
+                        argThat(params -> {
+                            final var blockOverride = params.getBlockOverride();
+                            if (!applied) {
+                                return blockOverride.isEmpty();
+                            }
+                            return Long.valueOf(80L).equals(blockOverride.blockNumber())
+                                    && Long.valueOf(1L).equals(blockOverride.time());
+                        }),
+                        any());
+    }
+
+    // Only the snake_case name is bound; the camelCase name is accepted but ignored as an unknown property
+    @ParameterizedTest
+    @CsvSource({"state_overrides, true", "stateOverrides, false"})
+    void callAcceptsStateOverridesFieldName(final String field, final boolean applied) throws Exception {
+        mockMvc.perform(post(CALL_URI)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"to":"0x00000000000000000000000000000000000004e4",
+                                 "%s":[{"address":"0x00000000000000000000000000000000000004e2","nonce":42}]}
+                                """.formatted(field)))
+                .andExpect(status().isOk());
+        verify(service)
+                .processCall(
+                        argThat(params -> {
+                            final var stateOverrides = params.getStateOverrides();
+                            if (!applied) {
+                                return stateOverrides.isEmpty();
+                            }
+                            return stateOverrides.size() == 1
+                                    && "0x00000000000000000000000000000000000004e2"
+                                            .equals(stateOverrides.getFirst().getAddress())
+                                    && Long.valueOf(42L)
+                                            .equals(stateOverrides.getFirst().getNonce());
+                        }),
+                        any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "\"nonce\":\"0x1\"",
+                "\"nonce\":1",
+                "\"input\":\"0x1079023a\"",
+                "\"chainId\":\"0x128\"",
+                "\"type\":\"0x2\"",
+                "\"accessList\":[]",
+                "\"maxFeePerGas\":\"0x1\"",
+                "\"maxPriorityFeePerGas\":\"0x1\"",
+                "\"unknown\":{\"nested\":[1,2,3]}",
+            })
+    void callIgnoresUnknownField(final String field) throws Exception {
+        mockMvc.perform(post(CALL_URI)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"to":"0x00000000000000000000000000000000000004e4","gasPrice":100,%s}
+                                """.formatted(field)))
+                .andExpect(status().isOk());
+        verify(service)
+                .processCall(
+                        argThat(params -> params.getGasPrice() == 100L
+                                && "0x00000000000000000000000000000000000004e4"
+                                        .equals(params.getReceiver().toHexString())),
+                        any());
+    }
+
+    @Test
+    void callIgnoresUnknownNestedOverrideFields() throws Exception {
+        mockMvc.perform(post(CALL_URI)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"to":"0x00000000000000000000000000000000000004e4",
+                                 "block_override":{"time":1,"unknown":1},
+                                 "state_overrides":[{"address":"0x00000000000000000000000000000000000004e2",
+                                                     "nonce":42,"unknown":1}]}
+                                """))
+                .andExpect(status().isOk());
+        verify(service)
+                .processCall(
+                        argThat(params -> Long.valueOf(1L)
+                                        .equals(params.getBlockOverride().time())
+                                && params.getStateOverrides().size() == 1
+                                && Long.valueOf(42L)
+                                        .equals(params.getStateOverrides()
+                                                .getFirst()
+                                                .getNonce())),
+                        any());
+    }
+
+    @Test
+    void callRejectsRequestExceedingJsonConstraints() throws Exception {
+        final var overrides = String.join(",", Collections.nCopies(1_800, "{\"address\":\"a\"}"));
+        mockMvc.perform(post(CALL_URI)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"to":"0x00000000000000000000000000000000000004e4","state_overrides":[%s]}
+                                """.formatted(overrides)))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(new StringContains("Token count")));
+        verify(service, never()).processCall(any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"gasPrice", "gas_price"})
+    void callAcceptsGasPriceCamelCaseAndSnakeCase(final String field) throws Exception {
+        given(service.processCall(any(), any())).willReturn(new ContractExecutionResult("0x0", 0L));
+        mockMvc.perform(post(CALL_URI)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"to":"0x00000000000000000000000000000000000004e4","%s":100}
+                                """.formatted(field)))
+                .andExpect(status().isOk());
+        verify(service).processCall(argThat(params -> params.getGasPrice() == 100L), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"gasPrice", "gas_price"})
+    void callRejectsNegativeGasPriceForEitherName(final String field) throws Exception {
+        mockMvc.perform(post(CALL_URI)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"to":"0x00000000000000000000000000000000000004e4","%s":-1}
+                                """.formatted(field)))
+                .andExpect(status().isBadRequest());
+        verify(service, never()).processCall(any(), any());
     }
 
     private ContractCallRequest request() {
@@ -692,11 +1219,391 @@ final class ContractControllerTest {
         return request;
     }
 
+    private String stateOverrideJson(final String field, final String value) {
+        return """
+                {"to": "0x00000000000000000000000000000000000004e4",
+                 "state_overrides": [{"address": "0x00000000000000000000000000000000000004e2", "%s": %s}]}
+                """.formatted(field, value);
+    }
+
     private String numberErrorString(String field, String direction, long num) {
         return String.format("%s field must be %s than or equal to %d", field, direction, num);
     }
 
+    @AfterEach
+    void resetWeb3Properties() {
+        enableSimulate(false);
+        web3Properties.setEnableStateOverrides(false);
+    }
+
+    private void enableSimulate(final boolean enabled) {
+        web3Properties
+                .getApi()
+                .computeIfAbsent(SIMULATE, _ -> new ApiProperties())
+                .setEnabled(enabled);
+    }
+
+    @SneakyThrows
+    private ResultActions simulate(SimulateRequest request) {
+        return simulate(convert(request));
+    }
+
+    @SneakyThrows
+    private ResultActions simulate(String requestBody) {
+        return mockMvc.perform(post(SIMULATE_URI)
+                .accept(MediaType.APPLICATION_JSON)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(requestBody));
+    }
+
+    private SimulateRequest simulateRequest(int callCount) {
+        final var calls = new ArrayList<ContractCallRequest>();
+        for (int i = 0; i < callCount; i++) {
+            final var call = new ContractCallRequest();
+            call.setTo("0x00000000000000000000000000000000000004e4");
+            calls.add(call);
+        }
+        final var blockStateCall = new SimulateBlockStateCall();
+        blockStateCall.setCalls(calls);
+        final var request = new SimulateRequest();
+        request.setBlockStateCalls(List.of(blockStateCall));
+        return request;
+    }
+
+    @Test
+    void simulateSuccess() throws Exception {
+        enableSimulate(true);
+        final var request = simulateRequest(1);
+        final var response = new SimulateResponse().result(List.of());
+        given(contractSimulateService.simulate(eq(request), anyLong(), any())).willReturn(response);
+
+        simulate(request).andExpect(status().isOk()).andExpect(content().string(convert(response)));
+    }
+
+    @Test
+    void simulateThrottlesOnceAndRestoresRefundableGas() throws Exception {
+        enableSimulate(true);
+        final var request = simulateRequest(2);
+        final long refundableGas = 21_000L;
+        given(contractSimulateService.simulate(any(SimulateRequest.class), anyLong(), any()))
+                .willAnswer(invocation -> {
+                    invocation.<LongConsumer>getArgument(2).accept(refundableGas);
+                    return new SimulateResponse().result(List.of());
+                });
+
+        simulate(request).andExpect(status().isOk());
+
+        verify(throttleManager).throttle(request);
+        verify(throttleManager, never()).throttle(any(ContractCallRequest.class));
+        verify(throttleManager).restore(refundableGas);
+        verify(throttleManager).restore(anyLong());
+    }
+
+    @Test
+    void simulatePassesTheThrottledGasToTheService() throws Exception {
+        enableSimulate(true);
+        final var request = simulateRequest(2);
+        final long throttledGas = 30_000_000L;
+        given(throttleManager.throttle(any(SimulateRequest.class))).willReturn(throttledGas);
+        given(contractSimulateService.simulate(any(SimulateRequest.class), anyLong(), any()))
+                .willReturn(new SimulateResponse().result(List.of()));
+
+        simulate(request).andExpect(status().isOk());
+
+        verify(contractSimulateService).simulate(eq(request), eq(throttledGas), any());
+    }
+
+    @Test
+    void simulateMultipleEntriesDisabledIsNotImplementedWithoutConsumingThrottle() throws Exception {
+        enableSimulate(true);
+        final var request = simulateRequest(1);
+        request.setBlockStateCalls(List.of(
+                request.getBlockStateCalls().getFirst(),
+                simulateRequest(1).getBlockStateCalls().getFirst()));
+
+        simulate(request).andExpect(status().isNotImplemented());
+
+        verify(throttleManager, never()).throttle(any(SimulateRequest.class));
+        verify(contractSimulateService, never()).simulate(any(SimulateRequest.class), anyLong(), any());
+    }
+
+    @Test
+    void simulateMultipleEntriesEnabled() throws Exception {
+        enableSimulate(true);
+        evmProperties.setSimulateMultipleBlocks(true);
+        final var request = simulateRequest(1);
+        request.setBlockStateCalls(List.of(
+                request.getBlockStateCalls().getFirst(),
+                simulateRequest(1).getBlockStateCalls().getFirst()));
+        given(contractSimulateService.simulate(any(SimulateRequest.class), anyLong(), any()))
+                .willReturn(new SimulateResponse().result(List.of()));
+
+        try {
+            simulate(request).andExpect(status().isOk());
+        } finally {
+            evmProperties.setSimulateMultipleBlocks(false);
+        }
+
+        verify(throttleManager).throttle(request);
+    }
+
+    @Test
+    void simulateDisabledIsNotImplementedWithoutConsumingThrottle() throws Exception {
+        enableSimulate(false);
+        final var request = simulateRequest(1);
+
+        simulate(request).andExpect(status().isNotImplemented());
+
+        verify(throttleManager, never()).throttle(any(SimulateRequest.class));
+    }
+
+    @Test
+    void simulateWithStateOverridesDisabledIsBadRequestWithoutConsumingThrottle() throws Exception {
+        enableSimulate(true);
+        web3Properties.setEnableStateOverrides(false);
+        final var request = simulateRequest(1);
+        final var override = new StateOverride();
+        override.setAddress("0x00000000000000000000000000000000000004e4");
+        override.setBalance(1L);
+        request.getBlockStateCalls().getFirst().setStateOverrides(List.of(override));
+
+        simulate(request).andExpect(status().isBadRequest());
+
+        verify(throttleManager, never()).throttle(any(SimulateRequest.class));
+    }
+
+    @Test
+    void simulateExceedingMaxGasIsBadRequestWithoutConsumingThrottle() throws Exception {
+        enableSimulate(true);
+        final var request = simulateRequest(1);
+        request.getBlockStateCalls().getFirst().getCalls().getFirst().setGas(15_000_001L);
+
+        simulate(request)
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString(numberErrorString("gas", "less", 15_000_000L))));
+
+        verify(throttleManager, never()).throttle(any(SimulateRequest.class));
+    }
+
+    @Test
+    void simulateWithOneInvalidCallFailsTheWholeBatch() throws Exception {
+        enableSimulate(true);
+        final var request = simulateRequest(2);
+        request.getBlockStateCalls().getFirst().getCalls().getLast().setFrom("0x12");
+
+        simulate(request).andExpect(status().isBadRequest());
+
+        verify(throttleManager, never()).throttle(any(SimulateRequest.class));
+        verify(contractSimulateService, never()).simulate(any(SimulateRequest.class), anyLong(), any());
+    }
+
+    @Test
+    void simulateAcceptsEntryBlockOverride() throws Exception {
+        enableSimulate(true);
+        given(contractSimulateService.simulate(any(SimulateRequest.class), anyLong(), any()))
+                .willReturn(new SimulateResponse().result(List.of()));
+
+        simulate("""
+                {
+                    "block_state_calls": [
+                        {
+                            "block_override": {"block_number": 1, "time": 2},
+                            "calls": [{"to": "0x00000000000000000000000000000000000004e4"}]
+                        }
+                    ]
+                }
+                """).andExpect(status().isOk());
+
+        verify(contractSimulateService)
+                .simulate(
+                        argThat(request -> {
+                            final var blockOverride =
+                                    request.getBlockStateCalls().getFirst().getBlockOverride();
+                            return blockOverride.blockNumber() == 1L && blockOverride.time() == 2L;
+                        }),
+                        anyLong(),
+                        any());
+    }
+
+    @Test
+    void simulateWithBlockOverridesDisabledIsBadRequestWithoutConsumingThrottle() throws Exception {
+        enableSimulate(true);
+        web3Properties.setEnableBlockOverrides(false);
+        final var request = simulateRequest(1);
+        request.getBlockStateCalls()
+                .getFirst()
+                .setBlockOverride(BlockOverride.builder().blockNumber(1L).build());
+
+        simulate(request)
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("Block overrides are not supported.")));
+
+        verify(throttleManager, never()).throttle(any(SimulateRequest.class));
+    }
+
+    @Test
+    void simulateWithCallBlockOverrideIsBadRequest() throws Exception {
+        enableSimulate(true);
+        final var request = simulateRequest(1);
+        request.getBlockStateCalls()
+                .getFirst()
+                .getCalls()
+                .getFirst()
+                .setBlockOverride(BlockOverride.builder().blockNumber(1L).build());
+
+        simulate(request)
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(containsString("block_override is only supported on the entry")));
+
+        verify(contractSimulateService, never()).simulate(any(SimulateRequest.class), anyLong(), any());
+    }
+
+    @Test
+    void simulateBelowMinGasReportsTheErrorOnce() throws Exception {
+        enableSimulate(true);
+        final var request = simulateRequest(1);
+        request.getBlockStateCalls().getFirst().getCalls().getFirst().setGas(1_000L);
+
+        simulate(request)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$._status.messages.length()").value(1))
+                .andExpect(content().string(containsString(numberErrorString("gas", "greater", 21_000L))));
+    }
+
+    @Test
+    void simulateBindsSnakeCaseGasPriceAndIntegerBalance() throws Exception {
+        enableSimulate(true);
+        given(contractSimulateService.simulate(any(SimulateRequest.class), anyLong(), any()))
+                .willReturn(new SimulateResponse().result(List.of()));
+
+        simulate("""
+                {
+                    "block_state_calls": [
+                        {
+                            "calls": [
+                                {
+                                    "from": "0x00000000000000000000000000000000000004e2",
+                                    "gas_price": 16,
+                                    "to": "0x00000000000000000000000000000000000004e4",
+                                    "value": 1
+                                }
+                            ],
+                            "state_overrides": [
+                                {
+                                    "address": "0x00000000000000000000000000000000000004e4",
+                                    "balance": 1208925819
+                                }
+                            ]
+                        }
+                    ]
+                }
+                """).andExpect(status().isOk());
+
+        verify(contractSimulateService)
+                .simulate(
+                        argThat(request -> {
+                            final var entry = request.getBlockStateCalls().getFirst();
+                            final var call = entry.getCalls().getFirst();
+                            return call.getGas() == 15_000_000L
+                                    && call.getGasPrice() == 16L
+                                    && call.getValue() == 1L
+                                    && entry.getStateOverrides().getFirst().getBalance() == 1_208_925_819L;
+                        }),
+                        anyLong(),
+                        any());
+    }
+
+    @Test
+    void simulateResponseMatchesTheHipShape() throws Exception {
+        enableSimulate(true);
+        final var log = new SimulateLog()
+                .address("0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")
+                .blockHash("0x5e28f54a56dc9df973a058cd54b3eeef8c67a1a613cb5db1df8a0a434c931d56")
+                .blockNumber(20784968L)
+                .data("0x01")
+                .index(1L)
+                .topics(List.of())
+                .transactionHash("0xe7217784e0c3f7b35d39303b1165046e9b7e8af9b9cf80d5d5f96c3163de8f51")
+                .transactionIndex(0L);
+        final var response = new SimulateResponse()
+                .result(List.of(
+                        new SimulateCallResult()
+                                .error(new SimulateCallError()
+                                        .code(3)
+                                        .data("0x08c379a0")
+                                        .message("execution reverted"))
+                                .gasUsed(21_000L)
+                                .logs(List.of())
+                                .returnData("0x08c379a0")
+                                .success(false),
+                        new SimulateCallResult()
+                                .gasUsed(25_352L)
+                                .logs(List.of(log))
+                                .returnData("0x")
+                                .success(true)));
+        given(contractSimulateService.simulate(any(SimulateRequest.class), anyLong(), any()))
+                .willReturn(response);
+
+        simulate(simulateRequest(1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.length()").value(2))
+                .andExpect(jsonPath("$.result[0].success").value(false))
+                .andExpect(jsonPath("$.result[0].gas_used").value(21_000))
+                .andExpect(jsonPath("$.result[0].error.code").value(3))
+                .andExpect(jsonPath("$.result[0].error.message").value("execution reverted"))
+                .andExpect(jsonPath("$.result[0].error.data").value("0x08c379a0"))
+                .andExpect(jsonPath("$.result[1].success").value(true))
+                .andExpect(jsonPath("$.result[1].error").value(nullValue()))
+                .andExpect(jsonPath("$.result[1].logs[0].block_number").value(20784968L))
+                .andExpect(jsonPath("$.result[1].logs[0].index").value(1))
+                .andExpect(jsonPath("$.result[1].logs[0].removed").doesNotExist())
+                .andExpect(jsonPath("$.result[1].logs[0].transaction_index").value(0));
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidSimulateBodies")
+    void simulateInvalidBodyIsBadRequestWithoutConsumingThrottle(final String body) throws Exception {
+        enableSimulate(true);
+
+        simulate(body).andExpect(status().isBadRequest());
+
+        verify(throttleManager, never()).throttle(any(SimulateRequest.class));
+    }
+
+    private static Stream<String> invalidSimulateBodies() {
+        final var call = "{\"to\": \"0x00000000000000000000000000000000000004e4\"}";
+        final var tooManyCalls = String.join(",", Collections.nCopies(SimulateBlockStateCall.MAX_CALLS + 1, call));
+        final var tooManyEntries = String.join(
+                ",", Collections.nCopies(SimulateRequest.MAX_BLOCK_STATE_CALLS + 1, "{\"calls\": [" + call + "]}"));
+        final var override = "{\"address\": \"0x00000000000000000000000000000000000004e4\"}";
+        final var tooManyOverrides = String.join(",", Collections.nCopies(11, override));
+        return Stream.of(
+                "{\"block_state_calls\": null}",
+                "{\"block_state_calls\": []}",
+                "{\"block_state_calls\": [{\"calls\": null}]}",
+                "{\"block_state_calls\": [{\"calls\": []}]}",
+                "{\"block_state_calls\": [{\"calls\": [" + tooManyCalls + "]}]}",
+                "{\"block_state_calls\": [" + tooManyEntries + "]}",
+                "{\"block_state_calls\": [{\"calls\": [" + call + "], \"state_overrides\": [" + tooManyOverrides
+                        + "]}]}",
+                "{\"block_state_calls\": [{\"calls\": [" + call
+                        + "], \"state_overrides\": [{\"address\": \"0x00000000000000000000000000000000000004e4\", \"balance\": -1}]}]}",
+                "{\"block_state_calls\": [{\"calls\": [{\"state_overrides\": [" + override
+                        + "], \"to\": \"0x00000000000000000000000000000000000004e4\"}]}]}");
+    }
+
+    @Test
+    void simulateAtMaxCallsIsAccepted() throws Exception {
+        enableSimulate(true);
+        final var request = simulateRequest(SimulateBlockStateCall.MAX_CALLS);
+        given(contractSimulateService.simulate(eq(request), anyLong(), any()))
+                .willReturn(new SimulateResponse().result(List.of()));
+
+        simulate(request).andExpect(status().isOk());
+    }
+
     @TestConfiguration
+    @Import(JacksonConfiguration.class)
     public static class TestConfig {
 
         @Bean

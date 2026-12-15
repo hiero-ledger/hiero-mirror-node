@@ -2,6 +2,9 @@
 
 package org.hiero.mirror.importer.parser.record.entity.sql;
 
+import static com.hederahashgraph.api.proto.java.ClprChannelStatus.ACTIVE_VALUE;
+import static com.hederahashgraph.api.proto.java.ClprChannelStatus.CLOSED_VALUE;
+import static com.hederahashgraph.api.proto.java.ClprChannelStatus.CLOSING_VALUE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hiero.mirror.common.domain.entity.EntityType.ACCOUNT;
 import static org.hiero.mirror.common.domain.entity.EntityType.CONTRACT;
@@ -22,7 +25,10 @@ import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import lombok.SneakyThrows;
 import org.apache.commons.codec.binary.Hex;
+import org.apache.commons.lang3.ArrayUtils;
 import org.hiero.mirror.common.domain.DomainBuilder;
+import org.hiero.mirror.common.domain.clpr.ClprChannel;
+import org.hiero.mirror.common.domain.clpr.ClprConnector;
 import org.hiero.mirror.common.domain.contract.Contract;
 import org.hiero.mirror.common.domain.contract.ContractAction;
 import org.hiero.mirror.common.domain.contract.ContractLog;
@@ -66,12 +72,19 @@ import org.hiero.mirror.common.domain.transaction.Transaction;
 import org.hiero.mirror.common.domain.transaction.TransactionHash;
 import org.hiero.mirror.common.domain.transaction.TransactionSignature;
 import org.hiero.mirror.common.domain.transaction.TransactionType;
+import org.hiero.mirror.common.domain.tss.Ledger;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.importer.ImporterIntegrationTest;
 import org.hiero.mirror.importer.TestUtils;
 import org.hiero.mirror.importer.parser.record.entity.EntityProperties;
 import org.hiero.mirror.importer.parser.record.entity.ParserContext;
 import org.hiero.mirror.importer.repository.AssessedCustomFeeRepository;
+import org.hiero.mirror.importer.repository.ClprChannelRepository;
+import org.hiero.mirror.importer.repository.ClprConnectorRepository;
+import org.hiero.mirror.importer.repository.ClprEndpointManifestRepository;
+import org.hiero.mirror.importer.repository.ClprLedgerConfigurationRepository;
+import org.hiero.mirror.importer.repository.ClprMaintenanceRepository;
+import org.hiero.mirror.importer.repository.ClprMessageRepository;
 import org.hiero.mirror.importer.repository.ContractActionRepository;
 import org.hiero.mirror.importer.repository.ContractLogRepository;
 import org.hiero.mirror.importer.repository.ContractRepository;
@@ -129,6 +142,12 @@ import org.springframework.transaction.support.TransactionTemplate;
 final class SqlEntityListenerTest extends ImporterIntegrationTest {
 
     private final AssessedCustomFeeRepository assessedCustomFeeRepository;
+    private final ClprChannelRepository clprChannelRepository;
+    private final ClprConnectorRepository clprConnectorRepository;
+    private final ClprEndpointManifestRepository clprEndpointManifestRepository;
+    private final ClprLedgerConfigurationRepository clprLedgerConfigurationRepository;
+    private final ClprMaintenanceRepository clprMaintenanceRepository;
+    private final ClprMessageRepository clprMessageRepository;
     private final ContractActionRepository contractActionRepository;
     private final ContractLogRepository contractLogRepository;
     private final ContractRepository contractRepository;
@@ -229,6 +248,402 @@ final class SqlEntityListenerTest extends ImporterIntegrationTest {
 
         // then
         assertThat(assessedCustomFeeRepository.findAll()).containsExactly(assessedCustomFee);
+    }
+
+    @Test
+    void onClprChannel() {
+        // given
+        final var clprChannel = domainBuilder.clprChannel().get();
+
+        // when
+        sqlEntityListener.onClprChannel(clprChannel);
+        completeFileAndCommit();
+
+        // then
+        assertThat(clprChannelRepository.findAll()).containsExactly(clprChannel);
+        assertThat(findHistory(ClprChannel.class)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2, 3})
+    void onClprChannelHistory(int commitIndex) {
+        // given -- each update supplies a timestamp range, creating a new historical version
+        final var create = domainBuilder.clprChannel().get();
+
+        final var submitBundle = ClprChannel.builder()
+                .channelId(create.getChannelId())
+                .status(ACTIVE_VALUE)
+                .nextMessageId(create.getNextMessageId() + 5)
+                .ackedMessageId(create.getAckedMessageId() + 3)
+                .sentRunningHash(domainBuilder.bytes(32))
+                .receivedMessageId(create.getReceivedMessageId() + 2)
+                .receivedRunningHash(domainBuilder.bytes(32))
+                .salt(create.getSalt())
+                .timestampRange(Range.atLeast(create.getCreatedTimestamp() + 1))
+                .build();
+        final var mergedSubmitBundle = TestUtils.merge(create, submitBundle);
+
+        final var delete = ClprChannel.builder()
+                .channelId(create.getChannelId())
+                .status(CLOSED_VALUE)
+                .nextMessageId(submitBundle.getNextMessageId())
+                .ackedMessageId(submitBundle.getAckedMessageId())
+                .sentRunningHash(submitBundle.getSentRunningHash())
+                .receivedMessageId(submitBundle.getReceivedMessageId())
+                .receivedRunningHash(submitBundle.getReceivedRunningHash())
+                .salt(create.getSalt())
+                .timestampRange(Range.atLeast(create.getCreatedTimestamp() + 2))
+                .build();
+        final var mergedDelete = TestUtils.merge(mergedSubmitBundle, delete);
+
+        // when
+        sqlEntityListener.onClprChannel(create);
+        if (commitIndex > 1) {
+            completeFileAndCommit();
+            assertThat(clprChannelRepository.findAll()).containsExactly(create);
+            assertThat(findHistory(ClprChannel.class)).isEmpty();
+        }
+
+        sqlEntityListener.onClprChannel(submitBundle);
+        create.setTimestampUpper(submitBundle.getTimestampLower());
+        if (commitIndex > 2) {
+            completeFileAndCommit();
+            assertThat(clprChannelRepository.findAll()).containsExactly(mergedSubmitBundle);
+            assertThat(findHistory(ClprChannel.class)).containsExactly(create);
+        }
+
+        sqlEntityListener.onClprChannel(delete);
+        mergedSubmitBundle.setTimestampUpper(delete.getTimestampLower());
+        completeFileAndCommit();
+
+        // then
+        assertThat(clprChannelRepository.findAll()).containsExactly(mergedDelete);
+        assertThat(findHistory(ClprChannel.class)).containsExactlyInAnyOrder(create, mergedSubmitBundle);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void onClprChannelSubmitBundleSameStatusStillHistorizes(int commitIndex) {
+        // given -- an update with a timestamp range historizes even when the status is unchanged
+        final var create = domainBuilder.clprChannel().get();
+        final var submitBundle1 = ClprChannel.builder()
+                .channelId(create.getChannelId())
+                .status(ACTIVE_VALUE)
+                .nextMessageId(create.getNextMessageId() + 1)
+                .salt(create.getSalt())
+                .timestampRange(Range.atLeast(create.getCreatedTimestamp() + 1))
+                .build();
+        final var submitBundle2 = ClprChannel.builder()
+                .channelId(create.getChannelId())
+                .status(ACTIVE_VALUE)
+                .nextMessageId(create.getNextMessageId() + 2)
+                .salt(create.getSalt())
+                .timestampRange(Range.atLeast(create.getCreatedTimestamp() + 2))
+                .build();
+        final var mergedSubmitBundle1 = TestUtils.merge(create, submitBundle1);
+        final var mergedSubmitBundle2 = TestUtils.merge(mergedSubmitBundle1, submitBundle2);
+
+        // when
+        sqlEntityListener.onClprChannel(create);
+        if (commitIndex > 1) {
+            completeFileAndCommit();
+        }
+
+        sqlEntityListener.onClprChannel(submitBundle1);
+        create.setTimestampUpper(submitBundle1.getTimestampLower());
+        sqlEntityListener.onClprChannel(submitBundle2);
+        mergedSubmitBundle1.setTimestampUpper(submitBundle2.getTimestampLower());
+        completeFileAndCommit();
+
+        // then
+        assertThat(clprChannelRepository.findAll()).containsExactly(mergedSubmitBundle2);
+        assertThat(findHistory(ClprChannel.class)).containsExactlyInAnyOrder(create, mergedSubmitBundle1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void onClprChannelSubmitBundleHistorizesOnStatusChange(int commitIndex) {
+        // given -- a SubmitBundle-driven cascade (e.g. a peer-closed channel) can change status without any
+        // ClprDeleteChannel transaction; the supplied timestamp range causes the update to historize
+        final var create = domainBuilder.clprChannel().get();
+        final var submitBundle = ClprChannel.builder()
+                .channelId(create.getChannelId())
+                .status(CLOSING_VALUE)
+                .nextMessageId(create.getNextMessageId() + 1)
+                .salt(create.getSalt())
+                .timestampRange(Range.atLeast(create.getCreatedTimestamp() + 1))
+                .build();
+        final var expected = TestUtils.merge(create, submitBundle);
+
+        // when
+        sqlEntityListener.onClprChannel(create);
+        if (commitIndex > 1) {
+            completeFileAndCommit();
+        }
+
+        sqlEntityListener.onClprChannel(submitBundle);
+        completeFileAndCommit();
+
+        // then
+        create.setTimestampUpper(submitBundle.getTimestampLower());
+        assertThat(clprChannelRepository.findAll()).containsExactly(expected);
+        assertThat(findHistory(ClprChannel.class)).containsExactly(create);
+    }
+
+    @Test
+    void onClprChannelOrphanUpdateDropped() {
+        // given -- no corresponding creation ever observed; skipPartialUpdate must drop this silently
+        final var orphanUpdate = ClprChannel.builder()
+                .channelId(domainBuilder.bytes(32))
+                .status(ACTIVE_VALUE)
+                .nextMessageId(domainBuilder.number())
+                .ackedMessageId(domainBuilder.number())
+                .receivedMessageId(domainBuilder.number())
+                .timestampRange(domainBuilder.timestampRange())
+                .build();
+
+        // when
+        sqlEntityListener.onClprChannel(orphanUpdate);
+        completeFileAndCommit();
+
+        // then
+        assertThat(clprChannelRepository.findAll()).isEmpty();
+        assertThat(findHistory(ClprChannel.class)).isEmpty();
+    }
+
+    @Test
+    void onClprChannelUpdatableFieldsFrozen() {
+        // given -- chainId is @Column(updatable = false); the SQL-level protection must hold even if something
+        // resent it
+        final var create = domainBuilder.clprChannel().get();
+        final var maliciousUpdate = ClprChannel.builder()
+                .channelId(create.getChannelId())
+                .chainId("not-the-original-chain-id")
+                .salt(create.getSalt())
+                .timestampRange(Range.atLeast(create.getCreatedTimestamp() + 1))
+                .build();
+
+        // when
+        sqlEntityListener.onClprChannel(create);
+        completeFileAndCommit();
+
+        sqlEntityListener.onClprChannel(maliciousUpdate);
+        completeFileAndCommit();
+
+        // then
+        assertThat(clprChannelRepository.findAll())
+                .hasSize(1)
+                .first()
+                .returns(create.getChainId(), ClprChannel::getChainId);
+    }
+
+    @Test
+    void onClprConnector() {
+        // given
+        final var clprConnector = domainBuilder.clprConnector().get();
+
+        // when
+        sqlEntityListener.onClprConnector(clprConnector);
+        completeFileAndCommit();
+
+        // then
+        assertThat(clprConnectorRepository.findAll()).containsExactly(clprConnector);
+        assertThat(findHistory(ClprConnector.class)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void onClprConnectorUpdateWithoutTimestampRange(int commitIndex) {
+        // given -- updates without a timestamp range patch the current row without creating history
+        final var create = domainBuilder.clprConnector().get();
+        final var submitBundle1 = ClprConnector.builder()
+                .channelId(create.getChannelId())
+                .connectorId(create.getConnectorId())
+                .inFlightMessageCount(create.getInFlightMessageCount() + 1)
+                .build();
+        final var submitBundle2 = ClprConnector.builder()
+                .channelId(create.getChannelId())
+                .connectorId(create.getConnectorId())
+                .inFlightMessageCount(create.getInFlightMessageCount())
+                .lockedStake(create.getLockedStake() - 1_000_000L)
+                .slashCount(create.getSlashCount() + 1)
+                .build();
+        final var expected = TestUtils.merge(TestUtils.merge(create, submitBundle1), submitBundle2);
+
+        // when
+        sqlEntityListener.onClprConnector(create);
+        if (commitIndex > 1) {
+            completeFileAndCommit();
+        }
+
+        sqlEntityListener.onClprConnector(submitBundle1);
+        sqlEntityListener.onClprConnector(submitBundle2);
+        completeFileAndCommit();
+
+        // then
+        assertThat(clprConnectorRepository.findAll()).containsExactly(expected);
+        assertThat(findHistory(ClprConnector.class)).isEmpty();
+    }
+
+    @Test
+    void onClprConnectorOrphanUpdateDropped() {
+        // given -- no corresponding creation ever observed; skipPartialUpdate must drop this silently
+        final var orphanUpdate = ClprConnector.builder()
+                .channelId(domainBuilder.bytes(32))
+                .connectorId(domainBuilder.bytes(32))
+                .inFlightMessageCount(1L)
+                .timestampRange(domainBuilder.timestampRange())
+                .build();
+
+        // when
+        sqlEntityListener.onClprConnector(orphanUpdate);
+        completeFileAndCommit();
+
+        // then
+        assertThat(clprConnectorRepository.findAll()).isEmpty();
+        assertThat(findHistory(ClprConnector.class)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2, 3})
+    void onClprConnectorHistory(int commitIndex) {
+        // given -- an update without a timestamp range is merged into the current row before deletion historizes it
+        final var create = domainBuilder.clprConnector().get();
+
+        final var submitBundle = ClprConnector.builder()
+                .channelId(create.getChannelId())
+                .connectorId(create.getConnectorId())
+                .inFlightMessageCount(create.getInFlightMessageCount() + 1)
+                .lockedStake(create.getLockedStake() - 1_000_000L)
+                .slashCount(create.getSlashCount() + 1)
+                .build();
+        final var patchedBySubmitBundle = TestUtils.merge(create, submitBundle);
+
+        final var delete = ClprConnector.builder()
+                .channelId(create.getChannelId())
+                .connectorId(create.getConnectorId())
+                .deleted(true)
+                .stakeRecipientId(domainBuilder.entityId())
+                .timestampRange(Range.atLeast(create.getCreatedTimestamp() + 2))
+                .build();
+        final var mergedDelete = TestUtils.merge(patchedBySubmitBundle, delete);
+
+        // when
+        sqlEntityListener.onClprConnector(create);
+        if (commitIndex > 1) {
+            completeFileAndCommit();
+            assertThat(clprConnectorRepository.findAll()).containsExactly(create);
+            assertThat(findHistory(ClprConnector.class)).isEmpty();
+        }
+
+        sqlEntityListener.onClprConnector(submitBundle);
+        if (commitIndex > 2) {
+            completeFileAndCommit();
+            assertThat(clprConnectorRepository.findAll()).containsExactly(patchedBySubmitBundle);
+            assertThat(findHistory(ClprConnector.class)).isEmpty();
+        }
+
+        sqlEntityListener.onClprConnector(delete);
+        completeFileAndCommit();
+
+        // then
+        patchedBySubmitBundle.setTimestampUpper(delete.getTimestampLower());
+        assertThat(clprConnectorRepository.findAll()).containsExactly(mergedDelete);
+        assertThat(findHistory(ClprConnector.class)).containsExactly(patchedBySubmitBundle);
+    }
+
+    @Test
+    void onClprEndpointManifest() {
+        // given
+        final var manifest1 = domainBuilder.clprEndpointManifest().get();
+        final var manifest2 = domainBuilder.clprEndpointManifest().get();
+
+        // when
+        sqlEntityListener.onClprEndpointManifest(manifest1);
+        sqlEntityListener.onClprEndpointManifest(manifest2);
+        completeFileAndCommit();
+
+        // then
+        assertThat(clprEndpointManifestRepository.findAll()).containsExactlyInAnyOrder(manifest1, manifest2);
+    }
+
+    @Test
+    void onClprLedgerConfiguration() {
+        // given
+        final var configuration1 = domainBuilder.clprLedgerConfiguration().get();
+        final var configuration2 = domainBuilder.clprLedgerConfiguration().get();
+
+        // when
+        sqlEntityListener.onClprLedgerConfiguration(configuration1);
+        sqlEntityListener.onClprLedgerConfiguration(configuration2);
+        completeFileAndCommit();
+
+        // then
+        assertThat(clprLedgerConfigurationRepository.findAll())
+                .containsExactlyInAnyOrder(configuration1, configuration2);
+    }
+
+    @Test
+    void onClprMaintenance() {
+        // given
+        final var maintenance1 = domainBuilder.clprMaintenance().get();
+        final var maintenance2 = domainBuilder.clprMaintenance().get();
+
+        // when
+        sqlEntityListener.onClprMaintenance(maintenance1);
+        sqlEntityListener.onClprMaintenance(maintenance2);
+        completeFileAndCommit();
+
+        // then
+        assertThat(clprMaintenanceRepository.findAll()).containsExactlyInAnyOrder(maintenance1, maintenance2);
+    }
+
+    @Test
+    void onClprMessage() {
+        // given -- one of each message shape
+        final var message = domainBuilder.clprMessage().get();
+        final var reply = domainBuilder.clprResponseMessage().get();
+        final var control = domainBuilder.clprControlMessage().get();
+
+        // when
+        sqlEntityListener.onClprMessage(message);
+        sqlEntityListener.onClprMessage(reply);
+        sqlEntityListener.onClprMessage(control);
+        completeFileAndCommit();
+
+        // then
+        assertThat(clprMessageRepository.findAll()).containsExactlyInAnyOrder(message, reply, control);
+    }
+
+    @Test
+    void onClprPersistDisabled() {
+        // given
+        final var persist = entityProperties.getPersist();
+        final var currentEnabledValue = persist.isClpr();
+        persist.setClpr(false);
+
+        try {
+            // when
+            sqlEntityListener.onClprChannel(domainBuilder.clprChannel().get());
+            sqlEntityListener.onClprConnector(domainBuilder.clprConnector().get());
+            sqlEntityListener.onClprEndpointManifest(
+                    domainBuilder.clprEndpointManifest().get());
+            sqlEntityListener.onClprLedgerConfiguration(
+                    domainBuilder.clprLedgerConfiguration().get());
+            sqlEntityListener.onClprMaintenance(domainBuilder.clprMaintenance().get());
+            sqlEntityListener.onClprMessage(domainBuilder.clprMessage().get());
+            completeFileAndCommit();
+
+            // then
+            assertThat(clprChannelRepository.findAll()).isEmpty();
+            assertThat(clprConnectorRepository.findAll()).isEmpty();
+            assertThat(clprEndpointManifestRepository.findAll()).isEmpty();
+            assertThat(clprLedgerConfigurationRepository.findAll()).isEmpty();
+            assertThat(clprMaintenanceRepository.findAll()).isEmpty();
+            assertThat(clprMessageRepository.findAll()).isEmpty();
+        } finally {
+            persist.setClpr(currentEnabledValue);
+        }
     }
 
     @Test
@@ -385,12 +800,14 @@ final class SqlEntityListenerTest extends ImporterIntegrationTest {
     @Test
     void onContractStateMigrateTrue() {
         // given
-        var builder = domainBuilder.contractStateChange().customize(c -> c.contractId(1000)
-                .consensusTimestamp(1L)
-                .migration(true)
-                .slot(new byte[] {1})
-                .valueRead("a".getBytes())
-                .valueWritten(null));
+        var builder = domainBuilder
+                .contractStateChange()
+                .customize(c -> c.contractId(1000)
+                        .consensusTimestamp(1L)
+                        .migration(true)
+                        .slot(new byte[] {1})
+                        .valueRead("a".getBytes())
+                        .valueWritten(null));
 
         var contractStateChange1Create = builder.get();
         var contractStateChange1Update = builder.customize(
@@ -1349,23 +1766,27 @@ final class SqlEntityListenerTest extends ImporterIntegrationTest {
         if (commitIndex > 1) {
             completeFileAndCommit();
             assertThat(ledgerRepository.findAll()).containsExactlyInAnyOrder(ledgerAUpdate1, ledgerBUpdate1);
+            assertThat(findHistory(Ledger.class)).isEmpty();
         }
 
         // when
         var ledgerAUpdate2 = domainBuilder
                 .ledger()
-                .customize(l -> l.ledgerId(ledgerAUpdate1.getLedgerId()))
+                .customize(l -> l.ledgerId(ArrayUtils.clone(ledgerAUpdate1.getLedgerId())))
                 .get();
         var ledgerBUpdate2 = domainBuilder
                 .ledger()
-                .customize(l -> l.ledgerId(ledgerBUpdate1.getLedgerId()))
+                .customize(l -> l.ledgerId(ArrayUtils.clone(ledgerBUpdate1.getLedgerId())))
                 .get();
         sqlEntityListener.onLedger(ledgerAUpdate2);
         sqlEntityListener.onLedger(ledgerBUpdate2);
         completeFileAndCommit();
 
         // then
+        ledgerAUpdate1.setTimestampUpper(ledgerAUpdate2.getTimestampLower());
+        ledgerBUpdate1.setTimestampUpper(ledgerBUpdate2.getTimestampLower());
         assertThat(ledgerRepository.findAll()).containsExactlyInAnyOrder(ledgerAUpdate2, ledgerBUpdate2);
+        assertThat(findHistory(Ledger.class)).containsExactlyInAnyOrder(ledgerAUpdate1, ledgerBUpdate1);
     }
 
     @Test
@@ -2260,6 +2681,25 @@ final class SqlEntityListenerTest extends ImporterIntegrationTest {
     }
 
     @Test
+    void onNodeStakeDuplicate() {
+        // given
+        var nodeStake1 = domainBuilder.nodeStake().get();
+        var nodeStake2 = domainBuilder
+                .nodeStake()
+                .customize(n ->
+                        n.consensusTimestamp(nodeStake1.getConsensusTimestamp()).nodeId(nodeStake1.getNodeId()))
+                .get();
+
+        // when
+        sqlEntityListener.onNodeStake(nodeStake1);
+        sqlEntityListener.onNodeStake(nodeStake2);
+        completeFileAndCommit();
+
+        // then
+        assertThat(nodeStakeRepository.findAll()).containsExactlyInAnyOrder(nodeStake2);
+    }
+
+    @Test
     void onPrng() {
         var prng = domainBuilder.prng().get();
         var prng2 = domainBuilder
@@ -2495,6 +2935,27 @@ final class SqlEntityListenerTest extends ImporterIntegrationTest {
         // then
         assertThat(tokenRepository.findAll()).containsExactlyInAnyOrder(token1, token2);
         assertThat(findHistory(Token.class)).isEmpty();
+    }
+
+    @Test
+    void onTokenEmptyTreasury() {
+        // given
+        final var tokenCreate = domainBuilder.token().get();
+        final var tokenUpdate = tokenCreate.toBuilder()
+                .timestampRange(Range.atLeast(tokenCreate.getTimestampLower() + 1))
+                .treasuryAccountId(EntityId.EMPTY)
+                .build();
+        final var tokenMerged = tokenUpdate.toBuilder()
+                .treasuryAccountId(tokenCreate.getTreasuryAccountId())
+                .build();
+
+        // when
+        sqlEntityListener.onToken(tokenCreate);
+        sqlEntityListener.onToken(tokenUpdate);
+        completeFileAndCommit();
+
+        // then
+        assertThat(tokenRepository.findAll()).containsExactly(tokenMerged);
     }
 
     @Test
@@ -3155,6 +3616,27 @@ final class SqlEntityListenerTest extends ImporterIntegrationTest {
     }
 
     @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void onTokenAirdropSameTimestamp(CapturedOutput output) {
+        final var timestamp = domainBuilder.timestamp();
+        final var first = domainBuilder
+                .tokenAirdrop(TokenTypeEnum.FUNGIBLE_COMMON)
+                .customize(a -> a.amount(5L).timestampRange(Range.atLeast(timestamp)))
+                .get();
+        final var second = first.toBuilder().amount(7L).build();
+
+        sqlEntityListener.onTokenAirdrop(first);
+        sqlEntityListener.onTokenAirdrop(second);
+        completeFileAndCommit();
+
+        assertThat(tokenAirdropRepository.findAll()).containsExactly(second);
+        assertThat(findHistory(TokenAirdrop.class)).isEmpty();
+        assertThat(output.getAll())
+                .contains("Recoverable error. Duplicate token airdrop in the transaction record at consensus timestamp "
+                        + timestamp);
+    }
+
+    @Test
     void onTokenAirdrop() {
         // given
         var tokenAirdrop =
@@ -3185,6 +3667,164 @@ final class SqlEntityListenerTest extends ImporterIntegrationTest {
         assertThat(findHistory(TokenAirdrop.class)).containsExactly(tokenAirdrop);
         updatedAmountAirdrop.setAmount(newAmount);
         assertThat(tokenAirdropRepository.findAll()).containsExactlyInAnyOrder(updatedAmountAirdrop, tokenAirdrop2);
+    }
+
+    @ParameterizedTest
+    @CsvSource(textBlock = """
+            PENDING,   130
+            CANCELLED, 30
+            CLAIMED,   30
+            ,          30
+            """)
+    void onTokenAirdropAmountChange(TokenAirdropStateEnum existingState, long expectedAmount) {
+        // given
+        final var existing = domainBuilder
+                .tokenAirdrop(TokenTypeEnum.FUNGIBLE_COMMON)
+                .customize(a -> a.amount(100L).state(existingState))
+                .get();
+        if (existingState != null) {
+            tokenAirdropRepository.save(existing);
+        }
+
+        // when
+        final var change = getTokenAirdrop(existing, TokenAirdropStateEnum.PENDING, -30L);
+        sqlEntityListener.onTokenAirdrop(change);
+        completeFileAndCommit();
+
+        // then
+        final var expected = change.toBuilder().amount(expectedAmount).build();
+        assertThat(tokenAirdropRepository.findAll()).containsExactly(expected);
+        if (existingState != null) {
+            existing.setTimestampUpper(change.getTimestampLower());
+            assertThat(findHistory(TokenAirdrop.class)).containsExactly(existing);
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = TokenAirdropStateEnum.class,
+            names = {"CANCELLED", "CLAIMED"})
+    void onTokenAirdropAmountChangeBeforeStateUpdate(TokenAirdropStateEnum state) {
+        // given
+        final var existing = domainBuilder
+                .tokenAirdrop(TokenTypeEnum.FUNGIBLE_COMMON)
+                .customize(a -> a.amount(100L))
+                .persist();
+
+        // when an atomic batch airdrops 30 whose total is untracked, cancels / claims, then airdrops 200
+        final var airdrop = getTokenAirdrop(existing, TokenAirdropStateEnum.PENDING, -30L);
+        final var update = getTokenAirdrop(existing, state, null);
+        final var reAirdrop = getTokenAirdrop(existing, TokenAirdropStateEnum.PENDING, 200L);
+        final var expectedAirdrop = airdrop.toBuilder()
+                .amount(130L)
+                .timestampRange(Range.closedOpen(airdrop.getTimestampLower(), update.getTimestampLower()))
+                .build();
+        final var expectedUpdate = update.toBuilder()
+                .amount(130L)
+                .timestampRange(Range.closedOpen(update.getTimestampLower(), reAirdrop.getTimestampLower()))
+                .build();
+        final var expectedReAirdrop = reAirdrop.toBuilder().build();
+        sqlEntityListener.onTokenAirdrop(airdrop);
+        sqlEntityListener.onTokenAirdrop(update);
+        sqlEntityListener.onTokenAirdrop(reAirdrop);
+        completeFileAndCommit();
+
+        // then
+        existing.setTimestampUpper(airdrop.getTimestampLower());
+        assertThat(tokenAirdropRepository.findAll()).containsExactly(expectedReAirdrop);
+        assertThat(findHistory(TokenAirdrop.class))
+                .containsExactlyInAnyOrder(existing, expectedAirdrop, expectedUpdate);
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = TokenAirdropStateEnum.class,
+            names = {"CANCELLED", "CLAIMED"})
+    void onTokenAirdropAmountChangeAfterStateUpdate(TokenAirdropStateEnum state) {
+        // given
+        final var existing = domainBuilder
+                .tokenAirdrop(TokenTypeEnum.FUNGIBLE_COMMON)
+                .customize(a -> a.amount(100L))
+                .persist();
+
+        // when an atomic batch cancels / claims, then airdrops 40 and 60, so the total is untracked
+        final var update = getTokenAirdrop(existing, state, null);
+        final var airdrop1 = getTokenAirdrop(existing, TokenAirdropStateEnum.PENDING, -40L);
+        final var airdrop2 = getTokenAirdrop(existing, TokenAirdropStateEnum.PENDING, -60L);
+        final var expectedUpdate = update.toBuilder()
+                .amount(100L)
+                .timestampRange(Range.closedOpen(update.getTimestampLower(), airdrop1.getTimestampLower()))
+                .build();
+        final var expectedAirdrop1 = airdrop1.toBuilder()
+                .amount(40L)
+                .timestampRange(Range.closedOpen(airdrop1.getTimestampLower(), airdrop2.getTimestampLower()))
+                .build();
+        final var expectedAirdrop2 = airdrop2.toBuilder().amount(100L).build();
+        sqlEntityListener.onTokenAirdrop(update);
+        sqlEntityListener.onTokenAirdrop(airdrop1);
+        sqlEntityListener.onTokenAirdrop(airdrop2);
+        completeFileAndCommit();
+
+        // then
+        existing.setTimestampUpper(update.getTimestampLower());
+        assertThat(tokenAirdropRepository.findAll()).containsExactly(expectedAirdrop2);
+        assertThat(findHistory(TokenAirdrop.class))
+                .containsExactlyInAnyOrder(existing, expectedUpdate, expectedAirdrop1);
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = TokenAirdropStateEnum.class,
+            names = {"CANCELLED", "CLAIMED"})
+    void onTokenAirdropAmountChangeThenStateUpdate(TokenAirdropStateEnum state) {
+        // given
+        final var existing = domainBuilder
+                .tokenAirdrop(TokenTypeEnum.FUNGIBLE_COMMON)
+                .customize(a -> a.amount(100L))
+                .persist();
+
+        // when an atomic batch airdrops 30 whose total is untracked, then cancels / claims
+        final var airdrop = getTokenAirdrop(existing, TokenAirdropStateEnum.PENDING, -30L);
+        final var update = getTokenAirdrop(existing, state, null);
+        final var expectedAirdrop = airdrop.toBuilder()
+                .amount(130L)
+                .timestampRange(Range.closedOpen(airdrop.getTimestampLower(), update.getTimestampLower()))
+                .build();
+        final var expectedUpdate = update.toBuilder().amount(130L).build();
+        sqlEntityListener.onTokenAirdrop(airdrop);
+        sqlEntityListener.onTokenAirdrop(update);
+        completeFileAndCommit();
+
+        // then
+        existing.setTimestampUpper(airdrop.getTimestampLower());
+        assertThat(tokenAirdropRepository.findAll()).containsExactly(expectedUpdate);
+        assertThat(findHistory(TokenAirdrop.class)).containsExactlyInAnyOrder(existing, expectedAirdrop);
+    }
+
+    @Test
+    void onTokenAirdropAmountChangeAccumulated() {
+        // given
+        final var existing = domainBuilder
+                .tokenAirdrop(TokenTypeEnum.FUNGIBLE_COMMON)
+                .customize(a -> a.amount(100L))
+                .persist();
+
+        // when two untracked airdrops in one batch, both resolved against the existing amount
+        final var airdrop1 = getTokenAirdrop(existing, TokenAirdropStateEnum.PENDING, -30L);
+        final var airdrop2 = getTokenAirdrop(existing, TokenAirdropStateEnum.PENDING, -20L);
+        final var expectedAirdrop1 = airdrop1.toBuilder()
+                .amount(130L)
+                .timestampRange(Range.closedOpen(airdrop1.getTimestampLower(), airdrop2.getTimestampLower()))
+                .build();
+        final var expectedAirdrop2 = airdrop2.toBuilder().amount(150L).build();
+        sqlEntityListener.onTokenAirdrop(airdrop1);
+        sqlEntityListener.onTokenAirdrop(airdrop2);
+        completeFileAndCommit();
+
+        // then
+        existing.setTimestampUpper(airdrop1.getTimestampLower());
+        assertThat(tokenAirdropRepository.findAll()).containsExactly(expectedAirdrop2);
+        assertThat(findHistory(TokenAirdrop.class)).containsExactlyInAnyOrder(existing, expectedAirdrop1);
     }
 
     @ParameterizedTest
@@ -4284,6 +4924,17 @@ final class SqlEntityListenerTest extends ImporterIntegrationTest {
 
         assertThat(hookRepository.findAll()).containsExactly(expectedHook);
         assertThat(findHistory(Hook.class)).isEmpty(); // no history for new record
+    }
+
+    private TokenAirdrop getTokenAirdrop(TokenAirdrop existing, TokenAirdropStateEnum state, Long amount) {
+        return domainBuilder
+                .tokenAirdrop(TokenTypeEnum.FUNGIBLE_COMMON)
+                .customize(a -> a.amount(amount)
+                        .receiverAccountId(existing.getReceiverAccountId())
+                        .senderAccountId(existing.getSenderAccountId())
+                        .state(state)
+                        .tokenId(existing.getTokenId()))
+                .get();
     }
 
     private TokenAccount getTokenAccount(

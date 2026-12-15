@@ -305,7 +305,268 @@ final class RecordFileParserTest extends AbstractStreamFileParserTest<RecordFile
     }
 
     @Test
-    void wrongNonceEthereumTransactionDoesNotConsumeEvmIndex() {
+    void evmTransactionIndexForHookChainSiblings() {
+        // given
+        when(dateRangeCalculator.getFilter(parserProperties.getStreamType())).thenReturn(DateRangeFilter.all());
+
+        final long timestamp = ++count;
+        final var cryptoTransfer = cryptoTransferRecordItem(timestamp);
+        final var hookContractId = ContractID.newBuilder()
+                .setContractNum(RecordItem.HOOK_CONTRACT_NUM)
+                .build();
+        final var hookExecution = hookContractCall(hookContractId, timestamp + 1, timestamp, 1, cryptoTransfer);
+        final var firstSibling = hookContractCall(contractId(), timestamp + 2, timestamp, 2, hookExecution);
+        // walks back past firstSibling to the hook execution
+        final var secondSibling = hookContractCall(contractId(), timestamp + 3, timestamp, 3, firstSibling);
+        final var nonContractSibling = cryptoTransferChild(timestamp + 4, timestamp, 4, secondSibling);
+        // the walk stops at nonContractSibling, so this one isn't part of the hook chain
+        final var afterBreak = hookContractCall(contractId(), timestamp + 5, timestamp, 5, nonContractSibling);
+
+        final var items =
+                List.of(cryptoTransfer, hookExecution, firstSibling, secondSibling, nonContractSibling, afterBreak);
+        final var recordFile = getStreamFile(items, timestamp);
+
+        // when
+        parser.parse(recordFile);
+
+        // then
+        assertAll(
+                () -> assertThat(cryptoTransfer.getEvmTransactionIndex()).isNull(),
+                () -> assertThat(hookExecution.getEvmTransactionIndex()).isZero(),
+                () -> assertThat(firstSibling.getEvmTransactionIndex()).isZero(),
+                () -> assertThat(secondSibling.getEvmTransactionIndex()).isZero(),
+                () -> assertThat(nonContractSibling.getEvmTransactionIndex()).isNull(),
+                () -> assertThat(afterBreak.getEvmTransactionIndex()).isEqualTo(1));
+    }
+
+    @Test
+    void atomicBatchInnerCallAfterHookChainClaimsOwnEvmTransactionIndex() {
+        // given
+        when(dateRangeCalculator.getFilter(parserProperties.getStreamType())).thenReturn(DateRangeFilter.all());
+
+        final long timestamp = ++count;
+        final var batch = recordItemBuilder
+                .atomicBatch()
+                .record(r -> r.setConsensusTimestamp(Timestamp.newBuilder().setNanos((int) timestamp)))
+                .build();
+        final var innerCryptoTransfer = cryptoTransferChild(timestamp + 1, timestamp, 0, batch);
+        final var hookContractId = ContractID.newBuilder()
+                .setContractNum(RecordItem.HOOK_CONTRACT_NUM)
+                .build();
+        final var hookExecution =
+                hookContractCall(hookContractId, timestamp + 2, timestamp + 1, 1, innerCryptoTransfer);
+        final var hookChild = hookContractCall(contractId(), timestamp + 3, timestamp + 1, 2, hookExecution);
+        // user-signed inner transaction after the hook chain, not an effect of the hook
+        final var innerContractCall = hookContractCall(contractId(), timestamp + 4, timestamp, 0, hookChild);
+
+        final var items = List.of(batch, innerCryptoTransfer, hookExecution, hookChild, innerContractCall);
+        final var recordFile = getStreamFile(items, timestamp);
+
+        // when
+        parser.parse(recordFile);
+
+        // then
+        assertAll(
+                () -> assertThat(hookExecution.getEvmTransactionIndex()).isZero(),
+                () -> assertThat(hookExecution.isEvmChild()).isFalse(),
+                () -> assertThat(hookChild.getEvmTransactionIndex()).isZero(),
+                () -> assertThat(hookChild.isEvmChild()).isTrue(),
+                () -> assertThat(innerContractCall.getContractRelatedParent()).isNull(),
+                () -> assertThat(innerContractCall.getEvmTransactionIndex()).isEqualTo(1),
+                () -> assertThat(innerContractCall.isEvmChild()).isFalse());
+    }
+
+    @Test
+    void scheduledCallEffectsInheritScheduledCallEvmIndex() {
+        // given
+        // The effects are parented to the ScheduleSign, not to the scheduled call
+        when(dateRangeCalculator.getFilter(parserProperties.getStreamType())).thenReturn(DateRangeFilter.all());
+
+        final long timestamp = ++count;
+        final var scheduleSign = recordItemBuilder
+                .scheduleSign()
+                .record(builder ->
+                        builder.setConsensusTimestamp(Timestamp.newBuilder().setNanos((int) timestamp)))
+                .build();
+        final var scheduledCall =
+                scheduledContractCall(contractFunctionResult(227547L, new byte[] {1}), timestamp + 1, 0);
+        final var cryptoTransferEffect = precompileChild(
+                recordItemBuilder.cryptoTransfer(),
+                contractFunctionResult(15284L, new byte[] {2}),
+                timestamp + 2,
+                timestamp,
+                1,
+                scheduledCall);
+        final var contractCallEffect = precompileChild(
+                recordItemBuilder.contractCall(),
+                contractFunctionResult(2607L, new byte[] {3}),
+                timestamp + 3,
+                timestamp,
+                2,
+                cryptoTransferEffect);
+        final var contractCallItem = contractCall(contractFunctionResult(2000L, new byte[] {4}), timestamp + 4, 0);
+
+        final var items =
+                List.of(scheduleSign, scheduledCall, cryptoTransferEffect, contractCallEffect, contractCallItem);
+        final var recordFile = getStreamFile(items, timestamp);
+
+        // when
+        parser.parse(recordFile);
+
+        // then
+        assertAll(
+                () -> assertThat(scheduleSign.getEvmTransactionIndex()).isNull(),
+                () -> assertThat(scheduledCall.getEvmTransactionIndex()).isZero(),
+                () -> assertThat(cryptoTransferEffect.getEvmTransactionIndex()).isZero(),
+                () -> assertThat(contractCallEffect.getEvmTransactionIndex()).isZero(),
+                () -> assertThat(contractCallItem.getEvmTransactionIndex()).isEqualTo(1));
+    }
+
+    @Test
+    void atomicBatchInnerCallAfterScheduledCallClaimsOwnEvmTransactionIndex() {
+        // given
+        when(dateRangeCalculator.getFilter(parserProperties.getStreamType())).thenReturn(DateRangeFilter.all());
+
+        final long timestamp = ++count;
+        final var batch = recordItemBuilder
+                .atomicBatch()
+                .record(r -> r.setConsensusTimestamp(Timestamp.newBuilder().setNanos((int) timestamp)))
+                .build();
+        final var innerScheduleSign = recordItemBuilder
+                .scheduleSign()
+                .record(r -> r.setConsensusTimestamp(Timestamp.newBuilder().setNanos((int) timestamp + 1))
+                        .setParentConsensusTimestamp(Timestamp.newBuilder().setNanos((int) timestamp)))
+                .recordItem(r -> r.previous(batch))
+                .build();
+        final var scheduledCall =
+                scheduledContractCall(contractFunctionResult(227547L, new byte[] {1}), timestamp + 2, 0);
+        final var scheduledCallEffect = precompileChild(
+                recordItemBuilder.cryptoTransfer(),
+                contractFunctionResult(15284L, new byte[] {2}),
+                timestamp + 3,
+                timestamp + 1,
+                1,
+                scheduledCall);
+        // user-signed inner transaction after the scheduled call, not an effect of it
+        final var innerContractCall = hookContractCall(contractId(), timestamp + 4, timestamp, 0, scheduledCallEffect);
+
+        final var items = List.of(batch, innerScheduleSign, scheduledCall, scheduledCallEffect, innerContractCall);
+        final var recordFile = getStreamFile(items, timestamp);
+
+        // when
+        parser.parse(recordFile);
+
+        // then
+        assertAll(
+                () -> assertThat(scheduledCall.getEvmTransactionIndex()).isZero(),
+                () -> assertThat(scheduledCallEffect.getEvmTransactionIndex()).isZero(),
+                () -> assertThat(scheduledCallEffect.isEvmChild()).isTrue(),
+                () -> assertThat(innerContractCall.getEvmTransactionIndex()).isEqualTo(1),
+                () -> assertThat(innerContractCall.isEvmChild()).isFalse());
+    }
+
+    @Test
+    void scheduledExecutionsClaimOwnEvmTransactionIndex() {
+        // given
+        // a scheduled execution has a non-zero nonce and no parent in the record stream, so it's a root of its own
+        when(dateRangeCalculator.getFilter(parserProperties.getStreamType())).thenReturn(DateRangeFilter.all());
+
+        final long timestamp = ++count;
+        final var firstScheduled = scheduledContractCall(contractFunctionResult(1000L, new byte[] {1}), timestamp, 53);
+        final var root = contractCall(contractFunctionResult(2000L, new byte[] {2}), timestamp + 1, 0);
+        final var secondScheduled =
+                scheduledContractCall(contractFunctionResult(3000L, new byte[] {3}), timestamp + 2, 106);
+
+        final var items = List.of(firstScheduled, root, secondScheduled);
+        final var recordFile = getStreamFile(items, timestamp);
+
+        // when
+        parser.parse(recordFile);
+
+        // then
+        assertAll(
+                () -> assertThat(firstScheduled.getEvmTransactionIndex()).isZero(),
+                () -> assertThat(root.getEvmTransactionIndex()).isEqualTo(1),
+                () -> assertThat(secondScheduled.getEvmTransactionIndex()).isEqualTo(2));
+    }
+
+    @Test
+    void twoRootsEachWithChildrenGetDistinctSharedIndices() {
+        // given
+        when(dateRangeCalculator.getFilter(parserProperties.getStreamType())).thenReturn(DateRangeFilter.all());
+
+        final long timestamp = ++count;
+        final var firstRoot = contractCall(contractFunctionResult(1000L, new byte[] {1}), timestamp, 0);
+        final var firstChild = contractCreateChild(
+                contractFunctionResult(2000L, new byte[] {2}), timestamp + 1, timestamp, 1, firstRoot);
+        final var secondRoot = contractCall(contractFunctionResult(3000L, new byte[] {3}), timestamp + 2, 0);
+        final var secondChild = contractCreateChild(
+                contractFunctionResult(4000L, new byte[] {4}), timestamp + 3, timestamp + 2, 1, secondRoot);
+        final var secondChild2 = contractCreateChild(
+                contractFunctionResult(5000L, new byte[] {5}), timestamp + 4, timestamp + 2, 2, secondChild);
+
+        final var items = List.of(firstRoot, firstChild, secondRoot, secondChild, secondChild2);
+        final var recordFile = getStreamFile(items, timestamp);
+
+        // when
+        parser.parse(recordFile);
+
+        // then
+        assertAll(
+                () -> assertThat(firstRoot.getEvmTransactionIndex()).isZero(),
+                () -> assertThat(firstChild.getEvmTransactionIndex()).isZero(),
+                () -> assertThat(secondRoot.getEvmTransactionIndex()).isEqualTo(1),
+                () -> assertThat(secondChild.getEvmTransactionIndex()).isEqualTo(1),
+                () -> assertThat(secondChild2.getEvmTransactionIndex()).isEqualTo(1));
+    }
+
+    @Test
+    void precompileDispatchedChildrenOfDifferentTypesInheritRootIndex() {
+        // given
+        // Mirrors a real mainnet transaction: root CONTRACTCALL nonce 0 dispatches precompile-triggered
+        // TOKENASSOCIATE/TOKENMINT/CRYPTOTRANSFER children at nonce 1-3, each with its own embedded contract result
+        when(dateRangeCalculator.getFilter(parserProperties.getStreamType())).thenReturn(DateRangeFilter.all());
+
+        final long timestamp = ++count;
+        final var root = contractCall(contractFunctionResult(1000L, new byte[] {1}), timestamp, 0);
+        final var tokenAssociateChild = precompileChild(
+                recordItemBuilder.tokenAssociate(),
+                contractFunctionResult(500L, new byte[] {2}),
+                timestamp + 1,
+                timestamp,
+                1,
+                root);
+        final var tokenMintChild = precompileChild(
+                recordItemBuilder.tokenMint(),
+                contractFunctionResult(600L, new byte[] {3}),
+                timestamp + 2,
+                timestamp,
+                2,
+                tokenAssociateChild);
+        final var cryptoTransferChild = precompileChild(
+                recordItemBuilder.cryptoTransfer(),
+                contractFunctionResult(700L, new byte[] {4}),
+                timestamp + 3,
+                timestamp,
+                3,
+                tokenMintChild);
+
+        final var items = List.of(root, tokenAssociateChild, tokenMintChild, cryptoTransferChild);
+        final var recordFile = getStreamFile(items, timestamp);
+
+        // when
+        parser.parse(recordFile);
+
+        // then
+        assertAll(
+                () -> assertThat(root.getEvmTransactionIndex()).isZero(),
+                () -> assertThat(tokenAssociateChild.getEvmTransactionIndex()).isZero(),
+                () -> assertThat(tokenMintChild.getEvmTransactionIndex()).isZero(),
+                () -> assertThat(cryptoTransferChild.getEvmTransactionIndex()).isZero());
+    }
+
+    @Test
+    void positiveGasUsedConsumesEvmIndexRegardlessOfStatus() {
         // given
         when(dateRangeCalculator.getFilter(parserProperties.getStreamType())).thenReturn(DateRangeFilter.all());
 
@@ -329,7 +590,187 @@ final class RecordFileParserTest extends AbstractStreamFileParserTest<RecordFile
 
         // then
         assertAll(
+                () -> assertThat(wrongNonceItem.getEvmTransactionIndex()).isZero(),
+                () -> assertThat(contractCallItem.getEvmTransactionIndex()).isEqualTo(1));
+    }
+
+    @Test
+    void zeroGasUsedDoesNotConsumeEvmIndex() {
+        // given
+        when(dateRangeCalculator.getFilter(parserProperties.getStreamType())).thenReturn(DateRangeFilter.all());
+
+        final long timestamp = ++count;
+        final var contractFunctionResult = contractFunctionResult(0L, new byte[] {1});
+        final var wrongNonceItem = recordItemBuilder
+                .ethereumTransaction(true)
+                .record(builder -> builder.setContractCallResult(contractFunctionResult)
+                        .setConsensusTimestamp(Timestamp.newBuilder().setNanos((int) timestamp))
+                        .setReceipt(TransactionReceipt.newBuilder()
+                                .setStatus(ResponseCodeEnum.WRONG_NONCE)
+                                .build()))
+                .build();
+        final var contractCallItem = contractCall(contractFunctionResult(2000L, new byte[] {2}), timestamp + 1, 0);
+
+        final var items = List.of(wrongNonceItem, contractCallItem);
+        final var recordFile = getStreamFile(items, timestamp);
+
+        // when
+        parser.parse(recordFile);
+
+        // then
+        assertAll(
                 () -> assertThat(wrongNonceItem.getEvmTransactionIndex()).isNull(),
+                () -> assertThat(contractCallItem.getEvmTransactionIndex()).isZero());
+    }
+
+    @Test
+    void childrenOfZeroGasCallInheritNullEvmIndex() {
+        // given
+        // A failed call with no gas used still has precompile children with gas
+        when(dateRangeCalculator.getFilter(parserProperties.getStreamType())).thenReturn(DateRangeFilter.all());
+
+        final long timestamp = ++count;
+        final var failedCall = contractCall(contractFunctionResult(0L, new byte[] {1}), timestamp, 0);
+        final var tokenMintChild = precompileChild(
+                recordItemBuilder.tokenMint(),
+                contractFunctionResult(14121L, new byte[] {2}),
+                timestamp + 1,
+                timestamp,
+                1,
+                failedCall);
+        final var cryptoTransferChild = precompileChild(
+                recordItemBuilder.cryptoTransfer(),
+                contractFunctionResult(13148L, new byte[] {3}),
+                timestamp + 2,
+                timestamp,
+                2,
+                tokenMintChild);
+        final var contractCallItem = contractCall(contractFunctionResult(2000L, new byte[] {4}), timestamp + 3, 0);
+
+        final var items = List.of(failedCall, tokenMintChild, cryptoTransferChild, contractCallItem);
+        final var recordFile = getStreamFile(items, timestamp);
+
+        // when
+        parser.parse(recordFile);
+
+        // then
+        assertAll(
+                () -> assertThat(failedCall.getEvmTransactionIndex()).isNull(),
+                () -> assertThat(tokenMintChild.getEvmTransactionIndex()).isNull(),
+                () -> assertThat(cryptoTransferChild.getEvmTransactionIndex()).isNull(),
+                () -> assertThat(contractCallItem.getEvmTransactionIndex()).isZero());
+    }
+
+    @Test
+    void childrenOfCallWithoutContractResultInheritNullEvmIndex() {
+        // given
+        // A failed call without a ContractFunctionResult still has precompile children
+        when(dateRangeCalculator.getFilter(parserProperties.getStreamType())).thenReturn(DateRangeFilter.all());
+
+        final long timestamp = ++count;
+        final var failedCall = recordItemBuilder
+                .contractCall()
+                .record(builder -> builder.clearContractCallResult()
+                        .setConsensusTimestamp(Timestamp.newBuilder().setNanos((int) timestamp))
+                        .setReceipt(TransactionReceipt.newBuilder()
+                                .setStatus(ResponseCodeEnum.INVALID_ALIAS_KEY)
+                                .build()))
+                .build();
+        final var cryptoTransferChild = precompileChild(
+                recordItemBuilder.cryptoTransfer(),
+                contractFunctionResult(13292L, new byte[] {2}),
+                timestamp + 1,
+                timestamp,
+                1,
+                failedCall);
+        final var contractCallChild = precompileChild(
+                recordItemBuilder.contractCall(),
+                contractFunctionResult(100L, new byte[] {3}),
+                timestamp + 2,
+                timestamp,
+                2,
+                cryptoTransferChild);
+        final var contractCallItem = contractCall(contractFunctionResult(2000L, new byte[] {4}), timestamp + 3, 0);
+
+        final var items = List.of(failedCall, cryptoTransferChild, contractCallChild, contractCallItem);
+        final var recordFile = getStreamFile(items, timestamp);
+
+        // when
+        parser.parse(recordFile);
+
+        // then
+        assertAll(
+                () -> assertThat(failedCall.getEvmTransactionIndex()).isNull(),
+                () -> assertThat(cryptoTransferChild.getEvmTransactionIndex()).isNull(),
+                () -> assertThat(contractCallChild.getEvmTransactionIndex()).isNull(),
+                () -> assertThat(contractCallItem.getEvmTransactionIndex()).isZero());
+    }
+
+    @Test
+    void precompileEmbeddedContractResultOnNonEvmTypeConsumesEvmIndex() {
+        // given
+        // e.g. an HTS TokenMint whose record embeds a ContractFunctionResult from a triggered precompile call
+        when(dateRangeCalculator.getFilter(parserProperties.getStreamType())).thenReturn(DateRangeFilter.all());
+
+        final long timestamp = ++count;
+        final var precompileItem = precompileRecordItem(contractFunctionResult(1000L, new byte[] {1}), timestamp);
+        final var contractCallItem = contractCall(contractFunctionResult(2000L, new byte[] {2}), timestamp + 1, 0);
+
+        final var items = List.of(precompileItem, contractCallItem);
+        final var recordFile = getStreamFile(items, timestamp);
+
+        // when
+        parser.parse(recordFile);
+
+        // then
+        assertAll(
+                () -> assertThat(precompileItem.getEvmTransactionIndex()).isZero(),
+                () -> assertThat(contractCallItem.getEvmTransactionIndex()).isEqualTo(1));
+    }
+
+    @Test
+    void precompileEmbeddedZeroGasContractResultOnNonEvmTypeDoesNotConsumeEvmIndex() {
+        // given
+        when(dateRangeCalculator.getFilter(parserProperties.getStreamType())).thenReturn(DateRangeFilter.all());
+
+        final long timestamp = ++count;
+        final var precompileItem = precompileRecordItem(contractFunctionResult(0L, new byte[] {1}), timestamp);
+        final var contractCallItem = contractCall(contractFunctionResult(2000L, new byte[] {2}), timestamp + 1, 0);
+
+        final var items = List.of(precompileItem, contractCallItem);
+        final var recordFile = getStreamFile(items, timestamp);
+
+        // when
+        parser.parse(recordFile);
+
+        // then
+        assertAll(
+                () -> assertThat(precompileItem.getEvmTransactionIndex()).isNull(),
+                () -> assertThat(contractCallItem.getEvmTransactionIndex()).isZero());
+    }
+
+    @Test
+    void noContractFunctionResultDoesNotConsumeEvmIndex() {
+        // given
+        when(dateRangeCalculator.getFilter(parserProperties.getStreamType())).thenReturn(DateRangeFilter.all());
+
+        final long timestamp = ++count;
+        final var noResultItem = recordItemBuilder
+                .contractCall()
+                .record(builder -> builder.clearContractCallResult()
+                        .setConsensusTimestamp(Timestamp.newBuilder().setNanos((int) timestamp)))
+                .build();
+        final var contractCallItem = contractCall(contractFunctionResult(2000L, new byte[] {2}), timestamp + 1, 0);
+
+        final var items = List.of(noResultItem, contractCallItem);
+        final var recordFile = getStreamFile(items, timestamp);
+
+        // when
+        parser.parse(recordFile);
+
+        // then
+        assertAll(
+                () -> assertThat(noResultItem.getEvmTransactionIndex()).isNull(),
                 () -> assertThat(contractCallItem.getEvmTransactionIndex()).isZero());
     }
 
@@ -343,6 +784,23 @@ final class RecordFileParserTest extends AbstractStreamFileParserTest<RecordFile
                 .contractCall(contractId)
                 .record(builder -> builder.setConsensusTimestamp(
                                 Timestamp.newBuilder().setNanos((int) timestamp))
+                        .setParentConsensusTimestamp(Timestamp.newBuilder().setNanos((int) parentTimestamp))
+                        .setTransactionID(TransactionID.newBuilder()
+                                .setNonce(transactionIdNonce)
+                                .build()))
+                .recordItem(r -> r.previous(previous))
+                .build();
+    }
+
+    private RecordItem precompileChild(
+            RecordItemBuilder.Builder<?> builder,
+            ContractFunctionResult contractFunctionResult,
+            long timestamp,
+            long parentTimestamp,
+            int transactionIdNonce,
+            RecordItem previous) {
+        return builder.record(record -> record.setContractCallResult(contractFunctionResult)
+                        .setConsensusTimestamp(Timestamp.newBuilder().setNanos((int) timestamp))
                         .setParentConsensusTimestamp(Timestamp.newBuilder().setNanos((int) parentTimestamp))
                         .setTransactionID(TransactionID.newBuilder()
                                 .setNonce(transactionIdNonce)
@@ -582,10 +1040,42 @@ final class RecordFileParserTest extends AbstractStreamFileParserTest<RecordFile
                 .build();
     }
 
+    private RecordItem contractCreateChild(
+            ContractFunctionResult contractFunctionResult,
+            long timestamp,
+            long parentTimestamp,
+            int transactionIdNonce,
+            RecordItem previous) {
+        return recordItemBuilder
+                .contractCreate()
+                .record(builder -> builder.setContractCreateResult(contractFunctionResult)
+                        .setConsensusTimestamp(Timestamp.newBuilder().setNanos((int) timestamp))
+                        .setParentConsensusTimestamp(Timestamp.newBuilder().setNanos((int) parentTimestamp))
+                        .setTransactionID(TransactionID.newBuilder()
+                                .setNonce(transactionIdNonce)
+                                .build()))
+                .recordItem(r -> r.previous(previous))
+                .build();
+    }
+
     private ContractFunctionResult contractFunctionResult(long gasUsed, byte[] logBloom) {
         return ContractFunctionResult.newBuilder()
                 .setGasUsed(gasUsed)
                 .setBloom(ByteString.copyFrom(logBloom))
+                .build();
+    }
+
+    private RecordItem cryptoTransferChild(
+            long timestamp, long parentTimestamp, int transactionIdNonce, RecordItem previous) {
+        return recordItemBuilder
+                .cryptoTransfer()
+                .record(builder -> builder.clearContractCallResult()
+                        .setConsensusTimestamp(Timestamp.newBuilder().setNanos((int) timestamp))
+                        .setParentConsensusTimestamp(Timestamp.newBuilder().setNanos((int) parentTimestamp))
+                        .setTransactionID(TransactionID.newBuilder()
+                                .setNonce(transactionIdNonce)
+                                .build()))
+                .recordItem(r -> r.previous(previous))
                 .build();
     }
 
@@ -607,6 +1097,41 @@ final class RecordFileParserTest extends AbstractStreamFileParserTest<RecordFile
         return RecordItem.builder()
                 .transactionRecord(transactionRecord)
                 .transaction(transaction)
+                .build();
+    }
+
+    private RecordItem precompileRecordItem(ContractFunctionResult contractFunctionResult, long timestamp) {
+        CryptoTransferTransactionBody cryptoTransfer =
+                CryptoTransferTransactionBody.newBuilder().build();
+        TransactionBody transactionBody =
+                TransactionBody.newBuilder().setCryptoTransfer(cryptoTransfer).build();
+        TransactionRecord transactionRecord = TransactionRecord.newBuilder()
+                .setConsensusTimestamp(Timestamp.newBuilder().setNanos((int) timestamp))
+                .setContractCallResult(contractFunctionResult)
+                .build();
+        SignedTransaction signedTransaction = SignedTransaction.newBuilder()
+                .setBodyBytes(transactionBody.toByteString())
+                .setSigMap(SignatureMap.newBuilder().build())
+                .build();
+        Transaction transaction = Transaction.newBuilder()
+                .setSignedTransactionBytes(signedTransaction.toByteString())
+                .build();
+        return RecordItem.builder()
+                .transactionRecord(transactionRecord)
+                .transaction(transaction)
+                .build();
+    }
+
+    private RecordItem scheduledContractCall(
+            ContractFunctionResult contractFunctionResult, long timestamp, int transactionIdNonce) {
+        return recordItemBuilder
+                .contractCall()
+                .record(builder -> builder.setContractCallResult(contractFunctionResult)
+                        .setConsensusTimestamp(Timestamp.newBuilder().setNanos((int) timestamp))
+                        .setTransactionID(TransactionID.newBuilder()
+                                .setNonce(transactionIdNonce)
+                                .setScheduled(true)
+                                .build()))
                 .build();
     }
 

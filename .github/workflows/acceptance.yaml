@@ -8,8 +8,15 @@ on:
       - "main"
       - "release/**"
     paths:
+      - ".github/actions/run-e2e/**"
       - ".github/workflows/acceptance.yaml"
+      - "grpc/Dockerfile"
+      - "importer/Dockerfile"
+      - "monitor/Dockerfile"
+      - "rest/Dockerfile"
+      - "rest-java/Dockerfile"
       - "test/**"
+      - "web3/Dockerfile"
   push:
     branches:
       - "main"
@@ -46,7 +53,7 @@ jobs:
           - BLOCK
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@bf7454d06d71f1098171f2acdf0cd4708d7b5920 # v2.20.0
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -56,7 +63,7 @@ jobs:
           ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.branch || '' }}
 
       - name: Login to Docker Hub
-        uses: step-security/docker-login-action@bd6978fd4ef9a5f78130095b298b8a721afcb0d8 # v4.5.1
+        uses: step-security/docker-login-action@94581410a0d6e47c133c0c114034185395bf0a32 # v4.8.0
         if: vars.DOCKERHUB_USERNAME != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
@@ -76,5 +83,4 @@ jobs:
           DEFAULT_DURATION: "3s"
           DEFAULT_GRACEFUL_STOP: "1s"
           DEFAULT_VUS: 2
-          RUN_OPCODE_TESTS: "true"
         uses: ./.github/actions/k6

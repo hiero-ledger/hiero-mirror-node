@@ -3,11 +3,13 @@
 package org.hiero.mirror.common.domain.transaction;
 
 import static lombok.AccessLevel.PRIVATE;
+import static org.hiero.mirror.common.util.DomainUtils.logRecoverableError;
+import static org.hiero.mirror.common.util.DomainUtils.parseProtobuf;
 
 import com.google.protobuf.ByteString;
-import com.google.protobuf.InvalidProtocolBufferException;
 import com.hedera.services.stream.proto.TransactionSidecarRecord;
 import com.hederahashgraph.api.proto.java.ContractFunctionResult;
+import com.hederahashgraph.api.proto.java.PendingAirdropId;
 import com.hederahashgraph.api.proto.java.ResponseCodeEnum;
 import com.hederahashgraph.api.proto.java.SignatureMap;
 import com.hederahashgraph.api.proto.java.SignedTransaction;
@@ -45,6 +47,7 @@ import org.hiero.mirror.common.domain.entity.EntityTransaction;
 import org.hiero.mirror.common.domain.hook.AbstractHook;
 import org.hiero.mirror.common.exception.ProtobufException;
 import org.hiero.mirror.common.util.DomainUtils;
+import org.jspecify.annotations.Nullable;
 import org.springframework.data.util.Version;
 
 @Builder(buildMethodName = "buildInternal")
@@ -71,13 +74,27 @@ public class RecordItem implements StreamItem {
 
     private final Long accountEthereumNonce;
     private final boolean blockstream;
+
+    @Nullable
+    private final ClprContext clprContext;
+
     private final Long congestionPricingMultiplier;
+
+    @Nullable
+    private final String errorDetails;
+
     private final RecordItem hookParent;
     private final RecordItem parent;
     private final EntityId payerAccountId;
+    // Pending fungible airdrops whose total a block stream omits, their record amount is then the transaction's change
+    @Builder.Default
+    private final Set<PendingAirdropId> pendingAirdropAmountAbsent = Set.of();
+
     private final RecordItem previous;
     private final SignatureMap signatureMap;
     private final boolean successful;
+    // Set when a block stream omits the token total supply, the receipt's newTotalSupply is then not populated
+    private final boolean tokenTotalSupplyAbsent;
     private final Transaction transaction;
     private final TransactionBody transactionBody;
     private final int transactionIndex;
@@ -97,6 +114,11 @@ public class RecordItem implements StreamItem {
     @NonFinal
     @Setter
     private Integer evmTransactionIndex;
+
+    // Whether this item shares the EVM transaction of another item instead of being its own EVM transaction
+    @NonFinal
+    @Setter
+    private boolean evmChild;
 
     @NonFinal
     @Setter
@@ -147,16 +169,18 @@ public class RecordItem implements StreamItem {
     }
 
     public void addContractTransaction(EntityId entityId) {
-        if (EntityId.isEmpty(entityId)
-                || contractTransactionPredicate == null
-                || !contractTransactionPredicate.test(entityId)) {
+        // Explicitly allow empty entity IDs for failed transactions
+        if (contractTransactionPredicate == null || !contractTransactionPredicate.test(entityId)) {
             return;
         }
-        getContractTransactions().computeIfAbsent(entityId.getId(), key -> ContractTransaction.builder()
-                .entityId(key)
-                .payerAccountId(payerAccountId.getId())
-                .consensusTimestamp(consensusTimestamp)
-                .build());
+        getContractTransactions()
+                .computeIfAbsent(
+                        entityId.getId(),
+                        key -> ContractTransaction.builder()
+                                .entityId(key)
+                                .payerAccountId(payerAccountId.getId())
+                                .consensusTimestamp(consensusTimestamp)
+                                .build());
     }
 
     public void addEntityId(final EntityId entityId) {
@@ -193,9 +217,10 @@ public class RecordItem implements StreamItem {
                     .type(transactionType);
         }
 
-        getEntityTransactions().computeIfAbsent(entityId.getId(), id -> entityTransactionBuilder
-                .entityId(id)
-                .build());
+        getEntityTransactions()
+                .computeIfAbsent(
+                        entityId.getId(),
+                        id -> entityTransactionBuilder.entityId(id).build());
     }
 
     public Map<Long, EntityTransaction> getEntityTransactions() {
@@ -296,6 +321,11 @@ public class RecordItem implements StreamItem {
     }
 
     public RecordItem getContractRelatedParent() {
+        // A scheduled transaction is separate from its triggering transaction, even though in block stream its parent
+        // is set to the triggering transaction
+        if (transactionRecord.hasScheduleRef()) {
+            return null;
+        }
         if (hookParent != null) {
             return hookParent;
         }
@@ -309,7 +339,7 @@ public class RecordItem implements StreamItem {
         return transactionRecord.hasContractCreateResult() || transactionRecord.hasContractCallResult();
     }
 
-    private ContractFunctionResult getContractResult() {
+    public ContractFunctionResult getContractResult() {
         if (transactionRecord.hasContractCallResult()) {
             return transactionRecord.getContractCallResult();
         } else if (transactionRecord.hasContractCreateResult()) {
@@ -321,6 +351,7 @@ public class RecordItem implements StreamItem {
 
     public static class RecordItemBuilder {
 
+        private ClprContext.ClprContextBuilder clprContextBuilder;
         private TransactionRecord.Builder transactionRecordBuilder;
 
         public RecordItem build() {
@@ -328,14 +359,27 @@ public class RecordItem implements StreamItem {
                 transactionRecord = transactionRecordBuilder.build();
             }
 
+            if (clprContextBuilder != null) {
+                clprContext = clprContextBuilder.build();
+            }
+
             parseTransaction();
             this.consensusTimestamp = DomainUtils.timestampInNanosMax(transactionRecord.getConsensusTimestamp());
             this.parent = parseParent();
             this.hookParent = parsePossiblyHookContractRelatedParent();
-            this.payerAccountId = EntityId.of(transactionBody.getTransactionID().getAccountID());
+            this.payerAccountId = parsePayerAccountId();
             this.successful = parseSuccess();
             this.transactionType = parseTransactionType(transactionBody);
             return buildInternal();
+        }
+
+        public ClprContext.ClprContextBuilder clprContextBuilder() {
+            if (clprContextBuilder == null) {
+                clprContextBuilder = clprContext != null ? clprContext.toBuilder() : ClprContext.builder();
+                clprContext = null;
+            }
+
+            return clprContextBuilder;
         }
 
         public RecordItemBuilder transactionRecord(TransactionRecord transactionRecord) {
@@ -352,6 +396,15 @@ public class RecordItem implements StreamItem {
             }
 
             return transactionRecordBuilder;
+        }
+
+        private EntityId parsePayerAccountId() {
+            final var payerAccountId =
+                    EntityId.tryOf(transactionBody.getTransactionID().getAccountID());
+            if (EntityId.isEmpty(payerAccountId)) {
+                return EntityId.ZERO;
+            }
+            return payerAccountId;
         }
 
         private RecordItem parseParent() {
@@ -377,7 +430,9 @@ public class RecordItem implements StreamItem {
         private RecordItem parsePossiblyHookContractRelatedParent() {
             final var currentTxnRecordContractResult = getContractResult();
 
+            // Only child records (nonce > 0) can be hook effects, user-signed atomic batch inner transactions can't
             if (transactionRecord.hasParentConsensusTimestamp()
+                    && transactionRecord.getTransactionID().getNonce() > 0
                     && currentTxnRecordContractResult != null
                     && currentTxnRecordContractResult.getContractID().getContractNum() != HOOK_CONTRACT_NUM
                     && previous != null) {
@@ -437,20 +492,17 @@ public class RecordItem implements StreamItem {
         @SuppressWarnings("deprecation")
         private void parseTransaction() {
             if (transactionBody == null || signatureMap == null) {
-                try {
-                    if (!transaction.getSignedTransactionBytes().equals(ByteString.EMPTY)) {
-                        var signedTransaction = SignedTransaction.parseFrom(transaction.getSignedTransactionBytes());
-                        this.transactionBody = TransactionBody.parseFrom(signedTransaction.getBodyBytes());
-                        this.signatureMap = signedTransaction.getSigMap();
-                    } else if (!transaction.getBodyBytes().equals(ByteString.EMPTY)) {
-                        this.transactionBody = TransactionBody.parseFrom(transaction.getBodyBytes());
-                        this.signatureMap = transaction.getSigMap();
-                    } else if (transaction.hasBody()) {
-                        this.transactionBody = transaction.getBody();
-                        this.signatureMap = transaction.getSigMap();
-                    }
-                } catch (InvalidProtocolBufferException e) {
-                    throw new ProtobufException(BAD_TRANSACTION_BODY_BYTES_MESSAGE, e);
+                if (!transaction.getSignedTransactionBytes().equals(ByteString.EMPTY)) {
+                    final var signedTransactionBytes = transaction.getSignedTransactionBytes();
+                    final var signedTransaction = parseProtobuf(signedTransactionBytes, SignedTransaction::parseFrom);
+                    this.transactionBody = parseProtobuf(signedTransaction.getBodyBytes(), TransactionBody::parseFrom);
+                    this.signatureMap = signedTransaction.getSigMap();
+                } else if (!transaction.getBodyBytes().equals(ByteString.EMPTY)) {
+                    this.transactionBody = parseProtobuf(transaction.getBodyBytes(), TransactionBody::parseFrom);
+                    this.signatureMap = transaction.getSigMap();
+                } else if (transaction.hasBody()) {
+                    this.transactionBody = transaction.getBody();
+                    this.signatureMap = transaction.getSigMap();
                 }
             }
 
@@ -465,25 +517,28 @@ public class RecordItem implements StreamItem {
          * @return The protobuf ID that represents the transaction type
          */
         private int parseTransactionType(TransactionBody body) {
-            TransactionBody.DataCase dataCase = body.getDataCase();
-
-            if (dataCase == null || dataCase == TransactionBody.DataCase.DATA_NOT_SET) {
-                Set<Integer> unknownFields = body.getUnknownFields().asMap().keySet();
-
-                if (unknownFields.size() != 1) {
-                    log.error(
-                            "Unable to guess correct transaction type since there's not exactly one unknown field {}: {}",
-                            unknownFields,
-                            Hex.encodeHexString(body.toByteArray()));
-                    return TransactionBody.DataCase.DATA_NOT_SET.getNumber();
-                }
-
-                int genericTransactionType = unknownFields.iterator().next();
-                log.warn("Encountered unknown transaction type: {}", genericTransactionType);
-                return genericTransactionType;
+            final var dataCase = body.getDataCase();
+            if (dataCase != null && dataCase != TransactionBody.DataCase.DATA_NOT_SET) {
+                return dataCase.getNumber();
             }
 
-            return dataCase.getNumber();
+            final var unknownFields = body.getUnknownFields().asMap().keySet();
+            if (unknownFields.size() != 1) {
+                logRecoverableError(
+                        "Unable to guess correct transaction type since there's not exactly one unknown field {}: {}",
+                        unknownFields,
+                        Hex.encodeHexString(body.toByteArray()));
+                return TransactionBody.DataCase.DATA_NOT_SET.getNumber();
+            }
+
+            final int genericTransactionType = unknownFields.iterator().next();
+            if (!DomainUtils.isSmallint(genericTransactionType)) {
+                logRecoverableError("Encountered unknown transaction type: {}", genericTransactionType);
+                return TransactionBody.DataCase.DATA_NOT_SET.getNumber();
+            }
+
+            logRecoverableError("Encountered unknown transaction type: {}", genericTransactionType);
+            return genericTransactionType;
         }
     }
 }

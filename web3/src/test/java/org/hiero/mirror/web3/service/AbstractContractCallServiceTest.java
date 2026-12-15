@@ -5,8 +5,10 @@ package org.hiero.mirror.web3.service;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 import static org.hiero.mirror.common.domain.entity.EntityType.CONTRACT;
+import static org.hiero.mirror.common.domain.transaction.TransactionType.FILECREATE;
 import static org.hiero.mirror.common.util.DomainUtils.toEvmAddress;
 import static org.hiero.mirror.web3.convert.BytesDecoder.hexToBytes;
+import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_EXCHANGE_RATES_SYSTEM_FILE;
 import static org.hiero.mirror.web3.evm.utils.EvmTokenUtils.entityIdFromEvmAddress;
 import static org.hiero.mirror.web3.evm.utils.EvmTokenUtils.toAddress;
 import static org.hiero.mirror.web3.service.model.CallServiceParameters.CallType.ETH_CALL;
@@ -16,18 +18,21 @@ import static org.hiero.mirror.web3.utils.ContractCallTestUtil.ESTIMATE_GAS_ERRO
 import static org.hiero.mirror.web3.utils.ContractCallTestUtil.TRANSACTION_GAS_LIMIT;
 import static org.hiero.mirror.web3.utils.ContractCallTestUtil.isWithinExpectedGasRange;
 import static org.hiero.mirror.web3.validation.HexValidator.HEX_PREFIX;
-import static org.hyperledger.besu.nativelib.secp256k1.LibSecp256k1.CONTEXT;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 
 import com.google.common.collect.Range;
 import com.google.protobuf.ByteString;
+import com.hedera.cryptography.libsecp256k1.ContextualLibsecp256k1;
+import com.hedera.cryptography.libsecp256k1.Libsecp256k1;
+import com.hedera.hapi.node.base.TimestampSeconds;
+import com.hedera.hapi.node.transaction.ExchangeRate;
+import com.hedera.hapi.node.transaction.ExchangeRateSet;
 import com.hedera.services.utils.EntityIdUtils;
 import com.hederahashgraph.api.proto.java.Key;
-import com.sun.jna.ptr.IntByReference;
 import com.swirlds.state.State;
 import jakarta.annotation.Resource;
+import java.lang.foreign.MemorySegment;
 import java.math.BigInteger;
-import java.nio.ByteBuffer;
 import java.security.InvalidKeyException;
 import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
@@ -49,6 +54,7 @@ import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.entity.EntityType;
 import org.hiero.mirror.common.domain.entity.NftAllowance;
 import org.hiero.mirror.common.domain.entity.TokenAllowance;
+import org.hiero.mirror.common.domain.schedule.Schedule;
 import org.hiero.mirror.common.domain.token.Nft;
 import org.hiero.mirror.common.domain.token.Token;
 import org.hiero.mirror.common.domain.token.TokenAccount;
@@ -66,13 +72,12 @@ import org.hiero.mirror.web3.service.model.ContractDebugParameters;
 import org.hiero.mirror.web3.service.model.ContractExecutionParameters;
 import org.hiero.mirror.web3.service.model.ContractExecutionResult;
 import org.hiero.mirror.web3.utils.ContractFunctionProviderRecord;
-import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hiero.mirror.web3.web3j.TestWeb3jService;
 import org.hiero.mirror.web3.web3j.TestWeb3jService.Web3jTestConfiguration;
 import org.hyperledger.besu.datatypes.Address;
-import org.hyperledger.besu.nativelib.secp256k1.LibSecp256k1;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.springframework.cache.CacheManager;
 import org.springframework.context.annotation.Import;
 import org.web3j.protocol.core.RemoteFunctionCall;
 import org.web3j.protocol.core.methods.response.TransactionReceipt;
@@ -116,6 +121,11 @@ public abstract class AbstractContractCallServiceTest extends Web3IntegrationTes
     protected Entity treasuryEntity;
     protected String treasuryAddress;
 
+    private static final long EXCHANGE_RATE_EXPIRY_SECONDS = 4_102_444_800L;
+
+    @Resource(name = CACHE_MANAGER_EXCHANGE_RATES_SYSTEM_FILE)
+    private CacheManager exchangeRatesCacheManager;
+
     public static Key getKeyWithDelegatableContractId(final Contract contract) {
         final var contractAddress = Address.fromHexString(contract.getContractAddress());
 
@@ -137,21 +147,33 @@ public abstract class AbstractContractCallServiceTest extends Web3IntegrationTes
      * @param privateKey  - private key used to sign the message
      */
     // Sign message with ECDSA private key
-    protected static byte[] signMessageECDSA(final byte[] messageHash, byte[] privateKey) {
-        final LibSecp256k1.secp256k1_ecdsa_recoverable_signature signature =
-                new LibSecp256k1.secp256k1_ecdsa_recoverable_signature();
-        LibSecp256k1.secp256k1_ecdsa_sign_recoverable(CONTEXT, signature, messageHash, privateKey, null, null);
+    protected static byte[] signMessageECDSA(final byte[] messageHash, final byte[] privateKey) {
+        final var lib = ContextualLibsecp256k1.getInstance();
+        final var secretKey = Numeric.toBytesPadded(new BigInteger(1, privateKey), Libsecp256k1.SECRET_KEY_BYTES);
+        final var signature = new byte[Libsecp256k1.RECOVERABLE_SIGNATURE_BYTES];
+        if (lib.secp256k1EcdsaSignRecoverable(
+                        MemorySegment.ofArray(signature),
+                        MemorySegment.ofArray(messageHash),
+                        MemorySegment.ofArray(secretKey),
+                        MemorySegment.NULL,
+                        MemorySegment.NULL)
+                != 1) {
+            throw new IllegalArgumentException("Could not sign message");
+        }
 
-        final ByteBuffer compactSig = ByteBuffer.allocate(64);
-        final IntByReference recId = new IntByReference(0);
-        LibSecp256k1.secp256k1_ecdsa_recoverable_signature_serialize_compact(
-                LibSecp256k1.CONTEXT, compactSig, recId, signature);
-        compactSig.flip();
-        final byte[] sig = compactSig.array();
+        final var compactSig = new byte[64];
+        final var recId = new int[1];
+        if (lib.secp256k1EcdsaRecoverableSignatureSerializeCompact(
+                        MemorySegment.ofArray(compactSig),
+                        MemorySegment.ofArray(recId),
+                        MemorySegment.ofArray(signature))
+                != 1) {
+            throw new IllegalArgumentException("Could not serialize signature");
+        }
 
-        final byte[] result = new byte[65];
-        System.arraycopy(sig, 0, result, 0, 64);
-        result[64] = (byte) (recId.getValue() + 27);
+        final var result = new byte[65];
+        System.arraycopy(compactSig, 0, result, 0, 64);
+        result[64] = (byte) (recId[0] + 27);
         return result;
     }
 
@@ -232,7 +254,7 @@ public abstract class AbstractContractCallServiceTest extends Web3IntegrationTes
     protected ContractExecutionResult verifyEthCallAndEstimateGas(
             final RemoteFunctionCall<TransactionReceipt> functionCall, final Contract contract) {
         final var executionResult =
-                contractExecutionService.processCallWithGas(getContractExecutionParameters(functionCall, contract));
+                contractExecutionService.processCall(getContractExecutionParameters(functionCall, contract), _ -> {});
 
         testWeb3jService.setEstimateGas(true);
         final AtomicLong estimateGasUsedResult = new AtomicLong();
@@ -263,8 +285,8 @@ public abstract class AbstractContractCallServiceTest extends Web3IntegrationTes
             final Contract contract,
             final Address payerAddress,
             final long value) {
-        final var executionResult = contractExecutionService.processCallWithGas(
-                getContractExecutionParameters(functionCall, contract, payerAddress, value));
+        final var executionResult = contractExecutionService.processCall(
+                getContractExecutionParameters(functionCall, contract, payerAddress, value), _ -> {});
 
         testWeb3jService.setEstimateGas(true);
         final AtomicLong estimateGasUsedResult = new AtomicLong();
@@ -286,6 +308,15 @@ public abstract class AbstractContractCallServiceTest extends Web3IntegrationTes
     }
 
     protected ContractExecutionParameters getContractExecutionParameters(
+            final Bytes bytesHex,
+            final Address receiver,
+            final Address payerAddress,
+            final long value,
+            final CallType callType) {
+        return getContractExecutionParameters(String.valueOf(bytesHex), receiver, payerAddress, value, callType);
+    }
+
+    protected ContractExecutionParameters getContractExecutionParameters(
             final String dataHex, final Address receiver, final Address payerAddress, final long value) {
         return getContractExecutionParameters(dataHex, receiver, payerAddress, value, ETH_CALL);
     }
@@ -296,11 +327,22 @@ public abstract class AbstractContractCallServiceTest extends Web3IntegrationTes
             final Address senderAddress,
             final long value,
             final CallType callType) {
+        return getContractExecutionParameters(
+                dataHex, receiverAddress, senderAddress, value, callType, TRANSACTION_GAS_LIMIT);
+    }
+
+    protected ContractExecutionParameters getContractExecutionParameters(
+            final String dataHex,
+            final Address receiverAddress,
+            final Address senderAddress,
+            final long value,
+            final CallType callType,
+            final long gas) {
         return ContractExecutionParameters.builder()
-                .block(BlockType.LATEST)
+                .block(testWeb3jService.getBlockType())
                 .callData(hexToBytes(dataHex))
                 .callType(callType)
-                .gas(TRANSACTION_GAS_LIMIT)
+                .gas(gas)
                 .gasPrice(0L)
                 .isEstimate(callType == ETH_ESTIMATE_GAS)
                 .isStatic(false)
@@ -743,6 +785,24 @@ public abstract class AbstractContractCallServiceTest extends Web3IntegrationTes
                 .persist();
     }
 
+    protected Entity scheduleEntityPersist() {
+        return domainBuilder
+                .entity()
+                .customize(e -> e.type(EntityType.SCHEDULE))
+                .persist();
+    }
+
+    protected Schedule schedulePersist(
+            final Entity scheduleEntity, final Entity payerAccount, final byte[] transactionBody) {
+        return domainBuilder
+                .schedule()
+                .customize(e -> e.scheduleId(scheduleEntity.toEntityId().getId())
+                        .transactionBody(transactionBody)
+                        .payerAccountId(payerAccount.toEntityId())
+                        .creatorAccountId(payerAccount.toEntityId()))
+                .persist();
+    }
+
     protected String getAddressFromEntity(final Entity entity) {
         return EvmTokenUtils.toAddress(entity.toEntityId()).toHexString();
     }
@@ -770,6 +830,7 @@ public abstract class AbstractContractCallServiceTest extends Web3IntegrationTes
                 .block(functionProvider.block())
                 .callData(Hex.decode(hexWithoutPrefix))
                 .consensusTimestamp(domainBuilder.timestamp())
+                .payerAccountId(1L)
                 .gas(TRANSACTION_GAS_LIMIT)
                 .receiver(functionProvider.contractAddress())
                 .sender(functionProvider.sender())
@@ -859,6 +920,25 @@ public abstract class AbstractContractCallServiceTest extends Web3IntegrationTes
                 .key(publicKey)
                 .type(EntityType.ACCOUNT)
                 .balance(accountBalance));
+    }
+
+    protected void persistExchangeRate(final int hbarEquiv, final int centEquiv, final long consensusTimestamp) {
+        final var rate = ExchangeRate.newBuilder()
+                .hbarEquiv(hbarEquiv)
+                .centEquiv(centEquiv)
+                .expirationTime(new TimestampSeconds(EXCHANGE_RATE_EXPIRY_SECONDS))
+                .build();
+        final var exchangeRates =
+                ExchangeRateSet.newBuilder().currentRate(rate).nextRate(rate).build();
+        domainBuilder
+                .fileData()
+                .customize(fileData -> fileData.consensusTimestamp(consensusTimestamp)
+                        .entityId(systemEntity.exchangeRateFile())
+                        .fileData(
+                                ExchangeRateSet.PROTOBUF.toBytes(exchangeRates).toByteArray())
+                        .transactionType(FILECREATE.getProtoId()))
+                .persist();
+        resetCacheManager(exchangeRatesCacheManager);
     }
 
     protected EntityId getEntityId(final String address) {

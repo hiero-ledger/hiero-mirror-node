@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/go-playground/validator/v10"
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/hiero-ledger/hiero-sdk-go/v2/sdk"
 	"github.com/pkg/errors"
@@ -90,6 +91,10 @@ func LoadConfig() (*Mirror, error) {
 		mirrorConfig.Rosetta.Nodes = nodeMap
 	}
 
+	if err := validateConfig(mirrorConfig); err != nil {
+		return nil, err
+	}
+
 	var password = mirrorConfig.Rosetta.Db.Password
 	mirrorConfig.Rosetta.Db.Password = "***" // Don't print password
 	log.Infof("Using configuration: %+v", &config)
@@ -105,8 +110,8 @@ func loadNodeMapFromEnv() (NodeMap, error) {
 		return nil, nil
 	}
 
-	nodeInfoMap := make(map[string]interface{})
-	for _, node := range strings.Split(nodeValue, ",") {
+	nodeInfoMap := make(map[string]any)
+	for node := range strings.SplitSeq(nodeValue, ",") {
 		parts := strings.Split(strings.TrimSpace(node), ":")
 		if len(parts) != 3 {
 			return nil, errors.Errorf("Invalid node string %s", node)
@@ -115,7 +120,7 @@ func loadNodeMapFromEnv() (NodeMap, error) {
 		nodeInfoMap[fmt.Sprintf("%s:%s", parts[0], parts[1])] = parts[2]
 	}
 
-	nodeMap, err := nodeMapDecodeHookFunc(reflect.TypeOf(nodeInfoMap), reflect.TypeOf(NodeMap{}), nodeInfoMap)
+	nodeMap, err := nodeMapDecodeHookFunc(reflect.TypeOf(nodeInfoMap), reflect.TypeFor[NodeMap](), nodeInfoMap)
 	return nodeMap.(NodeMap), err
 }
 
@@ -133,12 +138,29 @@ func mergeExternalConfigFile(v *viper.Viper) error {
 	return nil
 }
 
-func nodeMapDecodeHookFunc(from, to reflect.Type, data interface{}) (interface{}, error) {
-	if to != reflect.TypeOf(NodeMap{}) {
+// validateConfig checks the constraints in the validate tags of the configuration structs
+func validateConfig(mirrorConfig *Mirror) error {
+	err := validator.New().Struct(mirrorConfig)
+	validationErrors, ok := err.(validator.ValidationErrors)
+	if !ok {
+		return err
+	}
+
+	violations := make([]string, 0, len(validationErrors))
+	for _, fieldError := range validationErrors {
+		violations = append(violations, fmt.Sprintf("%s is %v, want %s=%s",
+			fieldError.Namespace(), fieldError.Value(), fieldError.Tag(), fieldError.Param()))
+	}
+
+	return errors.Errorf("Invalid configuration: %s", strings.Join(violations, "; "))
+}
+
+func nodeMapDecodeHookFunc(from, to reflect.Type, data any) (any, error) {
+	if to != reflect.TypeFor[NodeMap]() {
 		return data, nil
 	}
 
-	input, ok := data.(map[string]interface{})
+	input, ok := data.(map[string]any)
 	if !ok {
 		return nil, errors.Errorf("Invalid data type for NodeMap")
 	}

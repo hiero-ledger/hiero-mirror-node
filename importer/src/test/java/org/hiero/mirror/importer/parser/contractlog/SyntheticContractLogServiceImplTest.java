@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hiero.mirror.importer.parser.contractlog.SyntheticContractLogServiceImpl.HAPI_SYNTHETIC_LOG_VERSION;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -95,7 +96,10 @@ final class SyntheticContractLogServiceImplTest {
         syntheticContractLogService.create(
                 new TransferContractLog(recordItem, entityTokenId, senderId, receiverId, amount));
         verify(entityListener, times(1)).onContractLog(contractLogCaptor.capture());
-        assertThat(contractLogCaptor.getValue().getTransactionHash()).isEqualTo(recordItem.getTransactionHash());
+        final var contractLog = contractLogCaptor.getValue();
+        assertThat(contractLog.getTransactionHash()).isEqualTo(recordItem.getTransactionHash());
+        assertThat(contractLog.isSynthetic()).isTrue();
+        assertContractIds(contractLog, recordItem, entityTokenId);
     }
 
     @Test
@@ -107,7 +111,43 @@ final class SyntheticContractLogServiceImplTest {
         syntheticContractLogService.create(
                 new TransferIndexedContractLog(recordItem, entityTokenId, senderEntityId, receiverEntityId, amount));
         verify(entityListener, times(1)).onContractLog(contractLogCaptor.capture());
-        assertThat(contractLogCaptor.getValue().getTransactionHash()).isEqualTo(recordItem.getTransactionHash());
+        final var contractLog = contractLogCaptor.getValue();
+        assertThat(contractLog.getTransactionHash()).isEqualTo(recordItem.getTransactionHash());
+        assertThat(contractLog.isSynthetic()).isTrue();
+        assertContractIds(contractLog, recordItem, entityTokenId);
+    }
+
+    @Test
+    @DisplayName("Should mark an allowance approval synthetic contract log as synthetic")
+    void createValidApproveAllowance() {
+        syntheticContractLogService.create(
+                new ApproveAllowanceContractLog(recordItem, entityTokenId, senderId, receiverId, amount));
+        verify(entityListener, times(1)).onContractLog(contractLogCaptor.capture());
+        final var contractLog = contractLogCaptor.getValue();
+        assertThat(contractLog.isSynthetic()).isTrue();
+        assertContractIds(contractLog, recordItem, entityTokenId);
+    }
+
+    @Test
+    @DisplayName("Should mark an indexed allowance approval synthetic contract log as synthetic")
+    void createValidApproveAllowanceIndexed() {
+        syntheticContractLogService.create(
+                new ApproveAllowanceIndexedContractLog(recordItem, entityTokenId, senderId, receiverId, amount));
+        verify(entityListener, times(1)).onContractLog(contractLogCaptor.capture());
+        final var contractLog = contractLogCaptor.getValue();
+        assertThat(contractLog.isSynthetic()).isTrue();
+        assertContractIds(contractLog, recordItem, entityTokenId);
+    }
+
+    @Test
+    @DisplayName("Should mark an approve-for-all allowance synthetic contract log as synthetic")
+    void createValidApproveForAllAllowance() {
+        syntheticContractLogService.create(
+                new ApproveForAllAllowanceContractLog(recordItem, entityTokenId, senderId, receiverId, true));
+        verify(entityListener, times(1)).onContractLog(contractLogCaptor.capture());
+        final var contractLog = contractLogCaptor.getValue();
+        assertThat(contractLog.isSynthetic()).isTrue();
+        assertContractIds(contractLog, recordItem, entityTokenId);
     }
 
     @Test
@@ -174,7 +214,9 @@ final class SyntheticContractLogServiceImplTest {
         syntheticContractLogService.create(
                 new TransferContractLog(recordItem, entityTokenId, senderId, receiverId, amount));
         verify(entityListener, times(1)).onContractLog(contractLogCaptor.capture());
-        assertThat(contractLogCaptor.getValue().getTransactionHash()).isEqualTo(parentRecordItem.getTransactionHash());
+        final var contractLog = contractLogCaptor.getValue();
+        assertThat(contractLog.getTransactionHash()).isEqualTo(parentRecordItem.getTransactionHash());
+        assertContractIds(contractLog, recordItem, entityTokenId);
     }
 
     @Test
@@ -225,7 +267,9 @@ final class SyntheticContractLogServiceImplTest {
         syntheticContractLogService.create(
                 new TransferContractLog(recordItem, entityTokenId, senderId, receiverId, amount));
         verify(entityListener, times(1)).onContractLog(contractLogCaptor.capture());
-        assertThat(contractLogCaptor.getValue().getTransactionHash()).isEqualTo(recordItem.getTransactionHash());
+        final var contractLog = contractLogCaptor.getValue();
+        assertThat(contractLog.getTransactionHash()).isEqualTo(recordItem.getTransactionHash());
+        assertContractIds(contractLog, recordItem, entityTokenId);
     }
 
     @Test
@@ -248,7 +292,9 @@ final class SyntheticContractLogServiceImplTest {
         syntheticContractLogService.create(
                 new TransferContractLog(recordItem, entityTokenId, senderId, receiverId, amount));
         verify(entityListener, times(1)).onContractLog(contractLogCaptor.capture());
-        assertThat(contractLogCaptor.getValue().getTransactionHash()).isEqualTo(recordItem.getTransactionHash());
+        final var contractLog = contractLogCaptor.getValue();
+        assertThat(contractLog.getTransactionHash()).isEqualTo(recordItem.getTransactionHash());
+        assertContractIds(contractLog, recordItem, entityTokenId);
     }
 
     @Test
@@ -275,6 +321,7 @@ final class SyntheticContractLogServiceImplTest {
         final var capturedLog = contractLogCaptor.getValue();
 
         assertThat(capturedLog.getBloom()).isEqualTo(SyntheticContractLogServiceImpl.CONTRACT_LOG_MARKER);
+        assertContractIds(capturedLog, recordItem, entityTokenId);
     }
 
     @Test
@@ -284,9 +331,10 @@ final class SyntheticContractLogServiceImplTest {
                 new TransferContractLog(recordItem, entityTokenId, senderId, receiverId, amount));
 
         verify(entityListener).onContractLog(contractLogCaptor.capture());
-        var capturedLog = contractLogCaptor.getValue();
+        final var capturedLog = contractLogCaptor.getValue();
 
         assertThat(capturedLog.getBloom()).isEqualTo(new byte[] {0});
+        assertContractIds(capturedLog, recordItem, entityTokenId);
     }
 
     @Test
@@ -329,6 +377,7 @@ final class SyntheticContractLogServiceImplTest {
 
         assertThat(capturedLog.getConsensusTimestamp()).isEqualTo(parentTimestamp);
         assertThat(capturedLog.getContractResult()).isSameAs(contractResult);
+        assertContractIds(capturedLog, recordItem, entityTokenId);
 
         // Simulate SyntheticLogListener replacing the marker bloom with the computed log bloom; ContractLog.setBloom
         // merges that into the parent's ContractResult (same behavior as end-of-record processing).
@@ -360,6 +409,7 @@ final class SyntheticContractLogServiceImplTest {
         var capturedLog = contractLogCaptor.getValue();
 
         assertThat(capturedLog.getConsensusTimestamp()).isEqualTo(childTimestamp);
+        assertContractIds(capturedLog, recordItem, entityTokenId);
     }
 
     @Test
@@ -393,7 +443,9 @@ final class SyntheticContractLogServiceImplTest {
                 new TransferContractLog(recordItem, entityTokenId, senderId, receiverId, amount));
 
         verify(entityListener).onContractLog(contractLogCaptor.capture());
-        assertThat(contractLogCaptor.getValue().getTransactionHash()).isEqualTo(parentHash);
+        final var contractLog = contractLogCaptor.getValue();
+        assertThat(contractLog.getTransactionHash()).isEqualTo(parentHash);
+        assertContractIds(contractLog, recordItem, entityTokenId);
     }
 
     @Test
@@ -419,7 +471,49 @@ final class SyntheticContractLogServiceImplTest {
                 new TransferContractLog(recordItem, entityTokenId, senderId, receiverId, amount));
 
         verify(entityListener).onContractLog(contractLogCaptor.capture());
-        assertThat(contractLogCaptor.getValue().getTransactionHash()).isEqualTo(recordHash);
+        final var contractLog = contractLogCaptor.getValue();
+        assertThat(contractLog.getTransactionHash()).isEqualTo(recordHash);
+        assertContractIds(contractLog, recordItem, entityTokenId);
+    }
+
+    @Test
+    @DisplayName("Should use the scheduled execution's own timestamp and hash when a contract call triggered it")
+    void useOwnTimestampAndHashForContractTriggeredScheduledExecution() {
+        // given
+        final var parentRecordItem = recordItemBuilder.contractCall().build();
+        final long parentTimestamp = parentRecordItem.getConsensusTimestamp();
+        final var recordHash = new byte[32];
+        Arrays.fill(recordHash, (byte) 0x66);
+        recordItem = recordItemBuilder
+                .tokenMint(TokenType.FUNGIBLE_COMMON)
+                .record(r -> r.setTransactionHash(ByteString.copyFrom(recordHash))
+                        .setScheduleRef(recordItemBuilder.scheduleId())
+                        .setParentConsensusTimestamp(Timestamp.newBuilder()
+                                .setSeconds(parentTimestamp / 1_000_000_000)
+                                .setNanos((int) (parentTimestamp % 1_000_000_000))))
+                .recordItem(r -> r.previous(parentRecordItem))
+                .build();
+        entityTokenId =
+                EntityId.of(recordItem.getTransactionBody().getTokenMint().getToken());
+        receiverId =
+                EntityId.of(recordItem.getTransactionBody().getTransactionID().getAccountID());
+        amount = recordItem.getTransactionBody().getTokenMint().getAmount();
+
+        // when
+        syntheticContractLogService.create(
+                new TransferContractLog(recordItem, entityTokenId, senderId, receiverId, amount));
+
+        // then
+        assertThat(recordItem.getParent()).isSameAs(parentRecordItem);
+        assertThat(recordItem.getContractRelatedParent()).isNull();
+        verify(parserContext, never()).get(eq(ContractResult.class), eq(parentTimestamp));
+        verify(entityListener).onContractLog(contractLogCaptor.capture());
+        final var contractLog = contractLogCaptor.getValue();
+        assertThat(contractLog.getConsensusTimestamp()).isEqualTo(recordItem.getConsensusTimestamp());
+        assertThat(contractLog.getContractResult()).isNull();
+        assertThat(contractLog.getTransactionHash()).isEqualTo(recordHash);
+        assertThat(contractLog.getTransactionIndex()).isZero();
+        assertContractIds(contractLog, recordItem, entityTokenId);
     }
 
     @Test
@@ -518,8 +612,9 @@ final class SyntheticContractLogServiceImplTest {
         syntheticContractLogService.create(
                 new TransferContractLog(recordItem, entityTokenId, senderId, receiverId, amount));
         verify(entityListener, times(1)).onContractLog(contractLogCaptor.capture());
-        assertThat(contractLogCaptor.getValue().getTransactionHash())
-                .isEqualTo(parentContractCallRecordItem.getTransactionHash());
+        final var contractLog = contractLogCaptor.getValue();
+        assertThat(contractLog.getTransactionHash()).isEqualTo(parentContractCallRecordItem.getTransactionHash());
+        assertContractIds(contractLog, recordItem, entityTokenId);
     }
 
     @Test
@@ -642,7 +737,11 @@ final class SyntheticContractLogServiceImplTest {
         syntheticContractLogService.create(
                 new TransferContractLog(child3RecordItem, entityTokenId, senderId, receiverId, amount));
 
-        verify(entityListener, times(3)).onContractLog(any());
+        verify(entityListener, times(3)).onContractLog(contractLogCaptor.capture());
+        final var capturedLogs = contractLogCaptor.getAllValues();
+        assertContractIds(capturedLogs.get(0), child1RecordItem, entityTokenId);
+        assertContractIds(capturedLogs.get(1), child2RecordItem, entityTokenId);
+        assertContractIds(capturedLogs.get(2), child3RecordItem, entityTokenId);
     }
 
     @Test
@@ -697,6 +796,8 @@ final class SyntheticContractLogServiceImplTest {
                 .isEqualTo(firstChildContractCallRecordItem.getTransactionHash());
         assertThat(capturedLogs.get(1).getTransactionHash())
                 .isEqualTo(secondChildContractCallRecordItem.getTransactionHash());
+        assertContractIds(capturedLogs.get(0), firstChildContractCallRecordItem, entityTokenId);
+        assertContractIds(capturedLogs.get(1), secondChildContractCallRecordItem, entityTokenId);
     }
 
     @Test
@@ -744,7 +845,9 @@ final class SyntheticContractLogServiceImplTest {
         syntheticContractLogService.create(transferLog);
         syntheticContractLogService.create(transferLog);
 
-        verify(entityListener, times(2)).onContractLog(any());
+        verify(entityListener, times(2)).onContractLog(contractLogCaptor.capture());
+        assertThat(contractLogCaptor.getAllValues())
+                .allSatisfy(contractLog -> assertContractIds(contractLog, recordItem, entityTokenId));
     }
 
     @Test
@@ -808,7 +911,9 @@ final class SyntheticContractLogServiceImplTest {
         syntheticContractLogService.create(transferLog);
         syntheticContractLogService.create(transferLog);
 
-        verify(entityListener, times(3)).onContractLog(any());
+        verify(entityListener, times(3)).onContractLog(contractLogCaptor.capture());
+        assertThat(contractLogCaptor.getAllValues())
+                .allSatisfy(contractLog -> assertContractIds(contractLog, recordItem, entityTokenId));
     }
 
     @Test
@@ -862,7 +967,9 @@ final class SyntheticContractLogServiceImplTest {
         syntheticContractLogService.create(
                 new TransferContractLog(recordItem, entityTokenId, senderId, secondReceiverId, secondAmount));
 
-        verify(entityListener, times(2)).onContractLog(any());
+        verify(entityListener, times(2)).onContractLog(contractLogCaptor.capture());
+        assertThat(contractLogCaptor.getAllValues())
+                .allSatisfy(contractLog -> assertContractIds(contractLog, recordItem, entityTokenId));
     }
 
     @Test
@@ -929,7 +1036,9 @@ final class SyntheticContractLogServiceImplTest {
         syntheticContractLogService.create(
                 new TransferContractLog(recordItem, entityTokenId, senderId, receiverId, amount));
         verify(entityListener, times(1)).onContractLog(contractLogCaptor.capture());
-        assertThat(contractLogCaptor.getValue().getTransactionHash()).isEqualTo(parentRecordItem.getTransactionHash());
+        final var contractLog = contractLogCaptor.getValue();
+        assertThat(contractLog.getTransactionHash()).isEqualTo(parentRecordItem.getTransactionHash());
+        assertContractIds(contractLog, recordItem, entityTokenId);
     }
 
     @Test
@@ -961,7 +1070,9 @@ final class SyntheticContractLogServiceImplTest {
         syntheticContractLogService.create(
                 new TransferContractLog(recordItem, entityTokenId, senderId, receiverId, amount));
         verify(entityListener, times(1)).onContractLog(contractLogCaptor.capture());
-        assertThat(contractLogCaptor.getValue().getTransactionHash()).isEqualTo(parentRecordItem.getTransactionHash());
+        final var contractLog = contractLogCaptor.getValue();
+        assertThat(contractLog.getTransactionHash()).isEqualTo(parentRecordItem.getTransactionHash());
+        assertContractIds(contractLog, recordItem, entityTokenId);
     }
 
     @Test
@@ -1049,7 +1160,9 @@ final class SyntheticContractLogServiceImplTest {
                 new TransferContractLog(recordItem, entityTokenId, senderId, receiverId, amount));
 
         verify(entityListener).onContractLog(contractLogCaptor.capture());
-        assertThat(contractLogCaptor.getValue().getTransactionHash()).isEqualTo(ethereumHash);
+        final var contractLog = contractLogCaptor.getValue();
+        assertThat(contractLog.getTransactionHash()).isEqualTo(ethereumHash);
+        assertContractIds(contractLog, recordItem, entityTokenId);
     }
 
     @Test
@@ -1067,6 +1180,8 @@ final class SyntheticContractLogServiceImplTest {
         assertThat(contractLogCaptor.getAllValues())
                 .extracting(ContractLog::getTransactionIndex)
                 .containsOnly(0);
+        assertThat(contractLogCaptor.getAllValues())
+                .allSatisfy(contractLog -> assertContractIds(contractLog, recordItem, entityTokenId));
         assertThat(counter.get()).isEqualTo(1);
     }
 
@@ -1085,10 +1200,22 @@ final class SyntheticContractLogServiceImplTest {
                 new TransferContractLog(secondRecordItem, entityTokenId, senderId, receiverId, amount));
 
         verify(entityListener, times(2)).onContractLog(contractLogCaptor.capture());
-        final var indices = contractLogCaptor.getAllValues().stream()
-                .map(ContractLog::getTransactionIndex)
-                .toList();
+        final var capturedLogs = contractLogCaptor.getAllValues();
+        final var indices =
+                capturedLogs.stream().map(ContractLog::getTransactionIndex).toList();
         assertThat(indices).containsExactly(0, 1);
+        assertContractIds(capturedLogs.get(0), recordItem, entityTokenId);
+        assertContractIds(capturedLogs.get(1), secondRecordItem, entityTokenId);
+    }
+
+    private static void assertContractIds(
+            final ContractLog contractLog, final RecordItem source, final EntityId tokenId) {
+        final var parent = source.getContractRelatedParent();
+        final var expectedRoot = parent == null
+                ? tokenId
+                : EntityId.of(parent.getTransactionRecord().getReceipt().getContractID());
+        assertThat(contractLog.getContractId()).isEqualTo(tokenId);
+        assertThat(contractLog.getRootContractId()).isEqualTo(expectedRoot);
     }
 
     private static AccountAmount tokenTransferWithZeroPaddedEvmAlias(byte[] evmAddress, long amount) {

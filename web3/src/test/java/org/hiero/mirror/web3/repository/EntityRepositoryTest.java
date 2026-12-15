@@ -12,11 +12,14 @@ import com.github.benmanes.caffeine.cache.Caffeine;
 import com.google.common.collect.Range;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
+import org.hiero.mirror.common.domain.entity.AbstractEntity;
 import org.hiero.mirror.common.domain.entity.Entity;
 import org.hiero.mirror.common.domain.entity.EntityHistory;
+import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.web3.ContextExtension;
 import org.hiero.mirror.web3.Web3IntegrationTest;
 import org.hiero.mirror.web3.common.ContractCallContext;
@@ -47,6 +50,16 @@ class EntityRepositoryTest extends Web3IntegrationTest {
     void findByIdAndDeletedIsFalseSuccessfulCall() {
         final var entity = domainBuilder.entity(-2, domainBuilder.timestamp()).persist();
         assertThat(entityRepository.findByIdAndDeletedIsFalse(-2L)).contains(entity);
+    }
+
+    @Test
+    void findAllByIdReturnsDeleted() {
+        final var entity = domainBuilder
+                .entity(nonZeroShardRealmId(), domainBuilder.timestamp())
+                .customize(e -> customize(e.deleted(true)))
+                .persist();
+
+        assertThat(entityRepository.findAllById(List.of(entity.getId()))).containsExactly(entity);
     }
 
     @Test
@@ -176,6 +189,27 @@ class EntityRepositoryTest extends Web3IntegrationTest {
     }
 
     @Test
+    void findHistoricalEntityByEvmAddressBeforeCurrentRevision() {
+        final var entityHistory = domainBuilder
+                .entityHistory()
+                .customize(e -> e.ethereumNonce(1L).timestampRange(Range.closedOpen(100L, 200L)))
+                .persist();
+        domainBuilder
+                .entity()
+                .customize(e -> e.id(entityHistory.getId())
+                        .createdTimestamp(100L)
+                        .ethereumNonce(2L)
+                        .evmAddress(entityHistory.getEvmAddress())
+                        .timestampRange(Range.atLeast(200L)))
+                .persist();
+
+        assertThat(entityRepository.findActiveByEvmAddressAndTimestamp(entityHistory.getEvmAddress(), 150L))
+                .get()
+                .usingRecursiveComparison()
+                .isEqualTo(entityHistory);
+    }
+
+    @Test
     void findByIdAndTimestampRangeLessThanBlockTimestampAndDeletedIsFalseCall() {
         final var entity = persistEntity();
 
@@ -254,6 +288,371 @@ class EntityRepositoryTest extends Web3IntegrationTest {
 
         assertThat(entityRepository.findActiveByIdAndTimestamp(
                         entityHistory.getId(), entityHistory.getCreatedTimestamp()))
+                .isEmpty();
+    }
+
+    @Test
+    void findActiveByIdsAndTimestampReturnsRequestedCurrentEntities() {
+        final var entity1 = persistEntity();
+        final var entity2 = persistEntity();
+        persistEntity();
+        final long blockTimestamp = Math.max(entity1.getTimestampLower(), entity2.getTimestampLower()) + 1;
+
+        assertThat(entityRepository.findActiveByIdsAndTimestamp(
+                        List.of(entity1.getId(), entity2.getId()), blockTimestamp))
+                .containsExactlyInAnyOrder(entity1, entity2);
+    }
+
+    @Test
+    void findActiveByIdsAndTimestampRangeEqualToBlockTimestampAndDeletedIsFalseCall() {
+        final var entity = persistEntity();
+
+        assertThat(entityRepository.findActiveByIdsAndTimestamp(List.of(entity.getId()), entity.getTimestampLower()))
+                .containsExactly(entity);
+    }
+
+    @Test
+    void findActiveByIdsAndTimestampRangeGreaterThanBlockTimestampAndDeletedIsFalseCall() {
+        final var entity = persistEntity();
+
+        assertThat(entityRepository.findActiveByIdsAndTimestamp(
+                        List.of(entity.getId()), entity.getTimestampLower() - 1))
+                .isEmpty();
+    }
+
+    @Test
+    void findActiveByIdsAndTimestampRangeAndDeletedTrueCall() {
+        final var entity = persistEntityDeleted();
+
+        assertThat(entityRepository.findActiveByIdsAndTimestamp(List.of(entity.getId()), entity.getTimestampLower()))
+                .isEmpty();
+    }
+
+    @Test
+    void findHistoricalEntitiesByIdsAndTimestampRangeEqualToBlockTimestampAndDeletedIsFalseCall() {
+        final var entityHistory = persistEntityHistory();
+
+        assertThat(entityRepository.findActiveByIdsAndTimestamp(
+                        List.of(entityHistory.getId()), entityHistory.getTimestampLower()))
+                .singleElement()
+                .usingRecursiveComparison()
+                .isEqualTo(entityHistory);
+    }
+
+    @Test
+    void findHistoricalEntitiesByIdsAndTimestampRangeGreaterThanBlockTimestampAndDeletedIsFalseCall() {
+        final var entityHistory = persistEntityHistory();
+
+        assertThat(entityRepository.findActiveByIdsAndTimestamp(
+                        List.of(entityHistory.getId()), entityHistory.getTimestampLower() - 1))
+                .isEmpty();
+    }
+
+    @Test
+    void findHistoricalEntitiesByIdsAndTimestampRangeAndDeletedTrueCall() {
+        final var entityHistory = persistEntityHistoryWithDeleted();
+
+        assertThat(entityRepository.findActiveByIdsAndTimestamp(
+                        List.of(entityHistory.getId()), entityHistory.getCreatedTimestamp()))
+                .isEmpty();
+    }
+
+    @Test
+    void findActiveByIdsAndTimestampReturnsNewestRowWhenBothEntityAndHistoryExist() {
+        // Persist an entity_history row followed by a current entity row for the same id. The query must return
+        // one row per id (the newest active version), i.e. the current entity — not the older history record.
+        final var entityId = domainBuilder.entityId();
+        final var createdTimestamp = domainBuilder.timestamp();
+        final var midTimestamp = createdTimestamp + 50;
+
+        domainBuilder
+                .entityHistory(entityId, createdTimestamp)
+                .customize(e -> e.deleted(false).timestampRange(Range.closedOpen(createdTimestamp, midTimestamp)))
+                .persist();
+        final var current = domainBuilder
+                .entity(entityId, createdTimestamp)
+                .customize(e -> e.deleted(false).timestampRange(Range.atLeast(midTimestamp)))
+                .persist();
+
+        assertThat(entityRepository.findActiveByIdsAndTimestamp(List.of(entityId.getId()), midTimestamp + 100))
+                .singleElement()
+                .usingRecursiveComparison()
+                .isEqualTo(current);
+    }
+
+    @Test
+    void findActiveByIdsAndTimestampReturnsAtMostOneRowPerIdAcrossMultipleHistories() {
+        // Multiple history rows plus a current row all matching the requested block timestamp must collapse to
+        // a single (newest) result per id.
+        final var entityId = domainBuilder.entityId();
+        final var createdTimestamp = domainBuilder.timestamp();
+        final var midTimestamp1 = createdTimestamp + 25;
+        final var midTimestamp2 = createdTimestamp + 50;
+
+        domainBuilder
+                .entityHistory(entityId, createdTimestamp)
+                .customize(e -> e.deleted(false).timestampRange(Range.closedOpen(createdTimestamp, midTimestamp1)))
+                .persist();
+        domainBuilder
+                .entityHistory(entityId, createdTimestamp)
+                .customize(e -> e.deleted(false).timestampRange(Range.closedOpen(midTimestamp1, midTimestamp2)))
+                .persist();
+        domainBuilder
+                .entity(entityId, createdTimestamp)
+                .customize(e -> e.deleted(false).timestampRange(Range.atLeast(midTimestamp2)))
+                .persist();
+
+        assertThat(entityRepository.findActiveByIdsAndTimestamp(List.of(entityId.getId()), midTimestamp2 + 10))
+                .hasSize(1);
+    }
+
+    @Test
+    void findActiveByIdsAndTimestampDeletedAfterBlockNotResurrected() {
+        final long aliveStart = domainBuilder.timestamp();
+        final long deleteTimestamp = aliveStart + 100L;
+        final long id = domainBuilder.entityId().getId();
+
+        final var entityHistory = domainBuilder
+                .entityHistory()
+                .customize(e -> e.id(id).deleted(false).timestampRange(Range.closedOpen(aliveStart, deleteTimestamp)))
+                .persist();
+        domainBuilder
+                .entity()
+                .customize(e -> e.id(id).deleted(true).timestampRange(Range.atLeast(deleteTimestamp)))
+                .persist();
+
+        assertThat(entityRepository.findActiveByIdsAndTimestamp(List.of(id), aliveStart))
+                .singleElement()
+                .usingRecursiveComparison()
+                .isEqualTo(entityHistory);
+
+        assertThat(entityRepository.findActiveByIdsAndTimestamp(List.of(id), deleteTimestamp))
+                .isEmpty();
+        assertThat(entityRepository.findActiveByIdsAndTimestamp(List.of(id), deleteTimestamp + 50L))
+                .isEmpty();
+    }
+
+    @Test
+    void findActiveByEvmAddressesOrAliasesAndTimestampReturnsRequestedCurrentEntities() {
+        final var entityByEvmAddress = persistEntity();
+        final var entityByAlias = persistEntity();
+        persistEntity();
+        final long blockTimestamp =
+                Math.max(entityByEvmAddress.getTimestampLower(), entityByAlias.getTimestampLower()) + 1;
+
+        assertThat(entityRepository.findActiveByEvmAddressesOrAliasesAndTimestamp(
+                        List.of(entityByEvmAddress.getEvmAddress(), entityByAlias.getAlias()), blockTimestamp))
+                .containsExactlyInAnyOrder(entityByEvmAddress, entityByAlias);
+    }
+
+    @Test
+    void findActiveByEvmAddressesOrAliasesAndTimestampRangeEqualToBlockTimestamp() {
+        final var entity = persistEntity();
+
+        assertThat(entityRepository.findActiveByEvmAddressesOrAliasesAndTimestamp(
+                        List.of(entity.getEvmAddress()), entity.getTimestampLower()))
+                .containsExactly(entity);
+    }
+
+    @Test
+    void findActiveByEvmAddressesOrAliasesAndTimestampRangeGreaterThanBlockTimestamp() {
+        final var entity = persistEntity();
+
+        assertThat(entityRepository.findActiveByEvmAddressesOrAliasesAndTimestamp(
+                        List.of(entity.getEvmAddress(), entity.getAlias()), entity.getTimestampLower() - 1))
+                .isEmpty();
+    }
+
+    @Test
+    void findActiveByEvmAddressesOrAliasesAndTimestampOmitsDeletedAndUnknownAddresses() {
+        final var active = persistEntity();
+        final var deleted = persistEntityDeleted();
+
+        assertThat(entityRepository.findActiveByEvmAddressesOrAliasesAndTimestamp(
+                        List.of(active.getEvmAddress(), deleted.getAlias(), domainBuilder.evmAddress()),
+                        Math.max(active.getTimestampLower(), deleted.getTimestampLower()) + 1))
+                .containsExactly(active);
+    }
+
+    @Test
+    void findActiveByEvmAddressesOrAliasesAndTimestampReturnsHistoricalEntity() {
+        final var entity = persistEntity();
+        final var entityHistory = persistEntityHistoryWithId(entity.getId());
+
+        assertThat(entityRepository.findActiveByEvmAddressesOrAliasesAndTimestamp(
+                        List.of(entity.getAlias()), entityHistory.getTimestampLower()))
+                .singleElement()
+                .usingRecursiveComparison()
+                .isEqualTo(entityHistory);
+    }
+
+    @Test
+    void findActiveByEvmAddressesOrAliasesAndTimestampReturnsNewestRowWhenBothEntityAndHistoryExist() {
+        final var entityId = domainBuilder.entityId();
+        final var createdTimestamp = domainBuilder.timestamp();
+        final var midTimestamp = createdTimestamp + 50;
+        final var evmAddress = domainBuilder.evmAddress();
+
+        domainBuilder
+                .entityHistory(entityId, createdTimestamp)
+                .customize(e -> e.deleted(false)
+                        .evmAddress(evmAddress)
+                        .timestampRange(Range.closedOpen(createdTimestamp, midTimestamp)))
+                .persist();
+        final var current = domainBuilder
+                .entity(entityId, createdTimestamp)
+                .customize(e -> e.deleted(false).evmAddress(evmAddress).timestampRange(Range.atLeast(midTimestamp)))
+                .persist();
+
+        assertThat(entityRepository.findActiveByEvmAddressesOrAliasesAndTimestamp(
+                        List.of(evmAddress), midTimestamp + 100))
+                .singleElement()
+                .usingRecursiveComparison()
+                .isEqualTo(current);
+    }
+
+    @Test
+    void findActiveByEvmAddressesOrAliasesAndTimestampReturnsAtMostOneRowPerId() {
+        final var entityId = domainBuilder.entityId();
+        final var createdTimestamp = domainBuilder.timestamp();
+        final var midTimestamp1 = createdTimestamp + 25;
+        final var midTimestamp2 = createdTimestamp + 50;
+        final var evmAddress = domainBuilder.evmAddress();
+
+        domainBuilder
+                .entityHistory(entityId, createdTimestamp)
+                .customize(e -> e.deleted(false)
+                        .evmAddress(evmAddress)
+                        .timestampRange(Range.closedOpen(createdTimestamp, midTimestamp1)))
+                .persist();
+        domainBuilder
+                .entityHistory(entityId, createdTimestamp)
+                .customize(e -> e.deleted(false)
+                        .evmAddress(evmAddress)
+                        .timestampRange(Range.closedOpen(midTimestamp1, midTimestamp2)))
+                .persist();
+        domainBuilder
+                .entity(entityId, createdTimestamp)
+                .customize(e -> e.deleted(false).evmAddress(evmAddress).timestampRange(Range.atLeast(midTimestamp2)))
+                .persist();
+
+        assertThat(entityRepository.findActiveByEvmAddressesOrAliasesAndTimestamp(
+                        List.of(evmAddress), midTimestamp2 + 10))
+                .hasSize(1);
+    }
+
+    @Test
+    void findActiveByEvmAddressesOrAliasesAndTimestampDeduplicatesAliasAndEvmAddress() {
+        final var entity = persistEntity();
+
+        assertThat(entityRepository.findActiveByEvmAddressesOrAliasesAndTimestamp(
+                        List.of(entity.getEvmAddress(), entity.getAlias()), entity.getTimestampLower() + 1))
+                .containsExactly(entity);
+    }
+
+    @Test
+    void findActiveByEvmAddressesOrAliasesAndTimestampOmitsDeletedHistory() {
+        final var entityHistory = persistEntityHistoryWithDeleted();
+        domainBuilder
+                .entity()
+                .customize(e -> e.id(entityHistory.getId())
+                        .alias(entityHistory.getAlias())
+                        .createdTimestamp(entityHistory.getCreatedTimestamp())
+                        .deleted(true)
+                        .evmAddress(entityHistory.getEvmAddress())
+                        .timestampRange(Range.atLeast(entityHistory.getTimestampUpper())))
+                .persist();
+
+        assertThat(entityRepository.findActiveByEvmAddressesOrAliasesAndTimestamp(
+                        List.of(entityHistory.getAlias()), entityHistory.getTimestampLower()))
+                .isEmpty();
+    }
+
+    @Test
+    void findActiveByIdAndTimestampDeletedAfterBlockNotResurrected() {
+        final long aliveStart = domainBuilder.timestamp();
+        final long deleteTimestamp = aliveStart + 100L;
+        final long id = domainBuilder.entityId().getId();
+
+        // The entity was alive in the past and then deleted at deleteTimestamp.
+        final var entityHistory = domainBuilder
+                .entityHistory()
+                .customize(e -> e.id(id).deleted(false).timestampRange(Range.closedOpen(aliveStart, deleteTimestamp)))
+                .persist();
+        domainBuilder
+                .entity()
+                .customize(e -> e.id(id).deleted(true).timestampRange(Range.atLeast(deleteTimestamp)))
+                .persist();
+
+        // Before the deletion the entity resolves to its pre-deletion (alive) state.
+        assertThat(entityRepository.findActiveByIdAndTimestamp(id, aliveStart))
+                .get()
+                .usingRecursiveComparison()
+                .isEqualTo(entityHistory);
+
+        // At and after the deletion the entity must not be resurrected from the stale pre-deletion history row.
+        assertThat(entityRepository.findActiveByIdAndTimestamp(id, deleteTimestamp))
+                .isEmpty();
+        assertThat(entityRepository.findActiveByIdAndTimestamp(id, deleteTimestamp + 50L))
+                .isEmpty();
+    }
+
+    @Test
+    void findActiveByIdAndTimestampDeletedInHistoryNotResurrected() {
+        // Entity was deleted, then modified again while deleted, so a deleted=true row landed in history.
+        final long deleteTimestamp = domainBuilder.timestamp();
+        final long modifyTimestamp = deleteTimestamp + 100L;
+        final long id = domainBuilder.entityId().getId();
+
+        domainBuilder
+                .entityHistory()
+                .customize(
+                        e -> e.id(id).deleted(true).timestampRange(Range.closedOpen(deleteTimestamp, modifyTimestamp)))
+                .persist();
+        domainBuilder
+                .entity()
+                .customize(e -> e.id(id).deleted(true).timestampRange(Range.atLeast(modifyTimestamp)))
+                .persist();
+
+        // A block inside the deleted history interval must resolve to absent.
+        assertThat(entityRepository.findActiveByIdAndTimestamp(id, deleteTimestamp + 50L))
+                .isEmpty();
+    }
+
+    @Test
+    void findActiveByEvmAddressAndTimestampDeletedAfterBlockNotResurrected() {
+        final long aliveStart = domainBuilder.timestamp();
+        final long deleteTimestamp = aliveStart + 100L;
+        final long id = domainBuilder.entityId().getId();
+        final byte[] evmAddress = domainBuilder.evmAddress();
+
+        final var entityHistory = domainBuilder
+                .entityHistory()
+                .customize(e -> e.id(id)
+                        .evmAddress(evmAddress)
+                        .createdTimestamp(aliveStart)
+                        .deleted(false)
+                        .timestampRange(Range.closedOpen(aliveStart, deleteTimestamp)))
+                .persist();
+        domainBuilder
+                .entity()
+                .customize(e -> e.id(id)
+                        .evmAddress(evmAddress)
+                        .createdTimestamp(aliveStart)
+                        .deleted(true)
+                        .timestampRange(Range.atLeast(deleteTimestamp)))
+                .persist();
+
+        // Before the deletion the entity resolves to its pre-deletion (alive) state.
+        assertThat(entityRepository.findActiveByEvmAddressAndTimestamp(evmAddress, aliveStart))
+                .get()
+                .usingRecursiveComparison()
+                .isEqualTo(entityHistory);
+
+        // At and after the deletion the entity must not be resurrected from the stale pre-deletion history row.
+        assertThat(entityRepository.findActiveByEvmAddressAndTimestamp(evmAddress, deleteTimestamp))
+                .isEmpty();
+        assertThat(entityRepository.findActiveByEvmAddressAndTimestamp(evmAddress, deleteTimestamp + 50L))
                 .isEmpty();
     }
 
@@ -464,6 +863,27 @@ class EntityRepositoryTest extends Web3IntegrationTest {
     }
 
     @Test
+    void findHistoricalEntityByAliasBeforeCurrentRevision() {
+        final var entityHistory = domainBuilder
+                .entityHistory()
+                .customize(e -> e.ethereumNonce(1L).timestampRange(Range.closedOpen(100L, 200L)))
+                .persist();
+        domainBuilder
+                .entity()
+                .customize(e -> e.id(entityHistory.getId())
+                        .alias(entityHistory.getAlias())
+                        .createdTimestamp(100L)
+                        .ethereumNonce(2L)
+                        .timestampRange(Range.atLeast(200L)))
+                .persist();
+
+        assertThat(entityRepository.findActiveByEvmAddressOrAliasAndTimestamp(entityHistory.getAlias(), 150L))
+                .get()
+                .usingRecursiveComparison()
+                .isEqualTo(entityHistory);
+    }
+
+    @Test
     void findMaxIdEmptyDb() {
         assertThat(entityRepository.findMaxId()).isNull();
     }
@@ -624,15 +1044,24 @@ class EntityRepositoryTest extends Web3IntegrationTest {
     }
 
     private Entity persistEntity() {
-        return domainBuilder.entity().persist();
+        return domainBuilder
+                .entity(nonZeroShardRealmId(), domainBuilder.timestamp())
+                .customize(this::customize)
+                .persist();
     }
 
     private Entity persistEntityWithId(long entityHistoryId) {
-        return domainBuilder.entity().customize(e -> e.id(entityHistoryId)).persist();
+        return domainBuilder
+                .entity(EntityId.of(entityHistoryId), domainBuilder.timestamp())
+                .customize(this::customize)
+                .persist();
     }
 
     private EntityHistory persistEntityHistory() {
-        return domainBuilder.entityHistory().persist();
+        return domainBuilder
+                .entityHistory(nonZeroShardRealmId(), domainBuilder.timestamp())
+                .customize(this::customize)
+                .persist();
     }
 
     private EntityHistory persistEntityHistoryWithDeleted() {
@@ -640,6 +1069,19 @@ class EntityRepositoryTest extends Web3IntegrationTest {
     }
 
     private EntityHistory persistEntityHistoryWithId(long entityId) {
-        return domainBuilder.entityHistory().customize(e -> e.id(entityId)).persist();
+        return domainBuilder
+                .entityHistory(EntityId.of(entityId), domainBuilder.timestamp())
+                .customize(this::customize)
+                .persist();
+    }
+
+    // Set the columns DomainBuilder leaves null or false, so a column that silently doesn't map fails the comparison
+    private void customize(AbstractEntity.AbstractEntityBuilder<?, ?> builder) {
+        builder.declineReward(true).permanentRemoval(true).stakedAccountId(domainBuilder.id());
+    }
+
+    // A non-zero shard and realm, so those columns aren't left at 0
+    private EntityId nonZeroShardRealmId() {
+        return EntityId.of(1L, 2L, domainBuilder.number());
     }
 }

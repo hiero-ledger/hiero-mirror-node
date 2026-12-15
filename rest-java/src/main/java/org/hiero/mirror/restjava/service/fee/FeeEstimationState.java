@@ -25,7 +25,6 @@ import com.swirlds.state.spi.ReadableSingletonStateBase;
 import com.swirlds.state.spi.ReadableStates;
 import com.swirlds.state.spi.WritableStates;
 import jakarta.inject.Named;
-import jakarta.persistence.EntityNotFoundException;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
@@ -38,6 +37,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.hiero.base.crypto.Hash;
 import org.hiero.hapi.support.fees.FeeSchedule;
 import org.hiero.mirror.common.domain.SystemEntity;
+import org.hiero.mirror.restjava.exception.EntityNotFoundException;
 import org.hiero.mirror.restjava.service.Bound;
 import org.hiero.mirror.restjava.service.FileService;
 import org.jspecify.annotations.Nullable;
@@ -268,8 +268,7 @@ public final class FeeEstimationState implements State {
         protected @Nullable File readFromDataSource(FileID fileId) {
             if (simpleFeeFileId.equals(fileId)) {
                 try {
-                    final var schedule =
-                            fileService.getSimpleFeeSchedule(Bound.EMPTY).data();
+                    final var schedule = fileService.getFeeSchedule(Bound.EMPTY).data();
                     return File.newBuilder()
                             .contents(FeeSchedule.PROTOBUF.toBytes(schedule))
                             .build();

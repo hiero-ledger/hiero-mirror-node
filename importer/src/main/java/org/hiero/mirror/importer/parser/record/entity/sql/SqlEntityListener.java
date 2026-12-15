@@ -4,14 +4,23 @@ package org.hiero.mirror.importer.parser.record.entity.sql;
 
 import com.google.common.base.Stopwatch;
 import jakarta.inject.Named;
+import java.nio.ByteBuffer;
 import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
 import lombok.CustomLog;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.ArrayUtils;
 import org.hiero.mirror.common.domain.addressbook.NetworkStake;
 import org.hiero.mirror.common.domain.addressbook.NodeStake;
+import org.hiero.mirror.common.domain.clpr.ClprChannel;
+import org.hiero.mirror.common.domain.clpr.ClprConnector;
+import org.hiero.mirror.common.domain.clpr.ClprEndpointManifest;
+import org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration;
+import org.hiero.mirror.common.domain.clpr.ClprMaintenance;
+import org.hiero.mirror.common.domain.clpr.ClprMessage;
 import org.hiero.mirror.common.domain.contract.Contract;
 import org.hiero.mirror.common.domain.contract.ContractAction;
 import org.hiero.mirror.common.domain.contract.ContractLog;
@@ -41,6 +50,7 @@ import org.hiero.mirror.common.domain.token.NftTransfer;
 import org.hiero.mirror.common.domain.token.Token;
 import org.hiero.mirror.common.domain.token.TokenAccount;
 import org.hiero.mirror.common.domain.token.TokenAirdrop;
+import org.hiero.mirror.common.domain.token.TokenAirdropStateEnum;
 import org.hiero.mirror.common.domain.token.TokenTransfer;
 import org.hiero.mirror.common.domain.topic.Topic;
 import org.hiero.mirror.common.domain.topic.TopicMessage;
@@ -103,6 +113,48 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
     @Override
     public void onAssessedCustomFee(AssessedCustomFee assessedCustomFee) throws ImporterException {
         context.add(assessedCustomFee);
+    }
+
+    @Override
+    public void onClprChannel(ClprChannel clprChannel) {
+        if (entityProperties.getPersist().isClpr()) {
+            context.merge(ByteBuffer.wrap(clprChannel.getChannelId()), clprChannel, this::mergeClprChannel);
+        }
+    }
+
+    @Override
+    public void onClprConnector(ClprConnector clprConnector) {
+        if (entityProperties.getPersist().isClpr()) {
+            context.merge(clprConnector.getId(), clprConnector, this::mergeClprConnector);
+        }
+    }
+
+    @Override
+    public void onClprEndpointManifest(ClprEndpointManifest clprEndpointManifest) {
+        if (entityProperties.getPersist().isClpr()) {
+            context.add(clprEndpointManifest);
+        }
+    }
+
+    @Override
+    public void onClprLedgerConfiguration(ClprLedgerConfiguration clprLedgerConfiguration) {
+        if (entityProperties.getPersist().isClpr()) {
+            context.add(clprLedgerConfiguration);
+        }
+    }
+
+    @Override
+    public void onClprMaintenance(ClprMaintenance clprMaintenance) {
+        if (entityProperties.getPersist().isClpr()) {
+            context.add(clprMaintenance);
+        }
+    }
+
+    @Override
+    public void onClprMessage(ClprMessage clprMessage) {
+        if (entityProperties.getPersist().isClpr()) {
+            context.add(clprMessage);
+        }
     }
 
     @Override
@@ -238,7 +290,7 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
 
     @Override
     public void onLedger(final Ledger ledger) throws ImporterException {
-        context.merge(ledger.getLedgerId(), ledger, this::mergeLedger);
+        context.merge(ByteBuffer.wrap(ledger.getLedgerId()), ledger, this::mergeLedger);
     }
 
     @Override
@@ -273,7 +325,7 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
 
     @Override
     public void onNodeStake(NodeStake nodeStake) {
-        context.add(nodeStake);
+        context.replace(nodeStake.getId(), nodeStake);
     }
 
     @Override
@@ -450,8 +502,107 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
         }
     }
 
-    private CustomFee mergeCustomFee(CustomFee previous, CustomFee current) {
+    /** Carries a field from {@code previous} to {@code current} if {@code current} doesn't already have one. */
+    private static <T, V> void fillIfAbsent(T previous, T current, Function<T, V> getter, BiConsumer<T, V> setter) {
+        if (getter.apply(current) == null) {
+            setter.accept(current, getter.apply(previous));
+        }
+    }
+
+    private ClprChannel mergeClprChannel(ClprChannel previous, ClprChannel current) {
+        if (!current.hasHistory()) {
+            patchIfPresent(previous, current.getStatus(), ClprChannel::setStatus);
+            patchIfPresent(previous, current.getNextMessageId(), ClprChannel::setNextMessageId);
+            patchIfPresent(previous, current.getAckedMessageId(), ClprChannel::setAckedMessageId);
+            patchIfPresent(previous, current.getReceivedMessageId(), ClprChannel::setReceivedMessageId);
+            patchIfPresent(previous, current.getSentRunningHash(), ClprChannel::setSentRunningHash);
+            patchIfPresent(previous, current.getReceivedRunningHash(), ClprChannel::setReceivedRunningHash);
+            patchIfPresent(previous, current.getTrustAnchor(), ClprChannel::setTrustAnchor);
+            patchIfPresent(previous, current.getTrustAnchorId(), ClprChannel::setTrustAnchorId);
+            patchIfPresent(
+                    previous,
+                    current.getEndpointManifestProofTimestamp(),
+                    ClprChannel::setEndpointManifestProofTimestamp);
+            patchIfPresent(previous, current.getEndpointManifestVersion(), ClprChannel::setEndpointManifestVersion);
+            patchIfPresent(previous, current.getLastConfigTimestamp(), ClprChannel::setLastConfigTimestamp);
+            patchIfPresent(previous, current.getPeerConfigTimestamp(), ClprChannel::setPeerConfigTimestamp);
+            patchIfPresent(previous, current.getPeerManifestRecovered(), ClprChannel::setPeerManifestRecovered);
+            patchIfPresent(previous, current.getPeerThrottle(), ClprChannel::setPeerThrottle);
+            patchIfPresent(previous, current.getEndpointManifest(), ClprChannel::setEndpointManifest);
+
+            return previous;
+        }
+
         previous.setTimestampUpper(current.getTimestampLower());
+
+        // Channels are only ever created once: per HIP-1535 closing is irreversible and channel_id is permanently
+        // occupied once opened (consensus rejects a second ClprCreateChannel for the same channel_id even after
+        // CLOSED), so every later touch here is a partial update -- no "fresh creation" branch needed.
+        fillIfAbsent(previous, current, ClprChannel::getCreatedTimestamp, ClprChannel::setCreatedTimestamp);
+        fillIfAbsent(previous, current, ClprChannel::getChainId, ClprChannel::setChainId);
+        fillIfAbsent(previous, current, ClprChannel::getChannelContext, ClprChannel::setChannelContext);
+        fillIfAbsent(previous, current, ClprChannel::getSalt, ClprChannel::setSalt);
+        fillIfAbsent(previous, current, ClprChannel::getPeerVerifier, ClprChannel::setPeerVerifier);
+        fillIfAbsent(previous, current, ClprChannel::getVerifierContractId, ClprChannel::setVerifierContractId);
+        fillIfAbsent(previous, current, ClprChannel::getVerifierFingerprint, ClprChannel::setVerifierFingerprint);
+        fillIfAbsent(previous, current, ClprChannel::getConfigProofBytes, ClprChannel::setConfigProofBytes);
+        fillIfAbsent(
+                previous,
+                current,
+                ClprChannel::getEndpointManifestProofBytes,
+                ClprChannel::setEndpointManifestProofBytes);
+        fillIfAbsent(previous, current, ClprChannel::getStatus, ClprChannel::setStatus);
+        fillIfAbsent(previous, current, ClprChannel::getNextMessageId, ClprChannel::setNextMessageId);
+        fillIfAbsent(previous, current, ClprChannel::getAckedMessageId, ClprChannel::setAckedMessageId);
+        fillIfAbsent(previous, current, ClprChannel::getReceivedMessageId, ClprChannel::setReceivedMessageId);
+        fillIfAbsent(previous, current, ClprChannel::getSentRunningHash, ClprChannel::setSentRunningHash);
+        fillIfAbsent(previous, current, ClprChannel::getReceivedRunningHash, ClprChannel::setReceivedRunningHash);
+        fillIfAbsent(previous, current, ClprChannel::getLastConfigTimestamp, ClprChannel::setLastConfigTimestamp);
+        fillIfAbsent(previous, current, ClprChannel::getPeerConfigTimestamp, ClprChannel::setPeerConfigTimestamp);
+        fillIfAbsent(previous, current, ClprChannel::getPeerManifestRecovered, ClprChannel::setPeerManifestRecovered);
+        fillIfAbsent(previous, current, ClprChannel::getPeerThrottle, ClprChannel::setPeerThrottle);
+        fillIfAbsent(previous, current, ClprChannel::getEndpointManifest, ClprChannel::setEndpointManifest);
+        fillIfAbsent(
+                previous,
+                current,
+                ClprChannel::getEndpointManifestProofTimestamp,
+                ClprChannel::setEndpointManifestProofTimestamp);
+        fillIfAbsent(
+                previous, current, ClprChannel::getEndpointManifestVersion, ClprChannel::setEndpointManifestVersion);
+        fillIfAbsent(previous, current, ClprChannel::getTrustAnchor, ClprChannel::setTrustAnchor);
+        fillIfAbsent(previous, current, ClprChannel::getTrustAnchorId, ClprChannel::setTrustAnchorId);
+
+        return current;
+    }
+
+    private ClprConnector mergeClprConnector(ClprConnector previous, ClprConnector current) {
+        if (!current.hasHistory()) {
+            patchIfPresent(previous, current.getConnectorContractId(), ClprConnector::setConnectorContractId);
+            patchIfPresent(previous, current.getAdminKey(), ClprConnector::setAdminKey);
+            patchIfPresent(previous, current.getLockedStake(), ClprConnector::setLockedStake);
+            patchIfPresent(previous, current.getSlashCount(), ClprConnector::setSlashCount);
+            patchIfPresent(previous, current.getInFlightMessageCount(), ClprConnector::setInFlightMessageCount);
+
+            return previous;
+        }
+
+        previous.setTimestampUpper(current.getTimestampLower());
+
+        // This row is keyed by (channelId, connectorId), and per HIP-1535 a connector ID stays registered
+        // permanently even after deregistration, so it can never be reused by a different registration -- every
+        // later touch under this same key is a partial update of the one registration, hence no "fresh creation"
+        // branch needed.
+        fillIfAbsent(previous, current, ClprConnector::getCreatedTimestamp, ClprConnector::setCreatedTimestamp);
+        fillIfAbsent(previous, current, ClprConnector::getDeleted, ClprConnector::setDeleted);
+        fillIfAbsent(previous, current, ClprConnector::getAdminKey, ClprConnector::setAdminKey);
+        fillIfAbsent(previous, current, ClprConnector::getConnectorContractId, ClprConnector::setConnectorContractId);
+        fillIfAbsent(previous, current, ClprConnector::getIdentityKey, ClprConnector::setIdentityKey);
+        fillIfAbsent(previous, current, ClprConnector::getLockedStake, ClprConnector::setLockedStake);
+        fillIfAbsent(previous, current, ClprConnector::getInFlightMessageCount, ClprConnector::setInFlightMessageCount);
+        fillIfAbsent(previous, current, ClprConnector::getSalt, ClprConnector::setSalt);
+        fillIfAbsent(previous, current, ClprConnector::getSlashCount, ClprConnector::setSlashCount);
+        fillIfAbsent(previous, current, ClprConnector::getStakeRecipientId, ClprConnector::setStakeRecipientId);
+
         return current;
     }
 
@@ -459,6 +610,11 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
         previous.setValue(current.getValue());
         previous.setModifiedTimestamp(current.getModifiedTimestamp());
         return previous;
+    }
+
+    private CustomFee mergeCustomFee(CustomFee previous, CustomFee current) {
+        previous.setTimestampUpper(current.getTimestampLower());
+        return current;
     }
 
     @SuppressWarnings("java:S3776")
@@ -551,7 +707,7 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
             dest.setNum(src.getNum());
         }
 
-        if (dest.getObtainerId() == null) {
+        if (EntityId.isEmpty(dest.getObtainerId())) {
             dest.setObtainerId(src.getObtainerId());
         }
 
@@ -559,7 +715,7 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
             dest.setPermanentRemoval(src.getPermanentRemoval());
         }
 
-        if (dest.getProxyAccountId() == null) {
+        if (EntityId.isEmpty(dest.getProxyAccountId())) {
             dest.setProxyAccountId(src.getProxyAccountId());
         }
 
@@ -622,12 +778,8 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
     }
 
     private Ledger mergeLedger(final Ledger previous, final Ledger current) {
-        // always override, i.e., copy info from current to previous
-        previous.setConsensusTimestamp(current.getConsensusTimestamp());
-        previous.setHistoryProofVerificationKey(current.getHistoryProofVerificationKey());
-        previous.setNodeContributions(current.getNodeContributions());
-
-        return previous;
+        previous.setTimestampUpper(current.getTimestampLower());
+        return current;
     }
 
     private Nft mergeNft(Nft cachedNft, Nft newNft) {
@@ -651,7 +803,7 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
         }
 
         // Never merge delegatingSpender and spender since any change to the same nft afterward should clear them
-        if (dest.getAccountId() == null) {
+        if (EntityId.isEmpty(dest.getAccountId())) {
             dest.setAccountId(src.getAccountId());
         }
 
@@ -704,7 +856,7 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
         if (current.getType() == null) {
             current.setType(previous.getType());
         }
-        if (current.getContractId() == null) {
+        if (EntityId.isEmpty(current.getContractId())) {
             current.setContractId(previous.getContractId());
         }
         if (current.getAdminKey() == null) {
@@ -725,7 +877,7 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
         previous.setTimestampUpper(current.getTimestampLower());
         current.setCreatedTimestamp(previous.getCreatedTimestamp());
 
-        if (current.getAccountId() == null) {
+        if (EntityId.isEmpty(current.getAccountId())) {
             current.setAccountId(previous.getAccountId());
         }
 
@@ -851,7 +1003,7 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
             current.setSymbol(previous.getSymbol());
         }
 
-        if (current.getTreasuryAccountId() == null) {
+        if (EntityId.isEmpty(current.getTreasuryAccountId())) {
             current.setTreasuryAccountId(previous.getTreasuryAccountId());
         }
 
@@ -933,9 +1085,36 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
     }
 
     private TokenAirdrop mergeTokenAirdrop(TokenAirdrop previous, TokenAirdrop current) {
-        if (previous.getAmount() != null && current.getAmount() == null) {
+        final var amount = current.getAmount();
+        final var previousAmount = previous.getAmount();
+        if (amount == null) {
             // Cancel or claim do not contain an amount so set the amount here so as not to override it with null
-            current.setAmount(previous.getAmount());
+            current.setAmount(previousAmount);
+        } else if (amount < 0) {
+            // A negative amount is a change to the pending amount. The previous amount is either absolute or a change
+            // still to be resolved against the existing row in the upsert
+            if (previous.getState() != TokenAirdropStateEnum.PENDING || previousAmount == null) {
+                current.setAmount(-amount);
+            } else if (previousAmount >= 0) {
+                current.setAmount(previousAmount - amount);
+            } else {
+                current.setAmount(previousAmount + amount);
+            }
+        }
+
+        if (Objects.equals(previous.getTimestampLower(), current.getTimestampLower())) {
+            Utility.handleRecoverableError(
+                    "Duplicate token airdrop in the transaction record at consensus timestamp {} for sender {}, receiver {}, token {}, serial {}",
+                    current.getTimestampLower(),
+                    current.getSenderAccountId(),
+                    current.getReceiverAccountId(),
+                    current.getTokenId(),
+                    current.getSerialNumber());
+            previous.setAmount(current.getAmount());
+            if (current.getState() != null) {
+                previous.setState(current.getState());
+            }
+            return previous;
         }
 
         previous.setTimestampUpper(current.getTimestampLower());
@@ -1024,6 +1203,13 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
                 tokenAccount.setBalanceTimestamp(transaction.getConsensusTimestamp());
                 onTokenAccount(tokenAccount);
             }
+        }
+    }
+
+    /** Sets {@code value} on {@code target} via {@code setter} if {@code value} is non-null. */
+    private static <T, V> void patchIfPresent(T target, V value, BiConsumer<T, V> setter) {
+        if (value != null) {
+            setter.accept(target, value);
         }
     }
 }

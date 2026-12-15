@@ -2,6 +2,7 @@
 
 package org.hiero.mirror.web3.repository;
 
+import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_HISTORICAL;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_TOKEN;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_TOKEN_ACCOUNT;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_TOKEN_ACCOUNT_COUNT;
@@ -19,7 +20,10 @@ import org.springframework.data.repository.query.Param;
 public interface TokenAccountRepository extends CrudRepository<TokenAccount, AbstractTokenAccount.Id> {
 
     @Override
-    @Cacheable(cacheNames = CACHE_NAME_TOKEN_ACCOUNT, cacheManager = CACHE_MANAGER_TOKEN, unless = "#result == null")
+    @Cacheable(
+            cacheNames = CACHE_NAME_TOKEN_ACCOUNT,
+            cacheManager = CACHE_MANAGER_TOKEN,
+            unless = "@spelHelper.isNullOrEmpty(#result)")
     @Query(value = """
                     select
                       ta.account_id,
@@ -28,8 +32,12 @@ public interface TokenAccountRepository extends CrudRepository<TokenAccount, Abs
                       ta.balance,
                       ta.balance_timestamp,
                       ta.created_timestamp,
-                      coalesce(ta.freeze_status, t.freeze_status) as freeze_status,
-                      coalesce(ta.kyc_status, t.kyc_status) as kyc_status,
+                      case when t.freeze_status = 0 then t.freeze_status
+                           else coalesce(ta.freeze_status, t.freeze_status)
+                      end as freeze_status,
+                      case when t.kyc_status = 0 then t.kyc_status
+                           else coalesce(ta.kyc_status, t.kyc_status)
+                      end as kyc_status,
                       ta.timestamp_range,
                       ta.token_id
                     from token_account as ta
@@ -41,7 +49,7 @@ public interface TokenAccountRepository extends CrudRepository<TokenAccount, Abs
     @Cacheable(cacheNames = CACHE_NAME_TOKEN_ACCOUNT_COUNT, cacheManager = CACHE_MANAGER_TOKEN)
     @Query(
             value = "select count(*) as tokenCount, balance>0 as isPositiveBalance from token_account "
-                    + "where account_id = ?1 and associated is true group by balance>0",
+                    + "where account_id = :accountId and associated is true group by balance>0",
             nativeQuery = true)
     List<TokenAccountAssociationsCount> countByAccountIdAndAssociatedGroupedByBalanceIsPositive(long accountId);
 
@@ -90,6 +98,7 @@ public interface TokenAccountRepository extends CrudRepository<TokenAccount, Abs
      * @return an Optional containing the token account's state at the specified timestamp.
      *         If there is no record found for the given criteria, an empty Optional is returned.
      */
+    @Cacheable(cacheNames = CACHE_NAME_TOKEN_ACCOUNT, cacheManager = CACHE_MANAGER_HISTORICAL, sync = true)
     @Query(value = """
                     select
                       ta.account_id,
@@ -98,8 +107,12 @@ public interface TokenAccountRepository extends CrudRepository<TokenAccount, Abs
                       ta.balance,
                       ta.balance_timestamp,
                       ta.created_timestamp,
-                      coalesce(ta.freeze_status, t.freeze_status) as freeze_status,
-                      coalesce(ta.kyc_status, t.kyc_status) as kyc_status,
+                      case when t.freeze_status = 0 then t.freeze_status
+                           else coalesce(ta.freeze_status, t.freeze_status)
+                      end as freeze_status,
+                      case when t.kyc_status = 0 then t.kyc_status
+                           else coalesce(ta.kyc_status, t.kyc_status)
+                      end as kyc_status,
                       ta.timestamp_range,
                       ta.token_id
                     from (
@@ -123,7 +136,28 @@ public interface TokenAccountRepository extends CrudRepository<TokenAccount, Abs
                             order by timestamp_range desc
                             limit 1
                     ) as ta
-                    left join (select * from token where token_id = :tokenId) as t on true;
+                    left join (
+                        select *
+                        from (
+                            (
+                                select *
+                                from token
+                                where token_id = :tokenId
+                                    and lower(timestamp_range) <= :blockTimestamp
+                            )
+                            union all
+                            (
+                                select *
+                                from token_history
+                                where token_id = :tokenId
+                                    and lower(timestamp_range) <= :blockTimestamp
+                                order by lower(timestamp_range) desc
+                                limit 1
+                            )
+                        ) as token_at_timestamp
+                        order by timestamp_range desc
+                        limit 1
+                    ) as t on true;
                     """, nativeQuery = true)
     Optional<TokenAccount> findByIdAndTimestamp(long accountId, long tokenId, long blockTimestamp);
 }

@@ -15,6 +15,9 @@ import static org.mockito.Mockito.when;
 
 import com.google.common.collect.Range;
 import com.google.protobuf.BoolValue;
+import com.google.protobuf.ByteString;
+import com.hedera.services.stream.proto.ContractBytecode;
+import com.hedera.services.stream.proto.TransactionSidecarRecord;
 import com.hederahashgraph.api.proto.java.AccountID;
 import com.hederahashgraph.api.proto.java.ContractID;
 import com.hederahashgraph.api.proto.java.ContractUpdateTransactionBody;
@@ -198,17 +201,45 @@ class ContractUpdateTransactionHandlerTest extends AbstractTransactionHandlerTes
         transactionHandler.updateTransaction(transaction, recordItem);
 
         // then
-        assertContractUpdate(timestamp, contractId, t -> assertThat(t)
-                .returns(10L, Entity::getAutoRenewAccountId)
-                .satisfies(c -> assertThat(c.getAutoRenewPeriod()).isPositive())
-                .satisfies(c -> assertThat(c.getExpirationTimestamp()).isPositive())
-                .satisfies(c -> assertThat(c.getKey()).isNotEmpty())
-                .satisfies(c -> assertThat(c.getMaxAutomaticTokenAssociations()).isPositive())
-                .satisfies(c -> assertThat(c.getMemo()).isNotEmpty())
-                .satisfies(c -> assertThat(c.getPublicKey()).isNotEmpty())
-                .satisfies(
-                        c -> assertThat(EntityId.isEmpty(c.getProxyAccountId())).isFalse()));
+        assertContractUpdate(
+                timestamp,
+                contractId,
+                t -> assertThat(t)
+                        .returns(10L, Entity::getAutoRenewAccountId)
+                        .satisfies(c -> assertThat(c.getAutoRenewPeriod()).isPositive())
+                        .satisfies(c -> assertThat(c.getExpirationTimestamp()).isPositive())
+                        .satisfies(c -> assertThat(c.getKey()).isNotEmpty())
+                        .satisfies(c ->
+                                assertThat(c.getMaxAutomaticTokenAssociations()).isPositive())
+                        .satisfies(c -> assertThat(c.getMemo()).isNotEmpty())
+                        .satisfies(c -> assertThat(c.getPublicKey()).isNotEmpty())
+                        .satisfies(c -> assertThat(EntityId.isEmpty(c.getProxyAccountId()))
+                                .isFalse()));
         assertThat(recordItem.getEntityTransactions()).containsExactlyInAnyOrderEntriesOf(expectedEntityTransactions);
+    }
+
+    @Test
+    void updateTransactionSidecarMigration() {
+        // given
+        final var sidecar = TransactionSidecarRecord.newBuilder()
+                .setMigration(true)
+                .setBytecode(ContractBytecode.newBuilder().setRuntimeBytecode(ByteString.copyFrom(new byte[] {1})));
+        final var recordItem = recordItemBuilder
+                .contractUpdate()
+                .sidecarRecords(s -> s.add(sidecar))
+                .build();
+        final var transaction = transaction(recordItem);
+        when(entityIdService.lookup(any(AccountID.class))).thenReturn(Optional.of(EntityId.of(10L)));
+
+        // when
+        transactionHandler.updateTransaction(transaction, recordItem);
+
+        // then
+        verify(entityListener)
+                .onEntity(assertArg(entity -> assertThat(entity)
+                        .returns(null, Entity::getDeleted)
+                        .returns(null, Entity::getTimestampRange)
+                        .returns(CONTRACT, Entity::getType)));
     }
 
     @Test
@@ -234,16 +265,20 @@ class ContractUpdateTransactionHandlerTest extends AbstractTransactionHandlerTes
         transactionHandler.updateTransaction(transaction, recordItem);
 
         // then
-        assertContractUpdate(timestamp, contractId, t -> assertThat(t)
-                .returns(10L, Entity::getAutoRenewAccountId)
-                .satisfies(c -> assertThat(c.getAutoRenewPeriod()).isPositive())
-                .satisfies(c -> assertThat(c.getExpirationTimestamp()).isPositive())
-                .satisfies(c -> assertThat(c.getKey()).isNotEmpty())
-                .satisfies(c -> assertThat(c.getMaxAutomaticTokenAssociations()).isPositive())
-                .satisfies(c -> assertThat(c.getMemo()).isNotEmpty())
-                .satisfies(c -> assertThat(c.getPublicKey()).isNotEmpty())
-                .satisfies(
-                        c -> assertThat(EntityId.isEmpty(c.getProxyAccountId())).isFalse()));
+        assertContractUpdate(
+                timestamp,
+                contractId,
+                t -> assertThat(t)
+                        .returns(10L, Entity::getAutoRenewAccountId)
+                        .satisfies(c -> assertThat(c.getAutoRenewPeriod()).isPositive())
+                        .satisfies(c -> assertThat(c.getExpirationTimestamp()).isPositive())
+                        .satisfies(c -> assertThat(c.getKey()).isNotEmpty())
+                        .satisfies(c ->
+                                assertThat(c.getMaxAutomaticTokenAssociations()).isPositive())
+                        .satisfies(c -> assertThat(c.getMemo()).isNotEmpty())
+                        .satisfies(c -> assertThat(c.getPublicKey()).isNotEmpty())
+                        .satisfies(c -> assertThat(EntityId.isEmpty(c.getProxyAccountId()))
+                                .isFalse()));
         assertThat(recordItem.getEntityTransactions()).isEmpty();
     }
 
@@ -258,12 +293,15 @@ class ContractUpdateTransactionHandlerTest extends AbstractTransactionHandlerTes
                 .recordItem(r -> r.hapiVersion(new Version(0, minorVersion, 0)))
                 .transactionBody(body -> body.setStakedAccountId(accountId).clearDeclineReward())
                 .build();
-        setupForContractUpdateTransactionTest(withStakedNodeIdSet, t -> assertThat(t)
-                .returns(accountNum, Entity::getStakedAccountId)
-                .returns(null, Entity::getDeclineReward)
-                .returns(-1L, Entity::getStakedNodeId)
-                .returns(
-                        Utility.getEpochDay(withStakedNodeIdSet.getConsensusTimestamp()), Entity::getStakePeriodStart));
+        setupForContractUpdateTransactionTest(
+                withStakedNodeIdSet,
+                t -> assertThat(t)
+                        .returns(accountNum, Entity::getStakedAccountId)
+                        .returns(null, Entity::getDeclineReward)
+                        .returns(-1L, Entity::getStakedNodeId)
+                        .returns(
+                                Utility.getEpochDay(withStakedNodeIdSet.getConsensusTimestamp()),
+                                Entity::getStakePeriodStart));
     }
 
     @ParameterizedTest
@@ -276,14 +314,17 @@ class ContractUpdateTransactionHandlerTest extends AbstractTransactionHandlerTes
                         .clearStakedAccountId()
                         .clearStakedNodeId())
                 .build();
-        setupForContractUpdateTransactionTest(withDeclineValueSet, t -> assertThat(t)
-                .returns(declineReward, Entity::getDeclineReward)
-                // since the contract is not being saved in the database,
-                // it does not have the default values of -1 for the staking fields.
-                .returns(null, Entity::getStakedNodeId)
-                .returns(null, Entity::getStakedAccountId)
-                .returns(
-                        Utility.getEpochDay(withDeclineValueSet.getConsensusTimestamp()), Entity::getStakePeriodStart));
+        setupForContractUpdateTransactionTest(
+                withDeclineValueSet,
+                t -> assertThat(t)
+                        .returns(declineReward, Entity::getDeclineReward)
+                        // since the contract is not being saved in the database,
+                        // it does not have the default values of -1 for the staking fields.
+                        .returns(null, Entity::getStakedNodeId)
+                        .returns(null, Entity::getStakedAccountId)
+                        .returns(
+                                Utility.getEpochDay(withDeclineValueSet.getConsensusTimestamp()),
+                                Entity::getStakePeriodStart));
     }
 
     @ParameterizedTest
@@ -294,12 +335,15 @@ class ContractUpdateTransactionHandlerTest extends AbstractTransactionHandlerTes
                 .recordItem(r -> r.hapiVersion(new Version(0, 28, 0)))
                 .transactionBody(body -> body.setStakedNodeId(nodeId))
                 .build();
-        setupForContractUpdateTransactionTest(withStakedNodeIdSet, t -> assertThat(t)
-                .returns(nodeId, Entity::getStakedNodeId)
-                .returns(0L, Entity::getStakedAccountId)
-                .returns(true, Entity::getDeclineReward)
-                .returns(
-                        Utility.getEpochDay(withStakedNodeIdSet.getConsensusTimestamp()), Entity::getStakePeriodStart));
+        setupForContractUpdateTransactionTest(
+                withStakedNodeIdSet,
+                t -> assertThat(t)
+                        .returns(nodeId, Entity::getStakedNodeId)
+                        .returns(0L, Entity::getStakedAccountId)
+                        .returns(true, Entity::getDeclineReward)
+                        .returns(
+                                Utility.getEpochDay(withStakedNodeIdSet.getConsensusTimestamp()),
+                                Entity::getStakePeriodStart));
     }
 
     @Test
@@ -319,11 +363,14 @@ class ContractUpdateTransactionHandlerTest extends AbstractTransactionHandlerTes
         var aliasAccountId = EntityId.of(10L);
         when(entityIdService.lookup(any(AccountID.class))).thenReturn(Optional.of(aliasAccountId));
         transactionHandler.updateTransaction(transaction, withStakedNodeIdSet);
-        assertContractUpdate(timestamp, contractId, t -> assertThat(t)
-                .returns(null, Entity::getDeclineReward)
-                .returns(null, Entity::getStakedAccountId)
-                .returns(null, Entity::getStakedNodeId)
-                .returns(null, Entity::getStakePeriodStart));
+        assertContractUpdate(
+                timestamp,
+                contractId,
+                t -> assertThat(t)
+                        .returns(null, Entity::getDeclineReward)
+                        .returns(null, Entity::getStakedAccountId)
+                        .returns(null, Entity::getStakedNodeId)
+                        .returns(null, Entity::getStakePeriodStart));
     }
 
     @Test
@@ -351,16 +398,20 @@ class ContractUpdateTransactionHandlerTest extends AbstractTransactionHandlerTes
         transactionHandler.updateTransaction(transaction, recordItem);
 
         // then
-        assertContractUpdate(timestamp, contractId, t -> assertThat(t)
-                .returns(plainAccountId.getId(), Entity::getAutoRenewAccountId)
-                .satisfies(c -> assertThat(c.getAutoRenewPeriod()).isPositive())
-                .satisfies(c -> assertThat(c.getExpirationTimestamp()).isPositive())
-                .satisfies(c -> assertThat(c.getKey()).isNotEmpty())
-                .satisfies(c -> assertThat(c.getMaxAutomaticTokenAssociations()).isPositive())
-                .satisfies(c -> assertThat(c.getMemo()).isNotEmpty())
-                .satisfies(c -> assertThat(c.getPublicKey()).isNotEmpty())
-                .satisfies(
-                        c -> assertThat(EntityId.isEmpty(c.getProxyAccountId())).isFalse()));
+        assertContractUpdate(
+                timestamp,
+                contractId,
+                t -> assertThat(t)
+                        .returns(plainAccountId.getId(), Entity::getAutoRenewAccountId)
+                        .satisfies(c -> assertThat(c.getAutoRenewPeriod()).isPositive())
+                        .satisfies(c -> assertThat(c.getExpirationTimestamp()).isPositive())
+                        .satisfies(c -> assertThat(c.getKey()).isNotEmpty())
+                        .satisfies(c ->
+                                assertThat(c.getMaxAutomaticTokenAssociations()).isPositive())
+                        .satisfies(c -> assertThat(c.getMemo()).isNotEmpty())
+                        .satisfies(c -> assertThat(c.getPublicKey()).isNotEmpty())
+                        .satisfies(c -> assertThat(EntityId.isEmpty(c.getProxyAccountId()))
+                                .isFalse()));
         assertThat(recordItem.getEntityTransactions())
                 .containsExactlyInAnyOrderEntriesOf(
                         getExpectedEntityTransactions(plainAccountId, recordItem, transaction));
@@ -393,16 +444,20 @@ class ContractUpdateTransactionHandlerTest extends AbstractTransactionHandlerTes
 
         // then
         var expectedAutoRenewAccountId = entityId == null ? null : entityId.getId();
-        assertContractUpdate(timestamp, contractId, t -> assertThat(t)
-                .returns(expectedAutoRenewAccountId, Entity::getAutoRenewAccountId)
-                .satisfies(c -> assertThat(c.getAutoRenewPeriod()).isPositive())
-                .satisfies(c -> assertThat(c.getExpirationTimestamp()).isPositive())
-                .satisfies(c -> assertThat(c.getKey()).isNotEmpty())
-                .satisfies(c -> assertThat(c.getMaxAutomaticTokenAssociations()).isPositive())
-                .satisfies(c -> assertThat(c.getMemo()).isNotEmpty())
-                .satisfies(c -> assertThat(c.getPublicKey()).isNotEmpty())
-                .satisfies(
-                        c -> assertThat(EntityId.isEmpty(c.getProxyAccountId())).isFalse()));
+        assertContractUpdate(
+                timestamp,
+                contractId,
+                t -> assertThat(t)
+                        .returns(expectedAutoRenewAccountId, Entity::getAutoRenewAccountId)
+                        .satisfies(c -> assertThat(c.getAutoRenewPeriod()).isPositive())
+                        .satisfies(c -> assertThat(c.getExpirationTimestamp()).isPositive())
+                        .satisfies(c -> assertThat(c.getKey()).isNotEmpty())
+                        .satisfies(c ->
+                                assertThat(c.getMaxAutomaticTokenAssociations()).isPositive())
+                        .satisfies(c -> assertThat(c.getMemo()).isNotEmpty())
+                        .satisfies(c -> assertThat(c.getPublicKey()).isNotEmpty())
+                        .satisfies(c -> assertThat(EntityId.isEmpty(c.getProxyAccountId()))
+                                .isFalse()));
         assertThat(recordItem.getEntityTransactions())
                 .containsExactlyInAnyOrderEntriesOf(getExpectedEntityTransactions(null, recordItem, transaction));
     }
@@ -425,16 +480,33 @@ class ContractUpdateTransactionHandlerTest extends AbstractTransactionHandlerTes
                 .customize(t -> t.consensusTimestamp(timestamp).entityId(contractId))
                 .get();
         transactionHandler.updateTransaction(transaction, recordItem);
-        assertContractUpdate(timestamp, contractId, t -> assertThat(t)
-                .returns(0L, Entity::getAutoRenewAccountId)
-                .satisfies(c -> assertThat(c.getAutoRenewPeriod()).isPositive())
-                .satisfies(c -> assertThat(c.getExpirationTimestamp()).isPositive())
-                .satisfies(c -> assertThat(c.getKey()).isNotEmpty())
-                .satisfies(c -> assertThat(c.getMaxAutomaticTokenAssociations()).isPositive())
-                .satisfies(c -> assertThat(c.getMemo()).isNotEmpty())
-                .satisfies(c -> assertThat(c.getPublicKey()).isNotEmpty())
-                .satisfies(
-                        c -> assertThat(EntityId.isEmpty(c.getProxyAccountId())).isFalse()));
+        assertContractUpdate(
+                timestamp,
+                contractId,
+                t -> assertThat(t)
+                        .returns(0L, Entity::getAutoRenewAccountId)
+                        .satisfies(c -> assertThat(c.getAutoRenewPeriod()).isPositive())
+                        .satisfies(c -> assertThat(c.getExpirationTimestamp()).isPositive())
+                        .satisfies(c -> assertThat(c.getKey()).isNotEmpty())
+                        .satisfies(c ->
+                                assertThat(c.getMaxAutomaticTokenAssociations()).isPositive())
+                        .satisfies(c -> assertThat(c.getMemo()).isNotEmpty())
+                        .satisfies(c -> assertThat(c.getPublicKey()).isNotEmpty())
+                        .satisfies(c -> assertThat(EntityId.isEmpty(c.getProxyAccountId()))
+                                .isFalse()));
+    }
+
+    @SuppressWarnings("deprecation")
+    @Test
+    void updateTransactionInvalidProxyAccountId() {
+        var invalidProxy =
+                AccountID.newBuilder().setShardNum(5000).setAccountNum(1).build();
+        var recordItem = recordItemBuilder
+                .contractUpdate()
+                .recordItem(r -> r.hapiVersion(new Version(0, 28, 0)))
+                .transactionBody(body -> body.setProxyAccountID(invalidProxy))
+                .build();
+        setupForContractUpdateTransactionTest(recordItem, t -> assertThat(t).returns(null, Entity::getProxyAccountId));
     }
 
     @Test
@@ -455,14 +527,17 @@ class ContractUpdateTransactionHandlerTest extends AbstractTransactionHandlerTes
                 .customize(t -> t.consensusTimestamp(timestamp).entityId(contractId))
                 .get();
         transactionHandler.updateTransaction(transaction, recordItem);
-        assertContractUpdate(timestamp, contractId, t -> assertThat(t)
-                .returns(null, Entity::getAutoRenewPeriod)
-                .returns(null, Entity::getExpirationTimestamp)
-                .returns(null, Entity::getKey)
-                .returns(null, Entity::getMaxAutomaticTokenAssociations)
-                .returns(null, Entity::getMemo)
-                .returns(null, Entity::getProxyAccountId)
-                .returns(null, Entity::getPublicKey));
+        assertContractUpdate(
+                timestamp,
+                contractId,
+                t -> assertThat(t)
+                        .returns(null, Entity::getAutoRenewPeriod)
+                        .returns(null, Entity::getExpirationTimestamp)
+                        .returns(null, Entity::getKey)
+                        .returns(null, Entity::getMaxAutomaticTokenAssociations)
+                        .returns(null, Entity::getMemo)
+                        .returns(null, Entity::getProxyAccountId)
+                        .returns(null, Entity::getPublicKey));
     }
 
     private void assertContractUpdate(long timestamp, EntityId contractId, Consumer<Entity> extraAssert) {
@@ -497,7 +572,7 @@ class ContractUpdateTransactionHandlerTest extends AbstractTransactionHandlerTes
                 transaction,
                 autoRenewAccountId,
                 EntityId.of(body.getStakedAccountId()),
-                EntityId.of(body.getProxyAccountID()));
+                EntityId.tryOf(body.getProxyAccountID()));
     }
 
     private void setupForContractUpdateTransactionTest(RecordItem recordItem, Consumer<Entity> extraAssertions) {

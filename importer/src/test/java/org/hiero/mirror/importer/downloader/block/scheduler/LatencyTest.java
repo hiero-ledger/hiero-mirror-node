@@ -20,7 +20,6 @@ final class LatencyTest {
 
     @ParameterizedTest
     @CsvSource(textBlock = """
-            '', 0
             '1,2', 1.3
             '1,2,3', 1.8
             '1,2,3,4', 2.5
@@ -39,6 +38,63 @@ final class LatencyTest {
     }
 
     @Test
+    void getAverageWithMaxAge() throws InterruptedException {
+        // given
+        final var latency = new Latency();
+
+        // when, then
+        assertThat(latency.getAverage(Long.MAX_VALUE)).isEqualTo(Double.MAX_VALUE);
+
+        // when
+        latency.record(10);
+
+        // then
+        assertThat(latency.getAverage(Long.MAX_VALUE)).isCloseTo(10.0, OFFSET);
+
+        // when the sample becomes older than the max age
+        Thread.sleep(20);
+
+        // then
+        assertThat(latency.getAverage(10)).isEqualTo(Double.MAX_VALUE);
+        assertThat(latency.getAverage()).isCloseTo(10.0, OFFSET);
+    }
+
+    @Test
+    void lastMeasuredMillis() {
+        // given
+        final var latency = new Latency();
+        assertThat(latency.getLastMeasuredMillis()).isZero();
+        final long before = System.currentTimeMillis();
+
+        // when
+        latency.record(10);
+
+        // then
+        assertThat(latency.getLastMeasuredMillis()).isBetween(before, System.currentTimeMillis());
+    }
+
+    @Test
+    void metricValue() {
+        // given
+        final var latency = new Latency();
+
+        // when, then
+        assertThat(latency.getMetricValue()).isNaN();
+
+        // when
+        latency.record(10);
+
+        // then
+        assertThat(latency.getMetricValue()).isCloseTo(10.0, OFFSET);
+
+        // when
+        latency.markStale();
+
+        // then
+        assertThat(latency.getMetricValue()).isNaN();
+    }
+
+    @Test
     void stale() {
         // given
         final var latency = new Latency();
@@ -49,8 +105,9 @@ final class LatencyTest {
         // then
         assertThat(latency.getAverage()).isCloseTo(10.0, OFFSET);
 
-        // when
-        latency.markStale();
+        // when, then only the first call changes the state
+        assertThat(latency.markStale()).isTrue();
+        assertThat(latency.markStale()).isFalse();
 
         // then
         assertThat(latency.getAverage()).isCloseTo(Double.MAX_VALUE, OFFSET);
@@ -60,5 +117,14 @@ final class LatencyTest {
 
         // then
         assertThat(latency.getAverage()).isCloseTo(13, OFFSET);
+    }
+
+    @Test
+    void uninitialized() {
+        // given
+        final var latency = new Latency();
+
+        // when, then
+        assertThat(latency.getAverage()).isCloseTo(Double.MAX_VALUE, OFFSET);
     }
 }

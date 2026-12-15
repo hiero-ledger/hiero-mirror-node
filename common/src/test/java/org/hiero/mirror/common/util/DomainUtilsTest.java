@@ -11,21 +11,36 @@ import static org.junit.jupiter.params.provider.Arguments.arguments;
 
 import com.google.protobuf.ByteString;
 import com.google.protobuf.BytesValue;
+import com.google.protobuf.CodedInputStream;
 import com.google.protobuf.Internal;
+import com.google.protobuf.InvalidProtocolBufferException;
 import com.google.protobuf.UnsafeByteOperations;
+import com.hedera.hapi.block.stream.output.protoc.MapChangeKey;
+import com.hedera.hapi.block.stream.output.protoc.MapChangeValue;
+import com.hedera.hapi.block.stream.output.protoc.MapUpdateChange;
+import com.hedera.hapi.block.stream.output.protoc.StateChange;
+import com.hedera.hapi.block.stream.output.protoc.StateChanges;
+import com.hedera.hapi.block.stream.output.protoc.StateIdentifier;
 import com.hedera.services.stream.proto.HashObject;
 import com.hederahashgraph.api.proto.java.AccountID;
 import com.hederahashgraph.api.proto.java.ContractID;
+import com.hederahashgraph.api.proto.java.CryptoUpdateTransactionBody;
 import com.hederahashgraph.api.proto.java.HookEntityId;
 import com.hederahashgraph.api.proto.java.HookId;
 import com.hederahashgraph.api.proto.java.Key;
 import com.hederahashgraph.api.proto.java.KeyList;
+import com.hederahashgraph.api.proto.java.Schedule;
+import com.hederahashgraph.api.proto.java.ScheduleID;
 import com.hederahashgraph.api.proto.java.ThresholdKey;
 import com.hederahashgraph.api.proto.java.Timestamp;
 import com.hederahashgraph.api.proto.java.TokenID;
+import com.hederahashgraph.api.proto.java.TransactionBody;
+import java.io.ByteArrayInputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.HexFormat;
+import java.util.List;
 import java.util.stream.Stream;
 import lombok.SneakyThrows;
 import org.apache.commons.codec.binary.Hex;
@@ -36,6 +51,7 @@ import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.transaction.ContractSlotId;
 import org.hiero.mirror.common.domain.transaction.ContractSlotKey;
 import org.hiero.mirror.common.exception.InvalidEntityException;
+import org.hiero.mirror.common.exception.ProtobufException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -47,10 +63,13 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.util.function.ThrowingFunction;
 
 @ExtendWith(OutputCaptureExtension.class)
 final class DomainUtilsTest {
 
+    // PBJ admits one more nested level than protobuf-java at the same limit when the innermost message is empty
+    private static final int CONSENSUS_MAX_NESTED_LEVELS = DomainUtils.CONSENSUS_MAX_DEPTH + 1;
     private static final String ED25519_KEY = "60beee88a761e079f71b03b5fe041979369e96450a7455b203a2578c8a7d4852";
     private static final String ECDSA_384_KEY = "0000001365636473612d736861322d6e69737470333834000000086e697374703338"
             + "340000006104414e37848e6bbf0824d32e434c315eac3c23300db659f6058ed160ff8f6e80e2353d280b95c876b9f97b785f0a0f"
@@ -68,6 +87,8 @@ final class DomainUtilsTest {
             + "8ecadacc328cb02594a2a5e9e46602010e2430203010001";
     private static final String EMPTY_EVM_ADDRESS = "0000000000000000000000000000000000000000";
     private static final String MAX_LONG_EVM_ADDRESS = "0000000000000000000000000000003FFFFFFFFF";
+    private static final Timestamp TIMESTAMP =
+            Timestamp.newBuilder().setSeconds(1234567890L).setNanos(42).build();
 
     private static Stream<Arguments> paddingByteProvider() {
         return Stream.of(
@@ -90,6 +111,23 @@ final class DomainUtilsTest {
                 Arguments.of(new byte[] {0, 0, 1, 2}, new byte[] {1, 2}),
                 Arguments.of(new byte[] {0, 5, 6}, new byte[] {5, 6}),
                 Arguments.of(new byte[] {0, 1, 2, 0}, new byte[] {1, 2, 0}));
+    }
+
+    private static Stream<Arguments> hexQuantities() {
+        return Stream.of(
+                arguments(null, "0x0"),
+                arguments(new byte[0], "0x0"),
+                arguments(new byte[] {0x00}, "0x00"),
+                arguments(new byte[] {0x00, 0x00}, "0x0000"),
+                arguments(new byte[] {0x00, 0x01}, "0x0001"),
+                arguments(new byte[] {0x00, (byte) 0xa5}, "0x00a5"),
+                arguments(new byte[] {0x01}, "0x1"),
+                arguments(new byte[] {0x0a}, "0xa"),
+                arguments(new byte[] {0x10}, "0x10"),
+                arguments(new byte[] {(byte) 0x80}, "0x80"),
+                arguments(new byte[] {(byte) 0xff}, "0xff"),
+                arguments(new byte[] {0x01, 0x27}, "0x127"),
+                arguments(new byte[] {0x04, (byte) 0xa5}, "0x4a5"));
     }
 
     @Test
@@ -212,8 +250,9 @@ final class DomainUtilsTest {
         var timeNanos = DomainUtils.convertToNanos(seconds, nanos);
         var fromTimeStamp = Instant.ofEpochSecond(0, timeNanos);
 
-        assertAll(() -> assertThat(seconds).isEqualTo(fromTimeStamp.getEpochSecond()), () -> assertThat(nanos)
-                .isEqualTo(fromTimeStamp.getNano()));
+        assertAll(
+                () -> assertThat(seconds).isEqualTo(fromTimeStamp.getEpochSecond()),
+                () -> assertThat(nanos).isEqualTo(fromTimeStamp.getNano()));
     }
 
     @ParameterizedTest(name = "with seconds {0} and nanos {1}")
@@ -313,6 +352,162 @@ final class DomainUtilsTest {
         assertThat(DomainUtils.normalize(hookSlotKey)).isEqualTo(expected);
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"byte[]", "ByteString", "InputStream"})
+    void parseProtobufSupportedTypes(String type) {
+        // given
+        final var bytes = TIMESTAMP.toByteArray();
+        final var input = switch (type) {
+            case "byte[]" -> bytes;
+            case "ByteString" -> ByteString.copyFrom(bytes);
+            case "InputStream" -> new ByteArrayInputStream(bytes);
+            default -> throw new IllegalArgumentException(type);
+        };
+
+        // when
+        final var actual = DomainUtils.parseProtobuf(input, Timestamp::parseFrom);
+
+        // then
+        assertThat(actual).isEqualTo(TIMESTAMP);
+    }
+
+    @Test
+    void parseProtobufNull() {
+        // when
+        final var actual = DomainUtils.parseProtobuf(null, Timestamp::parseFrom);
+
+        // then
+        assertThat(actual).isEqualTo(Timestamp.getDefaultInstance());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"String", "ByteBuffer", "Integer", "List"})
+    void parseProtobufUnsupportedType(String type) {
+        // given
+        final var input = switch (type) {
+            case "String" -> "not protobuf";
+            case "ByteBuffer" -> ByteBuffer.allocate(8);
+            case "Integer" -> 42;
+            case "List" -> List.of();
+            default -> throw new IllegalArgumentException(type);
+        };
+
+        // when, then
+        assertThatThrownBy(() -> DomainUtils.parseProtobuf(input, Timestamp::parseFrom))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Unexpected type:")
+                .hasMessageContaining(input.getClass().getName());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ffffff", "08", "1a05"})
+    void parseProtobufMalformed(String hex) {
+        // given
+        final var malformed = HexFormat.of().parseHex(hex);
+
+        // when, then
+        assertThatThrownBy(() -> DomainUtils.parseProtobuf(malformed, Timestamp::parseFrom))
+                .isInstanceOf(ProtobufException.class)
+                .hasCauseInstanceOf(InvalidProtocolBufferException.class);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "2, true",
+        "0, false",
+        "-1, false",
+    })
+    void parseProtobufRecursionLimit(int offsetFromLimit, boolean expectFailure) {
+        // given
+        final var nested = nest(DomainUtils.MAX_DEPTH + offsetFromLimit);
+
+        // when, then
+        if (!expectFailure) {
+            final var actual = DomainUtils.parseProtobuf(nested, Key::parseFrom);
+            assertThat(actual).isNotNull();
+        } else {
+            assertThatThrownBy(() -> DomainUtils.parseProtobuf(nested, Key::parseFrom))
+                    .isInstanceOf(ProtobufException.class)
+                    .hasCauseInstanceOf(InvalidProtocolBufferException.class);
+        }
+    }
+
+    @Test
+    void parseProtobufDeepestConsensusTransactionBody() {
+        // given
+        final var transactionBody = deepestConsensusTransactionBody();
+        final var bytes = transactionBody.toByteArray();
+
+        // when
+        final var actual = DomainUtils.parseProtobuf(bytes, TransactionBody::parseFrom);
+
+        // then
+        assertThat(actual).isEqualTo(transactionBody);
+        assertThatThrownBy(() ->
+                        parseWithRecursionLimit(bytes, TransactionBody::parseFrom, CONSENSUS_MAX_NESTED_LEVELS - 1))
+                .isInstanceOf(InvalidProtocolBufferException.class);
+    }
+
+    @Test
+    void parseProtobufDeepestConsensusTransactionBodyInStateChanges() {
+        // given
+        final var schedule = Schedule.newBuilder()
+                .setOriginalCreateTransaction(deepestConsensusTransactionBody())
+                .setScheduleId(ScheduleID.newBuilder().setScheduleNum(1000))
+                .build();
+        final var stateChanges = StateChanges.newBuilder()
+                .addStateChanges(StateChange.newBuilder()
+                        .setStateId(StateIdentifier.STATE_ID_SCHEDULES_BY_ID_VALUE)
+                        .setMapUpdate(MapUpdateChange.newBuilder()
+                                .setKey(MapChangeKey.newBuilder().setScheduleIdKey(schedule.getScheduleId()))
+                                .setValue(MapChangeValue.newBuilder().setScheduleValue(schedule))))
+                .build();
+        final var bytes = stateChanges.toByteArray();
+        // StateChanges -> StateChange -> MapUpdateChange -> MapChangeValue -> Schedule -> TransactionBody
+        final int nestedLevels = CONSENSUS_MAX_NESTED_LEVELS + 5;
+
+        // when
+        final var actual = DomainUtils.parseProtobuf(bytes, StateChanges::parseFrom);
+
+        // then
+        assertThat(actual).isEqualTo(stateChanges);
+        assertThatThrownBy(() -> parseWithRecursionLimit(bytes, StateChanges::parseFrom, nestedLevels - 1))
+                .isInstanceOf(InvalidProtocolBufferException.class);
+    }
+
+    @Test
+    void parseProtobufPropagatesParserException() {
+        // given
+        final var cause = new IllegalArgumentException("boom");
+
+        // when, then
+        assertThatThrownBy(() -> DomainUtils.parseProtobuf(new byte[0], stream -> {
+                    throw cause;
+                }))
+                .isSameAs(cause);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "0, 0",
+        "32767, 32767",
+        "-32768, -32768",
+        "32768, 32767",
+        "-32769, -32768",
+        "2147483647, 32767",
+        "-2147483648, -32768"
+    })
+    void toSmallint(int value, int expected) {
+        assertThat(DomainUtils.isSmallint(value)).isEqualTo(value == expected);
+        assertThat(DomainUtils.toSmallint(value)).isEqualTo(expected);
+        assertThat(DomainUtils.toSmallint(Integer.valueOf(value))).isEqualTo(expected);
+    }
+
+    @Test
+    void toSmallintNull() {
+        assertThat(DomainUtils.toSmallint((Integer) null)).isNull();
+    }
+
     @Test
     void sanitize() {
         assertThat(DomainUtils.sanitize(null)).isNull();
@@ -406,6 +601,8 @@ final class DomainUtilsTest {
         assertThat(DomainUtils.toEvmAddress(entityId)).asHexString().isEqualTo(expected);
         assertThatThrownBy(() -> DomainUtils.toEvmAddress((EntityId) null)).isInstanceOf(InvalidEntityException.class);
         assertThatThrownBy(() -> DomainUtils.toEvmAddress(EntityId.EMPTY)).isInstanceOf(InvalidEntityException.class);
+        assertThat(DomainUtils.toEvmAddress(EntityId.ZERO))
+                .isEqualTo(new byte[] {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
     }
 
     @Test
@@ -476,6 +673,43 @@ final class DomainUtilsTest {
         assertThat(DomainUtils.bytesToHex(new byte[] {00})).isEqualTo("00");
         assertThat(DomainUtils.bytesToHex(new byte[0])).isEmpty();
         assertThat(DomainUtils.bytesToHex(null)).isNull();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource(textBlock = """
+            0x, ''
+            0, ''
+            '', ''
+            0x0, ''
+            0x00, 00
+            0x1, 01
+            1, 01
+            0xa, 0a
+            0xA, 0a
+            A, 0a
+            0x127, 0127
+            127, 0127
+            0x00ab, 00ab
+            00AB, 00ab
+            0x01, 01
+            0x0001, 0001
+            """)
+    void fromHexQuantity(final String hex, final String expectedHex) {
+        assertThat(DomainUtils.fromHexQuantity(hex)).isEqualTo(HexFormat.of().parseHex(expectedHex));
+    }
+
+    @Test
+    void fromHexQuantityInvalid() {
+        assertThatThrownBy(() -> DomainUtils.fromHexQuantity("0xzz")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @ParameterizedTest(name = "{1}")
+    @MethodSource("hexQuantities")
+    void toHexQuantity(final byte[] bytes, final String expected) {
+        assertThat(DomainUtils.toHexQuantity(bytes)).isEqualTo(expected);
+        if (bytes != null) {
+            assertThat(DomainUtils.fromHexQuantity(expected)).isEqualTo(bytes);
+        }
     }
 
     @Test
@@ -599,5 +833,32 @@ final class DomainUtilsTest {
         } else {
             assertThat(result.getNum()).isEqualTo(expectedNum);
         }
+    }
+
+    // The deepest TransactionBody CN accepts, ending in an empty KeyList
+    private static TransactionBody deepestConsensusTransactionBody() {
+        var key = Key.newBuilder().setKeyList(KeyList.getDefaultInstance()).build();
+        for (int level = CONSENSUS_MAX_NESTED_LEVELS - 1; level > 2; level -= 2) {
+            key = Key.newBuilder().setKeyList(KeyList.newBuilder().addKeys(key)).build();
+        }
+        return TransactionBody.newBuilder()
+                .setCryptoUpdateAccount(CryptoUpdateTransactionBody.newBuilder().setKey(key))
+                .build();
+    }
+
+    private static byte[] nest(int depth) {
+        var key = Key.newBuilder().setEd25519(ByteString.fromHex(ED25519_KEY)).build();
+        for (int i = 0; i < depth / 2; i++) {
+            key = Key.newBuilder().setKeyList(KeyList.newBuilder().addKeys(key)).build();
+        }
+        return key.toByteArray();
+    }
+
+    @SneakyThrows
+    private static <T> T parseWithRecursionLimit(
+            final byte[] bytes, final ThrowingFunction<CodedInputStream, T> parser, final int recursionLimit) {
+        final var codedInputStream = CodedInputStream.newInstance(bytes);
+        codedInputStream.setRecursionLimit(recursionLimit);
+        return parser.applyWithException(codedInputStream);
     }
 }

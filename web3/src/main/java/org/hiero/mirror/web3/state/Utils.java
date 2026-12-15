@@ -13,8 +13,12 @@ import com.hedera.pbj.runtime.ParseException;
 import com.hedera.pbj.runtime.io.buffer.Bytes;
 import java.time.Instant;
 import lombok.experimental.UtilityClass;
+import org.apache.commons.lang3.StringUtils;
 import org.hiero.mirror.common.domain.entity.EntityId;
+import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.common.util.DomainUtils;
+import org.hyperledger.besu.datatypes.Address;
+import org.hyperledger.besu.datatypes.Hash;
 import org.jspecify.annotations.NonNull;
 
 @UtilityClass
@@ -34,6 +38,8 @@ public class Utils {
                     .build())
             .build();
 
+    public static final byte[] ZERO_ADDRESS = Address.ZERO.getBytes().toArrayUnsafe();
+
     public static Key parseKey(final byte[] keyBytes) {
         try {
             if (keyBytes != null && keyBytes.length > 0) {
@@ -47,37 +53,29 @@ public class Utils {
     }
 
     /**
+     * Converts a timestamp in nanoseconds (since epoch) to a Java Instant.
+     *
+     * @param nanos The timestamp in nanoseconds since epoch.
+     * @return The Java Instant.
+     */
+    public static Instant convertToInstant(final long nanos) {
+        return Instant.ofEpochSecond(0, nanos);
+    }
+
+    /**
      * Converts a timestamp in nanoseconds to a PBJ Timestamp object.
      *
      * @param timestamp The timestamp in nanoseconds.
      * @return The PBJ Timestamp object.
      */
     public static Timestamp convertToTimestamp(final long timestamp) {
-        var instant = Instant.ofEpochSecond(0, timestamp);
+        var instant = convertToInstant(timestamp);
         return new Timestamp(instant.getEpochSecond(), instant.getNano());
     }
 
     public static long getCurrentTimestamp() {
         final var now = Instant.now();
         return DomainUtils.convertToNanos(now.getEpochSecond(), now.getNano());
-    }
-
-    /** Parses a hex-encoded string (with or without {@code 0x} prefix) into tinybars, clamped to {@link Long#MAX_VALUE}. */
-    public static long hexStringToLong(@NonNull String hex) {
-        var start = hex.startsWith(HEX_PREFIX) || hex.startsWith(HEX_PREFIX_CAPITAL) ? 2 : 0;
-        while (start < hex.length() && hex.charAt(start) == '0') {
-            start++;
-        }
-
-        if (hex.length() - start > 16) {
-            throw new NumberFormatException(
-                    String.format("%s produces numeric value which is outside long range.", hex));
-        }
-        final var value = Long.parseUnsignedLong(hex, start, hex.length(), 16);
-        if (value < 0) {
-            throw new NumberFormatException(String.format("%s produces a negative numeric value.", hex));
-        }
-        return value;
     }
 
     /**
@@ -116,12 +114,25 @@ public class Utils {
         int j = 0;
 
         if (nibbles % 2 != 0) {
-            result[j++] = (byte) Character.digit(hex.charAt(i++), 16);
+            result[j++] = (byte) parseNibble(hex.charAt(i++));
         }
         while (i < len) {
-            result[j++] = (byte) ((Character.digit(hex.charAt(i++), 16) << 4) | Character.digit(hex.charAt(i++), 16));
+            result[j++] = (byte) ((parseNibble(hex.charAt(i++)) << 4) | parseNibble(hex.charAt(i++)));
         }
         return result;
+    }
+
+    private static int parseNibble(final char c) {
+        final int digit = Character.digit(c, 16);
+        if (digit < 0) {
+            throw new NumberFormatException("Invalid hex character: " + c);
+        }
+        return digit;
+    }
+
+    /** The EVM hash of a block: its record file hash truncated to 32 bytes, as {@code BLOCKHASH} returns it. */
+    public static Hash toBlockHash(final RecordFile recordFile) {
+        return Hash.fromHexString(StringUtils.substring(recordFile.getHash(), 0, 64));
     }
 
     public static FileID toFileID(final EntityId entityId) {

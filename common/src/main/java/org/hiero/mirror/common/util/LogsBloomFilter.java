@@ -3,6 +3,7 @@
 package org.hiero.mirror.common.util;
 
 import com.google.protobuf.ByteString;
+import java.util.Arrays;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -48,31 +49,39 @@ public final class LogsBloomFilter {
     }
 
     /**
-     * Utility method that mutates the target array by aggregating its content with a passed source that
-     * should have a matching length
-     * */
+     * Utility method that mutates the target array by aggregating its content with a passed source.
+     * A null, empty, or shorter target is replaced by a new 256-byte buffer. Absent blooms (null or
+     * zero-length) contribute no bits.
+     */
     public static byte[] or(final byte[] source, final byte[] target) {
-        if (target != null && source == null && target.length == BYTE_SIZE) {
-            return target;
+        if (ArrayUtils.isEmpty(source)) {
+            if (ArrayUtils.isEmpty(target)) {
+                return EMPTY;
+            }
+            return target.length == BYTE_SIZE ? target : Arrays.copyOf(target, BYTE_SIZE);
         }
 
-        if (source == null || target == null || source.length > target.length) {
-            throw new IllegalArgumentException("Invalid parameter");
-        }
+        final var destination = target != null && target.length == BYTE_SIZE
+                ? target
+                : ArrayUtils.isEmpty(target) ? new byte[BYTE_SIZE] : Arrays.copyOf(target, BYTE_SIZE);
 
-        for (int i = 0; i < source.length; i++) {
-            target[i] |= source[i];
+        for (int i = 0, n = Math.min(source.length, destination.length); i < n; i++) {
+            destination[i] |= source[i];
         }
-
-        if (target.length == BYTE_SIZE) {
-            return target;
-        } else {
-            return new byte[BYTE_SIZE];
-        }
+        return destination;
     }
 
+    /**
+     * Inserts a log emitter address. Per the Ethereum spec, the bloom hashes the canonical 20-byte address, so a
+     * trimmed address (leading zero bytes stripped, as stored for synthetic logs) is left-padded back to 20 bytes
+     * before hashing. Hashing the trimmed form would set different bits than any Ethereum client queries for.
+     */
     public void insertAddress(final byte[] input) {
-        insert(input);
+        if (ArrayUtils.isEmpty(input)) {
+            return;
+        }
+
+        insert(DomainUtils.leftPadBytes(input, DomainUtils.EVM_ADDRESS_LENGTH));
     }
 
     public void insertTopic(final ByteString input) {

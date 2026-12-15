@@ -23,6 +23,7 @@ import {isTestEnv} from './utils';
 
 import {
   authHandler,
+  createConcurrencyLimiter,
   handleError,
   openApiValidator,
   requestLogger,
@@ -71,7 +72,7 @@ app.use(
   })
 );
 app.use(express.json());
-app.use(cors());
+app.use(cors({exposedHeaders: constants.clusterIdHeader}));
 
 if (config.response.compression) {
   logger.info('Response compression is enabled');
@@ -97,13 +98,21 @@ if (applicationCacheEnabled) {
   app.useExt(responseCacheCheckHandler);
 }
 
+// Cap how many requests with account.balance filter can run at once to keep them from exhausting the connection
+// pool. The limit is shared by all routes it wraps. Query keys are already lowercased by requestQueryParser.
+const limitAccountBalanceConcurrency = createConcurrencyLimiter({
+  applies: (req) => req.query[constants.filterKeys.ACCOUNT_BALANCE] !== undefined,
+  max: config.query.maxAccountBalanceConcurrency,
+  name: constants.filterKeys.ACCOUNT_BALANCE,
+});
+
 // accounts routes
-app.getExt(`${apiPrefix}/accounts`, accounts.getAccounts);
+app.getExt(`${apiPrefix}/accounts`, limitAccountBalanceConcurrency(accounts.getAccounts));
 app.getExt(`${apiPrefix}/accounts/:${constants.filterKeys.ID_OR_ALIAS_OR_EVM_ADDRESS}`, accounts.getOneAccount);
 app.use(`${apiPrefix}/${AccountRoutes.resource}`, AccountRoutes.router);
 
 // balances routes
-app.getExt(`${apiPrefix}/balances`, balances.getBalances);
+app.getExt(`${apiPrefix}/balances`, limitAccountBalanceConcurrency(balances.getBalances));
 
 // contracts routes
 app.use(`${apiPrefix}/${ContractRoutes.resource}`, ContractRoutes.router);
@@ -159,6 +168,9 @@ if (!isTestEnv()) {
 
   // Health check endpoints
   createTerminus(server, {
+    headers: {
+      [constants.clusterIdHeader]: config.common.clusterId,
+    },
     healthChecks: {
       '/health/readiness': health.readinessCheck,
       '/health/liveness': health.livenessCheck,

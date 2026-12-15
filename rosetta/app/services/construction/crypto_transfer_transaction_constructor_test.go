@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"testing"
 
+	rTypes "github.com/coinbase/rosetta-sdk-go/types"
 	"github.com/hiero-ledger/hiero-mirror-node/rosetta/app/domain/types"
+	"github.com/hiero-ledger/hiero-mirror-node/rosetta/app/errors"
 	"github.com/hiero-ledger/hiero-mirror-node/rosetta/app/persistence/domain"
 	"github.com/hiero-ledger/hiero-sdk-go/v2/sdk"
 	"github.com/stretchr/testify/assert"
@@ -34,6 +36,15 @@ type transferOperation struct {
 	amount    types.Amount
 }
 
+type amountWithSymbol struct {
+	*types.HbarAmount
+	symbol string
+}
+
+func (a *amountWithSymbol) GetSymbol() string {
+	return a.symbol
+}
+
 func TestCryptoTransferTransactionConstructorSuite(t *testing.T) {
 	suite.Run(t, new(cryptoTransferTransactionConstructorSuite))
 }
@@ -43,22 +54,22 @@ type cryptoTransferTransactionConstructorSuite struct {
 }
 
 func (suite *cryptoTransferTransactionConstructorSuite) TestNewTransactionConstructor() {
-	h := newCryptoTransferTransactionConstructor()
+	h := newCryptoTransferTransactionConstructor(true)
 	assert.NotNil(suite.T(), h)
 }
 
 func (suite *cryptoTransferTransactionConstructorSuite) TestGetDefaultMaxTransactionFee() {
-	h := newCryptoTransferTransactionConstructor()
+	h := newCryptoTransferTransactionConstructor(true)
 	assert.Equal(suite.T(), types.HbarAmount{Value: 1_00000000}, h.GetDefaultMaxTransactionFee())
 }
 
 func (suite *cryptoTransferTransactionConstructorSuite) TestGetOperationType() {
-	h := newCryptoTransferTransactionConstructor()
+	h := newCryptoTransferTransactionConstructor(true)
 	assert.Equal(suite.T(), types.OperationTypeCryptoTransfer, h.GetOperationType())
 }
 
 func (suite *cryptoTransferTransactionConstructorSuite) TestGetSdkTransactionType() {
-	h := newCryptoTransferTransactionConstructor()
+	h := newCryptoTransferTransactionConstructor(true)
 	assert.Equal(suite.T(), "TransferTransaction", h.GetSdkTransactionType())
 }
 
@@ -81,7 +92,7 @@ func (suite *cryptoTransferTransactionConstructorSuite) TestConstruct() {
 		suite.T().Run(tt.name, func(t *testing.T) {
 			// given
 			operations := suite.makeOperations(tt.transfers)
-			h := newCryptoTransferTransactionConstructor()
+			h := newCryptoTransferTransactionConstructor(true)
 
 			// when
 			tx, signers, err := h.Construct(defaultContext, operations)
@@ -114,9 +125,10 @@ func (suite *cryptoTransferTransactionConstructorSuite) TestParse() {
 	}
 
 	var tests = []struct {
-		name           string
-		getTransaction func() hiero.TransactionInterface
-		expectError    bool
+		name                string
+		getTransaction      func() hiero.TransactionInterface
+		expectError         bool
+		skipFieldValidation bool
 	}{
 		{
 			name:           "Success",
@@ -146,12 +158,50 @@ func (suite *cryptoTransferTransactionConstructorSuite) TestParse() {
 			},
 			expectError: true,
 		},
+		{
+			name: "TokenTransfers",
+			getTransaction: func() hiero.TransactionInterface {
+				tokenID := hiero.TokenID{Token: 100}
+				return *hiero.NewTransferTransaction().
+					AddHbarTransfer(sdkAccountIdA, hiero.HbarFromTinybar(-15)).
+					AddHbarTransfer(sdkAccountIdB, hiero.HbarFromTinybar(15)).
+					AddTokenTransfer(tokenID, sdkAccountIdA, -10).
+					AddTokenTransfer(tokenID, sdkAccountIdB, 10).
+					SetTransactionID(hiero.TransactionIDGenerate(sdkAccountIdA))
+			},
+			expectError: true,
+		},
+		{
+			name: "NftTransfers",
+			getTransaction: func() hiero.TransactionInterface {
+				tokenID := hiero.TokenID{Token: 100}
+				return *hiero.NewTransferTransaction().
+					AddHbarTransfer(sdkAccountIdA, hiero.HbarFromTinybar(-15)).
+					AddHbarTransfer(sdkAccountIdB, hiero.HbarFromTinybar(15)).
+					AddNftTransfer(tokenID.Nft(1), sdkAccountIdA, sdkAccountIdB).
+					SetTransactionID(hiero.TransactionIDGenerate(sdkAccountIdA))
+			},
+			expectError: true,
+		},
+		{
+			name: "TokenTransfersIgnoredWhenValidationDisabled",
+			getTransaction: func() hiero.TransactionInterface {
+				tokenID := hiero.TokenID{Token: 100}
+				return *hiero.NewTransferTransaction().
+					AddHbarTransfer(sdkAccountIdA, hiero.HbarFromTinybar(-15)).
+					AddHbarTransfer(sdkAccountIdB, hiero.HbarFromTinybar(15)).
+					AddTokenTransfer(tokenID, sdkAccountIdA, -10).
+					AddTokenTransfer(tokenID, sdkAccountIdB, 10).
+					SetTransactionID(hiero.TransactionIDGenerate(sdkAccountIdA))
+			},
+			skipFieldValidation: true,
+		},
 	}
 
 	for _, tt := range tests {
 		suite.T().Run(tt.name, func(t *testing.T) {
 			// given
-			h := newCryptoTransferTransactionConstructor()
+			h := newCryptoTransferTransactionConstructor(!tt.skipFieldValidation)
 			tx := tt.getTransaction()
 
 			// when
@@ -182,6 +232,7 @@ func (suite *cryptoTransferTransactionConstructorSuite) TestPreprocess() {
 		transfers       []transferOperation
 		operations      types.OperationSlice
 		expectError     bool
+		expectedError   *rTypes.Error
 		expectedSigners []types.AccountId
 	}{
 		{
@@ -194,7 +245,67 @@ func (suite *cryptoTransferTransactionConstructorSuite) TestPreprocess() {
 			transfers:   []transferOperation{{accountId: accountIdA, amount: &types.HbarAmount{}}},
 			expectError: true,
 		},
-
+		{
+			name: "MaximumTinybarAmount",
+			transfers: []transferOperation{
+				{accountId: accountIdA, amount: &types.HbarAmount{Value: -maxTinybarTransfer}},
+				{accountId: accountIdB, amount: &types.HbarAmount{Value: maxTinybarTransfer}},
+			},
+			expectedSigners: defaultSigners,
+		},
+		{
+			name: "AmountAboveTinybarLimit",
+			transfers: []transferOperation{
+				{accountId: accountIdA, amount: &types.HbarAmount{Value: maxTinybarTransfer + 1}},
+			},
+			expectError:   true,
+			expectedError: errors.ErrInvalidOperationsAmount,
+		},
+		{
+			name: "AmountBelowTinybarLimit",
+			transfers: []transferOperation{
+				{accountId: accountIdA, amount: &types.HbarAmount{Value: -maxTinybarTransfer - 1}},
+			},
+			expectError:   true,
+			expectedError: errors.ErrInvalidOperationsAmount,
+		},
+		{
+			name: "AmountSumOverflow",
+			transfers: []transferOperation{
+				{accountId: accountIdA, amount: &types.HbarAmount{Value: maxTinybarTransfer}},
+				{accountId: accountIdB, amount: &types.HbarAmount{Value: maxTinybarTransfer}},
+				{accountId: accountIdA, amount: &types.HbarAmount{Value: -maxTinybarTransfer}},
+				{accountId: accountIdB, amount: &types.HbarAmount{Value: -maxTinybarTransfer}},
+			},
+			expectError:   true,
+			expectedError: errors.ErrInvalidOperationsAmount,
+		},
+		{
+			name: "AmountSumUnderflow",
+			transfers: []transferOperation{
+				{accountId: accountIdA, amount: &types.HbarAmount{Value: -maxTinybarTransfer}},
+				{accountId: accountIdB, amount: &types.HbarAmount{Value: -maxTinybarTransfer}},
+				{accountId: accountIdA, amount: &types.HbarAmount{Value: maxTinybarTransfer}},
+				{accountId: accountIdB, amount: &types.HbarAmount{Value: maxTinybarTransfer}},
+			},
+			expectError:   true,
+			expectedError: errors.ErrInvalidOperationsAmount,
+		},
+		{
+			name: "InvalidCurrencySymbol",
+			transfers: []transferOperation{
+				{
+					accountId: accountIdA,
+					amount: &amountWithSymbol{
+						HbarAmount: &types.HbarAmount{Value: -15},
+						symbol:     "INVALID",
+					},
+				},
+				{accountId: accountIdB, amount: &types.HbarAmount{Value: 15}},
+			},
+			expectError:   true,
+			expectedError: errors.ErrInvalidCurrency,
+		},
 		{
 			name: "InvalidHbarSum",
 			transfers: []transferOperation{
@@ -224,14 +335,18 @@ func (suite *cryptoTransferTransactionConstructorSuite) TestPreprocess() {
 				operations = suite.makeOperations(tt.transfers)
 			}
 
-			h := newCryptoTransferTransactionConstructor()
+			h := newCryptoTransferTransactionConstructor(true)
 
 			// when
 			signers, err := h.Preprocess(defaultContext, operations)
 
 			// then
 			if tt.expectError {
-				assert.NotNil(t, err)
+				if tt.expectedError != nil {
+					assert.Equal(t, tt.expectedError, err)
+				} else {
+					assert.NotNil(t, err)
+				}
 				assert.Nil(t, signers)
 			} else {
 				assert.Nil(t, err)

@@ -68,7 +68,7 @@ public class ParserContext {
         return domainContext.getState().get(key);
     }
 
-    public <T> Collection<T> get(Class<T> domainClass) {
+    public <T> List<T> get(Class<T> domainClass) {
         var domainContext = getDomainContext(domainClass);
         return Collections.unmodifiableList(domainContext.getInserts());
     }
@@ -90,6 +90,17 @@ public class ParserContext {
     public void remove(Class<?> domainClass) {
         var domainContext = getDomainContext(domainClass);
         domainContext.clear();
+    }
+
+    public <T> void replace(Object key, T value) {
+        final var domainContext = getDomainContext(value);
+        final var previous = domainContext.getState().put(key, value);
+
+        if (previous != null) {
+            domainContext.getInserts().remove(previous);
+        }
+
+        domainContext.getInserts().add(value);
     }
 
     public Collection<Long> getEvmAddressLookupIds() {

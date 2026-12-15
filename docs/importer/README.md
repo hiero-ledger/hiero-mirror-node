@@ -1,7 +1,8 @@
 # Importer
 
 The importer component is responsible for downloading stream files uploaded by consensus nodes, verifying them, and
-ingesting the normalized data into the database.
+ingesting the normalized data into the database. For a discussion on the architecture of the importer see
+[Architecture](./architecture.md).
 
 ## HAPI Compatibility
 
@@ -9,7 +10,7 @@ The mirror node strives to be both backwards and forwards compatible with consen
 versions of the mirror node should work against the latest version of consensus nodes. However, while it won't fail if
 new fields or transactions are added to [HAPI](https://github.com/hashgraph/hedera-protobufs/tree/main/services), the
 mirror node may fail to capture that extra information until it is updated. The exception to this rule is when the
-stream format itself changes like when Record File v6 was introduced or the balance file was deprecated. The below
+stream format itself changes, like when Record File v6 was introduced or the balance file was deprecated. The below
 table provides a compatibility matrix of the most recent changes:
 
 | HAPI Version | Mirror Node Version | Breaking Change | HIP                                                                                                                                                          |
@@ -236,7 +237,8 @@ Build the image for both amd64 (Github CI) and arm64 (local testing). Don't forg
 can take some time depending on your internet speed. You will see activity around both arm64 and amd64.
 
 ```console
-$ docker buildx build --platform linux/arm64,linux/amd64 -t gcr.io/mirrornode/citus:12.1.1 --file alpine/Dockerfile  .
+$ export VERSION=...
+$ docker buildx build --platform linux/arm64,linux/amd64 -t gcr.io/mirrornode/citus:$VERSION --file alpine/Dockerfile  .
 [+] Building 351.1s (28/28) FINISHED
  => [internal] load .dockerignore                                                                                                                         0.0s
  => => transferring context: 2B                                                                                                                           0.0s
@@ -258,5 +260,5 @@ rather than as a separate step below.
 If you did not utilize `--push` with `docker buildx` when building the alpine image, push it now to Docker Hub.
 
 ```console
-docker push gcr.io/mirrornode/citus:12.1.1
+docker push gcr.io/mirrornode/citus:$VERSION
 ```

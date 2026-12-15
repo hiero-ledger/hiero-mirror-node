@@ -2,6 +2,8 @@
 
 package org.hiero.mirror.test.e2e.acceptance.client;
 
+import static org.hiero.mirror.test.e2e.acceptance.util.TestUtil.toRestTransactionId;
+
 import com.google.common.base.Stopwatch;
 import com.hedera.hashgraph.sdk.Client;
 import com.hedera.hashgraph.sdk.Query;
@@ -93,9 +95,12 @@ public class StartupProbe {
 
         try {
             log.info("Submitting a message to the network");
-            var transactionIdMessage = executeTransaction(client, stopwatch, () -> new TopicMessageSubmitTransaction()
-                            .setTopicId(topicId)
-                            .setMessage("Mirror Node acceptance test"))
+            var transactionIdMessage = executeTransaction(
+                            client,
+                            stopwatch,
+                            () -> new TopicMessageSubmitTransaction()
+                                    .setTopicId(topicId)
+                                    .setMessage("Mirror Node acceptance test"))
                     .transactionId;
 
             executeQuery(client, stopwatch, () -> new TransactionReceiptQuery().setTransactionId(transactionIdMessage));
@@ -165,8 +170,7 @@ public class StartupProbe {
                 .timeout(timeout)
                 .build());
 
-        var restTransactionId = transactionId.accountId + "-" + transactionId.validStart.getEpochSecond() + "-"
-                + transactionId.validStart.getNano();
+        var restTransactionId = toRestTransactionId(transactionId);
 
         retryTemplate.execute(() -> restClient
                 .build()

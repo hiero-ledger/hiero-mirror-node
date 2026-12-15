@@ -19,18 +19,20 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyPairGenerator;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 import lombok.RequiredArgsConstructor;
 import lombok.SneakyThrows;
 import org.assertj.core.api.InstanceOfAssertFactories;
-import org.assertj.core.api.ListAssert;
 import org.hiero.mirror.common.domain.addressbook.AddressBook;
 import org.hiero.mirror.common.domain.addressbook.AddressBookEntry;
 import org.hiero.mirror.common.domain.addressbook.AddressBookServiceEndpoint;
@@ -50,12 +52,15 @@ import org.hiero.mirror.importer.repository.FileDataRepository;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.platform.commons.util.StringUtils;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.interceptor.SimpleKey;
@@ -65,8 +70,8 @@ import org.springframework.util.ResourceUtils;
 @RequiredArgsConstructor
 class AddressBookServiceImplTest extends ImporterIntegrationTest {
 
-    private static final NodeAddressBook UPDATED = addressBook(10, 0);
-    private static final NodeAddressBook FINAL = addressBook(15, 0);
+    private static final NodeAddressBook UPDATED = addressBook(10, 2);
+    private static final NodeAddressBook FINAL = addressBook(15, 2);
     private static final int TEST_INITIAL_ADDRESS_BOOK_NODE_COUNT = 4;
     private static final String BASE_ACCOUNT_ID = "0.0.";
     private static final int BASE_PORT = 50211;
@@ -113,13 +118,14 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
             // add service endpoints
             if (endPointSize > 0) {
                 List<ServiceEndpoint> serviceEndpoints = new ArrayList<>();
-                for (int j = 1; j <= size; ++j) {
+                for (int j = 1; j <= endPointSize; ++j) {
                     serviceEndpoints.add(ServiceEndpoint.newBuilder()
                             .setIpAddressV4(ByteString.copyFrom(new byte[] {127, 0, 0, (byte) j}))
                             .setPort(443 + j)
                             .setDomainName("")
                             .build());
                 }
+                nodeAddressBuilder.addAllServiceEndpoint(serviceEndpoints);
             }
 
             builder.addNodeAddress(nodeAddressBuilder.build());
@@ -215,6 +221,26 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
         assertEquals(
                 TEST_INITIAL_ADDRESS_BOOK_NODE_COUNT + UPDATED.getNodeAddressCount(),
                 addressBookEntryRepository.count());
+    }
+
+    @Test
+    @Transactional
+    void updateFileWithNoNodes() {
+        long consensusTimeStamp = domainBuilder.timestamp();
+        final var nodeAddressBook = NodeAddressBook.newBuilder().build();
+        update(nodeAddressBook.toByteArray(), consensusTimeStamp, true);
+        assertThat(addressBookRepository.findById(consensusTimeStamp + 1)).isEmpty();
+    }
+
+    @Test
+    @Transactional
+    void updateFileWithNoValidEntry() {
+        long consensusTimeStamp = domainBuilder.timestamp();
+        final var nodeAddressBook = NodeAddressBook.newBuilder()
+                .addNodeAddress(NodeAddress.newBuilder())
+                .build();
+        update(nodeAddressBook.toByteArray(), consensusTimeStamp, true);
+        assertThat(addressBookRepository.findById(consensusTimeStamp + 1)).isEmpty();
     }
 
     @Test
@@ -408,6 +434,9 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
                 .returns(null, AddressBook::getEndConsensusTimestamp)
                 .satisfies(a -> assertAddressBook(a, UPDATED));
 
+        final var previousAddressBook =
+                addressBookRepository.findById(initialTimestamp + 1).orElseThrow();
+
         long newTimestamp = 10L;
         byte[] newAddressBookBytes = FINAL.toByteArray();
         update(newAddressBookBytes, newTimestamp, true);
@@ -425,12 +454,16 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
                 TEST_INITIAL_ADDRESS_BOOK_NODE_COUNT + UPDATED.getNodeAddressCount() + FINAL.getNodeAddressCount(),
                 addressBookEntryRepository.count());
 
-        // verify end consensus timestamp was set for previous address book
+        // verify only the end consensus timestamp of the previous address book changed
+        previousAddressBook.setEndConsensusTimestamp(newTimestamp);
         assertThat(addressBookRepository.findById(initialTimestamp + 1))
                 .get()
-                .returns(systemEntity.addressBookFile102(), AddressBook::getFileId)
-                .returns(initialTimestamp + 1, AddressBook::getStartConsensusTimestamp)
-                .returns(newTimestamp, AddressBook::getEndConsensusTimestamp);
+                .isEqualTo(previousAddressBook)
+                .extracting(AddressBook::getEntries)
+                .usingRecursiveComparison()
+                .ignoringCollectionOrder()
+                .ignoringFieldsOfTypes(AtomicReference.class)
+                .isEqualTo(previousAddressBook.getEntries());
     }
 
     @Test
@@ -446,6 +479,9 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
                 .returns(initialTimestamp + 1, AddressBook::getStartConsensusTimestamp)
                 .returns(null, AddressBook::getEndConsensusTimestamp)
                 .satisfies(a -> assertAddressBook(a, UPDATED));
+
+        final var previousAddressBook =
+                addressBookRepository.findById(initialTimestamp + 1).orElseThrow();
 
         long newTimestamp = 10L;
         byte[] newAddressBookBytes = FINAL.toByteArray();
@@ -464,12 +500,16 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
                 TEST_INITIAL_ADDRESS_BOOK_NODE_COUNT + UPDATED.getNodeAddressCount() + FINAL.getNodeAddressCount(),
                 addressBookEntryRepository.count());
 
-        // verify end consensus timestamp was set for previous address book
+        // verify only the end consensus timestamp of the previous address book changed
+        previousAddressBook.setEndConsensusTimestamp(newTimestamp);
         assertThat(addressBookRepository.findById(initialTimestamp + 1))
                 .get()
-                .returns(systemEntity.addressBookFile101(), AddressBook::getFileId)
-                .returns(initialTimestamp + 1, AddressBook::getStartConsensusTimestamp)
-                .returns(newTimestamp, AddressBook::getEndConsensusTimestamp);
+                .isEqualTo(previousAddressBook)
+                .extracting(AddressBook::getEntries)
+                .usingRecursiveComparison()
+                .ignoringCollectionOrder()
+                .ignoringFieldsOfTypes(AtomicReference.class)
+                .isEqualTo(previousAddressBook.getEntries());
     }
 
     @Test
@@ -574,6 +614,35 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
                 .returns(ipAddress, AddressBookServiceEndpoint::getIpAddressV4)
                 .returns(consensusTimeStamp, AddressBookServiceEndpoint::getConsensusTimestamp)
                 .returns(0, AddressBookServiceEndpoint::getPort);
+    }
+
+    @Test
+    @Transactional
+    void verifyAddressBookWithMalformedNodeCertHash() {
+        // Given - a node cert hash whose bytes are not valid UTF-8
+        final var nodeAccountId = domainBuilder.entityId();
+        final var malformedCertHash = ByteString.copyFrom(new byte[] {(byte) 0xff, (byte) 0xfe, (byte) 0xfd});
+        final var nodeAddressBook = NodeAddressBook.newBuilder()
+                .addNodeAddress(NodeAddress.newBuilder()
+                        .setIpAddress(ByteString.copyFromUtf8("127.0.0.1"))
+                        .setNodeAccountId(nodeAccountId.toAccountID())
+                        .setNodeCertHash(malformedCertHash))
+                .build();
+        final byte[] addressBookBytes = nodeAddressBook.toByteArray();
+        final long consensusTimeStamp = 5L;
+
+        // When
+        update(addressBookBytes, consensusTimeStamp - 1, true);
+
+        // Then - the entry is persisted with a null cert hash
+        assertAddressBookData(addressBookBytes, consensusTimeStamp);
+        softly.assertThat(addressBookService.getCurrent())
+                .isNotNull()
+                .extracting(AddressBook::getEntries, InstanceOfAssertFactories.list(AddressBookEntry.class))
+                .hasSize(nodeAddressBook.getNodeAddressCount())
+                .first()
+                .returns(nodeAccountId, AddressBookEntry::getNodeAccountId)
+                .returns(null, AddressBookEntry::getNodeCertHash);
     }
 
     @SuppressWarnings("deprecation")
@@ -1024,6 +1093,14 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
     }
 
     @Test
+    void getNodesEmpty() {
+        domainBuilder.addressBook().customize(ab -> ab.nodeCount(null)).persist();
+        assertThatThrownBy(() -> addressBookService.getNodes())
+                .isInstanceOf(InvalidDatasetException.class)
+                .hasMessage("Unable to find a valid address book");
+    }
+
+    @Test
     void getNodesEmptyNodeStake() {
         assertThat(addressBookService.getNodes())
                 .hasSize(TEST_INITIAL_ADDRESS_BOOK_NODE_COUNT)
@@ -1097,6 +1174,34 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
                 .allSatisfy(c -> assertThat(c.getPublicKey()).isNotNull())
                 .extracting(ConsensusNode::getNodeId)
                 .containsExactly(0L, 1L, 2L, 3L);
+    }
+
+    @Test
+    void getNodesNegativeStake() {
+        long timestamp = domainBuilder.timestamp();
+        IntStream.range(0, 3)
+                .forEach(i -> domainBuilder
+                        .nodeStake()
+                        .customize(
+                                n -> n.consensusTimestamp(timestamp).nodeId(i).stake(-1L))
+                        .persist());
+        domainBuilder
+                .nodeStake()
+                .customize(n -> n.consensusTimestamp(timestamp).nodeId(3).stake(100L))
+                .persist();
+        assertThat(addressBookService.getNodes()).allMatch(c -> c.getTotalStake() == 100L);
+    }
+
+    @Test
+    void getNodesOverflowStake() {
+        long timestamp = domainBuilder.timestamp();
+        IntStream.range(0, 4)
+                .forEach(i -> domainBuilder
+                        .nodeStake()
+                        .customize(
+                                n -> n.consensusTimestamp(timestamp).nodeId(i).stake(Long.MAX_VALUE))
+                        .persist());
+        assertThatThrownBy(() -> addressBookService.getNodes()).isInstanceOf(ArithmeticException.class);
     }
 
     @Test
@@ -1204,6 +1309,51 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
                 .hasCauseInstanceOf(IOException.class);
     }
 
+    @ExtendWith(OutputCaptureExtension.class)
+    @Test
+    @Transactional
+    void updateKeepsEntryWithUnparsablePublicKey(CapturedOutput output) throws Exception {
+        var validKey = HexFormat.of()
+                .formatHex(KeyPairGenerator.getInstance("RSA")
+                        .generateKeyPair()
+                        .getPublic()
+                        .getEncoded());
+        var book = NodeAddressBook.newBuilder()
+                .addNodeAddress(nodeAddress(0, 3, validKey))
+                .addNodeAddress(nodeAddress(1, 4, "not-an-rsa-key"))
+                .build();
+
+        update(book.toByteArray(), 5L, true);
+
+        var entries = addressBookService.getCurrent().getEntries();
+        assertThat(entries)
+                .filteredOn(entry -> entry.getNodeId() == 0L)
+                .singleElement()
+                .extracting(AddressBookEntry::getPublicKeyObject)
+                .isNotNull();
+        assertThat(entries)
+                .filteredOn(entry -> entry.getNodeId() == 1L)
+                .singleElement()
+                .satisfies(entry -> {
+                    assertThat(entry.getPublicKey()).isEqualTo("not-an-rsa-key");
+                    assertThat(entry.getPublicKeyObject()).isNull();
+                });
+        assertThat(output)
+                .contains("Node 1 at consensus timestamp 6")
+                .contains("public key that is missing or not supported");
+    }
+
+    @SuppressWarnings("deprecation")
+    private NodeAddress nodeAddress(long nodeId, long accountNum, String publicKey) {
+        var account = domainBuilder.entityNum(accountNum);
+        return NodeAddress.newBuilder()
+                .setMemo(ByteString.copyFromUtf8(account.toString()))
+                .setNodeAccountId(account.toAccountID())
+                .setNodeId(nodeId)
+                .setRSAPubKey(publicKey)
+                .build();
+    }
+
     private ServiceEndpoint getServiceEndpoint(String ip, Integer port) throws UnknownHostException {
         return ServiceEndpoint.newBuilder()
                 .setIpAddressV4(ByteString.copyFrom(InetAddress.getByName(ip).getAddress()))
@@ -1249,8 +1399,7 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
 
     @SuppressWarnings("deprecation")
     private void assertAddressBook(AddressBook actual, NodeAddressBook expected) {
-        ListAssert<AddressBookEntry> listAssert =
-                assertThat(actual.getEntries()).hasSize(expected.getNodeAddressCount());
+        var listAssert = assertThat(actual.getEntries()).hasSize(expected.getNodeAddressCount());
 
         for (NodeAddress nodeAddress : expected.getNodeAddressList()) {
             listAssert.anySatisfy(abe -> {
@@ -1261,28 +1410,51 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
                 assertThat(abe.getPublicKey()).isEqualTo(nodeAddress.getRSAPubKey());
                 assertThat(abe.getNodeId()).isEqualTo(nodeAddress.getNodeId());
 
-                assertAddressBookEndPoints(abe.getServiceEndpoints(), nodeAddress.getServiceEndpointList());
+                assertAddressBookEndPoints(abe, nodeAddress);
             });
         }
     }
 
-    private void assertAddressBookEndPoints(Set<AddressBookServiceEndpoint> actual, List<ServiceEndpoint> expected) {
-        if (expected.isEmpty()) {
-            return;
+    // The service creates an endpoint from the deprecated IP address and port, plus one for every service endpoint
+    @SuppressWarnings("deprecation")
+    private void assertAddressBookEndPoints(AddressBookEntry actual, NodeAddress nodeAddress) {
+        final var expected = new HashSet<AddressBookServiceEndpoint>();
+        final var ipAddress = nodeAddress.getIpAddress().toStringUtf8();
+        if (!ipAddress.isBlank()) {
+            expected.add(serviceEndpoint(actual, "", ipAddress, nodeAddress.getPortno()));
         }
 
-        var listAssert = assertThat(actual).hasSize(expected.size());
-
-        for (ServiceEndpoint serviceEndpoint : expected) {
-            listAssert.anySatisfy(abe -> {
-                AtomicReference<String> ip = new AtomicReference<>("");
-                assertDoesNotThrow(() -> ip.set(InetAddress.getByAddress(
-                                serviceEndpoint.getIpAddressV4().toByteArray())
-                        .getHostAddress()));
-
-                assertThat(abe.getPort()).isEqualTo(serviceEndpoint.getPort());
-                assertThat(abe.getIpAddressV4()).isEqualTo(ip.get());
-            });
+        for (final var serviceEndpoint : nodeAddress.getServiceEndpointList()) {
+            expected.add(serviceEndpoint(
+                    actual,
+                    serviceEndpoint.getDomainName(),
+                    ipAddressV4(serviceEndpoint.getIpAddressV4()),
+                    serviceEndpoint.getPort()));
         }
+
+        assertThat(actual.getServiceEndpoints()).containsExactlyInAnyOrderElementsOf(expected);
+    }
+
+    private static String ipAddressV4(ByteString ipAddress) {
+        if (ipAddress.size() != 4) {
+            return "";
+        }
+
+        try {
+            return InetAddress.getByAddress(ipAddress.toByteArray()).getHostAddress();
+        } catch (UnknownHostException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static AddressBookServiceEndpoint serviceEndpoint(
+            AddressBookEntry entry, String domainName, String ipAddress, int port) {
+        return AddressBookServiceEndpoint.builder()
+                .consensusTimestamp(entry.getConsensusTimestamp())
+                .domainName(domainName)
+                .ipAddressV4(ipAddress)
+                .nodeId(entry.getNodeId())
+                .port(port)
+                .build();
     }
 }

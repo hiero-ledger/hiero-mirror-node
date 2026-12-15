@@ -133,6 +133,48 @@ public class UtilityTest {
                 () -> assertEquals(instant.getNano(), test.getNanos()));
     }
 
+    @ParameterizedTest
+    @CsvSource({
+        "0,0",
+        "32767,32767",
+        "-32768,-32768",
+        "32768,32767",
+        "-32769,-32768",
+        "2147483647,32767",
+        "-2147483648,-32768"
+    })
+    void toSmallint(int value, int expected) {
+        assertThat(Utility.toSmallint("test field", value)).isEqualTo(expected);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0,0", "1000,1000", "9223372036854775807,9223372036854775807"})
+    void clampUint64WithinSignedRange(long value, long expected) {
+        assertThat(Utility.clampUint64("test field", value)).isEqualTo(expected);
+    }
+
+    @Test
+    void clampUint64ClampsAboveSignedRange(CapturedOutput capturedOutput) {
+        // -1 is uint64 max and Long.MIN_VALUE is 2^63, both of which read as negative
+        assertThat(Utility.clampUint64("test field", -1L)).isEqualTo(Long.MAX_VALUE);
+        assertThat(Utility.clampUint64("test field", Long.MIN_VALUE)).isEqualTo(Long.MAX_VALUE);
+        assertThat(capturedOutput.getAll())
+                .contains("test field 18446744073709551615 exceeds the signed bigint range")
+                .contains("test field 9223372036854775808 exceeds the signed bigint range");
+    }
+
+    @Test
+    void clampUint64DoesNotHaltWhenHaltOnErrorSet() {
+        System.setProperty(HALT_ON_ERROR_PROPERTY, "true");
+        assertThat(Utility.clampUint64("test field", -1L)).isEqualTo(Long.MAX_VALUE);
+    }
+
+    @Test
+    void toSmallintLogsRecoverableErrorWhenOutOfRange(CapturedOutput capturedOutput) {
+        assertThat(Utility.toSmallint("test field", Integer.MAX_VALUE)).isEqualTo(Short.MAX_VALUE);
+        assertThat(capturedOutput.getAll()).contains("test field").contains(String.valueOf(Integer.MAX_VALUE));
+    }
+
     @ParameterizedTest(name = "Convert {0} to snake case")
     @CsvSource({",", "\"\",\"\"", "Foo,foo", "FooBar,foo_bar", "foo_bar,foo_bar"})
     void toSnakeCase(String input, String output) {

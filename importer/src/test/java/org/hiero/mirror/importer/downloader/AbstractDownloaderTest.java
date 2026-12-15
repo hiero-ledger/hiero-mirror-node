@@ -3,9 +3,14 @@
 package org.hiero.mirror.importer.downloader;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.hiero.mirror.importer.TestUtils.S3_PROXY_PORT;
+import static org.hiero.mirror.importer.domain.StreamFileSignature.SignatureStatus.CONSENSUS_REACHED;
+import static org.hiero.mirror.importer.domain.StreamFileSignature.SignatureStatus.DOWNLOADED;
+import static org.hiero.mirror.importer.domain.StreamFileSignature.SignatureStatus.NOT_FOUND;
+import static org.hiero.mirror.importer.domain.StreamFileSignature.SignatureStatus.VERIFIED;
 import static org.hiero.mirror.importer.domain.StreamFilename.FileType.DATA;
 import static org.hiero.mirror.importer.domain.StreamFilename.FileType.SIGNATURE;
+import static org.hiero.mirror.importer.downloader.Downloader.SIGNATURE_VERIFICATION_METRIC_NAME;
+import static org.hiero.mirror.importer.downloader.Downloader.STREAM_VERIFICATION_METRIC_NAME;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mock.Strictness.LENIENT;
@@ -17,7 +22,9 @@ import static org.mockito.Mockito.when;
 
 import com.google.common.collect.Iterables;
 import com.hederahashgraph.api.proto.java.NodeAddressBook;
+import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -61,6 +68,7 @@ import org.hiero.mirror.importer.addressbook.ConsensusNode;
 import org.hiero.mirror.importer.addressbook.ConsensusNodeService;
 import org.hiero.mirror.importer.config.DateRangeCalculator;
 import org.hiero.mirror.importer.domain.ConsensusNodeStub;
+import org.hiero.mirror.importer.domain.StreamFileSignature.SignatureStatus;
 import org.hiero.mirror.importer.domain.StreamFilename;
 import org.hiero.mirror.importer.downloader.block.BlockProperties;
 import org.hiero.mirror.importer.reader.signature.CompositeSignatureFileReader;
@@ -80,6 +88,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.util.ResourceUtils;
 import software.amazon.awssdk.auth.credentials.AnonymousCredentialsProvider;
@@ -87,7 +97,7 @@ import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3AsyncClient;
 
 @CustomLog
-@ExtendWith(MockitoExtension.class)
+@ExtendWith({MockitoExtension.class, OutputCaptureExtension.class})
 public abstract class AbstractDownloaderTest<T extends StreamFile<?>> {
 
     private static final Pattern STREAM_FILENAME_INSTANT_PATTERN =
@@ -232,31 +242,32 @@ public abstract class AbstractDownloaderTest<T extends StreamFile<?>> {
     protected void beforeEach() {
         loadAddressBook("testnet");
         initProperties();
+
+        s3Proxy = TestUtils.startS3Proxy(s3Path);
+        commonDownloaderProperties.setEndpointOverride("http://localhost:" + s3Proxy.getPort());
         s3AsyncClient = S3AsyncClient.builder()
                 .credentialsProvider(AnonymousCredentialsProvider.create())
                 .endpointOverride(URI.create(commonDownloaderProperties.getEndpointOverride()))
                 .forcePathStyle(true)
                 .region(Region.of(commonDownloaderProperties.getRegion()))
                 .build();
-
         signatureFileReader = new CompositeSignatureFileReader(
                 new SignatureFileReaderV2(), new SignatureFileReaderV5(), new ProtoSignatureFileReader());
         var consensusValidator = new ConsensusValidatorImpl(commonDownloaderProperties);
         nodeSignatureVerifier = new NodeSignatureVerifier(consensusValidator);
         downloader = getDownloader();
         streamType = downloaderProperties.getStreamType();
-
         fileCopier = FileCopier.create(TestUtils.getResource("data").toPath(), s3Path)
                 .from(getTestDataDir())
                 .to(commonDownloaderProperties.getBucketName(), streamType.getPath());
-
-        s3Proxy = TestUtils.startS3Proxy(s3Path);
     }
 
     @AfterEach
     @SneakyThrows
     void after() {
-        s3Proxy.stop();
+        if (s3Proxy != null) {
+            s3Proxy.stop();
+        }
     }
 
     @Test
@@ -269,19 +280,109 @@ public abstract class AbstractDownloaderTest<T extends StreamFile<?>> {
 
         verifyForSuccess();
         assertThat(importerProperties.getDataPath()).isEmptyDirectory();
+        assertThat(signatureStatusCounts())
+                .containsExactlyInAnyOrderEntriesOf(Map.of(
+                        key(0, CONSENSUS_REACHED), 2.0,
+                        key(1, CONSENSUS_REACHED), 2.0,
+                        key(2, CONSENSUS_REACHED), 2.0,
+                        key(3, CONSENSUS_REACHED), 2.0));
+        assertThat(streamVerificationCounts()).containsExactlyInAnyOrderEntriesOf(Map.of(true, 2L));
     }
 
     @Test
     @DisplayName("Non-unanimous consensus reached")
     void partialConsensus() throws IOException {
         fileCopier.copy();
-        var nodePath =
-                fileCopier.getTo().resolve(downloaderProperties.getStreamType().getNodePrefix() + "0.0.6");
+        var nodePath = getNodePath(6);
         FileUtils.deleteDirectory(nodePath.toFile());
         expectLastStreamFile(Instant.EPOCH);
         downloader.download();
 
         verifyForSuccess();
+        assertThat(signatureStatusCounts())
+                .containsExactlyInAnyOrderEntriesOf(Map.of(
+                        key(0, CONSENSUS_REACHED), 2.0,
+                        key(1, CONSENSUS_REACHED), 2.0,
+                        key(2, CONSENSUS_REACHED), 2.0,
+                        key(3, NOT_FOUND), 2.0));
+    }
+
+    @Test
+    @DisplayName("Unparsable node public key does not block download")
+    void unparsableNodePublicKeyStillDownloads() {
+        fileCopier.copy();
+        final var existing = nodes.stream()
+                .filter(node -> node.getNodeId() == 3L)
+                .findFirst()
+                .orElseThrow();
+        nodes.remove(existing);
+        var entry = AddressBookEntry.builder()
+                .consensusTimestamp(1L)
+                .nodeAccountId(existing.getNodeAccountId())
+                .nodeId(existing.getNodeId())
+                .publicKey("not-an-rsa-key")
+                .build();
+        nodes.add(ConsensusNodeStub.builder()
+                .nodeAccountId(existing.getNodeAccountId())
+                .nodeId(existing.getNodeId())
+                .publicKey(entry.getPublicKeyObject())
+                .stake(existing.getStake())
+                .totalStake(existing.getTotalStake())
+                .build());
+        expectLastStreamFile(Instant.EPOCH);
+        downloader.download();
+
+        verifyForSuccess();
+        assertThat(signatureStatusCounts())
+                .containsExactlyInAnyOrderEntriesOf(Map.of(
+                        key(0, CONSENSUS_REACHED), 2.0,
+                        key(1, CONSENSUS_REACHED), 2.0,
+                        key(2, CONSENSUS_REACHED), 2.0,
+                        key(3, DOWNLOADED), 2.0));
+        assertThat(streamVerificationCounts()).containsExactlyInAnyOrderEntriesOf(Map.of(true, 2L));
+    }
+
+    @Test
+    @DisplayName("Signature status is counted per stream file")
+    void signatureStatusPerFile() throws IOException {
+        fileCopier.copy();
+        final var matcher = STREAM_FILENAME_INSTANT_PATTERN.matcher(file2);
+        assertThat(matcher.find()).isTrue();
+        final var nodePath = getNodePath(6);
+        try (final var paths = Files.list(nodePath)) {
+            final var file2Signatures = paths.filter(this::isSigFile)
+                    .filter(p -> p.getFileName().toString().startsWith(matcher.group()))
+                    .toList();
+            assertThat(file2Signatures).hasSize(1);
+            Files.delete(file2Signatures.getFirst());
+        }
+        expectLastStreamFile(Instant.EPOCH);
+        downloader.download();
+
+        verifyForSuccess();
+        assertThat(signatureStatusCounts())
+                .containsExactlyInAnyOrderEntriesOf(Map.of(
+                        key(0, CONSENSUS_REACHED), 2.0,
+                        key(1, CONSENSUS_REACHED), 2.0,
+                        key(2, CONSENSUS_REACHED), 2.0,
+                        key(3, CONSENSUS_REACHED), 1.0,
+                        key(3, NOT_FOUND), 1.0));
+    }
+
+    @Test
+    @DisplayName("Signature status is only counted for the nodes signatures are downloaded from")
+    void signatureStatusPartialDownloadRatio() {
+        commonDownloaderProperties.setDownloadRatio(new BigDecimal("0.5"));
+        commonDownloaderProperties.init();
+        fileCopier.copy();
+        expectLastStreamFile(Instant.EPOCH);
+        downloader.download();
+
+        verifyForSuccess();
+        assertThat(signatureStatusCounts())
+                .hasSize(2)
+                .allSatisfy((key, count) -> assertThat(key).endsWith(":" + CONSENSUS_REACHED))
+                .allSatisfy((key, count) -> assertThat(count).isEqualTo(2.0));
     }
 
     @Test
@@ -313,6 +414,12 @@ public abstract class AbstractDownloaderTest<T extends StreamFile<?>> {
         expectLastStreamFile(Instant.EPOCH);
         downloader.download();
         verifyUnsuccessful();
+        assertThat(signatureStatusCounts())
+                .containsExactlyInAnyOrderEntriesOf(Map.of(
+                        key(0, VERIFIED), 2.0,
+                        key(1, NOT_FOUND), 2.0,
+                        key(2, NOT_FOUND), 2.0));
+        assertThat(streamVerificationCounts()).containsExactlyInAnyOrderEntriesOf(Map.of(false, 2L));
     }
 
     @Test
@@ -322,6 +429,8 @@ public abstract class AbstractDownloaderTest<T extends StreamFile<?>> {
         expectLastStreamFile(Instant.EPOCH);
         downloader.download();
         verifyUnsuccessful();
+        assertThat(signatureStatusCounts()).isEmpty();
+        assertThat(streamVerificationCounts()).isEmpty();
     }
 
     @Test
@@ -331,6 +440,28 @@ public abstract class AbstractDownloaderTest<T extends StreamFile<?>> {
         expectLastStreamFile(Instant.EPOCH);
         downloader.download();
         verifyUnsuccessful();
+        assertThat(signatureStatusCounts())
+                .containsExactlyInAnyOrderEntriesOf(Map.of(
+                        key(0, CONSENSUS_REACHED), 2.0,
+                        key(1, CONSENSUS_REACHED), 2.0,
+                        key(2, CONSENSUS_REACHED), 2.0,
+                        key(3, CONSENSUS_REACHED), 2.0));
+        assertThat(streamVerificationCounts()).containsExactlyInAnyOrderEntriesOf(Map.of(false, 2L));
+    }
+
+    @Test
+    @DisplayName("Last stream file is of a different stream type")
+    void lastStreamFileTypeMismatch(final CapturedOutput output) {
+        fileCopier.copy();
+        final var streamFile = streamType.newStreamFile();
+        streamFile.setName("0000000000000000100.blk");
+        doReturn(Optional.of(streamFile)).when(dateRangeProcessor).getLastStreamFile(streamType);
+
+        downloader.download();
+
+        verifyUnsuccessful();
+        assertThat(output)
+                .contains("Last stream file 0000000000000000100.blk is of type BLOCK, expected " + streamType);
     }
 
     @Test
@@ -340,6 +471,13 @@ public abstract class AbstractDownloaderTest<T extends StreamFile<?>> {
         expectLastStreamFile(Instant.EPOCH);
         downloader.download();
         verifyUnsuccessful();
+        assertThat(signatureStatusCounts())
+                .containsExactlyInAnyOrderEntriesOf(Map.of(
+                        key(0, VERIFIED), 2.0,
+                        key(1, NOT_FOUND), 2.0,
+                        key(2, NOT_FOUND), 2.0,
+                        key(3, NOT_FOUND), 2.0));
+        assertThat(streamVerificationCounts()).containsExactlyInAnyOrderEntriesOf(Map.of(false, 2L));
     }
 
     @Test
@@ -388,7 +526,8 @@ public abstract class AbstractDownloaderTest<T extends StreamFile<?>> {
                 .hasSizeGreaterThan(0)
                 .allMatch(this::isStreamFile)
                 .allMatch(s -> {
-                    var relativePath = s.toString().replace(streamPath.toString(), "");
+                    var relativePath =
+                            s.toString().replace(streamPath.toString(), "").replace('\\', '/');
                     return archivedFilePathPredicate.test(relativePath);
                 });
     }
@@ -642,7 +781,6 @@ public abstract class AbstractDownloaderTest<T extends StreamFile<?>> {
         importerProperties.setNetwork(ImporterProperties.HederaNetwork.TESTNET);
 
         commonDownloaderProperties = new CommonDownloaderProperties(importerProperties);
-        commonDownloaderProperties.setEndpointOverride("http://localhost:" + S3_PROXY_PORT);
         // tests (except for "testPartialCollection" test) expect every Streamfile to be present
         commonDownloaderProperties.setDownloadRatio(BigDecimal.ONE);
 
@@ -666,6 +804,15 @@ public abstract class AbstractDownloaderTest<T extends StreamFile<?>> {
                         optionalSidecarRegex);
 
         return Pattern.compile(regex).asPredicate();
+    }
+
+    private Path getNodePath(long nodeAccountNum) {
+        final var commonProperties = CommonProperties.getInstance();
+        final var shard = fileCopier.isIgnoreNonZeroRealmShard() ? 0 : commonProperties.getShard();
+        final var realm = fileCopier.isIgnoreNonZeroRealmShard() ? 0 : commonProperties.getRealm();
+        return fileCopier
+                .getTo()
+                .resolve("%s%d.%d.%d".formatted(streamType.getNodePrefix(), shard, realm, nodeAccountNum));
     }
 
     private String getSigFilename(String dataFilename) {
@@ -784,5 +931,27 @@ public abstract class AbstractDownloaderTest<T extends StreamFile<?>> {
      */
     protected void expectLastStreamFile(Instant instant) {
         expectLastStreamFile(null, 0L, instant);
+    }
+
+    private static String key(final long nodeId, final SignatureStatus status) {
+        return nodeId + ":" + status;
+    }
+
+    private Map<String, Double> signatureStatusCounts() {
+        return meterRegistry
+                .find(SIGNATURE_VERIFICATION_METRIC_NAME)
+                .tag("type", streamType.toString())
+                .counters()
+                .stream()
+                .collect(Collectors.toMap(
+                        c -> key(
+                                Long.parseLong(c.getId().getTag("node")),
+                                SignatureStatus.valueOf(c.getId().getTag("status"))),
+                        Counter::count));
+    }
+
+    private Map<Boolean, Long> streamVerificationCounts() {
+        return meterRegistry.find(STREAM_VERIFICATION_METRIC_NAME).tag("type", streamType.toString()).timers().stream()
+                .collect(Collectors.toMap(t -> Boolean.parseBoolean(t.getId().getTag("success")), Timer::count));
     }
 }

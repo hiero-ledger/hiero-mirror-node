@@ -4,6 +4,7 @@ package org.hiero.mirror.importer.migration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.from;
+import static org.hiero.mirror.importer.reader.block.BlockStreamTestUtils.BLOCK_STREAM_HASH_SIZE;
 import static org.mockito.Mockito.mock;
 
 import com.google.common.collect.Range;
@@ -139,7 +140,8 @@ final class HistoricalAccountInfoMigrationTest extends ImporterIntegrationTest {
         // given
         domainBuilder
                 .recordFile()
-                .customize(r -> r.index(blockNumber).wrappedRecordBlockHash(domainBuilder.bytes(48)))
+                .customize(
+                        r -> r.index(blockNumber).wrappedRecordBlockHash(domainBuilder.bytes(BLOCK_STREAM_HASH_SIZE)))
                 .persist();
 
         // when / then
@@ -244,6 +246,34 @@ final class HistoricalAccountInfoMigrationTest extends ImporterIntegrationTest {
                 .returns(accountInfo.getKey().toByteArray(), from(Entity::getKey))
                 .returns(accountInfo.getMemo(), from(Entity::getMemo))
                 .returns(EntityId.of(accountInfo.getProxyAccountID()), from(Entity::getProxyAccountId));
+    }
+
+    @Test
+    void updateKeepsOtherColumns() {
+        // given an existing entity from before the reset, with every column the migration doesn't fill set
+        final var entity = domainBuilder
+                .entity(EntityId.of(ACCOUNT_ID1), domainBuilder.timestamp())
+                .customize(e -> e.autoRenewPeriod(null)
+                        .declineReward(true)
+                        .expirationTimestamp(null)
+                        .key(null)
+                        .memo("")
+                        .permanentRemoval(true)
+                        .proxyAccountId(null)
+                        .stakedAccountId(domainBuilder.id()))
+                .persist();
+        final var accountInfo = accountInfo().build();
+
+        // when
+        assertThat(historicalAccountInfoMigration.process(accountInfo)).isTrue();
+
+        // then only the columns from the account info change
+        entity.setAutoRenewPeriod(accountInfo.getAutoRenewPeriod().getSeconds());
+        entity.setExpirationTimestamp(DomainUtils.timestampInNanosMax(accountInfo.getExpirationTime()));
+        entity.setKey(accountInfo.getKey().toByteArray());
+        entity.setMemo(accountInfo.getMemo());
+        entity.setProxyAccountId(EntityId.of(accountInfo.getProxyAccountID()));
+        assertThat(entityRepository.findById(ACCOUNT_ID1)).contains(entity);
     }
 
     @Test

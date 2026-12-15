@@ -36,19 +36,26 @@ val platform = imagePlatform.ifBlank { null }
 tasks.bootBuildImage {
     // Use digests for deterministic builds.
     val builderImageDigest =
-        "sha256:f96e4afa31f8ed4626d3eecc133ced78ff38b9429c18b010a66374920e72ff5e" // 0.0.161
+        "sha256:95d7796cc9358e6bd57cea9e837ea5d0e710bdfd7fb83b8ef3eae639395e7971" // 0.1.78
     val nativeImageDigest =
-        "sha256:f4b1cf317d9917a42486a40d26b0864cd5235dc23b406663df166a04fdab501a" // 14.8.0
+        "sha256:78ad53d260de9704480768a43d82b37203ed48b833aab584396369bd0974bf15" // 14.16.1
     val runImageDigest =
-        "sha256:0cf96ce719096433ff2bfe53953f784f9619ee6a541f7b75bbfa6bebad07b04a" // 0.0.105
+        "sha256:5283c2e1a03c1b133b056c91cae6d36bf7a0030867836ebb279d4daa97615dae" // 0.0.60
+    val syftDigest =
+        "sha256:409719ab1b40d1bebba334ab40a7aabf2be4ad10c93d3ac20b16fce79193f9ed" // 2.44.4
 
     val env = System.getenv()
     val repo = env.getOrDefault("GITHUB_REPOSITORY", "hiero-ledger/hiero-mirror-node")
     val image = "ghcr.io/${repo}/${project.name}"
 
-    builder = "paketobuildpacks/builder-noble-java-tiny@${builderImageDigest}"
-    buildpacks = listOf("paketobuildpacks/java-native-image@${nativeImageDigest}")
-    runImage = "paketobuildpacks/ubuntu-noble-run-tiny@${runImageDigest}"
+    builder = "paketobuildpacks/ubuntu-resolute-builder@${builderImageDigest}"
+    // Listed first so detection keeps 2.43.2 and skips the broken copy inside the composite.
+    buildpacks =
+        listOf(
+            "paketobuildpacks/syft@${syftDigest}",
+            "paketobuildpacks/java-native-image@${nativeImageDigest}",
+        )
+    runImage = "paketobuildpacks/ubuntu-resolute-run-tiny@${runImageDigest}"
 
     docker {
         imageName = image
@@ -65,7 +72,9 @@ tasks.bootBuildImage {
             "--enable-compression",
             "-H:NativeLinkerOption=-s",
             "-H:ServiceLoaderFeatureExcludeServices=org.hibernate.bytecode.spi.BytecodeProvider",
+            "-H:+SharedArenaSupport", // For Netty used via AWS SDK
             "-H:+StripDebugInfo",
+            "-H:+UnlockExperimentalVMOptions",
             "-O3",
             "-J-Xmx10g", // Try to prevent CI runner's OOM crashes.
         )
@@ -97,7 +106,7 @@ tasks.register<BootRun>("bootRunWithNativeAgent") {
     jvmArgs =
         bootRun.jvmArgs +
             listOf(
-                "-agentlib:native-image-agent=config-output-dir=${project.projectDir}/src/main/resources/META-INF/native-image/org.hiero.mirror/${project.name}"
+                "-agentlib:native-image-agent=config-output-dir=${project.projectDir}/src/main/resources/META-INF/native-image/org.hiero.mirror/${project.name}",
             )
     mainClass.set(bootRun.mainClass)
     systemProperties.putAll(bootRun.systemProperties)

@@ -3,147 +3,141 @@
 package org.hiero.mirror.monitor.health;
 
 import jakarta.inject.Named;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.OptionalDouble;
-import java.util.stream.Collectors;
 import lombok.CustomLog;
-import lombok.RequiredArgsConstructor;
-import org.apache.commons.lang3.StringUtils;
+import org.hiero.mirror.monitor.subscribe.rest.RestApiClient;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 import org.springframework.boot.health.contributor.Health;
 import org.springframework.boot.health.contributor.HealthIndicator;
+import org.springframework.boot.health.contributor.Status;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.web.reactive.function.client.WebClient;
+import reactor.core.publisher.Mono;
 
+/**
+ * Compares the newest block on this cluster with the newest block on the healthy peer cluster, polling in the background
+ * so health requests never wait on the network.
+ */
 @CustomLog
 @Named
-@RequiredArgsConstructor
+@NullMarked
 final class ImporterLagHealthIndicator implements HealthIndicator {
 
-    private static final String PROMETHEUS_LAG_QUERY = """
-      max by (cluster) (
-        sum(rate(hiero_mirror_importer_stream_latency_seconds_sum
-            {application="importer",type!="BALANCE",cluster=~"%1$s"}[3m]))
-        by (cluster, namespace)
-        /
-        sum(rate(hiero_mirror_importer_stream_latency_seconds_count
-            {application="importer",type!="BALANCE",cluster=~"%1$s"}[3m]))
-        by (cluster, namespace)
-      )
-      and on (cluster)
-      (
-        sum by (cluster) (
-          max by (cluster, type) (
-            hiero_mirror_monitor_health{application="monitor",cluster=~"%1$s"}
-          )
-        ) >= 2
-      )
-      """;
+    private static final Health UP = Health.up().build();
 
+    private volatile Health health = Health.unknown().build();
+    private final PeerClient peer;
     private final ImporterLagHealthProperties properties;
-    private final PrometheusApiClient prometheusClient;
+    private final RestApiClient restApiClient;
+
+    ImporterLagHealthIndicator(
+            final ImporterLagHealthProperties properties,
+            final RestApiClient restApiClient,
+            final WebClient.Builder webClientBuilder) {
+        this.properties = properties;
+        this.restApiClient = restApiClient;
+        this.peer = new PeerClient(properties.getPeerBaseUrl(), webClientBuilder, properties.getTimeout());
+    }
 
     @Override
     public Health health() {
+        return properties.isEnabled() ? health : UP;
+    }
+
+    /**
+     * Reports down when the local tip is missing or more than the threshold behind the peer tip, and unknown when
+     * there's no peer tip to compare against. Tips are never compared with the wall clock, so clusters lagging together
+     * stay up.
+     */
+    static Health evaluate(
+            final @Nullable Instant localTip, final @Nullable Instant peerTip, final Duration threshold) {
+        if (peerTip == null) {
+            return toHealth(Status.UNKNOWN, "Peer is unhealthy or unreachable", localTip, null);
+        }
+
+        if (localTip == null) {
+            return toHealth(Status.DOWN, "Local tip is unavailable", null, peerTip);
+        }
+
+        return Duration.between(localTip, peerTip).compareTo(threshold) > 0
+                ? toHealth(Status.DOWN, "Local tip is behind the peer", localTip, peerTip)
+                : toHealth(Status.UP, "Local tip is within the threshold of the peer", localTip, peerTip);
+    }
+
+    @Scheduled(fixedDelayString = "${hiero.mirror.monitor.health.importer-lag.interval:10s}")
+    void poll() {
         if (!properties.isEnabled()) {
-            return up();
+            return;
         }
-
-        final var query = buildLagQuery();
 
         try {
-            final var resp = prometheusClient.query(query);
-            return evaluate(resp);
-        } catch (final Exception e) {
-            log.warn("Importer lag health check failed; returning UP: {}", e.getMessage());
-            return up();
+            final var threshold = properties.getThreshold();
+            final var current = Mono.zip(
+                            getLocalTip(),
+                            getPeerTip(),
+                            (localTip, peerTip) -> evaluate(localTip.orElse(null), peerTip.orElse(null), threshold))
+                    .block(properties.getTimeout().multipliedBy(2));
+            update(Objects.requireNonNull(current, "No poll result"));
+        } catch (final RuntimeException e) {
+            update(toHealth(Status.UNKNOWN, "Lag check failed: " + e.getMessage(), null, null));
         }
     }
 
-    private String buildLagQuery() {
-        return PROMETHEUS_LAG_QUERY.formatted(properties.getClusterRegex());
+    private Mono<Optional<Instant>> getLocalTip() {
+        return restApiClient
+                .getLatestBlock()
+                .mapNotNull(PeerClient::parseTip)
+                .timeout(properties.getTimeout())
+                .doOnError(e -> log.debug("Unable to get the local tip: {}", e.getMessage()))
+                .onErrorComplete()
+                .singleOptional();
     }
 
-    private Health evaluate(final PrometheusApiClient.PrometheusQueryResponse resp) {
-        if (resp == null) {
-            return up();
+    // The peer tip only counts when the peer's own health group is up
+    private Mono<Optional<Instant>> getPeerTip() {
+        return Mono.zip(peer.isUp(), peer.getTip().singleOptional(), (up, tip) -> up ? tip : Optional.empty());
+    }
+
+    private static Health toHealth(
+            final Status status,
+            final String reason,
+            final @Nullable Instant localTip,
+            final @Nullable Instant peerTip) {
+        final var builder = Health.status(status).withDetail("reason", reason);
+        if (localTip != null && peerTip != null) {
+            // Seconds with millisecond precision, negative when the local tip is ahead of the peer
+            final var behind = Duration.between(localTip, peerTip).toMillis();
+            builder.withDetail("behind", BigDecimal.valueOf(behind, 3).toPlainString() + "s");
+        }
+        if (localTip != null) {
+            builder.withDetail("localTip", localTip.toString());
+        }
+        if (peerTip != null) {
+            builder.withDetail("peerTip", peerTip.toString());
+        }
+        return builder.build();
+    }
+
+    // Logs every down result, and an up or unknown result only when the status changes
+    private void update(final Health current) {
+        final var previous = health.getStatus();
+        health = current;
+
+        final var status = current.getStatus();
+        if (Status.DOWN.equals(status)) {
+            log.warn("Importer lag status is DOWN {}", current.getDetails());
+            return;
         }
 
-        final var series = resp.getSeries();
-        if (series.isEmpty()) {
-            return up();
+        if (status.equals(previous)) {
+            return;
         }
 
-        final var localCluster = properties.getLocalCluster();
-        final var lagByCluster = parseLagByCluster(series);
-        final var localLag = lagByCluster.get(localCluster);
-
-        if (!isLagAboveThreshold(localLag)) {
-            return up();
-        }
-
-        lagByCluster.remove(localCluster);
-        final var bestOther = bestOtherLag(lagByCluster);
-        return isOtherClearlyBetter(bestOther, localLag) ? down() : up();
-    }
-
-    private boolean isLagAboveThreshold(final Double lagSeconds) {
-        return lagSeconds != null && Double.isFinite(lagSeconds) && lagSeconds > properties.getThresholdSeconds();
-    }
-
-    private OptionalDouble bestOtherLag(final Map<String, Double> lagByCluster) {
-        return lagByCluster.values().stream()
-                .filter(Objects::nonNull)
-                .filter(Double::isFinite)
-                .mapToDouble(Double::doubleValue)
-                .min();
-    }
-
-    private boolean isOtherClearlyBetter(final OptionalDouble bestOther, final double localLag) {
-        final var margin = properties.getThresholdSeconds();
-        return bestOther.isPresent() && (bestOther.getAsDouble() + margin) < localLag;
-    }
-
-    private Map<String, Double> parseLagByCluster(final List<PrometheusApiClient.PrometheusSeries> series) {
-        return series.stream()
-                .filter(Objects::nonNull)
-                .map(this::toClusterLagEntry)
-                .flatMap(Optional::stream)
-                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue, (_, b) -> b, HashMap::new));
-    }
-
-    private Optional<Map.Entry<String, Double>> toClusterLagEntry(final PrometheusApiClient.PrometheusSeries s) {
-        final var metric = s.metric();
-        final var value = s.value();
-
-        if (metric == null || value == null || value.size() < 2) {
-            return Optional.empty();
-        }
-
-        final var cluster = StringUtils.trimToNull(metric.cluster());
-        if (cluster == null) {
-            return Optional.empty();
-        }
-
-        final var raw = value.get(1);
-        return parseDouble(raw).map(lagSeconds -> Map.entry(cluster, lagSeconds));
-    }
-
-    private Optional<Double> parseDouble(final Object raw) {
-        try {
-            return Optional.of(Double.parseDouble(String.valueOf(raw)));
-        } catch (final NumberFormatException _) {
-            log.warn("Error parsing raw value {}", raw);
-            return Optional.empty();
-        }
-    }
-
-    private static Health up() {
-        return Health.up().build();
-    }
-
-    private static Health down() {
-        return Health.down().build();
+        log.info("Importer lag status changed from {} to {} {}", previous, status, current.getDetails());
     }
 }

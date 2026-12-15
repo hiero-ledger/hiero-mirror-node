@@ -4,7 +4,7 @@ version: 2
 updates:
   - directory: "/"
     groups:
-      dependencies:
+      actions:
         patterns:
           - "*"
     open-pull-requests-limit: 10
@@ -13,14 +13,53 @@ updates:
       interval: "weekly"
 
   - directory: "/"
+    groups:
+      hedera:
+        patterns:
+          - "com.hedera.*"
+          - "org.hiero.*"
+        exclude-patterns:
+          - "com.hedera.hashgraph:sdk"
+      java:
+        patterns:
+          - "*"
     open-pull-requests-limit: 10
     package-ecosystem: "gradle"
     schedule:
       interval: "weekly"
 
-  - directory: "/charts"
+  - directories:
+      - "/charts/marketplace/gcp"
+      - "/graphql"
+      - "/grpc"
+      - "/importer"
+      - "/monitor"
+      - "/pinger"
+      - "/rest"
+      - "/rest-java"
+      - "/rest/monitoring"
+      - "/rosetta"
+      - "/rosetta/container"
+      - "/test"
+      - "/web3"
     groups:
-      dependencies:
+      docker:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "eclipse-temurin"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+    open-pull-requests-limit: 10
+    package-ecosystem: "docker"
+    schedule:
+      interval: "weekly"
+
+  - directories:
+      - "/charts/*"
+    groups:
+      chart:
         patterns:
           - "*"
     open-pull-requests-limit: 10
@@ -28,9 +67,19 @@ updates:
     schedule:
       interval: "weekly"
 
+  - directory: "/pinger"
+    groups:
+      pinger:
+        patterns:
+          - "*"
+    open-pull-requests-limit: 10
+    package-ecosystem: "gomod"
+    schedule:
+      interval: "weekly"
+
   - directory: "/rest"
     groups:
-      dependencies:
+      rest:
         patterns:
           - "*"
     ignore:
@@ -43,7 +92,7 @@ updates:
 
   - directory: "/rest/monitoring"
     groups:
-      dependencies:
+      monitoring:
         patterns:
           - "*"
     open-pull-requests-limit: 10
@@ -53,7 +102,17 @@ updates:
 
   - directory: "/rosetta"
     groups:
-      dependencies:
+      rosetta:
+        patterns:
+          - "*"
+    open-pull-requests-limit: 10
+    package-ecosystem: "gomod"
+    schedule:
+      interval: "weekly"
+
+  - directory: "/tools/bootstrap"
+    groups:
+      bootstrap:
         patterns:
           - "*"
     open-pull-requests-limit: 10
@@ -63,7 +122,7 @@ updates:
 
   - directory: "/tools/log-downloader"
     groups:
-      dependencies:
+      log-downloader:
         patterns:
           - "*"
     open-pull-requests-limit: 10
@@ -73,40 +132,10 @@ updates:
 
   - directory: "/tools/mirror-report"
     groups:
-      dependencies:
+      mirror-report:
         patterns:
           - "*"
     open-pull-requests-limit: 10
     package-ecosystem: "npm"
-    schedule:
-      interval: "weekly"
-
-  - directory: "/tools/bootstrap"
-    groups:
-      dependencies:
-        patterns:
-          - "*"
-    open-pull-requests-limit: 10
-    package-ecosystem: "gomod"
-    schedule:
-      interval: "weekly"
-
-  - directory: "/pinger"
-    groups:
-      dependencies:
-        patterns:
-          - "*"
-    open-pull-requests-limit: 10
-    package-ecosystem: "gomod"
-    schedule:
-      interval: "weekly"
-
-  - directory: "/rest"
-    groups:
-      dependencies:
-        patterns:
-          - "*"
-    open-pull-requests-limit: 10
-    package-ecosystem: "docker"
     schedule:
       interval: "weekly"

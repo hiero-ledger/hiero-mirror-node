@@ -3,7 +3,6 @@
 package org.hiero.mirror.web3.throttle;
 
 import static org.hiero.mirror.web3.config.ThrottleConfiguration.GAS_LIMIT_BUCKET;
-import static org.hiero.mirror.web3.config.ThrottleConfiguration.OPCODE_RATE_LIMIT_BUCKET;
 import static org.hiero.mirror.web3.config.ThrottleConfiguration.RATE_LIMIT_BUCKET;
 
 import io.github.bucket4j.Bucket;
@@ -12,6 +11,7 @@ import lombok.CustomLog;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.web3.exception.ThrottleException;
 import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
+import org.hiero.mirror.web3.viewmodel.SimulateRequest;
 import org.springframework.beans.factory.annotation.Qualifier;
 
 @CustomLog
@@ -28,31 +28,26 @@ final class ThrottleManagerImpl implements ThrottleManager {
     @Qualifier(RATE_LIMIT_BUCKET)
     private final Bucket rateLimitBucket;
 
-    @Qualifier(OPCODE_RATE_LIMIT_BUCKET)
-    private final Bucket opcodeRateLimitBucket;
-
     private final ThrottleProperties throttleProperties;
 
     @Override
     public void throttle(ContractCallRequest request) {
-        if (!rateLimitBucket.tryConsume(1)) {
-            throw new ThrottleException(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
-        } else if (!gasLimitBucket.tryConsume(throttleProperties.scaleGas(request.getGas()))) {
-            throw new ThrottleException(GAS_PER_SECOND_LIMIT_EXCEEDED);
-        }
-
-        for (var requestFilter : throttleProperties.getRequest()) {
-            if (requestFilter.test(request)) {
-                action(requestFilter, request);
-            }
-        }
+        // Filters run first, so a rejected request takes no gas from the bucket.
+        applyRequestFilters(request);
+        throttle(request.getGas());
     }
 
     @Override
-    public void throttleOpcodeRequest() {
-        if (!opcodeRateLimitBucket.tryConsume(1)) {
-            throw new ThrottleException(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
+    public long throttle(SimulateRequest request) {
+        long gas = 0L;
+        for (final var blockStateCall : request.getBlockStateCalls()) {
+            for (final var call : blockStateCall.getCalls()) {
+                applyRequestFilters(call);
+                gas += call.getGas();
+            }
         }
+        throttle(gas);
+        return gas;
     }
 
     @Override
@@ -72,6 +67,22 @@ final class ThrottleManagerImpl implements ThrottleManager {
                     throw new ThrottleException(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
                 }
             }
+        }
+    }
+
+    private void applyRequestFilters(ContractCallRequest request) {
+        for (final var requestFilter : throttleProperties.getRequest()) {
+            if (requestFilter.test(request)) {
+                action(requestFilter, request);
+            }
+        }
+    }
+
+    private void throttle(long gas) {
+        if (!rateLimitBucket.tryConsume(1)) {
+            throw new ThrottleException(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
+        } else if (!gasLimitBucket.tryConsume(throttleProperties.scaleGas(gas))) {
+            throw new ThrottleException(GAS_PER_SECOND_LIMIT_EXCEEDED);
         }
     }
 }

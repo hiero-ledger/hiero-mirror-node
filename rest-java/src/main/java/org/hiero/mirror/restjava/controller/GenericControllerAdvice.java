@@ -9,7 +9,6 @@ import static org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE;
 import static org.springframework.web.context.request.RequestAttributes.SCOPE_REQUEST;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
-import jakarta.persistence.EntityNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.util.List;
@@ -17,11 +16,13 @@ import java.util.Locale;
 import lombok.CustomLog;
 import lombok.RequiredArgsConstructor;
 import org.apache.commons.lang3.StringUtils;
+import org.hiero.mirror.common.CommonProperties;
 import org.hiero.mirror.common.exception.InvalidEntityException;
 import org.hiero.mirror.rest.model.Error;
 import org.hiero.mirror.rest.model.ErrorStatus;
 import org.hiero.mirror.rest.model.ErrorStatusMessagesInner;
 import org.hiero.mirror.restjava.RestJavaProperties;
+import org.hiero.mirror.restjava.exception.EntityNotFoundException;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.TypeMismatchException;
 import org.springframework.context.MessageSource;
@@ -48,8 +49,10 @@ import org.springframework.web.bind.MissingPathVariableException;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.ModelAttribute;
+import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.HandlerMapping;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
@@ -71,7 +74,7 @@ class GenericControllerAdvice extends ResponseEntityExceptionHandler {
         return new WebMvcConfigurer() {
             @Override
             public void addCorsMappings(CorsRegistry registry) {
-                registry.addMapping("/api/**").allowedOrigins("*");
+                registry.addMapping("/api/**").allowedOrigins("*").exposedHeaders(CommonProperties.CLUSTER_ID_HEADER);
             }
         };
     }
@@ -134,27 +137,40 @@ class GenericControllerAdvice extends ResponseEntityExceptionHandler {
         return handleExceptionInternal(ex, ex.getBody(), ex.getHeaders(), BAD_REQUEST, request);
     }
 
+    @ExceptionHandler
+    private ResponseEntity<Object> responseStatus(final ResponseStatusException e, final WebRequest request) {
+        return handleExceptionInternal(e, e.getBody(), e.getHeaders(), e.getStatusCode(), request);
+    }
+
     @Nullable
     @Override
     protected ResponseEntity<Object> handleExceptionInternal(
             Exception ex, @Nullable Object body, HttpHeaders headers, HttpStatusCode statusCode, WebRequest request) {
 
-        Error errorResponse =
-                switch (ex) {
-                    case BindException e -> bindExceptionResponse(e);
-                    case Errors errors -> errorResponse(errors.getAllErrors());
-                    case MethodValidationResult errors -> errorResponse(errors.getAllErrors());
-                    default -> {
-                        var message =
-                                statusCode instanceof HttpStatus hs ? hs.getReasonPhrase() : statusCode.toString();
-                        var detail = body instanceof ProblemDetail pb ? pb.getDetail() : ex.getMessage();
-                        var nonSensitiveDetail = !statusCode.is5xxServerError() ? detail : StringUtils.EMPTY;
-                        yield errorResponse(message, nonSensitiveDetail);
-                    }
-                };
+        Error errorResponse = switch (ex) {
+            case BindException e -> bindExceptionResponse(e);
+            case Errors errors -> errorResponse(errors.getAllErrors());
+            case MethodValidationResult errors -> errorResponse(errors.getAllErrors());
+            default -> {
+                var message = statusCode instanceof HttpStatus hs ? hs.getReasonPhrase() : statusCode.toString();
+                var detail = body instanceof ProblemDetail pb ? pb.getDetail() : ex.getMessage();
+                var nonSensitiveDetail = !statusCode.is5xxServerError() ? detail : StringUtils.EMPTY;
+                yield errorResponse(message, nonSensitiveDetail);
+            }
+        };
 
         request.setAttribute(WebUtils.ERROR_EXCEPTION_ATTRIBUTE, ex, SCOPE_REQUEST);
-        return new ResponseEntity<>(errorResponse, headers, statusCode);
+        var responseHeaders = new HttpHeaders();
+        if (headers != null) {
+            responseHeaders.addAll(headers);
+        }
+        var servletResponse = request instanceof ServletWebRequest servletRequest ? servletRequest.getResponse() : null;
+        properties.getResponse().getHeaders().getDefaults().forEach((name, value) -> {
+            if (servletResponse == null || !servletResponse.containsHeader(name)) {
+                responseHeaders.set(name, value);
+            }
+        });
+        return new ResponseEntity<>(errorResponse, responseHeaders, statusCode);
     }
 
     private Error bindExceptionResponse(BindException e) {

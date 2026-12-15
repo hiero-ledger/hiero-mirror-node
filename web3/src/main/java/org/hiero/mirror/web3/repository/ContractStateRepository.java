@@ -2,7 +2,7 @@
 
 package org.hiero.mirror.web3.repository;
 
-import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_CONTRACT_STATE;
+import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_HISTORICAL_CONTRACT_STATE;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME;
 
 import java.util.List;
@@ -16,16 +16,17 @@ import org.springframework.data.repository.query.Param;
 
 public interface ContractStateRepository extends CrudRepository<ContractState, Long> {
 
-    @Query(value = "select value from contract_state where contract_id = ?1 and slot =?2", nativeQuery = true)
-    @Cacheable(cacheNames = CACHE_NAME, cacheManager = CACHE_MANAGER_CONTRACT_STATE)
+    @Query(
+            value = "select value from contract_state where contract_id = :contractId and slot =:key",
+            nativeQuery = true)
     Optional<byte[]> findStorage(final Long contractId, final byte[] key);
 
     @Query(value = """
                     select slot, value from contract_state
                     where contract_id = :contractId
-                    and slot in (:slots)
+                    and slot = any(:slots)
                     """, nativeQuery = true)
-    List<ContractSlotValue> findStorageBatch(@Param("contractId") Long contractId, @Param("slots") List<byte[]> slots);
+    List<ContractSlotValue> findStorageBatch(@Param("contractId") Long contractId, @Param("slots") byte[][] slots);
 
     /**
      * This method retrieves the most recent contract state storage value up to given block timestamp.
@@ -41,13 +42,14 @@ public interface ContractStateRepository extends CrudRepository<ContractState, L
      * @param blockTimestamp The block timestamp up to which to retrieve the storage value.
      * @return An {@code Optional} containing the byte array of the storage value if found, or an empty {@code Optional} if not.
      */
+    @Cacheable(cacheNames = CACHE_NAME, cacheManager = CACHE_MANAGER_HISTORICAL_CONTRACT_STATE, sync = true)
     @Query(value = """
             select
                 coalesce(value_written, value_read) as value
             from contract_state_change
-            where contract_id = ?1
-            and slot = ?2
-            and consensus_timestamp <= ?3
+            where contract_id = :id
+            and slot = :slot
+            and consensus_timestamp <= :blockTimestamp
             order by consensus_timestamp desc
             limit 1
             """, nativeQuery = true)

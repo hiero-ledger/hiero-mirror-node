@@ -12,13 +12,28 @@ import java.util.TreeMap;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.Data;
+import org.hiero.mirror.common.HederaNetwork;
+import org.hiero.mirror.common.validator.DataSizeMax;
+import org.hiero.mirror.common.validator.DataSizeMin;
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.convert.DataSizeUnit;
+import org.springframework.util.unit.DataSize;
+import org.springframework.util.unit.DataUnit;
 import org.springframework.validation.annotation.Validated;
 
 @Data
 @Validated
 @ConfigurationProperties("hiero.mirror.rest-java")
 public class RestJavaProperties {
+
+    @DataSizeMax(Integer.MAX_VALUE)
+    @DataSizeMin(1L)
+    @DataSizeUnit(DataUnit.KILOBYTES)
+    @NotNull
+    private DataSize maxRequestBodySize = DataSize.ofKilobytes(130);
+
+    @NotNull
+    private HederaNetwork network = HederaNetwork.TESTNET;
 
     @NotNull
     @Valid

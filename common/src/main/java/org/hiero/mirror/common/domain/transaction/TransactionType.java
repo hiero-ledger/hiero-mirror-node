@@ -72,7 +72,14 @@ public enum TransactionType {
     LEDGERIDPUBLICATION(77, EntityOperation.NONE),
     REGISTEREDNODECREATE(78, EntityOperation.CREATE),
     REGISTEREDNODEUPDATE(79, EntityOperation.UPDATE),
-    REGISTEREDNODEDELETE(80, EntityOperation.DELETE);
+    REGISTEREDNODEDELETE(80, EntityOperation.DELETE),
+    CLPRUPDATELEDGERCONFIGURATION(82, EntityOperation.NONE),
+    CLPRDELETECHANNEL(85, EntityOperation.NONE),
+    CLPRSUBMITBUNDLE(86, EntityOperation.NONE),
+    CLPRCREATECONNECTOR(88, EntityOperation.NONE),
+    CLPRDELETECONNECTOR(89, EntityOperation.NONE),
+    CLPRMAINTENANCE(92, EntityOperation.NONE),
+    CLPRCREATECHANNEL(94, EntityOperation.NONE);
 
     private static final Map<Integer, TransactionType> idMap =
             Arrays.stream(values()).collect(Collectors.toMap(TransactionType::getProtoId, Function.identity()));

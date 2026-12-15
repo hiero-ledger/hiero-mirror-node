@@ -4,7 +4,8 @@ package org.hiero.mirror.web3.evm.config;
 
 import com.github.benmanes.caffeine.cache.Caffeine;
 import com.hedera.hapi.node.base.SemanticVersion;
-import com.hedera.node.app.service.contract.impl.exec.gas.CustomGasCalculator;
+import com.hedera.node.app.service.contract.impl.exec.gas.HederaGasCalculator;
+import com.hedera.node.app.service.contract.impl.exec.gas.HederaGasCalculatorImpl;
 import com.hedera.node.app.service.entityid.EntityIdFactory;
 import com.hedera.node.app.service.entityid.impl.AppEntityIdFactory;
 import java.util.Set;
@@ -12,7 +13,6 @@ import java.util.concurrent.TimeUnit;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.repository.properties.CacheProperties;
-import org.hyperledger.besu.evm.gascalculator.GasCalculator;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.cache.caffeine.CaffeineCacheManager;
@@ -29,18 +29,23 @@ public class EvmConfiguration {
     public static final String CACHE_MANAGER_CONTRACT_SLOTS = "contractSlots";
     public static final String CACHE_MANAGER_CONTRACT_STATE = "contractState";
     public static final String CACHE_MANAGER_ENTITY = "entity";
+    public static final String CACHE_MANAGER_HISTORICAL = "historical";
+    public static final String CACHE_MANAGER_HISTORICAL_CONTRACT_STATE = "historicalContractState";
+    public static final String CACHE_MANAGER_HISTORICAL_TOKEN = "historicalToken";
     public static final String CACHE_MANAGER_RECORD_FILE_LATEST = "recordFileLatest";
     public static final String CACHE_MANAGER_RECORD_FILE_EARLIEST = "recordFileEarliest";
+    public static final String CACHE_MANAGER_RECORD_FILE_HASH = "recordFileHash";
     public static final String CACHE_MANAGER_RECORD_FILE_INDEX = "recordFileIndex";
     public static final String CACHE_MANAGER_RECORD_FILE_TIMESTAMP = "recordFileTimestamp";
-    public static final String CACHE_MANAGER_SLOTS_PER_CONTRACT = "slotsPerContract";
     public static final String CACHE_MANAGER_SYSTEM_FILE = "systemFile";
     public static final String CACHE_MANAGER_EXCHANGE_RATES_SYSTEM_FILE = "exchangeRate";
     public static final String CACHE_MANAGER_SYSTEM_ACCOUNT = "systemAccount";
     public static final String CACHE_MANAGER_TOKEN = "token";
     public static final String CACHE_MANAGER_TOKEN_TYPE = "tokenType";
     public static final String CACHE_NAME = "default";
+    public static final String CACHE_NAME_ACCOUNT_BALANCE = "accountBalance";
     public static final String CACHE_NAME_CONTRACT = "contract";
+    public static final String CACHE_NAME_ENTITY = "entity";
     public static final String CACHE_NAME_EVM_ADDRESS = "evmAddress";
     public static final String CACHE_NAME_ALIAS = "alias";
     public static final String CACHE_NAME_NFT = "nft";
@@ -51,6 +56,7 @@ public class EvmConfiguration {
     public static final String CACHE_NAME_TOKEN_ACCOUNT_COUNT = "tokenAccountCount";
     public static final String CACHE_NAME_TOKEN_ALLOWANCE = "tokenAllowance";
     public static final String CACHE_NAME_TOKEN_AIRDROP = "tokenAirdrop";
+    public static final String CACHE_NAME_TOKEN_BALANCE = "tokenBalance";
     public static final SemanticVersion EVM_VERSION_0_30 = new SemanticVersion(0, 30, 0, "", "");
     public static final SemanticVersion EVM_VERSION_0_34 = new SemanticVersion(0, 34, 0, "", "");
     public static final SemanticVersion EVM_VERSION_0_38 = new SemanticVersion(0, 38, 0, "", "");
@@ -60,7 +66,8 @@ public class EvmConfiguration {
     public static final SemanticVersion EVM_VERSION_0_65 = new SemanticVersion(0, 65, 0, "", "");
     public static final SemanticVersion EVM_VERSION_0_66 = new SemanticVersion(0, 66, 0, "", "");
     public static final SemanticVersion EVM_VERSION_0_67 = new SemanticVersion(0, 67, 0, "", "");
-    public static final SemanticVersion EVM_VERSION = EVM_VERSION_0_67;
+    public static final SemanticVersion EVM_VERSION_0_70 = new SemanticVersion(0, 70, 0, "", "");
+    public static final SemanticVersion EVM_VERSION = EVM_VERSION_0_70;
     private final CacheProperties cacheProperties;
     private final EvmProperties evmProperties;
 
@@ -104,10 +111,37 @@ public class EvmConfiguration {
         return caffeineCacheManager;
     }
 
-    @Bean(CACHE_MANAGER_SLOTS_PER_CONTRACT)
-    CaffeineCacheManager cacheManagerSlotsPerContract() {
-        final CaffeineCacheManager caffeineCacheManager = new CaffeineCacheManager();
-        caffeineCacheManager.setCacheSpecification(cacheProperties.getSlotsPerContract());
+    /**
+     * Caches lookups pinned to a historical block timestamp. Their results do not change once the block is ingested,
+     * so concurrent requests for the same block (e.g. one contract queried for many users) share a single query.
+     */
+    @Bean(CACHE_MANAGER_HISTORICAL)
+    CacheManager cacheManagerHistorical() {
+        final var caffeineCacheManager = new CaffeineCacheManager();
+        caffeineCacheManager.setCacheNames(Set.of(
+                CACHE_NAME_ACCOUNT_BALANCE,
+                CACHE_NAME_ALIAS,
+                CACHE_NAME_ENTITY,
+                CACHE_NAME_EVM_ADDRESS,
+                CACHE_NAME_TOKEN_ACCOUNT,
+                CACHE_NAME_TOKEN_BALANCE));
+        caffeineCacheManager.setCacheSpecification(cacheProperties.getHistorical());
+        return caffeineCacheManager;
+    }
+
+    @Bean(CACHE_MANAGER_HISTORICAL_CONTRACT_STATE)
+    CacheManager cacheManagerHistoricalContractState() {
+        final var caffeineCacheManager = new CaffeineCacheManager();
+        caffeineCacheManager.setCacheNames(Set.of(CACHE_NAME));
+        caffeineCacheManager.setCacheSpecification(cacheProperties.getHistoricalContractState());
+        return caffeineCacheManager;
+    }
+
+    @Bean(CACHE_MANAGER_HISTORICAL_TOKEN)
+    CacheManager cacheManagerHistoricalToken() {
+        final var caffeineCacheManager = new CaffeineCacheManager();
+        caffeineCacheManager.setCacheNames(Set.of(CACHE_NAME));
+        caffeineCacheManager.setCacheSpecification(cacheProperties.getHistoricalToken());
         return caffeineCacheManager;
     }
 
@@ -175,6 +209,18 @@ public class EvmConfiguration {
         return caffeineCacheManager;
     }
 
+    @Bean(CACHE_MANAGER_RECORD_FILE_HASH)
+    CacheManager cacheManagerRecordFileHash() {
+        final var caffeine = Caffeine.newBuilder()
+                .expireAfterWrite(10, TimeUnit.MINUTES)
+                .maximumSize(10000)
+                .recordStats();
+        final CaffeineCacheManager caffeineCacheManager = new CaffeineCacheManager();
+        caffeineCacheManager.setCacheNames(Set.of(CACHE_NAME));
+        caffeineCacheManager.setCaffeine(caffeine);
+        return caffeineCacheManager;
+    }
+
     @Bean(CACHE_MANAGER_RECORD_FILE_LATEST)
     CacheManager cacheManagerRecordFileLatest() {
         final var caffeine = Caffeine.newBuilder()
@@ -197,8 +243,8 @@ public class EvmConfiguration {
     }
 
     @Bean
-    public GasCalculator provideGasCalculator() {
-        return new CustomGasCalculator();
+    public HederaGasCalculator provideGasCalculator() {
+        return new HederaGasCalculatorImpl();
     }
 
     @Bean

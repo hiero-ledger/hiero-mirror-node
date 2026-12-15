@@ -6,7 +6,9 @@ import static org.hiero.mirror.common.domain.token.TokenFreezeStatusEnum.FROZEN;
 import static org.hiero.mirror.common.domain.token.TokenFreezeStatusEnum.NOT_APPLICABLE;
 import static org.hiero.mirror.common.domain.token.TokenFreezeStatusEnum.UNFROZEN;
 import static org.hiero.mirror.common.domain.transaction.RecordFile.HAPI_VERSION_0_49_0;
+import static org.hiero.mirror.common.domain.transaction.RecordFile.HAPI_VERSION_0_77_0;
 
+import com.hederahashgraph.api.proto.java.Key;
 import com.hederahashgraph.api.proto.java.TokenAssociation;
 import jakarta.inject.Named;
 import lombok.CustomLog;
@@ -30,7 +32,7 @@ import org.hiero.mirror.importer.util.Utility;
 
 @CustomLog
 @Named
-class TokenCreateTransactionHandler extends AbstractEntityCrudTransactionHandler {
+final class TokenCreateTransactionHandler extends AbstractEntityCrudTransactionHandler {
 
     private final EntityProperties entityProperties;
     private final TokenFeeScheduleUpdateTransactionHandler tokenFeeScheduleUpdateTransactionHandler;
@@ -90,13 +92,14 @@ class TokenCreateTransactionHandler extends AbstractEntityCrudTransactionHandler
             return;
         }
 
-        var transactionBody = recordItem.getTransactionBody().getTokenCreation();
-        long consensusTimestamp = transaction.getConsensusTimestamp();
-        boolean freezeDefault = transactionBody.getFreezeDefault();
-        var tokenId = transaction.getEntityId();
-        var treasury = EntityId.of(transactionBody.getTreasury());
+        final var transactionBody = recordItem.getTransactionBody().getTokenCreation();
+        final long consensusTimestamp = transaction.getConsensusTimestamp();
+        final boolean freezeDefault = transactionBody.getFreezeDefault();
+        final var tokenId = transaction.getEntityId();
+        var treasury = EntityId.tryOf(transactionBody.getTreasury());
+        treasury = EntityId.isEmpty(treasury) ? EntityId.ZERO : treasury;
 
-        var token = new Token();
+        final var token = new Token();
         token.setCreatedTimestamp(consensusTimestamp);
         token.setDecimals(transactionBody.getDecimals());
         token.setFreezeDefault(freezeDefault);
@@ -117,6 +120,9 @@ class TokenCreateTransactionHandler extends AbstractEntityCrudTransactionHandler
 
         if (transactionBody.hasFreezeKey()) {
             token.setFreezeKey(transactionBody.getFreezeKey().toByteArray());
+        }
+
+        if (isKeyEnabled(transactionBody.hasFreezeKey(), transactionBody.getFreezeKey(), recordItem)) {
             token.setFreezeStatus(freezeDefault ? FROZEN : UNFROZEN);
         } else {
             token.setFreezeStatus(NOT_APPLICABLE);
@@ -124,6 +130,9 @@ class TokenCreateTransactionHandler extends AbstractEntityCrudTransactionHandler
 
         if (transactionBody.hasKycKey()) {
             token.setKycKey(transactionBody.getKycKey().toByteArray());
+        }
+
+        if (isKeyEnabled(transactionBody.hasKycKey(), transactionBody.getKycKey(), recordItem)) {
             token.setKycStatus(TokenKycStatusEnum.REVOKED);
         } else {
             token.setKycStatus(TokenKycStatusEnum.NOT_APPLICABLE);
@@ -168,10 +177,16 @@ class TokenCreateTransactionHandler extends AbstractEntityCrudTransactionHandler
                     .forEach(autoAssociatedAccounts::add);
         }
 
-        var freezeStatus = token.getFreezeKey() != null ? UNFROZEN : NOT_APPLICABLE;
-        var kycStatus = token.getKycKey() != null ? TokenKycStatusEnum.GRANTED : TokenKycStatusEnum.NOT_APPLICABLE;
+        final var freezeStatus = token.getFreezeStatus() != NOT_APPLICABLE ? UNFROZEN : NOT_APPLICABLE;
+        final var kycStatus = token.getKycStatus() != TokenKycStatusEnum.NOT_APPLICABLE
+                ? TokenKycStatusEnum.GRANTED
+                : TokenKycStatusEnum.NOT_APPLICABLE;
+        // Prior to services 0.49.0 (mono-service), every automatically associated account got an enabled relationship.
+        // Since then, only the treasury does, and other accounts such as fee collectors get the token defaults.
+        final boolean treasuryOnly = recordItem.getHapiVersion().isGreaterThanOrEqualTo(HAPI_VERSION_0_49_0);
 
         autoAssociatedAccounts.forEach(account -> {
+            final boolean enabled = !treasuryOnly || account.equals(token.getTreasuryAccountId());
             var tokenAccount = new TokenAccount();
             tokenAccount.setAccountId(account.getId());
             tokenAccount.setAssociated(true);
@@ -179,8 +194,8 @@ class TokenCreateTransactionHandler extends AbstractEntityCrudTransactionHandler
             tokenAccount.setBalance(0L);
             tokenAccount.setBalanceTimestamp(consensusTimestamp);
             tokenAccount.setCreatedTimestamp(consensusTimestamp);
-            tokenAccount.setFreezeStatus(freezeStatus);
-            tokenAccount.setKycStatus(kycStatus);
+            tokenAccount.setFreezeStatus(enabled ? freezeStatus : token.getFreezeStatus());
+            tokenAccount.setKycStatus(enabled ? kycStatus : token.getKycStatus());
             tokenAccount.setTimestampLower(consensusTimestamp);
             tokenAccount.setTokenId(tokenId.getId());
             entityListener.onTokenAccount(tokenAccount);
@@ -189,5 +204,19 @@ class TokenCreateTransactionHandler extends AbstractEntityCrudTransactionHandler
         });
 
         entityListener.onToken(token);
+    }
+
+    /**
+     * Whether the token create sets the key. Since services 0.77.0, an empty key list (the HIP-540 removal sentinel)
+     * disables the key, so the token behaves as if the key isn't set and its status is NOT_APPLICABLE.
+     */
+    private static boolean isKeyEnabled(final boolean hasKey, final Key key, final RecordItem recordItem) {
+        if (!hasKey) {
+            return false;
+        }
+
+        return !key.hasKeyList()
+                || key.getKeyList().getKeysCount() != 0
+                || recordItem.getHapiVersion().isLessThan(HAPI_VERSION_0_77_0);
     }
 }

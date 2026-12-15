@@ -20,6 +20,7 @@ import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.entity.EntityType;
 import org.hiero.mirror.common.domain.node.Node;
 import org.hiero.mirror.common.domain.node.ServiceEndpoint;
+import org.hiero.mirror.common.util.DomainUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -65,15 +66,16 @@ final class NodeUpdateTransactionHandlerTest extends AbstractTransactionHandlerT
         assertThat(transaction.getTransactionRecordBytes()).containsExactly(transactionRecordBytes);
 
         var adminKey = nodeUpdate.getAdminKey().toByteArray();
-        verify(entityListener, times(1)).onNode(assertArg(t -> assertThat(t)
-                .isNotNull()
-                .returns(nodeUpdate.getNodeId(), Node::getNodeId)
-                .returns(accountId, Node::getAccountId)
-                .returns(adminKey, Node::getAdminKey)
-                .returns(null, Node::getCreatedTimestamp)
-                .returns(recordItem.getConsensusTimestamp(), Node::getTimestampLower)
-                .returns(false, Node::isDeleted)
-                .returns(new ServiceEndpoint("node1.hedera.com", "", 80), Node::getGrpcProxyEndpoint)));
+        verify(entityListener, times(1))
+                .onNode(assertArg(t -> assertThat(t)
+                        .isNotNull()
+                        .returns(nodeUpdate.getNodeId(), Node::getNodeId)
+                        .returns(accountId, Node::getAccountId)
+                        .returns(adminKey, Node::getAdminKey)
+                        .returns(null, Node::getCreatedTimestamp)
+                        .returns(recordItem.getConsensusTimestamp(), Node::getTimestampLower)
+                        .returns(false, Node::isDeleted)
+                        .returns(new ServiceEndpoint("node1.hedera.com", "", 80), Node::getGrpcProxyEndpoint)));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -102,16 +104,17 @@ final class NodeUpdateTransactionHandlerTest extends AbstractTransactionHandlerT
 
         final var adminKey = nodeUpdate.getAdminKey().toByteArray();
 
-        verify(entityListener, times(1)).onNode(assertArg(t -> assertThat(t)
-                .isNotNull()
-                .returns(nodeUpdate.getNodeId(), Node::getNodeId)
-                .returns(accountId, Node::getAccountId)
-                .returns(adminKey, Node::getAdminKey)
-                .returns(null, Node::getCreatedTimestamp)
-                .returns(recordItem.getConsensusTimestamp(), Node::getTimestampLower)
-                .returns(false, Node::isDeleted)
-                .returns(new ServiceEndpoint("node1.hedera.com", "", 80), Node::getGrpcProxyEndpoint)
-                .returns(expectedAssociatedRegisteredNodes, Node::getAssociatedRegisteredNodes)));
+        verify(entityListener, times(1))
+                .onNode(assertArg(t -> assertThat(t)
+                        .isNotNull()
+                        .returns(nodeUpdate.getNodeId(), Node::getNodeId)
+                        .returns(accountId, Node::getAccountId)
+                        .returns(adminKey, Node::getAdminKey)
+                        .returns(null, Node::getCreatedTimestamp)
+                        .returns(recordItem.getConsensusTimestamp(), Node::getTimestampLower)
+                        .returns(false, Node::isDeleted)
+                        .returns(new ServiceEndpoint("node1.hedera.com", "", 80), Node::getGrpcProxyEndpoint)
+                        .returns(expectedAssociatedRegisteredNodes, Node::getAssociatedRegisteredNodes)));
     }
 
     private static Stream<Arguments> provideAssociatedRegisteredNodeListCases() {
@@ -168,15 +171,16 @@ final class NodeUpdateTransactionHandlerTest extends AbstractTransactionHandlerT
 
         // then
         var adminKey = nodeUpdate.getAdminKey().toByteArray();
-        verify(entityListener, times(1)).onNode(assertArg(t -> assertThat(t)
-                .isNotNull()
-                .returns(nodeUpdate.getNodeId(), Node::getNodeId)
-                .returns(accountId, Node::getAccountId)
-                .returns(adminKey, Node::getAdminKey)
-                .returns(nodeUpdate.getDeclineReward().getValue(), Node::getDeclineReward)
-                .returns(recordItem.getConsensusTimestamp(), Node::getCreatedTimestamp)
-                .returns(recordItem.getConsensusTimestamp(), Node::getTimestampLower)
-                .returns(false, Node::isDeleted)));
+        verify(entityListener, times(1))
+                .onNode(assertArg(t -> assertThat(t)
+                        .isNotNull()
+                        .returns(nodeUpdate.getNodeId(), Node::getNodeId)
+                        .returns(accountId, Node::getAccountId)
+                        .returns(adminKey, Node::getAdminKey)
+                        .returns(nodeUpdate.getDeclineReward().getValue(), Node::getDeclineReward)
+                        .returns(recordItem.getConsensusTimestamp(), Node::getCreatedTimestamp)
+                        .returns(recordItem.getConsensusTimestamp(), Node::getTimestampLower)
+                        .returns(false, Node::isDeleted)));
     }
 
     @Test
@@ -200,14 +204,39 @@ final class NodeUpdateTransactionHandlerTest extends AbstractTransactionHandlerT
         assertThat(transaction.getTransactionBytes()).containsExactly(transactionBytes);
         assertThat(transaction.getTransactionRecordBytes()).containsExactly(transactionRecordBytes);
 
-        verify(entityListener, times(1)).onNode(assertArg(t -> assertThat(t)
-                .isNotNull()
-                .returns(recordItem.getTransactionBody().getNodeUpdate().getNodeId(), Node::getNodeId)
-                .returns(null, Node::getAccountId)
-                .returns(null, Node::getAdminKey)
-                .returns(null, Node::getDeclineReward)
-                .returns(recordItem.getConsensusTimestamp(), Node::getTimestampLower)
-                .returns(false, Node::isDeleted)
-                .returns(null, Node::getGrpcProxyEndpoint)));
+        verify(entityListener, times(1))
+                .onNode(assertArg(t -> assertThat(t)
+                        .isNotNull()
+                        .returns(recordItem.getTransactionBody().getNodeUpdate().getNodeId(), Node::getNodeId)
+                        .returns(null, Node::getAccountId)
+                        .returns(null, Node::getAdminKey)
+                        .returns(null, Node::getDeclineReward)
+                        .returns(recordItem.getConsensusTimestamp(), Node::getTimestampLower)
+                        .returns(false, Node::isDeleted)
+                        .returns(null, Node::getGrpcProxyEndpoint)));
+    }
+
+    @Test
+    void nodeUpdateInvalidDomainName() {
+        // given
+        final var domainName = "hedera.com" + DomainUtils.NULL_CHARACTER;
+        final var recordItem = recordItemBuilder
+                .nodeUpdate()
+                .transactionBody(b -> b.getGrpcProxyEndpointBuilder().setDomainName(domainName))
+                .build();
+        final var transaction = domainBuilder.transaction().get();
+
+        // when
+        transactionHandler.updateTransaction(transaction, recordItem);
+
+        // then
+        verify(entityListener, times(1))
+                .onNode(assertArg(t -> assertThat(t)
+                        .isNotNull()
+                        .extracting(Node::getGrpcProxyEndpoint)
+                        .extracting(ServiceEndpoint::domainName)
+                        .asString()
+                        .startsWith("hedera.com")
+                        .doesNotContain(String.valueOf(DomainUtils.NULL_CHARACTER))));
     }
 }
