@@ -15,17 +15,21 @@ const PAYER_BALANCE = 100_000_000_000_000;
 
 const toUint256 = (value) => value.toString(16).padStart(64, '0');
 
-// The maximum number of calls in a block, with block and state overrides and transfer tracing. The first call creates
-// a child contract and funds it, and the second one reads the child's balance from the state the first call left.
+// Without number and time, each block is the one after the previous block.
+const BLOCK_OVERRIDE = {
+  base_fee_per_gas: 0,
+  fee_recipient: payer,
+  gas_limit: 15_000_000,
+  prev_randao: 1,
+};
+
+// Two blocks with the maximum number of calls each, with block and state overrides and transfer tracing. In each
+// block the first call creates a child contract and funds it, and the second one reads the child's balance from the
+// state the first call left. The second block runs on the state the first block left.
 const payload = JSON.stringify({
   block_state_calls: [
     {
-      block_override: {
-        base_fee_per_gas: 0,
-        fee_recipient: payer,
-        gas_limit: 15_000_000,
-        prev_randao: 1,
-      },
+      block_override: BLOCK_OVERRIDE,
       calls: [
         {data: '0x0419eca5' + toUint256(100), from: payer, to: contract}, // createChild(100)
         {data: '0x6896fabf', from: payer, to: contract}, // getAccountBalance()
@@ -33,6 +37,13 @@ const payload = JSON.stringify({
       state_overrides: [
         {address: contract, balance: CONTRACT_BALANCE},
         {address: payer, balance: PAYER_BALANCE},
+      ],
+    },
+    {
+      block_override: BLOCK_OVERRIDE,
+      calls: [
+        {data: '0x0419eca5' + toUint256(200), from: payer, to: contract}, // createChild(200)
+        {data: '0x6896fabf', from: payer, to: contract}, // getAccountBalance()
       ],
     },
   ],
