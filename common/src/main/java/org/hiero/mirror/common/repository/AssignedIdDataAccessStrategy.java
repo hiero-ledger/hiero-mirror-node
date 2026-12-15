@@ -4,7 +4,6 @@ package org.hiero.mirror.common.repository;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import org.jspecify.annotations.Nullable;
 import org.springframework.data.jdbc.core.convert.DataAccessStrategy;
 import org.springframework.data.jdbc.core.convert.DelegatingDataAccessStrategy;
@@ -68,15 +67,22 @@ public class AssignedIdDataAccessStrategy extends DelegatingDataAccessStrategy {
     public <T> Object[] insert(
             List<InsertSubject<T>> insertSubjects, Class<T> domainType, IdValueSource idValueSource) {
         final var entity = assignedIdEntity(domainType, idValueSource);
-        final var ids = insertSubjects.stream()
-                .map(subject -> assignedId(subject.getInstance(), entity))
-                .toList();
-        if (ids.isEmpty() || ids.stream().anyMatch(Objects::isNull)) {
+        if (entity == null || insertSubjects.isEmpty()) {
             return super.insert(insertSubjects, domainType, idValueSource);
         }
 
+        final var ids = new Object[insertSubjects.size()];
+        int index = 0;
+        for (final var subject : insertSubjects) {
+            final var id = assignedId(subject.getInstance(), entity);
+            if (id == null) {
+                return super.insert(insertSubjects, domainType, idValueSource);
+            }
+            ids[index++] = id;
+        }
+
         super.insert(insertSubjects, domainType, IdValueSource.PROVIDED);
-        return ids.toArray();
+        return ids;
     }
 
     // TODO: retest whether this override is still needed after upgrading spring-data-relational
