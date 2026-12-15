@@ -1,6 +1,20 @@
--- Revises the HIP-1535 CLPR schema added by V1.132.0. V1.132.0 has not yet been deployed to any
--- environment, but may have already run against one by the time this migration ships, so it's revised here via
--- drop/recreate rather than edited in place. No CLPR data is preserved across this revision.
+-- Revises the HIP-1535 CLPR schema added by V2.37.0, via drop/recreate. No CLPR data is preserved across this revision.
+-- The temp tables are dropped first since their columns depend on the enum types dropped below.
+
+drop table if exists ${tempSchema}.clpr_channel_pending_commitment_temp;
+drop table if exists ${tempSchema}.clpr_channel_temp;
+drop table if exists ${tempSchema}.clpr_connector_temp;
+
+create or replace procedure create_distributed_table_if_not_exists(name text, distribution_column text, colocate_table text) as
+$$
+begin
+  if exists(select 1 from citus_tables where table_name = name::regclass) then
+    return;
+  end if;
+
+  perform create_distributed_table(name, distribution_column, colocate_with => colocate_table);
+end;
+$$ language plpgsql;
 
 drop table if exists clpr_channel_pending_commitment_history;
 drop table if exists clpr_channel_pending_commitment;
@@ -71,6 +85,9 @@ create table if not exists clpr_channel_history
 create index if not exists clpr_channel_history__timestamp_range
     on clpr_channel_history using gist (timestamp_range);
 
+call create_distributed_table_if_not_exists('clpr_channel', 'channel_id', 'clpr_message');
+call create_distributed_table_if_not_exists('clpr_channel_history', 'channel_id', 'clpr_channel');
+
 create table if not exists clpr_connector
 (
     connector_contract_id    bigint                  not null,
@@ -101,6 +118,9 @@ create table if not exists clpr_connector_history
 create index if not exists clpr_connector_history__timestamp_range
     on clpr_connector_history using gist (timestamp_range);
 
+call create_distributed_table_if_not_exists('clpr_connector', 'channel_id', 'clpr_channel');
+call create_distributed_table_if_not_exists('clpr_connector_history', 'channel_id', 'clpr_connector');
+
 create table if not exists clpr_ledger_configuration
 (
     -- Source configuration timestamp (not the consensus timestamp of the externalizing transaction).
@@ -121,3 +141,5 @@ create table if not exists clpr_ledger_configuration
 
     primary key (consensus_timestamp)
 );
+
+drop procedure create_distributed_table_if_not_exists(text, text, text);

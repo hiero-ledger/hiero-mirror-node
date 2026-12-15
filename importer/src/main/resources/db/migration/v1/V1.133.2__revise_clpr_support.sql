@@ -1,6 +1,9 @@
--- Revises the HIP-1535 CLPR schema added by V2.37.0. V2.37.0 has not yet been deployed to any
--- environment, but may have already run against one by the time this migration ships, so it's revised here via
--- drop/recreate rather than edited in place. No CLPR data is preserved across this revision.
+-- Revises the HIP-1535 CLPR schema added by V1.132.0, via drop/recreate. No CLPR data is preserved across this revision.
+-- The temp tables are dropped first since their columns depend on the enum types dropped below.
+
+drop table if exists ${tempSchema}.clpr_channel_pending_commitment_temp;
+drop table if exists ${tempSchema}.clpr_channel_temp;
+drop table if exists ${tempSchema}.clpr_connector_temp;
 
 drop table if exists clpr_channel_pending_commitment_history;
 drop table if exists clpr_channel_pending_commitment;
@@ -71,9 +74,6 @@ create table if not exists clpr_channel_history
 create index if not exists clpr_channel_history__timestamp_range
     on clpr_channel_history using gist (timestamp_range);
 
-select create_distributed_table('clpr_channel', 'channel_id', colocate_with => 'clpr_message');
-select create_distributed_table('clpr_channel_history', 'channel_id', colocate_with => 'clpr_channel');
-
 create table if not exists clpr_connector
 (
     connector_contract_id    bigint                  not null,
@@ -103,9 +103,6 @@ create table if not exists clpr_connector_history
 
 create index if not exists clpr_connector_history__timestamp_range
     on clpr_connector_history using gist (timestamp_range);
-
-select create_distributed_table('clpr_connector', 'channel_id', colocate_with => 'clpr_channel');
-select create_distributed_table('clpr_connector_history', 'channel_id', colocate_with => 'clpr_connector');
 
 create table if not exists clpr_ledger_configuration
 (
