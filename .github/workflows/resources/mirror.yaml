@@ -21,6 +21,9 @@ monitor:
   enabled: true
   env:
     HIERO_MIRROR_MONITOR_HEALTH_RELEASE_FAILWHENINACTIVE: "true"
+    # Solo's gRPC TLS certificate has no subjectAltName, so the SDK's hostname check rejects the TLS endpoint
+    # (https://github.com/hiero-ledger/solo/issues/6528)
+    HIERO_MIRROR_MONITOR_NODEVALIDATION_TLS: "PLAINTEXT"
   resources:
     limits:
       cpu: 500m
