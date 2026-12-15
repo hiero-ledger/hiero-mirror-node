@@ -634,7 +634,7 @@ paths:
         block. An entry's `state_overrides` apply from that entry on. A reverted call does not abort the rest of the
         batch. `state_overrides` and `block_override` reuse the schemas of
         `POST /api/v1/contracts/call` and are subject to the same feature flags. More than one entry requires
-        `hiero.mirror.web3.evm.simulateMultipleBlocks`.
+        `hiero.mirror.web3.evm.simulateMultipleBlocks`, and is rejected with 400 otherwise.
       operationId: contractsSimulate
       requestBody:
         required: true
