@@ -1314,14 +1314,18 @@ final class ContractControllerTest {
     }
 
     @Test
-    void simulateMultipleEntriesDisabledIsNotImplementedWithoutConsumingThrottle() throws Exception {
+    void simulateMultipleEntriesDisabledIsBadRequestWithoutConsumingThrottle() throws Exception {
+        final var errorString = "Multiple block_state_calls entries are not supported.";
         enableSimulate(true);
         final var request = simulateRequest(1);
         request.setBlockStateCalls(List.of(
                 request.getBlockStateCalls().getFirst(),
                 simulateRequest(1).getBlockStateCalls().getFirst()));
 
-        simulate(request).andExpect(status().isNotImplemented());
+        simulate(request)
+                .andExpect(status().isBadRequest())
+                .andExpect(content()
+                        .string(convert(new GenericErrorResponse(BAD_REQUEST.getReasonPhrase(), errorString))));
 
         verify(throttleManager, never()).throttle(any(SimulateRequest.class));
         verify(contractSimulateService, never()).simulate(any(SimulateRequest.class), anyLong(), any());
