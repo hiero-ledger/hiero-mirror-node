@@ -20,6 +20,7 @@ import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.transaction.RecordItem;
 import org.hiero.mirror.common.domain.transaction.Transaction;
 import org.hiero.mirror.web3.Web3IntegrationTest;
+import org.hiero.mirror.web3.repository.projections.ChildCryptoCreate;
 import org.junit.jupiter.api.Test;
 
 @RequiredArgsConstructor
@@ -261,60 +262,71 @@ class TransactionRepositoryTest extends Web3IntegrationTest {
     }
 
     @Test
-    void findSuccessfulCryptoCreateChildEntityIdsReturnsSuccessfulChildren() {
+    void findChildCryptoCreatesReturnsSuccessfulChildrenInWindow() {
         final var parentConsensusTimestamp = domainBuilder.timestamp();
+        final var fromConsensusTimestamp = parentConsensusTimestamp - 3L;
+        final var toConsensusTimestamp = parentConsensusTimestamp + 50L;
         final var payerAccountId = domainBuilder.entityId();
-        final var hollowAccountId = domainBuilder.entityId();
-        final var failedAccountId = domainBuilder.entityId();
-        final var otherParentAccountId = domainBuilder.entityId();
+        final var precedingAccountId = domainBuilder.entityId();
+        final var followingAccountId = domainBuilder.entityId();
 
-        domainBuilder
-                .transaction()
-                .customize(transaction -> transaction
-                        .consensusTimestamp(parentConsensusTimestamp - 1L)
-                        .parentConsensusTimestamp(parentConsensusTimestamp)
-                        .entityId(hollowAccountId)
-                        .nonce(1)
-                        .payerAccountId(payerAccountId)
-                        .type(CRYPTOCREATEACCOUNT.getProtoId()))
-                .persist();
-        domainBuilder
-                .transaction()
-                .customize(transaction -> transaction
-                        .consensusTimestamp(parentConsensusTimestamp - 2L)
-                        .parentConsensusTimestamp(parentConsensusTimestamp)
-                        .entityId(failedAccountId)
-                        .nonce(2)
-                        .payerAccountId(payerAccountId)
-                        .type(CRYPTOCREATEACCOUNT.getProtoId())
-                        .result(ResponseCodeEnum.INVALID_SIGNATURE.getNumber()))
-                .persist();
-        domainBuilder
-                .transaction()
-                .customize(transaction -> transaction
-                        .consensusTimestamp(parentConsensusTimestamp + 1L)
-                        .parentConsensusTimestamp(parentConsensusTimestamp + 100L)
-                        .entityId(otherParentAccountId)
-                        .nonce(1)
-                        .payerAccountId(payerAccountId)
-                        .type(CRYPTOCREATEACCOUNT.getProtoId()))
-                .persist();
-        final var outsideWindowAccountId = domainBuilder.entityId();
-        domainBuilder
-                .transaction()
-                .customize(transaction -> transaction
-                        .consensusTimestamp(
-                                parentConsensusTimestamp - TransactionRepository.PRECEDING_CRYPTO_CREATE_WINDOW_NS - 1L)
-                        .parentConsensusTimestamp(parentConsensusTimestamp)
-                        .entityId(outsideWindowAccountId)
-                        .nonce(3)
-                        .payerAccountId(payerAccountId)
-                        .type(CRYPTOCREATEACCOUNT.getProtoId()))
-                .persist();
+        persistCryptoCreateChild(
+                precedingAccountId,
+                payerAccountId,
+                parentConsensusTimestamp - 1L,
+                parentConsensusTimestamp,
+                ResponseCodeEnum.SUCCESS);
+        persistCryptoCreateChild(
+                followingAccountId,
+                payerAccountId,
+                toConsensusTimestamp,
+                parentConsensusTimestamp,
+                ResponseCodeEnum.SUCCESS);
+        // Failed child create
+        persistCryptoCreateChild(
+                domainBuilder.entityId(),
+                payerAccountId,
+                parentConsensusTimestamp - 2L,
+                parentConsensusTimestamp,
+                ResponseCodeEnum.INVALID_SIGNATURE);
+        // Child of another parent, right before this one
+        persistCryptoCreateChild(
+                domainBuilder.entityId(),
+                payerAccountId,
+                parentConsensusTimestamp - 3L,
+                parentConsensusTimestamp - 4L,
+                ResponseCodeEnum.SUCCESS);
+        // Children of this parent outside the window
+        persistCryptoCreateChild(
+                domainBuilder.entityId(),
+                payerAccountId,
+                fromConsensusTimestamp - 1L,
+                parentConsensusTimestamp,
+                ResponseCodeEnum.SUCCESS);
+        persistCryptoCreateChild(
+                domainBuilder.entityId(),
+                payerAccountId,
+                toConsensusTimestamp + 1L,
+                parentConsensusTimestamp,
+                ResponseCodeEnum.SUCCESS);
 
-        assertThat(transactionRepository.findSuccessfulCryptoCreateChildEntityIds(
-                        parentConsensusTimestamp, payerAccountId.getId()))
-                .containsExactly(hollowAccountId.getId());
+        assertThat(transactionRepository.findChildCryptoCreates(
+                        parentConsensusTimestamp, fromConsensusTimestamp, toConsensusTimestamp, payerAccountId))
+                .containsExactlyInAnyOrder(
+                        new ChildCryptoCreate(precedingAccountId, parentConsensusTimestamp - 1L),
+                        new ChildCryptoCreate(followingAccountId, toConsensusTimestamp));
+        assertThat(transactionRepository.findChildCryptoCreates(
+                        parentConsensusTimestamp,
+                        fromConsensusTimestamp,
+                        parentConsensusTimestamp - 1L,
+                        payerAccountId))
+                .containsExactly(new ChildCryptoCreate(precedingAccountId, parentConsensusTimestamp - 1L));
+        assertThat(transactionRepository.findChildCryptoCreates(
+                        parentConsensusTimestamp,
+                        fromConsensusTimestamp,
+                        toConsensusTimestamp,
+                        domainBuilder.entityId()))
+                .isEmpty();
     }
 
     private Optional<Transaction> findByTransactionId(
@@ -353,5 +365,24 @@ class TransactionRepositoryTest extends Web3IntegrationTest {
     private static EntityId hookContractEntityId() {
         final var commonProperties = CommonProperties.getInstance();
         return EntityId.of(commonProperties.getShard(), commonProperties.getRealm(), RecordItem.HOOK_CONTRACT_NUM);
+    }
+
+    private void persistCryptoCreateChild(
+            final EntityId entityId,
+            final EntityId payerAccountId,
+            final long consensusTimestamp,
+            final long parentConsensusTimestamp,
+            final ResponseCodeEnum result) {
+        domainBuilder
+                .transaction()
+                .customize(transaction -> transaction
+                        .consensusTimestamp(consensusTimestamp)
+                        .parentConsensusTimestamp(parentConsensusTimestamp)
+                        .entityId(entityId)
+                        .nonce(1)
+                        .payerAccountId(payerAccountId)
+                        .result(result.getNumber())
+                        .type(CRYPTOCREATEACCOUNT.getProtoId()))
+                .persist();
     }
 }

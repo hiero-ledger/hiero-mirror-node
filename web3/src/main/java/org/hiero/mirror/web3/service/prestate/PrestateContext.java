@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package org.hiero.mirror.web3.service;
+package org.hiero.mirror.web3.service.prestate;
 
+import static org.hiero.mirror.common.domain.transaction.TransactionType.ETHEREUMTRANSACTION;
 import static org.hiero.mirror.web3.utils.ByteUtils.wrapToWordSize;
 
 import java.util.HashMap;
@@ -28,7 +29,6 @@ final class PrestateContext {
     private final PrestateProperties prestateProperties;
     private final Set<Long> accounts = new HashSet<>();
     private final Set<Long> createdIds = new HashSet<>();
-    private final Map<Long, Long> balanceTransfers = new HashMap<>();
     private final Map<Long, Long> nonceDeltas = new HashMap<>();
     private final Map<Long, Long> postNonces = new HashMap<>();
 
@@ -37,11 +37,24 @@ final class PrestateContext {
     private final long payerAccountId;
 
     private final PrestateRequest prestateRequest;
-    private final Map<Long, Map<String, String>> preStorageByContract = new TreeMap<>();
-    private final Map<Long, Map<String, String>> postStorageByContract = new TreeMap<>();
+    // Keyed by contract ID; the slot maps are sorted so the serialized storage is ordered by slot.
+    private final Map<Long, Map<String, String>> preStorageByContract = new HashMap<>();
+    private final Map<Long, Map<String, String>> postStorageByContract = new HashMap<>();
+
+    /**
+     * The transaction type when it is known, or null when the transaction was resolved by hash and its type is unknown.
+     */
+    private final @Nullable Integer transactionType;
 
     boolean isFull() {
         return accounts.size() >= prestateProperties.getMaxTouchedAccounts();
+    }
+
+    /**
+     * Whether the transaction may be an Ethereum transaction, i.e. its type is unknown or is EthereumTransaction.
+     */
+    boolean isEthereumCandidate() {
+        return transactionType == null || transactionType == ETHEREUMTRANSACTION.getProtoId();
     }
 
     public void addAccount(@Nullable final EntityId accountId) {
@@ -73,10 +86,6 @@ final class PrestateContext {
         postNonces.put(accountId, 0L);
     }
 
-    public void addBalanceTransfer(final long accountId, final long value) {
-        balanceTransfers.merge(accountId, value, Long::sum);
-    }
-
     public void addNonceDelta(final long accountId, final long delta) {
         nonceDeltas.merge(accountId, delta, Long::sum);
     }
@@ -96,26 +105,37 @@ final class PrestateContext {
         return Math.max(0L, postNonce(accountId) - nonceDeltas.getOrDefault(accountId, 0L));
     }
 
-    public void addPreStorageSlot(final long contractId, final byte[] slot, final byte @Nullable [] value) {
-        addStorageSlot(preStorageByContract, contractId, slot, value);
-    }
-
-    public void addPostStorageSlot(final long contractId, final byte[] slot, final byte @Nullable [] value) {
-        addStorageSlot(postStorageByContract, contractId, slot, value);
-    }
-
-    // Zero values are kept so that a touched slot that held (or now holds) zero is distinguishable from an untouched
-    // one. A null value means there is nothing to report (e.g. value_written of a slot that was only read).
-    private static void addStorageSlot(
-            final Map<Long, Map<String, String>> storageByContract,
+    /**
+     * Records a touched storage slot. The slot is hex encoded once and shared by the pre and post maps; the written
+     * value is only tracked in diff mode, the only mode that reports post storage.
+     *
+     * <p>Zero values are kept so that a touched slot that held (or now holds) zero is distinguishable from an untouched
+     * one. A null value means there is nothing to report (e.g. value_written of a slot that was only read).
+     */
+    public void addStorageSlot(
             final long contractId,
             final byte[] slot,
-            final byte @Nullable [] value) {
-        if (value == null) {
+            final byte @Nullable [] valueRead,
+            final byte @Nullable [] valueWritten) {
+        final var postValue = prestateRequest.diffMode() ? valueWritten : null;
+        if (valueRead == null && postValue == null) {
             return;
         }
-        storageByContract
-                .computeIfAbsent(contractId, id -> new TreeMap<>())
-                .put(wrapToWordSize(slot), wrapToWordSize(value));
+
+        final var slotKey = wrapToWordSize(slot);
+        if (valueRead != null) {
+            putStorageSlot(preStorageByContract, contractId, slotKey, wrapToWordSize(valueRead));
+        }
+        if (postValue != null) {
+            putStorageSlot(postStorageByContract, contractId, slotKey, wrapToWordSize(postValue));
+        }
+    }
+
+    private static void putStorageSlot(
+            final Map<Long, Map<String, String>> storageByContract,
+            final long contractId,
+            final String slot,
+            final String value) {
+        storageByContract.computeIfAbsent(contractId, id -> new TreeMap<>()).put(slot, value);
     }
 }

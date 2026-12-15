@@ -64,6 +64,14 @@ public class CacheProperties {
     @Max(10000)
     private int maxSlotKeysPerBatch = 100;
 
+    /**
+     * Cache specification for the prestate tracer's transaction, entity and balance lookups. Each entry is pinned to
+     * an immutable historical transaction but may hold up to the touched-account limit of rows, so the size is kept
+     * small.
+     */
+    @NotBlank
+    private String prestate = "expireAfterWrite=10m,maximumSize=500,recordStats";
+
     @NotBlank
     private String sharedWritableState = "expireAfterAccess=5m,maximumSize=100000,recordStats";
 

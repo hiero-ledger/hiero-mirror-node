@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package org.hiero.mirror.web3.service;
+package org.hiero.mirror.web3.service.prestate;
 
 import org.hiero.mirror.rest.model.PrestateResponse;
 import org.hiero.mirror.web3.service.model.PrestateRequest;

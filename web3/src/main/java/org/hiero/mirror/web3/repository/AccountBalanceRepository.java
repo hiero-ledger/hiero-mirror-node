@@ -3,9 +3,9 @@
 package org.hiero.mirror.web3.repository;
 
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_HISTORICAL;
+import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_PRESTATE;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_ACCOUNT_BALANCE;
 
-import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.hiero.mirror.common.domain.balance.AccountBalance;
@@ -94,45 +94,75 @@ public interface AccountBalanceRepository extends CrudRepository<AccountBalance,
             long accountId, long blockTimestamp, long treasuryAccountId);
 
     /**
-     * Batched variant of {@link #findHistoricalAccountBalanceUpToTimestamp(long, long, long)}. Returns one
-     * {@code [accountId, balance]} row per account that has a snapshot and/or transfers at or before
-     * {@code blockTimestamp}. Callers must treat missing IDs as balance {@code 0}.
+     * Batched balances of the given accounts right before and right after the transaction at
+     * {@code consensusTimestamp}. Returns one {@code [accountId, preBalance, postBalance]} row per account that has a
+     * snapshot and/or transfers at or before {@code consensusTimestamp}; callers must treat missing IDs as balance
+     * {@code 0}. The pre balance is the balance up to {@code consensusTimestamp - 1}, as in
+     * {@link #findHistoricalAccountBalanceUpToTimestamp(long, long, long)}, and the post balance additionally applies
+     * the transfers recorded at {@code consensusTimestamp}, which include value transfers and fees. The snapshot and
+     * the transfers are looked up per account with lateral joins, so that the transfers of an account are only scanned
+     * from its own snapshot onwards and never over its whole history. The index on
+     * {@code crypto_transfer (entity_id, consensus_timestamp)} is partial and leaves out the accounts 98 (v1 and v2)
+     * and 800 (v2), so the transfers are read in two branches: the first one repeats that exclusion on
+     * {@code entity_id}, without which the planner cannot use the index for an account ID that is only known per row,
+     * and the second one reads the two excluded accounts by timestamp. The result is pinned to an ingested
+     * transaction and cached; callers must pass a sorted array that is not modified afterwards since it is part of the
+     * key.
      */
+    @Cacheable(cacheNames = CACHE_NAME_ACCOUNT_BALANCE, cacheManager = CACHE_MANAGER_PRESTATE, sync = true)
     @Query(value = """
                     with balance_timestamp as (
                         select consensus_timestamp
                         from account_balance
                         where account_id = :treasuryAccountId and
-                            consensus_timestamp > :blockTimestamp - 2678400000000000 and
-                            consensus_timestamp <= :blockTimestamp
+                            consensus_timestamp >= :consensusTimestamp - 2678400000000000 and
+                            consensus_timestamp < :consensusTimestamp
                         order by consensus_timestamp desc
                         limit 1
+                    ), touched_account as (
+                        select unnest(cast(:accountIds as bigint[])) as account_id
                     ), balance_snapshot as (
-                        select distinct on (ab.account_id)
-                            ab.account_id,
-                            ab.balance,
-                            ab.consensus_timestamp
-                        from account_balance as ab
-                        inner join balance_timestamp as bt on true
-                        where ab.account_id in (:accountIds) and
-                            ab.consensus_timestamp > bt.consensus_timestamp - 2678400000000000 and
-                            ab.consensus_timestamp <= bt.consensus_timestamp
-                        order by ab.account_id, ab.consensus_timestamp desc
-                    ), change as (
-                        select ct.entity_id as account_id, sum(ct.amount) as amount
-                        from crypto_transfer as ct
-                        left join balance_snapshot as bs on bs.account_id = ct.entity_id
-                        where ct.entity_id in (:accountIds) and
-                            ct.consensus_timestamp > coalesce(bs.consensus_timestamp, 0) and
-                            ct.consensus_timestamp <= :blockTimestamp and
-                            (ct.errata is null or ct.errata <> 'DELETE')
-                        group by ct.entity_id
+                        select ta.account_id, s.balance, s.consensus_timestamp
+                        from touched_account as ta
+                        cross join balance_timestamp as bt
+                        cross join lateral (
+                            select ab.balance, ab.consensus_timestamp
+                            from account_balance as ab
+                            where ab.account_id = ta.account_id and
+                                ab.consensus_timestamp > bt.consensus_timestamp - 2678400000000000 and
+                                ab.consensus_timestamp <= bt.consensus_timestamp
+                            order by ab.consensus_timestamp desc
+                            limit 1
+                        ) as s
                     )
-                    select coalesce(bs.account_id, ch.account_id),
-                           coalesce(bs.balance, 0) + coalesce(ch.amount, 0)
-                    from balance_snapshot as bs
-                    full outer join change as ch on ch.account_id = bs.account_id
+                    select ta.account_id,
+                           coalesce(bs.balance, 0) + coalesce(ch.pre_amount, 0),
+                           coalesce(bs.balance, 0) + coalesce(ch.post_amount, 0)
+                    from touched_account as ta
+                    left join balance_snapshot as bs on bs.account_id = ta.account_id
+                    cross join lateral (
+                        select sum(t.amount) filter (where t.consensus_timestamp < :consensusTimestamp) as pre_amount,
+                            sum(t.amount) as post_amount
+                        from (
+                            select ct.amount, ct.consensus_timestamp
+                            from crypto_transfer as ct
+                            where ta.account_id not in (98, 800) and
+                                ct.entity_id = ta.account_id and
+                                ct.entity_id not in (98, 800) and
+                                ct.consensus_timestamp > coalesce(bs.consensus_timestamp, 0) and
+                                ct.consensus_timestamp <= :consensusTimestamp and
+                                (ct.errata is null or ct.errata <> 'DELETE')
+                            union all
+                            select ct.amount, ct.consensus_timestamp
+                            from crypto_transfer as ct
+                            where ta.account_id in (98, 800) and
+                                ct.entity_id = ta.account_id and
+                                ct.consensus_timestamp > coalesce(bs.consensus_timestamp, 0) and
+                                ct.consensus_timestamp <= :consensusTimestamp and
+                                (ct.errata is null or ct.errata <> 'DELETE')
+                        ) as t
+                    ) as ch
+                    where bs.account_id is not null or ch.post_amount is not null
                     """, nativeQuery = true)
-    List<Object[]> findHistoricalAccountBalancesUpToTimestamp(
-            Collection<Long> accountIds, long blockTimestamp, long treasuryAccountId);
+    List<Object[]> findBalancesAroundTimestamp(Long[] accountIds, long consensusTimestamp, long treasuryAccountId);
 }

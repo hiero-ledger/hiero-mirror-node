@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package org.hiero.mirror.web3.service;
+package org.hiero.mirror.web3.service.prestate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hiero.mirror.common.util.DomainUtils.EMPTY_BYTE_ARRAY;
@@ -20,11 +20,11 @@ import org.bouncycastle.jcajce.provider.digest.Keccak;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.entity.EntityType;
 import org.hiero.mirror.common.domain.transaction.Authorization;
-import org.hiero.mirror.common.domain.transaction.EthereumTransaction;
 import org.hiero.mirror.common.util.SignatureUtils;
 import org.hiero.mirror.web3.Web3IntegrationTest;
 import org.hiero.mirror.web3.common.TransactionHashParameter;
 import org.hiero.mirror.web3.controller.PrestateProperties;
+import org.hiero.mirror.web3.repository.projections.PrestateEthereumTransaction;
 import org.hiero.mirror.web3.service.model.PrestateRequest;
 import org.hyperledger.besu.crypto.KeyPair;
 import org.hyperledger.besu.crypto.SECP256K1;
@@ -187,6 +187,25 @@ final class AuthorizationExtractorTest extends Web3IntegrationTest {
     }
 
     @Test
+    void extractSignersAppliesAuthorizationOfAuthorityCreatedRightBefore() {
+        // The authority is created by a preceding child record with nonce 0, and its entity already holds the nonce
+        // after the transaction since the nonce is updated in place
+        final var authorityId = domainBuilder.entityId();
+        final var createdTimestamp = domainBuilder.timestamp();
+        final var keyPair = SECP256K1.generateKeyPair();
+        final var authorityAddress = evmAddressFromKeyPair(keyPair);
+        persistAccount(authorityId, createdTimestamp, authorityAddress, authorityAddress, 1L);
+        final var context = prestateContext(createdTimestamp + 1);
+
+        authorizationExtractor.extractSigners(
+                context, ethereumTransaction(List.of(signedAuthorization(keyPair, domainBuilder.bytes(20), 0L))));
+
+        assertThat(context.getAccounts()).containsExactly(authorityId.getId());
+        assertThat(context.getNonceDeltas()).containsEntry(authorityId.getId(), 1L);
+        assertThat(context.getPostNonces()).containsEntry(authorityId.getId(), 1L);
+    }
+
+    @Test
     void extractSignersSkipsAuthorizationWhenChainIdDoesNotMatch() {
         final var authorityId = domainBuilder.entityId();
         final var createdTimestamp = domainBuilder.timestamp();
@@ -232,19 +251,17 @@ final class AuthorizationExtractorTest extends Web3IntegrationTest {
                 consensusTimestamp,
                 0L,
                 0L,
-                new PrestateRequest(new TransactionHashParameter(Bytes.repeat((byte) 1, 32)), true, false, false));
+                new PrestateRequest(new TransactionHashParameter(Bytes.repeat((byte) 1, 32)), true, false, false),
+                null);
     }
 
-    private static EthereumTransaction ethereumTransaction(final List<Authorization> authorizations) {
+    private static PrestateEthereumTransaction ethereumTransaction(final List<Authorization> authorizations) {
         return ethereumTransaction(authorizations, null);
     }
 
-    private static EthereumTransaction ethereumTransaction(
+    private static PrestateEthereumTransaction ethereumTransaction(
             final List<Authorization> authorizations, final byte[] chainId) {
-        return EthereumTransaction.builder()
-                .authorizationList(authorizations)
-                .chainId(chainId)
-                .build();
+        return new PrestateEthereumTransaction(null, chainId, authorizations);
     }
 
     private void persistAccount(

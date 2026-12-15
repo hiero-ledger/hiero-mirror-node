@@ -1,0 +1,216 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package org.hiero.mirror.web3.service.prestate;
+
+import static com.hedera.services.stream.proto.CallOperationType.OP_CREATE;
+import static com.hedera.services.stream.proto.CallOperationType.OP_CREATE2;
+import static com.hederahashgraph.api.proto.java.ContractFunctionResult.CONTRACT_NONCES_FIELD_NUMBER;
+
+import com.google.protobuf.CodedInputStream;
+import com.google.protobuf.ExtensionRegistryLite;
+import com.google.protobuf.WireFormat;
+import com.hederahashgraph.api.proto.java.ContractNonceInfo;
+import jakarta.inject.Named;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
+import lombok.CustomLog;
+import lombok.RequiredArgsConstructor;
+import org.hiero.mirror.common.domain.entity.EntityId;
+import org.hiero.mirror.web3.repository.ContractActionRepository;
+import org.hiero.mirror.web3.repository.ContractResultRepository;
+import org.hiero.mirror.web3.repository.ContractStateChangeRepository;
+import org.hiero.mirror.web3.repository.EthereumTransactionRepository;
+import org.hiero.mirror.web3.repository.projections.PrestateAction;
+import org.hiero.mirror.web3.repository.projections.PrestateContractResult;
+import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
+
+@Named
+@CustomLog
+@RequiredArgsConstructor
+@NullMarked
+final class TouchedAccountCollector {
+
+    private static final int CONTRACT_NONCES_TAG =
+            (CONTRACT_NONCES_FIELD_NUMBER << 3) | WireFormat.WIRETYPE_LENGTH_DELIMITED;
+
+    private final AuthorizationExtractor authorizationExtractor;
+    private final ContractActionRepository contractActionRepository;
+    private final ContractResultRepository contractResultRepository;
+    private final ContractStateChangeRepository contractStateChangeRepository;
+    private final EthereumTransactionRepository ethereumTransactionRepository;
+
+    void collect(final PrestateContext prestateContext) {
+        final long consensusTimestamp = prestateContext.getConsensusTimestamp();
+        collectFromActions(prestateContext, consensusTimestamp);
+        collectFromStateChanges(prestateContext, consensusTimestamp);
+        collectFromNonceSources(prestateContext, consensusTimestamp);
+    }
+
+    private void collectFromActions(final PrestateContext prestateContext, final long consensusTimestamp) {
+        final var actions = contractActionRepository.findPrestateActions(
+                consensusTimestamp, EntityId.of(prestateContext.getPayerAccountId()));
+
+        for (final var action : actions) {
+            if (prestateContext.isFull()) {
+                break;
+            }
+            prestateContext.addAccount(action.caller());
+            prestateContext.addAccount(action.recipientAccount());
+            prestateContext.addAccount(action.recipientContract());
+            applyCreateNonceDelta(prestateContext, action);
+        }
+    }
+
+    private static void applyCreateNonceDelta(final PrestateContext prestateContext, final PrestateAction action) {
+        final int opType = action.callOperationType();
+        if (opType != OP_CREATE.getNumber() && opType != OP_CREATE2.getNumber()) {
+            return;
+        }
+        // Depth-0 CREATE is either an Ethereum deployment (already counted as the sender +1) or a HAPI
+        // ContractCreate (does not increment the payer ethereum nonce).
+        if (action.callDepth() <= 0) {
+            return;
+        }
+        final var caller = action.caller();
+        if (EntityId.isEmpty(caller)) {
+            return;
+        }
+        prestateContext.addNonceDelta(caller.getId(), 1L);
+    }
+
+    private void collectFromStateChanges(final PrestateContext prestateContext, final long consensusTimestamp) {
+        if (!prestateContext.getPrestateRequest().storage()) {
+            return;
+        }
+
+        final var properties = prestateContext.getPrestateProperties();
+        final int maxPages = properties.getStateChangeMaxPages();
+        final int pageSize = properties.getStateChangePageSize();
+        final boolean diffMode = prestateContext.getPrestateRequest().diffMode();
+
+        // contract_id is never negative, so this key is strictly before every stored row.
+        long contractId = -1L;
+        byte[] slot = new byte[0];
+        for (int page = 0; page < maxPages; page++) {
+            final var stateChanges = diffMode
+                    ? contractStateChangeRepository.findModifiedByConsensusTimestamp(
+                            consensusTimestamp, contractId, slot, pageSize)
+                    : contractStateChangeRepository.findByConsensusTimestamp(
+                            consensusTimestamp, contractId, slot, pageSize);
+
+            for (final var stateChange : stateChanges) {
+                final long stateChangeContractId = stateChange.getContractId();
+                prestateContext.addAccount(stateChangeContractId);
+                prestateContext.addStorageSlot(
+                        stateChangeContractId,
+                        stateChange.getSlot(),
+                        stateChange.getValueRead(),
+                        stateChange.getValueWritten());
+            }
+
+            if (stateChanges.size() < pageSize) {
+                return;
+            }
+            final var last = stateChanges.getLast();
+            contractId = last.getContractId();
+            slot = last.getSlot();
+        }
+    }
+
+    private void collectFromNonceSources(final PrestateContext prestateContext, final long consensusTimestamp) {
+        final var contractResult =
+                contractResultRepository.findPrestateResult(consensusTimestamp, prestateContext.getContractId());
+        if (contractResult == null) {
+            return;
+        }
+
+        prestateContext.addAccount(contractResult.senderId());
+        markCreated(prestateContext, contractResult.createdContractIds());
+        applyFunctionResultNonces(prestateContext, contractResult.functionResult(), consensusTimestamp);
+        applyEthereumSenderNonce(prestateContext, contractResult);
+    }
+
+    private static void markCreated(final PrestateContext prestateContext, final @Nullable List<Long> accountIds) {
+        if (accountIds == null) {
+            return;
+        }
+        for (final var accountId : accountIds) {
+            if (accountId != null) {
+                prestateContext.markCreated(accountId);
+            }
+        }
+    }
+
+    /**
+     * Applies the contract nonces of the function result. Only the contract nonces field is decoded; every other field
+     * (call result, logs, bloom, ...) is skipped without being materialized.
+     */
+    private static void applyFunctionResultNonces(
+            final PrestateContext prestateContext,
+            final byte @Nullable [] functionResult,
+            final long consensusTimestamp) {
+        if (functionResult == null || functionResult.length == 0) {
+            return;
+        }
+
+        final var nonceInfos = new ArrayList<ContractNonceInfo>();
+        try {
+            final var input = CodedInputStream.newInstance(functionResult);
+            for (int tag = input.readTag(); tag != 0; tag = input.readTag()) {
+                if (tag != CONTRACT_NONCES_TAG) {
+                    input.skipField(tag);
+                    continue;
+                }
+                nonceInfos.add(input.readMessage(ContractNonceInfo.parser(), ExtensionRegistryLite.getEmptyRegistry()));
+            }
+        } catch (final IOException e) {
+            log.debug("Unable to parse contract function result at {}", consensusTimestamp, e);
+            return;
+        }
+
+        // Applied only once the whole result is parsed, so a malformed result leaves the context untouched
+        for (final var nonceInfo : nonceInfos) {
+            applyContractNonce(prestateContext, nonceInfo);
+        }
+    }
+
+    private static void applyContractNonce(final PrestateContext prestateContext, final ContractNonceInfo nonceInfo) {
+        final var contractId = EntityId.of(nonceInfo.getContractId());
+        if (EntityId.isEmpty(contractId)) {
+            return;
+        }
+        prestateContext.addAccount(contractId);
+        prestateContext.putPostNonce(contractId.getId(), nonceInfo.getNonce());
+    }
+
+    private void applyEthereumSenderNonce(
+            final PrestateContext prestateContext, final PrestateContractResult contractResult) {
+        if (!prestateContext.isEthereumCandidate()) {
+            return;
+        }
+
+        final var payerAccountId = contractResult.payerAccountId();
+        if (EntityId.isEmpty(payerAccountId)) {
+            return;
+        }
+
+        final var ethereumTransaction = ethereumTransactionRepository.findPrestateTransaction(
+                prestateContext.getConsensusTimestamp(), payerAccountId);
+        if (ethereumTransaction == null) {
+            return;
+        }
+
+        final var senderId = contractResult.senderId();
+        if (!EntityId.isEmpty(senderId)) {
+            prestateContext.addNonceDelta(senderId.getId(), 1L);
+            final var nonce = ethereumTransaction.nonce();
+            if (nonce != null) {
+                prestateContext.putPostNonce(senderId.getId(), nonce + 1);
+            }
+        }
+
+        authorizationExtractor.extractSigners(prestateContext, ethereumTransaction);
+    }
+}

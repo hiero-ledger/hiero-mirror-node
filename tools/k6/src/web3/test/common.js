@@ -48,6 +48,24 @@ const isValidListResponse = (response, listName, minEntryCount) => {
   return list.length > minEntryCount;
 };
 
+/**
+ * Validates a prestate response: a 2xx status with array `pre` and `post` fields, optionally checked further by
+ * `listsPredicate(pre, post)`.
+ */
+const isValidPrestateResponse = (response, listsPredicate = () => true) => {
+  if (!isSuccess(response)) {
+    return false;
+  }
+
+  try {
+    const body = JSON.parse(response.body);
+    const {pre, post} = body;
+    return Array.isArray(pre) && Array.isArray(post) && listsPredicate(pre, post);
+  } catch (e) {
+    return false;
+  }
+};
+
 const isSuccess = (response) => response.status >= 200 && response.status < 300;
 
 const jsonPost = (url, payload) =>
@@ -259,6 +277,7 @@ function ContractCallTestScenarioBuilder() {
 export {
   isNonErrorResponse,
   isValidListResponse,
+  isValidPrestateResponse,
   jsonPost,
   loadVuDataOrDefault,
   ContractCallTestScenarioBuilder,

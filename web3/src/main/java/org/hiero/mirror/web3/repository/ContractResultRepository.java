@@ -5,6 +5,8 @@ package org.hiero.mirror.web3.repository;
 import java.util.Collection;
 import java.util.Optional;
 import org.hiero.mirror.common.domain.contract.ContractResult;
+import org.hiero.mirror.web3.repository.projections.PrestateContractResult;
+import org.jspecify.annotations.Nullable;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.stereotype.Repository;
@@ -12,7 +14,14 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface ContractResultRepository extends CrudRepository<ContractResult, Long> {
 
-    Optional<ContractResult> findByConsensusTimestampAndContractId(long consensusTimestamp, long contractId);
+    @Query("""
+            select new org.hiero.mirror.web3.repository.projections.PrestateContractResult(
+                r.payerAccountId, r.senderId, r.createdContractIds, r.functionResult)
+            from ContractResult r
+            where r.consensusTimestamp = :consensusTimestamp and r.contractId = :contractId
+            """)
+    @Nullable
+    PrestateContractResult findPrestateResult(long consensusTimestamp, long contractId);
 
     // Returns the latest consensus timestamp among the given candidates whose result consumed gas (positive
     // gas_consumed), i.e. that actually executed. Used to prefer a genuine execution over a pre-execution failure
