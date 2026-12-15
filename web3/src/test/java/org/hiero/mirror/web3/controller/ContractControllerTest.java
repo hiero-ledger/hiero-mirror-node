@@ -50,6 +50,8 @@ import org.hiero.mirror.rest.model.SimulateResponse;
 import org.hiero.mirror.web3.ApiProperties;
 import org.hiero.mirror.web3.Web3IntegrationTest;
 import org.hiero.mirror.web3.Web3Properties;
+import org.hiero.mirror.web3.config.JacksonConfiguration;
+import org.hiero.mirror.web3.evm.contracts.execution.traceability.TraceMemoryBudget;
 import org.hiero.mirror.web3.evm.exception.PrecompileNotSupportedException;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.exception.BlockNumberNotFoundException;
@@ -1596,5 +1598,35 @@ final class ContractControllerTest extends Web3IntegrationTest {
                 .willReturn(new SimulateResponse().result(List.of()));
 
         simulate(request).andExpect(status().isOk());
+    }
+
+    @TestConfiguration
+    @Import(JacksonConfiguration.class)
+    public static class TestConfig {
+
+        @Bean
+        EvmProperties evmProperties() {
+            return new EvmProperties();
+        }
+
+        @Bean
+        MeterRegistry meterRegistry() {
+            return new SimpleMeterRegistry();
+        }
+
+        @Bean
+        Web3Properties web3Properties() {
+            return new Web3Properties();
+        }
+
+        @Bean
+        ThrottleProperties throttleProperties() {
+            return new ThrottleProperties();
+        }
+
+        @Bean
+        TraceMemoryBudget traceMemoryBudget() {
+            return new TraceMemoryBudget(new OpcodesProperties());
+        }
     }
 }

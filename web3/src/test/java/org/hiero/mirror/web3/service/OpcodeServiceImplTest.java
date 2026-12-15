@@ -48,6 +48,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.mockito.ArgumentCaptor;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 final class OpcodeServiceImplTest {
 
@@ -80,6 +83,47 @@ final class OpcodeServiceImplTest {
         assertThat(meterRegistry.get(MEMORY_WORDS_METRIC).counter().count()).isEqualTo(3.0);
         assertThat(meterRegistry.get(STACK_METRIC).counter().count()).isEqualTo(2.0);
         assertThat(meterRegistry.get(STORAGE_METRIC).counter().count()).isEqualTo(1.0);
+    }
+
+    @Test
+    void keepsTheTraceBudgetReservedUntilTheRequestEnds() {
+        // Given a budget that fits one captured memory word, and a request whose response has not been written yet.
+        final var properties = new OpcodesProperties();
+        properties.setMaxConcurrentTraceBytes(117);
+        final var budget = new TraceMemoryBudget(properties);
+        final var started = budgetFixture(properties, budget);
+        final var httpRequest = new MockHttpServletRequest();
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(httpRequest));
+        try {
+            // When the service returns while the response is still in flight.
+            started.opcodeService().processOpcodeCall(started.request());
+
+            // Then the shared budget still counts that trace, so another full trace is truncated.
+            final var whileResponseIsInFlight = new OpcodeContext(started.request(), 0, properties, budget);
+            whileResponseIsInFlight.addOpcodes(new Opcode().memory(List.of("0x00")));
+            assertThat(whileResponseIsInFlight.isTruncated()).isTrue();
+
+            budget.release(httpRequest);
+            final var afterTheResponseEnds = new OpcodeContext(started.request(), 0, properties, budget);
+            afterTheResponseEnds.addOpcodes(new Opcode().memory(List.of("0x00")));
+            assertThat(afterTheResponseEnds.isTruncated()).isFalse();
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
+    @Test
+    void releasesTheTraceBudgetImmediatelyWhenThereIsNoRequest() {
+        final var properties = new OpcodesProperties();
+        properties.setMaxConcurrentTraceBytes(117);
+        final var budget = new TraceMemoryBudget(properties);
+        final var started = budgetFixture(properties, budget);
+
+        started.opcodeService().processOpcodeCall(started.request());
+
+        final var next = new OpcodeContext(started.request(), 0, properties, budget);
+        next.addOpcodes(new Opcode().memory(List.of("0x00")));
+        assertThat(next.isTruncated()).isFalse();
     }
 
     @ParameterizedTest
@@ -208,6 +252,50 @@ final class OpcodeServiceImplTest {
                 true,
                 true,
                 true);
+        return new Fixture(opcodeService, request, contractResult);
+    }
+
+    private static Fixture budgetFixture(
+            final OpcodesProperties opcodesProperties, final TraceMemoryBudget traceMemoryBudget) {
+        final var contractDebugService = mock(ContractDebugService.class);
+        when(contractDebugService.processOpcodeCall(any(), any())).thenAnswer(invocation -> {
+            final OpcodeContext opcodeContext = invocation.getArgument(1);
+            opcodeContext.addOpcodes(new Opcode().memory(List.of("0x00")));
+            return new OpcodesProcessingResult(null, Address.ZERO, opcodeContext.getOpcodes());
+        });
+        final var transaction = DOMAIN_BUILDER.transaction().get();
+        final var contractResult = DOMAIN_BUILDER.contractResult().get();
+        final var transactionRepository = mock(TransactionRepository.class);
+        when(transactionRepository.findByPayerAccountIdAndValidStartNsOrderByConsensusTimestampAsc(any(), anyLong()))
+                .thenReturn(List.of(transaction));
+        final var contractResultRepository = mock(ContractResultRepository.class);
+        when(contractResultRepository.findById(transaction.getConsensusTimestamp()))
+                .thenReturn(Optional.of(contractResult));
+        final var recordFileService = mock(RecordFileService.class);
+        when(recordFileService.findByTimestamp(transaction.getConsensusTimestamp()))
+                .thenReturn(Optional.empty());
+        final var ethereumTransactionRepository = mock(EthereumTransactionRepository.class);
+        when(ethereumTransactionRepository.findByConsensusTimestampAndPayerAccountId(anyLong(), any()))
+                .thenReturn(Optional.empty());
+        final var meterRegistry = new SimpleMeterRegistry();
+        final var opcodeService = new OpcodeServiceImpl(
+                recordFileService,
+                contractDebugService,
+                mock(TransactionExecutionService.class),
+                ethereumTransactionRepository,
+                transactionRepository,
+                contractResultRepository,
+                mock(CommonEntityAccessor.class),
+                opcodesProperties,
+                traceMemoryBudget,
+                meterRegistry);
+        opcodeService.init();
+        final var request = new OpcodeRequest(
+                new TransactionIdParameter(
+                        transaction.getPayerAccountId(), Instant.ofEpochSecond(0, transaction.getValidStartNs())),
+                false,
+                true,
+                false);
         return new Fixture(opcodeService, request, contractResult);
     }
 

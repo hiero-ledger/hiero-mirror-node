@@ -111,7 +111,8 @@ public class OpcodeServiceImpl implements OpcodeService {
                 memoryWordsCounter.increment(opcodeContext.getCapturedMemoryWords());
                 stackCounter.increment(opcodeContext.getCapturedStack());
                 storageCounter.increment(opcodeContext.getCapturedStorage());
-                opcodeContext.releaseReservedBudget();
+                // The response still references the trace until it has been written. Hold the reservation until then.
+                traceMemoryBudget.retainForResponse(opcodeContext);
             }
         });
     }
