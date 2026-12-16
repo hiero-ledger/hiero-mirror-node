@@ -56,7 +56,6 @@ public abstract class AbstractStreamFileParser<T extends StreamFile<?>> implemen
 
         try {
             if (!shouldParse(getLast(), streamFile)) {
-                streamFile.clear();
                 success = true;
                 return;
             }
@@ -113,7 +112,6 @@ public abstract class AbstractStreamFileParser<T extends StreamFile<?>> implemen
                 }
 
                 if (!shouldParse(previous, streamFile)) {
-                    streamFile.clear();
                     continue;
                 }
 
