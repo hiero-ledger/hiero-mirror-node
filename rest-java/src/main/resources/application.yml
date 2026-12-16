@@ -27,6 +27,8 @@ hiero:
               "Cache-Control": "public, max-age=5"
             "[/api/v1/clpr/channels/{channelId}/connectors]":
               "Cache-Control": "public, max-age=5"
+            "[/api/v1/clpr/channels/{channelId}/messages]":
+              "Cache-Control": "public, max-age=5"
             "[/api/v1/clpr/configuration]":
               "Cache-Control": "public, max-age=60"
             "[/api/v1/clpr/endpoint-manifest]":

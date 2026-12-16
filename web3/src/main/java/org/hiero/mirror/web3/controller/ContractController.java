@@ -82,8 +82,7 @@ class ContractController {
 
     private void validateSimulateRequest(SimulateRequest request) {
         if (request.getBlockStateCalls().size() > 1 && !evmProperties.isSimulateMultipleBlocks()) {
-            throw new ResponseStatusException(
-                    HttpStatus.NOT_IMPLEMENTED, "Multiple block_state_calls entries are not supported.");
+            throw new InvalidParametersException("Multiple block_state_calls entries are not supported.");
         }
         for (final var blockStateCall : request.getBlockStateCalls()) {
             validateBlockOverrides(blockStateCall.getBlockOverride());
