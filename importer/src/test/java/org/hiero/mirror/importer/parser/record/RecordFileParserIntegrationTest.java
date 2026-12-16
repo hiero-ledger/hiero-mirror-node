@@ -56,7 +56,6 @@ import org.hiero.mirror.importer.repository.RecordFileRepository;
 import org.hiero.mirror.importer.repository.TransactionRepository;
 import org.hiero.mirror.importer.test.performance.PerformanceProperties.SubType;
 import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -94,11 +93,6 @@ class RecordFileParserIntegrationTest extends ImporterIntegrationTest {
     private final TransactionRepository transactionRepository;
     private final ContractLogRepository contractLogRepository;
     private final ContractResultRepository contractResultRepository;
-
-    @BeforeEach
-    void setup() {
-        recordFileParser.clear();
-    }
 
     @Test
     void parse() {
@@ -912,7 +906,6 @@ class RecordFileParserIntegrationTest extends ImporterIntegrationTest {
 
     private void resetDatabase() throws IOException {
         jdbcOperations.execute(new ClassPathResource("cleanup.sql").getContentAsString(StandardCharsets.UTF_8));
-        recordFileParser.clear();
         reset();
     }
 

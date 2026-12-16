@@ -34,7 +34,6 @@ class AccountBalanceFileParserTest extends ImporterIntegrationTest {
 
     @BeforeEach
     void setup() {
-        accountBalanceFileParser.clear();
         parserProperties.setEnabled(true);
     }
 

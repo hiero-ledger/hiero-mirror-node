@@ -832,6 +832,8 @@ final class RecordFileParserTest extends AbstractStreamFileParserTest<RecordFile
         streamFile1.setIndex(streamFile2.getIndex() - offset);
         streamFile1.setVersion(5);
         streamFile2.setPreviousHash(streamFile1.getHash());
+        when(recordFileRepository.findLatest())
+                .thenReturn(Optional.empty(), Optional.empty(), Optional.of(streamFile1));
 
         // when
         parser.parse(streamFile1);

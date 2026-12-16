@@ -61,7 +61,6 @@ final class EvmTransactionIndexImporterIntegrationTest
 
     @BeforeEach
     void setup() {
-        recordFileParser.clear();
         hookContractId = recordItemBuilder.contractId(RecordItem.HOOK_CONTRACT_NUM);
         items.clear();
         parsedCount = 0;

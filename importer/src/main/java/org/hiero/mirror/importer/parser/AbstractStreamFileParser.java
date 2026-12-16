@@ -2,7 +2,6 @@
 
 package org.hiero.mirror.importer.parser;
 
-import com.google.common.annotations.VisibleForTesting;
 import com.google.common.base.Stopwatch;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
@@ -12,7 +11,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import org.hiero.mirror.common.domain.StreamFile;
 import org.hiero.mirror.common.domain.StreamType;
 import org.hiero.mirror.importer.exception.HashMismatchException;
@@ -33,7 +31,6 @@ public abstract class AbstractStreamFileParser<T extends StreamFile<?>> implemen
     protected final StreamFileListener<T> streamFileListener;
     protected final StreamFileRepository<T, Long> streamFileRepository;
 
-    private final AtomicReference<T> last;
     private final Map<StreamType, ParserMetric> parserMetrics = new ConcurrentHashMap<>();
 
     protected AbstractStreamFileParser(
@@ -41,16 +38,10 @@ public abstract class AbstractStreamFileParser<T extends StreamFile<?>> implemen
             ParserProperties parserProperties,
             StreamFileListener<T> streamFileListener,
             StreamFileRepository<T, Long> streamFileRepository) {
-        this.last = new AtomicReference<>();
         this.meterRegistry = meterRegistry;
         this.parserProperties = parserProperties;
         this.streamFileListener = streamFileListener;
         this.streamFileRepository = streamFileRepository;
-    }
-
-    @VisibleForTesting
-    public void clear() {
-        last.set(null);
     }
 
     @Override
@@ -63,7 +54,6 @@ public abstract class AbstractStreamFileParser<T extends StreamFile<?>> implemen
     public void parse(final T streamFile) {
         final var parserMetric = getParserMetric(streamFile);
         final var stopwatch = Stopwatch.createStarted();
-        boolean committed = false;
         boolean success = false;
 
         try {
@@ -74,25 +64,29 @@ public abstract class AbstractStreamFileParser<T extends StreamFile<?>> implemen
             }
 
             doParse(streamFile);
-            doFlush(streamFile, () -> {
-                log.info(
-                        "Successfully processed {} items from {} in {}",
-                        streamFile.getCount(),
-                        streamFile.getName(),
-                        stopwatch);
-                recordMetrics(parserMetric, stopwatch, streamFile);
-            });
-            committed = true;
+            doFlush(streamFile);
+            log.info(
+                    "Successfully processed {} items from {} in {}",
+                    streamFile.getCount(),
+                    streamFile.getName(),
+                    stopwatch);
+
+            final var latency =
+                    Duration.between(Instant.ofEpochSecond(0L, streamFile.getConsensusEnd()), Instant.now());
+            if (latency.isPositive()) {
+                parserMetric.parseLatencyMetric().record(latency);
+            }
+            parserMetric
+                    .totalDurationMetric()
+                    .record(streamFile.getLoadEnd() - streamFile.getLoadStart(), TimeUnit.MILLISECONDS);
             success = true;
         } catch (Exception e) {
             log.error("Error parsing file {} after {}", streamFile.getName(), stopwatch, e);
             throw e;
         } finally {
-            if (!committed) {
-                final var timer =
-                        success ? parserMetric.parseDurationMetricSuccess() : parserMetric.parseDurationMetricFailure();
-                timer.record(stopwatch.elapsed());
-            }
+            final var timer =
+                    success ? parserMetric.parseDurationMetricSuccess() : parserMetric.parseDurationMetricFailure();
+            timer.record(stopwatch.elapsed());
         }
     }
 
@@ -108,7 +102,6 @@ public abstract class AbstractStreamFileParser<T extends StreamFile<?>> implemen
         var previous = initial;
         int size = streamFiles.size();
         final var stopwatch = Stopwatch.createStarted();
-        boolean committed = false;
         boolean success = false;
         final var parserMetric = getParserMetric(streamFiles.getFirst());
         final var first = streamFiles.getFirst().getName();
@@ -134,47 +127,37 @@ public abstract class AbstractStreamFileParser<T extends StreamFile<?>> implemen
                 return;
             }
 
-            final var itemCount = count;
-            final var parsed = previous;
-            doFlush(parsed, () -> {
-                log.info(
-                        "Successfully batch processed {} items from {} files in {}: [{}, {}]",
-                        itemCount,
-                        size,
-                        stopwatch,
-                        first,
-                        parsed.getName());
-                recordMetrics(parserMetric, stopwatch, parsed);
-            });
-            committed = true;
+            doFlush(previous);
+            log.info(
+                    "Successfully batch processed {} items from {} files in {}: [{}, {}]",
+                    count,
+                    size,
+                    stopwatch,
+                    first,
+                    previous.getName());
+
+            final var latency = Duration.between(Instant.ofEpochSecond(0L, previous.getConsensusEnd()), Instant.now());
+            if (latency.isPositive()) {
+                parserMetric.parseLatencyMetric().record(latency);
+            }
+            parserMetric
+                    .totalDurationMetric()
+                    .record(streamFile.getLoadEnd() - streamFile.getLoadStart(), TimeUnit.MILLISECONDS);
             success = true;
         } catch (Exception e) {
             log.error("Error parsing file {} in {}: ", streamFile != null ? streamFile.getName() : "", stopwatch, e);
             throw e;
         } finally {
-            if (!committed) {
-                final var timer =
-                        success ? parserMetric.parseDurationMetricSuccess() : parserMetric.parseDurationMetricFailure();
-                timer.record(stopwatch.elapsed());
-            }
+            final var timer =
+                    success ? parserMetric.parseDurationMetricSuccess() : parserMetric.parseDurationMetricFailure();
+            timer.record(stopwatch.elapsed());
         }
     }
 
     protected abstract void doParse(T streamFile);
 
     protected final T getLast() {
-        final var current = last.get();
-        if (current != null) {
-            return current;
-        }
-
-        final var fromDatabase = streamFileRepository.findLatest().orElse(null);
-        if (fromDatabase == null) {
-            return null;
-        }
-
-        last.compareAndSet(null, fromDatabase);
-        return last.get();
+        return streamFileRepository.findLatest().orElse(null);
     }
 
     protected StreamType getStreamType(final T streamFile) {
@@ -204,44 +187,23 @@ public abstract class AbstractStreamFileParser<T extends StreamFile<?>> implemen
                 parseDurationMetricFailure, parseDurationMetricSuccess, parseLatencyMetric, totalDurationMetric);
     }
 
-    private void doFlush(final T streamFile, final Runnable onCommit) {
+    private void doFlush(final T streamFile) {
         streamFileListener.onEnd(streamFile);
         if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            storeLast(streamFile);
-            onCommit.run();
+            streamFile.clear();
             return;
         }
 
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCommit() {
-                storeLast(streamFile);
-                onCommit.run();
-            }
-
-            @Override
-            public void afterCompletion(final int status) {
-                if (status == STATUS_UNKNOWN) {
-                    last.set(null);
-                }
+                streamFile.clear();
             }
         });
     }
 
     private ParserMetric getParserMetric(final T streamFile) {
         return parserMetrics.computeIfAbsent(getStreamType(streamFile), this::createParserMetric);
-    }
-
-    private void recordMetrics(final ParserMetric parserMetric, final Stopwatch stopwatch, final T streamFile) {
-        final var consensusEnd = streamFile.getConsensusEnd();
-        final var loadEnd = streamFile.getLoadEnd();
-        final var loadStart = streamFile.getLoadStart();
-        final var latency = Duration.between(Instant.ofEpochSecond(0L, consensusEnd), Instant.now());
-        if (latency.isPositive()) {
-            parserMetric.parseLatencyMetric().record(latency);
-        }
-        parserMetric.totalDurationMetric().record(loadEnd - loadStart, TimeUnit.MILLISECONDS);
-        parserMetric.parseDurationMetricSuccess().record(stopwatch.elapsed());
     }
 
     private boolean shouldParse(T previous, T current) {
@@ -270,11 +232,6 @@ public abstract class AbstractStreamFileParser<T extends StreamFile<?>> implemen
         }
 
         return true;
-    }
-
-    private void storeLast(final T streamFile) {
-        last.set(streamFile);
-        streamFile.clear();
     }
 
     private record ParserMetric(

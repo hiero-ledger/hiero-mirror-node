@@ -4,9 +4,6 @@ package org.hiero.mirror.importer.parser;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.atLeastOnce;
-import static org.mockito.Mockito.clearInvocations;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Optional;
@@ -21,9 +18,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.transaction.support.TransactionSynchronizationUtils;
 
 @ExtendWith({OutputCaptureExtension.class, MockitoExtension.class})
 public abstract class AbstractStreamFileParserTest<F extends StreamFile<?>, T extends StreamFileParser<F>> {
@@ -106,29 +100,6 @@ public abstract class AbstractStreamFileParserTest<F extends StreamFile<?>, T ex
         // then
         assertParsed(streamFile, false, true);
         assertThat(output.getOut()).contains("Error parsing file").contains(e.getMessage());
-    }
-
-    @Test
-    void unknownCompletionClearsLast() {
-        when(getStreamFileRepository().findLatest()).thenReturn(Optional.empty());
-        TransactionSynchronizationManager.initSynchronization();
-        try {
-            final var first = getStreamFile();
-            parser.parse(first);
-            clearInvocations(getStreamFileRepository());
-            TransactionSynchronizationUtils.triggerAfterCommit();
-            TransactionSynchronizationUtils.triggerAfterCompletion(TransactionSynchronization.STATUS_UNKNOWN);
-
-            final var second = getStreamFile();
-            second.setConsensusStart(first.getConsensusEnd() + 1);
-            second.setConsensusEnd(second.getConsensusStart() + 1);
-            second.setPreviousHash(first.getHash());
-            parser.parse(second);
-
-            verify(getStreamFileRepository(), atLeastOnce()).findLatest();
-        } finally {
-            TransactionSynchronizationManager.clearSynchronization();
-        }
     }
 
     protected void assertParsed(F streamFile, boolean parsed, boolean dbError) {
