@@ -17,8 +17,6 @@ import org.hiero.mirror.importer.exception.HashMismatchException;
 import org.hiero.mirror.importer.repository.StreamFileRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.CollectionUtils;
 
 public abstract class AbstractStreamFileParser<T extends StreamFile<?>> implements StreamFileParser<T> {
@@ -192,17 +190,6 @@ public abstract class AbstractStreamFileParser<T extends StreamFile<?>> implemen
 
     private void doFlush(final T streamFile) {
         streamFileListener.onEnd(streamFile);
-        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-            streamFile.clear();
-            return;
-        }
-
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                streamFile.clear();
-            }
-        });
     }
 
     private ParserMetric getParserMetric(final T streamFile) {
