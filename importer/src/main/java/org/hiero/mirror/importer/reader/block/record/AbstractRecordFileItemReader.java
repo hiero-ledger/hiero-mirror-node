@@ -254,10 +254,17 @@ abstract class AbstractRecordFileItemReader implements RecordFileItemReader {
         final var sidecarRecords = context.sidecarRecords();
         final var streamFilename = StreamFilename.from(recordFile.getName());
         for (final var metadata : sidecarMetadataList) {
+            final boolean accepted = sidecarProperties.isEnabled() && isSidecarFileAccepted(metadata);
             final int sidecarId = metadata.getId();
             if (sidecarId < 1 || sidecarId > sidecarFileContentsList.size()) {
-                Utility.handleRecoverableError("Missing sidecar file content for id %d of wrapped record file %s"
-                        .formatted(sidecarId, recordFile.getName()));
+                final var message = "Missing sidecar file content for id %d of wrapped record file %s"
+                        .formatted(sidecarId, recordFile.getName());
+                if (accepted) {
+                    // Sidecar contents aren't signed yet, so reject the incomplete block to have it fetched again
+                    throw new BlockStreamException(message);
+                }
+
+                Utility.handleRecoverableError(message);
                 continue;
             }
 
@@ -276,7 +283,7 @@ abstract class AbstractRecordFileItemReader implements RecordFileItemReader {
                     .types(metadata.getTypesValueList())
                     .build());
 
-            if (!sidecarProperties.isEnabled() || !isSidecarFileAccepted(metadata)) {
+            if (!accepted) {
                 // Skip remaining steps if sidecar is disabled or all sidecar transaction record types in the file are
                 // excluded. Note the sidecar object is still added to the record file and thus persisted to database.
                 continue;
