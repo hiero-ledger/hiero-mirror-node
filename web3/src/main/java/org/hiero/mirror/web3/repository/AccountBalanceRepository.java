@@ -99,15 +99,20 @@ public interface AccountBalanceRepository extends CrudRepository<AccountBalance,
      * snapshot and/or transfers at or before {@code consensusTimestamp}; callers must treat missing IDs as balance
      * {@code 0}. The pre balance is the balance up to {@code consensusTimestamp - 1}, as in
      * {@link #findHistoricalAccountBalanceUpToTimestamp(long, long, long)}, and the post balance additionally applies
-     * the transfers recorded at {@code consensusTimestamp}, which include value transfers and fees. The snapshot and
-     * the transfers are looked up per account with lateral joins, so that the transfers of an account are only scanned
-     * from its own snapshot onwards and never over its whole history. The index on
-     * {@code crypto_transfer (entity_id, consensus_timestamp)} is partial and leaves out the accounts 98 (v1 and v2)
-     * and 800 (v2), so the transfers are read in two branches: the first one repeats that exclusion on
-     * {@code entity_id}, without which the planner cannot use the index for an account ID that is only known per row,
-     * and the second one reads the two excluded accounts by timestamp. The result is pinned to an ingested
-     * transaction and cached; callers must pass a sorted array that is not modified afterwards since it is part of the
-     * key.
+     * the transfers recorded at {@code consensusTimestamp}, which include value transfers and fees.
+     *
+     * <p>The latest snapshot is looked up per account with a lateral join. The transfers cannot be, since in v2
+     * {@code crypto_transfer} is distributed by {@code payer_account_id} and Citus rejects a lateral join on
+     * {@code entity_id}. They are joined to the accounts and their snapshot timestamps instead, so that the transfers of
+     * an account are only scanned from its own snapshot onwards and never over its whole history.
+     *
+     * <p>The index on {@code crypto_transfer (entity_id, consensus_timestamp)} is partial and leaves out the accounts 98
+     * (v1 and v2) and 800 (v2), so the transfers are read in two branches. The first one repeats that exclusion, without
+     * which the planner cannot use the index. The second one reads the two excluded accounts by timestamp, starting from
+     * the older of their snapshots, without which the planner may scan the whole table.
+     *
+     * <p>The result is pinned to an ingested transaction and cached; callers must pass a sorted array that is not
+     * modified afterwards since it is part of the key.
      */
     @Cacheable(cacheNames = CACHE_NAME_ACCOUNT_BALANCE, cacheManager = CACHE_MANAGER_PRESTATE, sync = true)
     @Query(value = """
@@ -119,50 +124,50 @@ public interface AccountBalanceRepository extends CrudRepository<AccountBalance,
                             consensus_timestamp < :consensusTimestamp
                         order by consensus_timestamp desc
                         limit 1
-                    ), touched_account as (
-                        select unnest(cast(:accountIds as bigint[])) as account_id
-                    ), balance_snapshot as (
-                        select ta.account_id, s.balance, s.consensus_timestamp
-                        from touched_account as ta
-                        cross join balance_timestamp as bt
-                        cross join lateral (
+                    ), touched_account as materialized (
+                        select ta.account_id, s.balance, coalesce(s.consensus_timestamp, 0) as consensus_timestamp
+                        from unnest(cast(:accountIds as bigint[])) as ta(account_id)
+                        left join lateral (
                             select ab.balance, ab.consensus_timestamp
                             from account_balance as ab
                             where ab.account_id = ta.account_id and
-                                ab.consensus_timestamp > bt.consensus_timestamp - 2678400000000000 and
-                                ab.consensus_timestamp <= bt.consensus_timestamp
+                                ab.consensus_timestamp > (select consensus_timestamp from balance_timestamp) - 2678400000000000 and
+                                ab.consensus_timestamp <= (select consensus_timestamp from balance_timestamp)
                             order by ab.consensus_timestamp desc
                             limit 1
-                        ) as s
+                        ) as s on true
+                    ), transfer as (
+                        select ct.entity_id as account_id, ct.amount, ct.consensus_timestamp
+                        from touched_account as ta
+                        join crypto_transfer as ct on ct.entity_id = ta.account_id and
+                            ct.consensus_timestamp > ta.consensus_timestamp
+                        where ct.entity_id not in (98, 800) and
+                            ct.consensus_timestamp <= :consensusTimestamp and
+                            (ct.errata is null or ct.errata <> 'DELETE')
+                        union all
+                        select ct.entity_id as account_id, ct.amount, ct.consensus_timestamp
+                        from touched_account as ta
+                        join crypto_transfer as ct on ct.entity_id = ta.account_id and
+                            ct.consensus_timestamp > ta.consensus_timestamp
+                        where ct.entity_id in (98, 800) and
+                            ct.consensus_timestamp > (
+                                select min(consensus_timestamp) from touched_account where account_id in (98, 800)
+                            ) and
+                            ct.consensus_timestamp <= :consensusTimestamp and
+                            (ct.errata is null or ct.errata <> 'DELETE')
+                    ), change as (
+                        select account_id,
+                            sum(amount) filter (where consensus_timestamp < :consensusTimestamp) as pre_amount,
+                            sum(amount) as post_amount
+                        from transfer
+                        group by account_id
                     )
                     select ta.account_id,
-                           coalesce(bs.balance, 0) + coalesce(ch.pre_amount, 0),
-                           coalesce(bs.balance, 0) + coalesce(ch.post_amount, 0)
+                           coalesce(ta.balance, 0) + coalesce(ch.pre_amount, 0),
+                           coalesce(ta.balance, 0) + coalesce(ch.post_amount, 0)
                     from touched_account as ta
-                    left join balance_snapshot as bs on bs.account_id = ta.account_id
-                    cross join lateral (
-                        select sum(t.amount) filter (where t.consensus_timestamp < :consensusTimestamp) as pre_amount,
-                            sum(t.amount) as post_amount
-                        from (
-                            select ct.amount, ct.consensus_timestamp
-                            from crypto_transfer as ct
-                            where ta.account_id not in (98, 800) and
-                                ct.entity_id = ta.account_id and
-                                ct.entity_id not in (98, 800) and
-                                ct.consensus_timestamp > coalesce(bs.consensus_timestamp, 0) and
-                                ct.consensus_timestamp <= :consensusTimestamp and
-                                (ct.errata is null or ct.errata <> 'DELETE')
-                            union all
-                            select ct.amount, ct.consensus_timestamp
-                            from crypto_transfer as ct
-                            where ta.account_id in (98, 800) and
-                                ct.entity_id = ta.account_id and
-                                ct.consensus_timestamp > coalesce(bs.consensus_timestamp, 0) and
-                                ct.consensus_timestamp <= :consensusTimestamp and
-                                (ct.errata is null or ct.errata <> 'DELETE')
-                        ) as t
-                    ) as ch
-                    where bs.account_id is not null or ch.post_amount is not null
+                    left join change as ch on ch.account_id = ta.account_id
+                    where ta.balance is not null or ch.account_id is not null
                     """, nativeQuery = true)
     List<Object[]> findBalancesAroundTimestamp(Long[] accountIds, long consensusTimestamp, long treasuryAccountId);
 }
