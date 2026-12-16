@@ -47,7 +47,6 @@ final class PrestateSnapshotLoaderTest {
     private static final long FIRST_CHILD_TIMESTAMP = CONSENSUS_TIMESTAMP + 1L;
     private static final long LAST_CHILD_TIMESTAMP = CONSENSUS_TIMESTAMP + 50L;
     private static final long PAYER = 2002L;
-    private static final long TREASURY = 2L;
 
     @Mock
     private AccountBalanceRepository accountBalanceRepository;
@@ -265,7 +264,9 @@ final class PrestateSnapshotLoaderTest {
 
     private void stubBalances(final long timestamp, final List<Object[]> rows, final Long... sortedAccountIds) {
         when(accountBalanceRepository.findBalancesAroundTimestamp(
-                        AdditionalMatchers.aryEq(sortedAccountIds), eq(timestamp), eq(TREASURY)))
+                        AdditionalMatchers.aryEq(sortedAccountIds),
+                        eq(timestamp),
+                        eq(systemEntity.treasuryAccount().getId())))
                 .thenReturn(rows);
     }
 
