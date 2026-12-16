@@ -64,6 +64,9 @@ spec:
         persistence:
           size: 4Gi     # The minimal allowed hyperdisk size
           storageClass: hyperdisk-balanced
+    restjava:
+      routes:
+        clpr: true
     rest:
       env:
         HIERO_MIRROR_REST_CHAINID: "0x129"
