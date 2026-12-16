@@ -104,12 +104,15 @@ public abstract class AbstractStreamFileParser<T extends StreamFile<?>> implemen
         final var stopwatch = Stopwatch.createStarted();
         boolean success = false;
         final var parserMetric = getParserMetric(streamFiles.getFirst());
-        final var first = streamFiles.getFirst().getName();
         T streamFile = null;
+        String first = null;
 
         try {
             for (int i = 0; i < size; ++i) {
                 streamFile = streamFiles.get(i);
+                if (first == null) {
+                    first = streamFile.getName();
+                }
 
                 if (!shouldParse(previous, streamFile)) {
                     streamFile.clear();
