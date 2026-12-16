@@ -611,7 +611,7 @@ final class EVMHookHandlerTest {
     }
 
     @Test
-    void processStorageUpdatesForSidecarDeduplicatesRepeatedSlots() {
+    void processStorageUpdatesForSidecarEmitsRepeatedSlots() {
         final long consensusTimestamp = 456L;
         final long hookId = 10L;
         final long ownerId = 2000L;
@@ -620,32 +620,36 @@ final class EVMHookHandlerTest {
         final var firstWritten = new byte[] {0x0a};
         final var lastWritten = new byte[] {0x0b};
         final var otherWritten = new byte[] {0x0c};
+        final var firstRead = new byte[] {0x21};
         final var lastRead = new byte[] {0x11};
         final var otherRead = new byte[] {0x12};
 
         final var storageChanges = List.of(
-                storageChange(repeatedSlot, new byte[] {0x21}, firstWritten),
+                storageChange(repeatedSlot, firstRead, firstWritten),
                 storageChange(otherSlot, otherRead, otherWritten),
                 storageChange(repeatedSlot, lastRead, lastWritten));
 
         eVMHookHandler.processStorageUpdatesForSidecar(consensusTimestamp, hookId, ownerId, storageChanges);
 
         final var captor = ArgumentCaptor.forClass(HookStorageChange.class);
-        verify(entityListener, times(2)).onHookStorageChange(captor.capture());
+        verify(entityListener, times(3)).onHookStorageChange(captor.capture());
         final var changes = captor.getAllValues();
         assertThat(changes.get(0).getKey()).isEqualTo(repeatedSlot);
-        assertThat(changes.get(0).getValueRead()).isEqualTo(lastRead);
-        assertThat(changes.get(0).getValueWritten()).isEqualTo(lastWritten);
+        assertThat(changes.get(0).getValueRead()).isEqualTo(firstRead);
+        assertThat(changes.get(0).getValueWritten()).isEqualTo(firstWritten);
         assertThat(changes.get(1).getKey()).isEqualTo(otherSlot);
         assertThat(changes.get(1).getValueRead()).isEqualTo(otherRead);
         assertThat(changes.get(1).getValueWritten()).isEqualTo(otherWritten);
-        assertThat(changes.get(1).getHookId()).isEqualTo(hookId);
-        assertThat(changes.get(1).getOwnerId()).isEqualTo(ownerId);
-        assertThat(changes.get(1).getConsensusTimestamp()).isEqualTo(consensusTimestamp);
+        assertThat(changes.get(2).getKey()).isEqualTo(repeatedSlot);
+        assertThat(changes.get(2).getValueRead()).isEqualTo(lastRead);
+        assertThat(changes.get(2).getValueWritten()).isEqualTo(lastWritten);
+        assertThat(changes.get(2).getHookId()).isEqualTo(hookId);
+        assertThat(changes.get(2).getOwnerId()).isEqualTo(ownerId);
+        assertThat(changes.get(2).getConsensusTimestamp()).isEqualTo(consensusTimestamp);
     }
 
     @Test
-    void processHookCreationDetailsDeduplicatesRepeatedHookId() {
+    void processHookCreationDetailsEmitsRepeatedHookId() {
         final var consensusTimestamp = 1234567890L;
         final var entityId = EntityId.of(0, 0, 1000);
         final var contractId = EntityId.of(0, 0, 2000);
@@ -668,14 +672,15 @@ final class EVMHookHandlerTest {
 
         verify(entityListener, times(3)).onHook(any());
         final var captor = ArgumentCaptor.forClass(HookStorageChange.class);
-        verify(entityListener, times(3)).onHookStorageChange(captor.capture());
+        verify(entityListener, times(4)).onHookStorageChange(captor.capture());
         assertThat(captor.getAllValues())
                 .extracting(
                         HookStorageChange::getHookId, change -> change.getKey()[0], HookStorageChange::getValueWritten)
                 .containsExactlyInAnyOrder(
-                        org.assertj.core.groups.Tuple.tuple(2L, slot[0], otherHookValue),
                         org.assertj.core.groups.Tuple.tuple(1L, slot[0], firstValue),
-                        org.assertj.core.groups.Tuple.tuple(1L, otherSlot[0], otherValue));
+                        org.assertj.core.groups.Tuple.tuple(1L, otherSlot[0], otherValue),
+                        org.assertj.core.groups.Tuple.tuple(1L, slot[0], lastValue),
+                        org.assertj.core.groups.Tuple.tuple(2L, slot[0], otherHookValue));
     }
 
     @Test

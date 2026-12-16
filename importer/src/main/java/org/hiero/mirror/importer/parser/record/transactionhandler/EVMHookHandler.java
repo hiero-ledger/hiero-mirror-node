@@ -7,7 +7,6 @@ import static org.hiero.mirror.common.util.DomainUtils.toBytes;
 import static org.hiero.mirror.common.util.SignatureUtils.keccak256;
 
 import com.google.common.collect.Range;
-import com.google.protobuf.ByteString;
 import com.hedera.hapi.node.hooks.legacy.EvmHookMappingEntries;
 import com.hedera.hapi.node.hooks.legacy.EvmHookStorageSlot;
 import com.hedera.hapi.node.hooks.legacy.EvmHookStorageUpdate;
@@ -16,11 +15,8 @@ import com.hedera.hapi.node.hooks.legacy.HookCreationDetails.HookCase;
 import com.hedera.services.stream.proto.StorageChange;
 import jakarta.inject.Named;
 import java.nio.ByteBuffer;
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.entity.EntityId;
@@ -65,24 +61,18 @@ final class EVMHookHandler implements EvmHookStorageHandler {
     @Override
     public void processStorageUpdates(
             long consensusTimestamp, long hookId, EntityId ownerId, List<EvmHookStorageUpdate> storageUpdates) {
-        final var context = new StorageUpdateContext(consensusTimestamp, hookId, ownerId, new HashSet<>());
+        final var context = new StorageUpdateContext(consensusTimestamp, hookId, ownerId);
         context.process(storageUpdates);
     }
 
     @Override
     public void processStorageUpdatesForSidecar(
             long consensusTimestamp, long hookId, long ownerId, List<StorageChange> storageUpdates) {
-        // One entry per slot. A later change for the same slot replaces the earlier one.
-        final var latestBySlot = new LinkedHashMap<ByteString, StorageChange>();
-        for (final var storageChange : storageUpdates) {
-            latestBySlot.put(storageChange.getSlot(), storageChange);
-        }
-
-        for (final var storageChange : latestBySlot.values()) {
-            final byte[] valueWritten = storageChange.hasValueWritten()
+        for (var storageChange : storageUpdates) {
+            byte[] valueWritten = storageChange.hasValueWritten()
                     ? toBytes(storageChange.getValueWritten().getValue())
                     : null;
-            final var hookStorageChange = HookStorageChange.builder()
+            var hookStorageChange = HookStorageChange.builder()
                     .consensusTimestamp(consensusTimestamp)
                     .hookId(hookId)
                     .ownerId(ownerId)
@@ -90,6 +80,7 @@ final class EVMHookHandler implements EvmHookStorageHandler {
                     .valueRead(toBytes(storageChange.getValueRead()))
                     .valueWritten(valueWritten)
                     .build();
+
             entityListener.onHookStorageChange(hookStorageChange);
         }
     }
@@ -104,17 +95,12 @@ final class EVMHookHandler implements EvmHookStorageHandler {
      */
     private void processHookCreationDetails(
             RecordItem recordItem, long entityId, List<HookCreationDetails> hookCreationDetailsList) {
-        final var processedSlots = new HashMap<Long, Set<ByteBuffer>>();
-        for (final var hookCreationDetails : hookCreationDetailsList) {
-            processHookCreationDetail(recordItem, entityId, hookCreationDetails, processedSlots);
-        }
+        hookCreationDetailsList.forEach(
+                hookCreationDetails -> processHookCreationDetail(recordItem, entityId, hookCreationDetails));
     }
 
     private void processHookCreationDetail(
-            RecordItem recordItem,
-            long entityId,
-            HookCreationDetails hookCreationDetails,
-            Map<Long, Set<ByteBuffer>> processedSlots) {
+            RecordItem recordItem, long entityId, HookCreationDetails hookCreationDetails) {
         // Check if evm_hook oneof field is set
         if (!hookCreationDetails.hasEvmHook()) {
             Utility.handleRecoverableError(
@@ -155,20 +141,14 @@ final class EVMHookHandler implements EvmHookStorageHandler {
         recordItem.addEntityId(hook.getContractId());
         entityListener.onHook(hook);
 
-        final var storageUpdates = evmHook.getStorageUpdatesList();
-        if (CollectionUtils.isEmpty(storageUpdates)) {
-            return;
+        // Process storage updates if present
+        if (!CollectionUtils.isEmpty(evmHook.getStorageUpdatesList())) {
+            processStorageUpdates(
+                    recordItem.getConsensusTimestamp(),
+                    hookCreationDetails.getHookId(),
+                    EntityId.of(entityId),
+                    evmHook.getStorageUpdatesList());
         }
-
-        // Same hook id reuses the set, so a repeated creation entry cannot insert the same slot twice.
-        final var processed =
-                processedSlots.computeIfAbsent(hookCreationDetails.getHookId(), hookId -> new HashSet<>());
-        new StorageUpdateContext(
-                        recordItem.getConsensusTimestamp(),
-                        hookCreationDetails.getHookId(),
-                        EntityId.of(entityId),
-                        processed)
-                .process(storageUpdates);
     }
 
     /**
@@ -233,7 +213,7 @@ final class EVMHookHandler implements EvmHookStorageHandler {
         private final long hookId;
         private final EntityId ownerId;
 
-        private final Set<ByteBuffer> processed;
+        private final Set<ByteBuffer> processed = new HashSet<>();
 
         void process(final List<EvmHookStorageUpdate> storageUpdates) {
             for (int index = storageUpdates.size() - 1; index >= 0; index--) {
