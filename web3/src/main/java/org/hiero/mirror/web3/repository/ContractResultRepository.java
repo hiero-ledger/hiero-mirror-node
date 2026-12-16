@@ -12,6 +12,8 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface ContractResultRepository extends CrudRepository<ContractResult, Long> {
 
+    @Query(
+            "select * from contract_result where consensus_timestamp = :consensusTimestamp and contract_id = :contractId")
     Optional<ContractResult> findByConsensusTimestampAndContractId(long consensusTimestamp, long contractId);
 
     // Returns the latest consensus timestamp among the given candidates whose result consumed gas (positive

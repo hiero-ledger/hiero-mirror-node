@@ -34,6 +34,7 @@ public interface EntityRepository extends CrudRepository<Entity, Long> {
                                 "#entityId < 1000 && !T(org.hiero.mirror.web3.common.ContractCallContext).isBalanceCallSafe()",
                         unless = "@spelHelper.isNullOrEmpty(#result)")
             })
+    @Query("select * from entity where id = :entityId and deleted = false")
     Optional<Entity> findByIdAndDeletedIsFalse(Long entityId);
 
     @Cacheable(

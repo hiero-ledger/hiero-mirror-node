@@ -14,6 +14,11 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface TransactionRepository extends CrudRepository<Transaction, Long> {
 
+    @Query("""
+            select * from transaction
+            where payer_account_id = :payerAccountId and valid_start_ns = :validStartNs
+            order by consensus_timestamp
+            """)
     List<Transaction> findByPayerAccountIdAndValidStartNsOrderByConsensusTimestampAsc(
             EntityId payerAccountId, long validStartNs);
 
