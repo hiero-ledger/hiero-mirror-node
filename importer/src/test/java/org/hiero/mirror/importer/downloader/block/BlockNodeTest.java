@@ -52,8 +52,8 @@ import lombok.SneakyThrows;
 import org.hiero.block.api.protoc.BlockNodeServiceGrpc;
 import org.hiero.block.api.protoc.BlockRange;
 import org.hiero.block.api.protoc.BlockStreamSubscribeServiceGrpc;
+import org.hiero.block.api.protoc.ServerStatusDetailRequest;
 import org.hiero.block.api.protoc.ServerStatusDetailResponse;
-import org.hiero.block.api.protoc.ServerStatusRequest;
 import org.hiero.block.api.protoc.SubscribeStreamRequest;
 import org.hiero.block.api.protoc.SubscribeStreamResponse;
 import org.hiero.block.internal.protoc.BlockItemSetUnparsed;
@@ -223,6 +223,33 @@ final class BlockNodeTest extends BlockNodeTestBase {
         assertThat(node.getBlockOrEarliest(50)).isEqualTo(50L);
         assertThat(node.getBlockOrEarliest(-1)).isEqualTo(20L);
         assertThat(node.getBlockOrEarliest(15)).isNull();
+    }
+
+    @Test
+    void getBlockOrEarliestExcludesUnusedDetails(final Resources resources) {
+        // given
+        final var requests = new ArrayList<ServerStatusDetailRequest>();
+        final var service = new BlockNodeServiceGrpc.BlockNodeServiceImplBase() {
+            @Override
+            public void serverStatusDetail(
+                    final ServerStatusDetailRequest request,
+                    final StreamObserver<ServerStatusDetailResponse> responseObserver) {
+                requests.add(request);
+                responseObserver.onNext(serverStatusDetailResponse(20, 100));
+                responseObserver.onCompleted();
+            }
+        };
+        startServer(resources, service);
+
+        // when
+        assertThat(node.getBlockOrEarliest(50)).isEqualTo(50L);
+
+        // then
+        assertThat(requests)
+                .containsExactly(ServerStatusDetailRequest.newBuilder()
+                        .setExcludeStoredRanges(true)
+                        .setExcludeVersions(true)
+                        .build());
     }
 
     @Test
@@ -1132,7 +1159,8 @@ final class BlockNodeTest extends BlockNodeTestBase {
         var service = new BlockNodeServiceGrpc.BlockNodeServiceImplBase() {
             @Override
             public void serverStatusDetail(
-                    ServerStatusRequest request, StreamObserver<ServerStatusDetailResponse> responseObserver) {
+                    final ServerStatusDetailRequest request,
+                    final StreamObserver<ServerStatusDetailResponse> responseObserver) {
                 responseObserver.onNext(responseProvider.get());
                 responseObserver.onCompleted();
             }
@@ -1145,7 +1173,7 @@ final class BlockNodeTest extends BlockNodeTestBase {
         final var service = new BlockNodeServiceGrpc.BlockNodeServiceImplBase() {
             @Override
             public void serverStatusDetail(
-                    final ServerStatusRequest request,
+                    final ServerStatusDetailRequest request,
                     final StreamObserver<ServerStatusDetailResponse> responseObserver) {
                 if (iter.hasNext()) {
                     final var object = iter.next();
