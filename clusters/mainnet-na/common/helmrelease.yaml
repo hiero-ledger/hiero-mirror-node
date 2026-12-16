@@ -74,6 +74,10 @@ spec:
           resources:
             limits:
               memory: 6Gi
+    psc:
+      enabled: true
+      natSubnets:
+        - mainnet-na-psc-nat
     traefik:
       service:
         annotations:
