@@ -33,8 +33,8 @@ import org.hiero.block.api.protoc.BlockItemSet;
 import org.hiero.block.api.protoc.BlockNodeServiceGrpc;
 import org.hiero.block.api.protoc.BlockRange;
 import org.hiero.block.api.protoc.BlockStreamSubscribeServiceGrpc;
+import org.hiero.block.api.protoc.ServerStatusDetailRequest;
 import org.hiero.block.api.protoc.ServerStatusDetailResponse;
-import org.hiero.block.api.protoc.ServerStatusRequest;
 import org.hiero.block.api.protoc.SubscribeStreamRequest;
 import org.hiero.block.api.protoc.SubscribeStreamResponse;
 import org.hiero.mirror.importer.downloader.block.BlockNodeProperties;
@@ -289,7 +289,8 @@ public final class BlockNodeSimulator implements AutoCloseable {
 
         @Override
         public void serverStatusDetail(
-                ServerStatusRequest request, StreamObserver<ServerStatusDetailResponse> responseObserver) {
+                final ServerStatusDetailRequest request,
+                final StreamObserver<ServerStatusDetailResponse> responseObserver) {
             var response = ServerStatusDetailResponse.newBuilder()
                     .addAvailableRanges(BlockRange.newBuilder()
                             .setRangeStart(firstBlockNumber)

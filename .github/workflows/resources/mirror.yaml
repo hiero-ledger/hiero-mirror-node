@@ -21,8 +21,8 @@ monitor:
   enabled: true
   env:
     HIERO_MIRROR_MONITOR_HEALTH_RELEASE_FAILWHENINACTIVE: "true"
-    # Solo sets the node's grpc_certificate_hash to the SHA-384 of the DER certificate instead of the PEM, so the
-    # SDK rejects the TLS endpoint
+    # Solo's gRPC TLS certificate has no subjectAltName, so the SDK's hostname check rejects the TLS endpoint
+    # (https://github.com/hiero-ledger/solo/issues/6528)
     HIERO_MIRROR_MONITOR_NODEVALIDATION_TLS: "PLAINTEXT"
   resources:
     limits:
@@ -54,7 +54,11 @@ web3:
   env:
     HIERO_MIRROR_WEB3_API_PRESTATE_ENABLED: "true"
     HIERO_MIRROR_WEB3_API_PRESTATE_REQUEST_THROTTLE: "500"
+    HIERO_MIRROR_WEB3_API_SIMULATE_ENABLED: "true"
+    HIERO_MIRROR_WEB3_API_SIMULATE_REQUEST_THROTTLE: "500"
+    HIERO_MIRROR_WEB3_ENABLE_BLOCK_OVERRIDES: "true"
     HIERO_MIRROR_WEB3_ENABLE_STATE_OVERRIDES: "true"
+    HIERO_MIRROR_WEB3_EVM_SIMULATE_MULTIPLE_BLOCKS: "true"
     HIERO_MIRROR_WEB3_OPCODE_TRACER_ENABLED: "true"
   image:
     repository: mirrornode/hedera-mirror-web3
