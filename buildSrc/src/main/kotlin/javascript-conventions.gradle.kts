@@ -10,9 +10,9 @@ plugins {
 }
 
 node {
-    val nodeJsVersion = rootProject.extra["nodeJsVersion"] as String
     download = true
-    version = nodeJsVersion
+    npmVersion = rootProject.extra["npmVersion"] as String
+    version = rootProject.extra["nodeJsVersion"] as String
 }
 
 tasks.register("clean") { layout.buildDirectory.asFile.get().deleteRecursively() }

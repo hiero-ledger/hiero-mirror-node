@@ -25,8 +25,9 @@ extra.apply {
     set("jackson-2-bom.version", "2.23.0") // Temporary until next Spring Boot
     set("jooq.version", "3.21.10") // Must match buildSrc/build.gradle.kts
     set("mapStructVersion", "1.6.3")
-    set("postgresql.version", "42.7.15") // Temporary until next Spring Boot
     set("nodeJsVersion", "26.15.0")
+    set("npmVersion", "12.2.3") // Temporary until Node.js bundles NPM 12.0.0+
+    set("postgresql.version", "42.7.15") // Temporary until next Spring Boot
     set("tuweniVersion", "2.3.1")
     set("web3jVersion", "6.1.0")
 }
