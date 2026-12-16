@@ -56,8 +56,6 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.NullSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
@@ -1133,89 +1131,6 @@ final class PrestateServiceTest extends Web3IntegrationTest {
         assertThat(response.getPost().getFirst().getBalance()).isEqualTo(60L);
     }
 
-    @ParameterizedTest
-    @CsvSource({"true", "false"})
-    void callTreatsPrecedingHollowCreateAsBornInThisTransaction(final boolean diff) {
-        final var fixture = persistChildCreateFixture(ResponseCodeEnum.SUCCESS_VALUE);
-
-        final var response = prestateService.processPrestateCall(createRequest(fixture.hash(), diff, false, false));
-
-        final var hollowAddress = toLongZeroAddress(fixture.accountId());
-        assertThat(response.getPre())
-                .extracting(PrestateAccountTrace::getAddress)
-                .doesNotContain(hollowAddress);
-        if (diff) {
-            assertThat(response.getPost())
-                    .filteredOn(t -> hollowAddress.equals(t.getAddress()))
-                    .singleElement()
-                    .returns(0L, PrestateAccountTrace::getNonce)
-                    .returns(35L, PrestateAccountTrace::getBalance);
-        }
-        final long toConsensusTimestamp = fixture.consensusTimestamp() + (diff ? 50L : -1L);
-        assertThat(childCreatesCacheEntry(fixture.consensusTimestamp(), toConsensusTimestamp, fixture.payerId()))
-                .isNotNull();
-    }
-
-    @ParameterizedTest
-    @NullSource
-    @ValueSource(ints = {ResponseCodeEnum.INVALID_SIGNATURE_VALUE})
-    void callWithDiffDoesNotTreatAccountCreatedRightBeforeByAnotherRecordAsBornInThisTransaction(
-            final Integer childResult) {
-        // Either another transaction created the account right before this one, or this one's child create failed
-        final var fixture = persistChildCreateFixture(childResult);
-
-        final var response = prestateService.processPrestateCall(createRequest(fixture.hash(), true, false, false));
-
-        final var address = toLongZeroAddress(fixture.accountId());
-        assertThat(response.getPre())
-                .filteredOn(t -> address.equals(t.getAddress()))
-                .singleElement()
-                .returns(10L, PrestateAccountTrace::getBalance);
-        assertThat(response.getPost())
-                .filteredOn(t -> address.equals(t.getAddress()))
-                .singleElement()
-                .returns(35L, PrestateAccountTrace::getBalance);
-    }
-
-    @Test
-    void callWithDiffDoesNotTreatAccountCreatedBeforePrecedingChildrenAsBornInThisTransaction() {
-        final var payerId = domainBuilder.entityId();
-        final var contractId = domainBuilder.entityId();
-        final var olderAccount = domainBuilder.entityId();
-        final var createdTimestamp = domainBuilder.timestamp();
-        final var consensusTimestamp = createdTimestamp + 100;
-        final var hash = domainBuilder.bytes(32);
-
-        // Created by an earlier transaction, just outside the preceding child records of this one
-        persistBareEntity(olderAccount, EntityType.ACCOUNT, 0L, consensusTimestamp - 4L);
-        persistTreasuryBalance(createdTimestamp);
-        persistContractTransactionHash(hash, consensusTimestamp, payerId, contractId);
-        domainBuilder
-                .contractAction()
-                .customize(a -> a.consensusTimestamp(consensusTimestamp)
-                        .payerAccountId(payerId)
-                        .caller(contractId)
-                        .callerType(EntityType.CONTRACT)
-                        .recipientAccount(olderAccount)
-                        .value(25L)
-                        .index(0))
-                .persist();
-        persistCryptoTransfer(olderAccount, consensusTimestamp - 4L, 10L);
-        persistCryptoTransfer(olderAccount, consensusTimestamp, 25L);
-
-        final var response = prestateService.processPrestateCall(createRequest(hash, true, false, false));
-
-        final var olderAddress = toLongZeroAddress(olderAccount);
-        assertThat(response.getPre())
-                .filteredOn(t -> olderAddress.equals(t.getAddress()))
-                .singleElement()
-                .returns(10L, PrestateAccountTrace::getBalance);
-        assertThat(response.getPost())
-                .filteredOn(t -> olderAddress.equals(t.getAddress()))
-                .singleElement()
-                .returns(35L, PrestateAccountTrace::getBalance);
-    }
-
     @Test
     void callWithDiffEmitsAccountCreatedByFollowingChildAsCreated() {
         final var fixture = persistFollowingCreateFixture();
@@ -1231,6 +1146,8 @@ final class PrestateServiceTest extends Web3IntegrationTest {
                 .singleElement()
                 .returns(0L, PrestateAccountTrace::getNonce)
                 .returns(30L, PrestateAccountTrace::getBalance);
+        assertThat(childCreatesCacheEntry(fixture.consensusTimestamp(), fixture.payerId()))
+                .isNotNull();
     }
 
     @Test
@@ -1289,7 +1206,7 @@ final class PrestateServiceTest extends Web3IntegrationTest {
     }
 
     @Test
-    void callWithoutDiffQueriesChildRecordsOnlyForAccountsCreatedRightBefore() {
+    void callWithoutDiffDoesNotQueryChildRecords() {
         final var fixture = persistFollowingCreateFixture();
 
         final var response = prestateService.processPrestateCall(createRequest(fixture.hash(), false, false, false));
@@ -1298,9 +1215,7 @@ final class PrestateServiceTest extends Web3IntegrationTest {
         assertThat(response.getPre())
                 .extracting(PrestateAccountTrace::getAddress)
                 .doesNotContain(hollowAddress);
-        // No loaded entity was created by a preceding child record, so the child records are not queried
-        final long consensusTimestamp = fixture.consensusTimestamp();
-        assertThat(childCreatesCacheEntry(consensusTimestamp, consensusTimestamp - 1L, fixture.payerId()))
+        assertThat(childCreatesCacheEntry(fixture.consensusTimestamp(), fixture.payerId()))
                 .isNull();
     }
 
@@ -1641,50 +1556,6 @@ final class PrestateServiceTest extends Web3IntegrationTest {
     }
 
     /**
-     * Persists an account created at {@code ts - 1} and funded with 10, then sent 25 by the transaction at {@code ts}.
-     * When {@code childResult} is set, the account creation is a preceding {@code CryptoCreateAccount} child record of
-     * the transaction with that result; otherwise it was created by another transaction.
-     */
-    private ChildCreateFixture persistChildCreateFixture(final @Nullable Integer childResult) {
-        final var payerId = domainBuilder.entityId();
-        final var contractId = domainBuilder.entityId();
-        final var accountId = domainBuilder.entityId();
-        final var createdTimestamp = domainBuilder.timestamp();
-        final var consensusTimestamp = createdTimestamp + 100;
-        final var accountCreateTimestamp = consensusTimestamp - 1L;
-        final var hash = domainBuilder.bytes(32);
-
-        persistBareEntity(accountId, EntityType.ACCOUNT, 0L, accountCreateTimestamp);
-        persistTreasuryBalance(createdTimestamp);
-        persistContractTransactionHash(hash, consensusTimestamp, payerId, contractId);
-        if (childResult != null) {
-            domainBuilder
-                    .transaction()
-                    .customize(t -> t.consensusTimestamp(accountCreateTimestamp)
-                            .parentConsensusTimestamp(consensusTimestamp)
-                            .entityId(accountId)
-                            .nonce(1)
-                            .payerAccountId(payerId)
-                            .type(CRYPTOCREATEACCOUNT.getProtoId())
-                            .result(childResult))
-                    .persist();
-        }
-        domainBuilder
-                .contractAction()
-                .customize(a -> a.consensusTimestamp(consensusTimestamp)
-                        .payerAccountId(payerId)
-                        .caller(contractId)
-                        .callerType(EntityType.CONTRACT)
-                        .recipientAccount(accountId)
-                        .value(25L)
-                        .index(0))
-                .persist();
-        persistCryptoTransfer(accountId, accountCreateTimestamp, 10L);
-        persistCryptoTransfer(accountId, consensusTimestamp, 25L);
-        return new ChildCreateFixture(accountId, consensusTimestamp, hash, payerId);
-    }
-
-    /**
      * Persists a contract call at {@code ts} whose following child record at {@code ts + 2} creates a hollow account,
      * funded with 30, that no action of the call refers to, as with an EVM lazy create targeting an EVM address.
      */
@@ -1718,11 +1589,10 @@ final class PrestateServiceTest extends Web3IntegrationTest {
         return new ChildCreateFixture(accountId, consensusTimestamp, hash, payerId);
     }
 
-    private Cache.@Nullable ValueWrapper childCreatesCacheEntry(
-            final long consensusTimestamp, final long toConsensusTimestamp, final EntityId payerId) {
+    private Cache.@Nullable ValueWrapper childCreatesCacheEntry(final long consensusTimestamp, final EntityId payerId) {
         return prestateCacheManager
                 .getCache(CACHE_NAME_CHILD_CREATES)
-                .get(new SimpleKey(consensusTimestamp, consensusTimestamp - 3L, toConsensusTimestamp, payerId));
+                .get(new SimpleKey(consensusTimestamp, consensusTimestamp + 1L, consensusTimestamp + 50L, payerId));
     }
 
     private void persistContractTransactionHash(

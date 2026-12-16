@@ -52,10 +52,10 @@ public interface TransactionRepository extends CrudRepository<Transaction, Long>
 
     /**
      * Entities created by successful {@code CryptoCreateAccount} child records of the given parent with a consensus
-     * timestamp in {@code [fromConsensusTimestamp, toConsensusTimestamp]}, such as hollow accounts created by a lazy
-     * create. Preceding child records use the consensus timestamps right before the parent and following child records
-     * the ones right after it. They share the parent's {@code payer_account_id}, which is the Citus distribution column
-     * of {@code transaction}. The result is pinned to an ingested transaction and cached.
+     * timestamp in {@code [fromConsensusTimestamp, toConsensusTimestamp]}, such as hollow accounts created by an EVM lazy
+     * create. Following child records use the consensus timestamps right after the parent. They share the parent's
+     * {@code payer_account_id}, which is the Citus distribution column of {@code transaction}. The result is pinned to an
+     * ingested transaction and cached.
      */
     @Cacheable(cacheNames = CACHE_NAME_CHILD_CREATES, cacheManager = CACHE_MANAGER_PRESTATE, sync = true)
     @Query("""

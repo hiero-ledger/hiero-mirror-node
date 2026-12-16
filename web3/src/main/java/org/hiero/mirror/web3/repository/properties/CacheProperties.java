@@ -70,7 +70,7 @@ public class CacheProperties {
      * small.
      */
     @NotBlank
-    private String prestate = "expireAfterWrite=10m,maximumSize=500,recordStats";
+    private String prestate = "expireAfterWrite=10m,maximumSize=10000,recordStats";
 
     @NotBlank
     private String sharedWritableState = "expireAfterAccess=5m,maximumSize=100000,recordStats";

@@ -187,25 +187,6 @@ final class AuthorizationExtractorTest extends Web3IntegrationTest {
     }
 
     @Test
-    void extractSignersAppliesAuthorizationOfAuthorityCreatedRightBefore() {
-        // The authority is created by a preceding child record with nonce 0, and its entity already holds the nonce
-        // after the transaction since the nonce is updated in place
-        final var authorityId = domainBuilder.entityId();
-        final var createdTimestamp = domainBuilder.timestamp();
-        final var keyPair = SECP256K1.generateKeyPair();
-        final var authorityAddress = evmAddressFromKeyPair(keyPair);
-        persistAccount(authorityId, createdTimestamp, authorityAddress, authorityAddress, 1L);
-        final var context = prestateContext(createdTimestamp + 1);
-
-        authorizationExtractor.extractSigners(
-                context, ethereumTransaction(List.of(signedAuthorization(keyPair, domainBuilder.bytes(20), 0L))));
-
-        assertThat(context.getAccounts()).containsExactly(authorityId.getId());
-        assertThat(context.getNonceDeltas()).containsEntry(authorityId.getId(), 1L);
-        assertThat(context.getPostNonces()).containsEntry(authorityId.getId(), 1L);
-    }
-
-    @Test
     void extractSignersSkipsAuthorizationWhenChainIdDoesNotMatch() {
         final var authorityId = domainBuilder.entityId();
         final var createdTimestamp = domainBuilder.timestamp();

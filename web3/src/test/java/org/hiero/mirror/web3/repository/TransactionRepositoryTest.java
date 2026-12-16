@@ -264,20 +264,20 @@ class TransactionRepositoryTest extends Web3IntegrationTest {
     @Test
     void findChildCryptoCreatesReturnsSuccessfulChildrenInWindow() {
         final var parentConsensusTimestamp = domainBuilder.timestamp();
-        final var fromConsensusTimestamp = parentConsensusTimestamp - 3L;
+        final var fromConsensusTimestamp = parentConsensusTimestamp + 1L;
         final var toConsensusTimestamp = parentConsensusTimestamp + 50L;
         final var payerAccountId = domainBuilder.entityId();
-        final var precedingAccountId = domainBuilder.entityId();
-        final var followingAccountId = domainBuilder.entityId();
+        final var firstAccountId = domainBuilder.entityId();
+        final var lastAccountId = domainBuilder.entityId();
 
         persistCryptoCreateChild(
-                precedingAccountId,
+                firstAccountId,
                 payerAccountId,
-                parentConsensusTimestamp - 1L,
+                fromConsensusTimestamp,
                 parentConsensusTimestamp,
                 ResponseCodeEnum.SUCCESS);
         persistCryptoCreateChild(
-                followingAccountId,
+                lastAccountId,
                 payerAccountId,
                 toConsensusTimestamp,
                 parentConsensusTimestamp,
@@ -286,21 +286,21 @@ class TransactionRepositoryTest extends Web3IntegrationTest {
         persistCryptoCreateChild(
                 domainBuilder.entityId(),
                 payerAccountId,
-                parentConsensusTimestamp - 2L,
+                parentConsensusTimestamp + 2L,
                 parentConsensusTimestamp,
                 ResponseCodeEnum.INVALID_SIGNATURE);
-        // Child of another parent, right before this one
+        // Child of another parent in the window
         persistCryptoCreateChild(
                 domainBuilder.entityId(),
                 payerAccountId,
-                parentConsensusTimestamp - 3L,
+                parentConsensusTimestamp + 3L,
                 parentConsensusTimestamp - 4L,
                 ResponseCodeEnum.SUCCESS);
         // Children of this parent outside the window
         persistCryptoCreateChild(
                 domainBuilder.entityId(),
                 payerAccountId,
-                fromConsensusTimestamp - 1L,
+                parentConsensusTimestamp - 1L,
                 parentConsensusTimestamp,
                 ResponseCodeEnum.SUCCESS);
         persistCryptoCreateChild(
@@ -313,14 +313,11 @@ class TransactionRepositoryTest extends Web3IntegrationTest {
         assertThat(transactionRepository.findChildCryptoCreates(
                         parentConsensusTimestamp, fromConsensusTimestamp, toConsensusTimestamp, payerAccountId))
                 .containsExactlyInAnyOrder(
-                        new ChildCryptoCreate(precedingAccountId, parentConsensusTimestamp - 1L),
-                        new ChildCryptoCreate(followingAccountId, toConsensusTimestamp));
+                        new ChildCryptoCreate(firstAccountId, fromConsensusTimestamp),
+                        new ChildCryptoCreate(lastAccountId, toConsensusTimestamp));
         assertThat(transactionRepository.findChildCryptoCreates(
-                        parentConsensusTimestamp,
-                        fromConsensusTimestamp,
-                        parentConsensusTimestamp - 1L,
-                        payerAccountId))
-                .containsExactly(new ChildCryptoCreate(precedingAccountId, parentConsensusTimestamp - 1L));
+                        parentConsensusTimestamp, fromConsensusTimestamp, fromConsensusTimestamp, payerAccountId))
+                .containsExactly(new ChildCryptoCreate(firstAccountId, fromConsensusTimestamp));
         assertThat(transactionRepository.findChildCryptoCreates(
                         parentConsensusTimestamp,
                         fromConsensusTimestamp,

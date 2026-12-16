@@ -89,11 +89,6 @@ final class AuthorizationExtractor {
         if (prestateContext.getPostNonces().containsKey(id)) {
             return prestateContext.postNonce(id);
         }
-        // The entity only holds its latest nonce, while an account created by a preceding child record of the
-        // transaction entered it with nonce 0
-        if (PrestateSnapshotLoader.isCreatedInPrecedingWindow(entity, prestateContext.getConsensusTimestamp())) {
-            return 0L;
-        }
         final long entityNonce = entity.getEthereumNonce() != null ? entity.getEthereumNonce() : 0L;
         return entityNonce + prestateContext.getNonceDeltas().getOrDefault(id, 0L);
     }

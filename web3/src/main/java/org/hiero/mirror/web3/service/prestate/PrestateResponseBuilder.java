@@ -132,7 +132,7 @@ final class PrestateResponseBuilder {
     /**
      * Builds a full account trace without its bytecode.
      */
-    private static PrestateAccountTrace fullTrace(
+    private PrestateAccountTrace fullTrace(
             final Entity entity, final long balance, final long nonce, final @Nullable Map<String, String> storage) {
         final var accountTrace = new PrestateAccountTrace();
         accountTrace.setAddress(resolveAddress(entity));
