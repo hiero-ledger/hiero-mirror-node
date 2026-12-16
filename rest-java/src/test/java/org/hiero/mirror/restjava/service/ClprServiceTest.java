@@ -10,12 +10,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.google.common.collect.Range;
 import com.hederahashgraph.api.proto.java.ClprMessagePayload.PayloadCase;
 import java.util.List;
 import java.util.stream.Stream;
@@ -24,6 +27,7 @@ import org.hiero.mirror.common.domain.clpr.ClprConnector;
 import org.hiero.mirror.common.domain.clpr.ClprEndpointManifest;
 import org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration;
 import org.hiero.mirror.common.domain.clpr.ClprMessage;
+import org.hiero.mirror.common.domain.clpr.ClprMessageLookup;
 import org.hiero.mirror.rest.model.ClprChannelStatus;
 import org.hiero.mirror.restjava.common.RangeOperator;
 import org.hiero.mirror.restjava.dto.ClprChannelsRequest;
@@ -37,6 +41,7 @@ import org.hiero.mirror.restjava.repository.ClprChannelRepository;
 import org.hiero.mirror.restjava.repository.ClprConnectorRepository;
 import org.hiero.mirror.restjava.repository.ClprEndpointManifestRepository;
 import org.hiero.mirror.restjava.repository.ClprLedgerConfigurationRepository;
+import org.hiero.mirror.restjava.repository.ClprMessageLookupRepository;
 import org.hiero.mirror.restjava.repository.ClprMessageRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -54,6 +59,7 @@ final class ClprServiceTest {
     private ClprConnectorRepository connectorRepository;
     private ClprEndpointManifestRepository endpointManifestRepository;
     private ClprLedgerConfigurationRepository ledgerConfigurationRepository;
+    private ClprMessageLookupRepository messageLookupRepository;
     private ClprMessageRepository messageRepository;
     private ClprService service;
 
@@ -63,12 +69,14 @@ final class ClprServiceTest {
         connectorRepository = mock(ClprConnectorRepository.class);
         endpointManifestRepository = mock(ClprEndpointManifestRepository.class);
         ledgerConfigurationRepository = mock(ClprLedgerConfigurationRepository.class);
+        messageLookupRepository = mock(ClprMessageLookupRepository.class);
         messageRepository = mock(ClprMessageRepository.class);
         service = new ClprServiceImpl(
                 channelRepository,
                 connectorRepository,
                 endpointManifestRepository,
                 ledgerConfigurationRepository,
+                messageLookupRepository,
                 messageRepository);
     }
 
@@ -370,7 +378,7 @@ final class ClprServiceTest {
     @Test
     void getMessages() {
         // given
-        when(messageRepository.findByChannelIdAndMessageIdBetween(CHANNEL_ID, 0L, Long.MAX_VALUE, Direction.DESC, 25))
+        when(messageRepository.findByChannelIdDesc(CHANNEL_ID, 0L, Long.MAX_VALUE, 0L, Long.MAX_VALUE, 25))
                 .thenReturn(List.of(message(150L, PayloadCase.MESSAGE.getNumber())));
         final var request =
                 ClprMessagesRequest.builder().channelId(new ClprId(CHANNEL_ID)).build();
@@ -381,7 +389,42 @@ final class ClprServiceTest {
             assertThat(m.getConsensusTimestamp()).isEqualTo(150L);
             assertThat(m.getMessageType()).isEqualTo(PayloadCase.MESSAGE.getNumber());
         });
-        verifyNoInteractions(channelRepository);
+        verifyNoInteractions(channelRepository, messageLookupRepository);
+    }
+
+    @Test
+    void getMessagesQueriesTheSpanOfAllLookups() {
+        // given: three partitions, the span is from the start of the first to the end of the last, in either order
+        when(messageLookupRepository.findLookups(CHANNEL_ID, ClprMessageLookup.NO_CONNECTOR_ID, 1L, Long.MAX_VALUE))
+                .thenReturn(List.of(
+                        lookup(1L, 5L, 5L, 100L, 200L),
+                        lookup(6L, 9L, 4L, 300L, 400L),
+                        lookup(10L, 12L, 3L, 500L, 600L)));
+        final var request = ClprMessagesRequest.builder()
+                .channelId(new ClprId(CHANNEL_ID))
+                .messageId(messageId(new NumberRangeParameter(RangeOperator.GTE, 1L)))
+                .order(Direction.ASC)
+                .build();
+
+        // when
+        service.getMessages(request);
+
+        // then
+        verify(messageRepository).findByChannelIdAsc(CHANNEL_ID, 1L, Long.MAX_VALUE, 100L, 600L, 25);
+    }
+
+    @Test
+    void getMessagesWithoutLookups() {
+        // given
+        final var request = ClprMessagesRequest.builder()
+                .channelId(new ClprId(CHANNEL_ID))
+                .messageId(messageId(new NumberRangeParameter(RangeOperator.GTE, 1L)))
+                .build();
+
+        // when / then
+        assertThat(service.getMessages(request)).isEmpty();
+        verify(messageRepository, never())
+                .findByChannelIdDesc(any(), anyLong(), anyLong(), anyLong(), anyLong(), anyInt());
     }
 
     @Test
@@ -393,12 +436,14 @@ final class ClprServiceTest {
                         new NumberRangeParameter(RangeOperator.GT, 5L),
                         new NumberRangeParameter(RangeOperator.LTE, 9L)))
                 .build();
+        when(messageLookupRepository.findLookups(CHANNEL_ID, ClprMessageLookup.NO_CONNECTOR_ID, 6L, 9L))
+                .thenReturn(List.of(lookup(1L, 10L, 10L, 100L, 200L)));
 
         // when
         service.getMessages(request);
 
         // then
-        verify(messageRepository).findByChannelIdAndMessageIdBetween(CHANNEL_ID, 6L, 9L, Direction.DESC, 25);
+        verify(messageRepository).findByChannelIdDesc(CHANNEL_ID, 6L, 9L, 100L, 200L, 25);
     }
 
     @Test
@@ -411,12 +456,14 @@ final class ClprServiceTest {
                         new NumberRangeParameter(RangeOperator.LT, 10L)))
                 .order(Direction.ASC)
                 .build();
+        when(messageLookupRepository.findLookups(CHANNEL_ID, ClprMessageLookup.NO_CONNECTOR_ID, 3L, 9L))
+                .thenReturn(List.of(lookup(1L, 10L, 10L, 100L, 200L)));
 
         // when
         service.getMessages(request);
 
         // then
-        verify(messageRepository).findByChannelIdAndMessageIdBetween(CHANNEL_ID, 3L, 9L, Direction.ASC, 25);
+        verify(messageRepository).findByChannelIdAsc(CHANNEL_ID, 3L, 9L, 100L, 200L, 25);
     }
 
     @Test
@@ -426,19 +473,24 @@ final class ClprServiceTest {
                 .channelId(new ClprId(CHANNEL_ID))
                 .messageId(messageId(new NumberRangeParameter(RangeOperator.EQ, 5L)))
                 .build();
+        when(messageLookupRepository.findLookups(CHANNEL_ID, ClprMessageLookup.NO_CONNECTOR_ID, 5L, 5L))
+                .thenReturn(List.of(lookup(1L, 10L, 10L, 100L, 200L)));
 
         // when
         service.getMessages(request);
 
         // then: the range is just that id
-        verify(messageRepository).findByChannelIdAndMessageIdBetween(CHANNEL_ID, 5L, 5L, Direction.DESC, 25);
+        verify(messageRepository).findByChannelIdDesc(CHANNEL_ID, 5L, 5L, 100L, 200L, 25);
     }
 
     @Test
     void getMessagesByConnector() {
         // given
-        when(messageRepository.findByChannelIdAndConnectorIdAndMessageIdBetween(
-                        CHANNEL_ID, CONNECTOR_ID, 0L, Long.MAX_VALUE, Direction.ASC, 10))
+        final var lookup = lookup(1L, 1L, 1L, 100L, 200L);
+        when(messageLookupRepository.findLookupsAsc(CHANNEL_ID, CONNECTOR_ID, 0L, Long.MAX_VALUE, 12))
+                .thenReturn(List.of(lookup));
+        when(messageRepository.findByChannelIdAndConnectorIdAsc(
+                        CHANNEL_ID, CONNECTOR_ID, 0L, Long.MAX_VALUE, 100L, 200L, 10))
                 .thenReturn(List.of(message(150L, PayloadCase.MESSAGE.getNumber())));
         final var request = ClprMessagesRequest.builder()
                 .channelId(new ClprId(CHANNEL_ID))
@@ -449,8 +501,140 @@ final class ClprServiceTest {
 
         // when / then
         assertThat(service.getMessages(request)).hasSize(1);
+        verify(messageLookupRepository, never()).findLookups(any(), any(), anyLong(), anyLong());
+    }
+
+    @Test
+    void getMessagesByConnectorWithoutLookups() {
+        // given
+        when(messageLookupRepository.findLookupsDesc(CHANNEL_ID, CONNECTOR_ID, 0L, Long.MAX_VALUE, 27))
+                .thenReturn(List.of());
+        final var request = ClprMessagesRequest.builder()
+                .channelId(new ClprId(CHANNEL_ID))
+                .connectorId(new ClprId(CONNECTOR_ID))
+                .build();
+
+        // when / then
+        assertThat(service.getMessages(request)).isEmpty();
         verify(messageRepository, never())
-                .findByChannelIdAndMessageIdBetween(any(), anyLong(), anyLong(), any(), anyInt());
+                .findByChannelIdAndConnectorIdDesc(any(), any(), anyLong(), anyLong(), anyLong(), anyLong(), anyInt());
+    }
+
+    @Test
+    void getMessagesByConnectorSparseAcrossPartitions() {
+        // given: the connector has one message in each of three partitions, so a page of two reads two of them
+        final var first = lookup(2L, 2L, 1L, 100L, 101L);
+        final var second = lookup(8L, 8L, 1L, 1_000L, 1_001L);
+        final var third = lookup(14L, 14L, 1L, 10_000L, 10_001L);
+        when(messageLookupRepository.findLookupsAsc(CHANNEL_ID, CONNECTOR_ID, 0L, Long.MAX_VALUE, 4))
+                .thenReturn(List.of(first, second, third));
+        when(messageRepository.findByChannelIdAndConnectorIdAsc(
+                        CHANNEL_ID, CONNECTOR_ID, 0L, Long.MAX_VALUE, 100L, 1_001L, 2))
+                .thenReturn(List.of(message(100L, 2L), message(1_000L, 8L)));
+        final var request = ClprMessagesRequest.builder()
+                .channelId(new ClprId(CHANNEL_ID))
+                .connectorId(new ClprId(CONNECTOR_ID))
+                .limit(2)
+                .order(Direction.ASC)
+                .build();
+
+        // when / then: only the rows needed are read, and the page is full
+        assertThat(service.getMessages(request))
+                .extracting(ClprMessage::getMessageId)
+                .containsExactly(2L, 8L);
+        verify(messageRepository, never())
+                .findByChannelIdAndConnectorIdAsc(any(), any(), anyLong(), anyLong(), eq(100L), eq(10_001L), anyInt());
+    }
+
+    @Test
+    void getMessagesByConnectorDescending() {
+        // given
+        final var second = lookup(8L, 8L, 1L, 1_000L, 1_001L);
+        final var third = lookup(14L, 14L, 1L, 10_000L, 10_001L);
+        when(messageLookupRepository.findLookupsDesc(CHANNEL_ID, CONNECTOR_ID, 0L, Long.MAX_VALUE, 4))
+                .thenReturn(List.of(third, second));
+        when(messageRepository.findByChannelIdAndConnectorIdDesc(
+                        CHANNEL_ID, CONNECTOR_ID, 0L, Long.MAX_VALUE, 1_000L, 10_001L, 2))
+                .thenReturn(List.of(message(10_000L, 14L), message(1_000L, 8L)));
+        final var request = ClprMessagesRequest.builder()
+                .channelId(new ClprId(CHANNEL_ID))
+                .connectorId(new ClprId(CONNECTOR_ID))
+                .limit(2)
+                .build();
+
+        // when / then
+        assertThat(service.getMessages(request))
+                .extracting(ClprMessage::getMessageId)
+                .containsExactly(14L, 8L);
+    }
+
+    @Test
+    void getMessagesByConnectorReadsLookupsOnce() {
+        // given: the counts overstate, as when retention removed messages, so the page is short
+        final var first = lookup(1L, 5L, 5L, 100L, 200L);
+        final var second = lookup(6L, 9L, 4L, 300L, 400L);
+        when(messageLookupRepository.findLookupsAsc(CHANNEL_ID, CONNECTOR_ID, 0L, Long.MAX_VALUE, 5))
+                .thenReturn(List.of(first, second));
+        when(messageRepository.findByChannelIdAndConnectorIdAsc(
+                        CHANNEL_ID, CONNECTOR_ID, 0L, Long.MAX_VALUE, 100L, 200L, 3))
+                .thenReturn(List.of(message(100L, 1L)));
+        final var request = ClprMessagesRequest.builder()
+                .channelId(new ClprId(CHANNEL_ID))
+                .connectorId(new ClprId(CONNECTOR_ID))
+                .limit(3)
+                .order(Direction.ASC)
+                .build();
+
+        // when / then
+        assertThat(service.getMessages(request))
+                .extracting(ClprMessage::getMessageId)
+                .containsExactly(1L);
+        verify(messageLookupRepository, times(1)).findLookupsAsc(any(), any(), anyLong(), anyLong(), anyInt());
+    }
+
+    @Test
+    void getMessagesByConnectorDoesNotCountRowsCutByTheBounds() {
+        // given: the first row is cut by the bounds, so its count of 10 isn't trusted and the next row is read too
+        final var cut = lookup(1L, 10L, 10L, 100L, 200L);
+        final var inside = lookup(11L, 12L, 2L, 300L, 400L);
+        when(messageLookupRepository.findLookupsAsc(CHANNEL_ID, CONNECTOR_ID, 5L, 12L, 4))
+                .thenReturn(List.of(cut, inside));
+        when(messageRepository.findByChannelIdAndConnectorIdAsc(CHANNEL_ID, CONNECTOR_ID, 5L, 12L, 100L, 400L, 2))
+                .thenReturn(List.of(message(110L, 6L), message(310L, 11L)));
+        final var request = ClprMessagesRequest.builder()
+                .channelId(new ClprId(CHANNEL_ID))
+                .connectorId(new ClprId(CONNECTOR_ID))
+                .limit(2)
+                .messageId(messageId(
+                        new NumberRangeParameter(RangeOperator.GTE, 5L),
+                        new NumberRangeParameter(RangeOperator.LTE, 12L)))
+                .order(Direction.ASC)
+                .build();
+
+        // when / then
+        assertThat(service.getMessages(request))
+                .extracting(ClprMessage::getMessageId)
+                .containsExactly(6L, 11L);
+    }
+
+    @Test
+    void getMessagesByConnectorWithEqualMessageId() {
+        // given: an equal id is the bounds of just that id
+        final var lookup = lookup(5L, 9L, 3L, 100L, 200L);
+        when(messageLookupRepository.findLookupsDesc(CHANNEL_ID, CONNECTOR_ID, 7L, 7L, 27))
+                .thenReturn(List.of(lookup));
+        when(messageRepository.findByChannelIdAndConnectorIdDesc(CHANNEL_ID, CONNECTOR_ID, 7L, 7L, 100L, 200L, 25))
+                .thenReturn(List.of(message(150L, 7L)));
+        final var request = ClprMessagesRequest.builder()
+                .channelId(new ClprId(CHANNEL_ID))
+                .connectorId(new ClprId(CONNECTOR_ID))
+                .messageId(messageId(new NumberRangeParameter(RangeOperator.EQ, 7L)))
+                .build();
+
+        // when / then
+        assertThat(service.getMessages(request))
+                .extracting(ClprMessage::getMessageId)
+                .containsExactly(7L);
     }
 
     @Test
@@ -555,6 +739,22 @@ final class ClprServiceTest {
 
     private static Bound timestamp(TimestampParameter... params) {
         return Bound.of(params, "timestamp", null);
+    }
+
+    private static ClprMessageLookup lookup(
+            long firstMessageId, long lastMessageId, long messageCount, long timestampLower, long timestampUpper) {
+        return ClprMessageLookup.builder()
+                .firstMessageId(firstMessageId)
+                .lastMessageId(lastMessageId)
+                .messageCount(messageCount)
+                .timestampRange(Range.closedOpen(timestampLower, timestampUpper))
+                .build();
+    }
+
+    private static ClprMessage message(long consensusTimestamp, long messageId) {
+        return message(consensusTimestamp, PayloadCase.MESSAGE.getNumber()).toBuilder()
+                .messageId(messageId)
+                .build();
     }
 
     private static ClprMessage message(long consensusTimestamp, int type) {

@@ -17,6 +17,7 @@ import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.hiero.mirror.common.domain.clpr.ClprChannelHistory;
 import org.hiero.mirror.common.domain.clpr.ClprConnector;
 import org.hiero.mirror.common.domain.clpr.ClprMessage;
+import org.hiero.mirror.common.domain.clpr.ClprMessageLookup;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.rest.model.ClprChannel;
 import org.hiero.mirror.rest.model.ClprChannelsResponse;
@@ -1229,14 +1230,14 @@ final class ClprControllerTest extends ControllerTest {
     }
 
     private ClprMessage persistMessage(byte[] channelId, long timestamp, long messageId, int type) {
-        final var message = domainBuilder
+        final var message = withLookups(domainBuilder
                 .clprMessage()
                 .customize(m -> m.channelId(channelId)
                         .consensusTimestamp(timestamp)
                         .controlMessage(null)
                         .messageId(messageId)
                         .messageType(type))
-                .persist();
+                .persist());
         domainBuilder
                 .clprConnector()
                 .customize(c -> c.channelId(channelId)
@@ -1249,7 +1250,7 @@ final class ClprControllerTest extends ControllerTest {
 
     /** A Response has no connector, sender or target application, but has a reply status and the replied-to id. */
     private ClprMessage persistResponse(byte[] channelId, long timestamp) {
-        return domainBuilder
+        return withLookups(domainBuilder
                 .clprMessage()
                 .customize(m -> m.channelId(channelId)
                         .connectorId(null)
@@ -1262,12 +1263,12 @@ final class ClprControllerTest extends ControllerTest {
                         .replyToMessageId(7L)
                         .sender(null)
                         .targetApplication(null))
-                .persist();
+                .persist());
     }
 
     /** A Control message has no connector, sender, target application, payload or reply. */
     private ClprMessage persistControl(byte[] channelId, long timestamp) {
-        return domainBuilder
+        return withLookups(domainBuilder
                 .clprMessage()
                 .customize(m -> m.channelId(channelId)
                         .connectorId(null)
@@ -1280,6 +1281,28 @@ final class ClprControllerTest extends ControllerTest {
                         .replyToMessageId(null)
                         .sender(null)
                         .targetApplication(null))
+                .persist());
+    }
+
+    /** The importer keeps the lookup rows of the channel and of the connector of every message, which readers use. */
+    private ClprMessage withLookups(ClprMessage message) {
+        persistLookup(message, ClprMessageLookup.NO_CONNECTOR_ID);
+        if (message.getConnectorId() != null) {
+            persistLookup(message, message.getConnectorId());
+        }
+        return message;
+    }
+
+    private void persistLookup(ClprMessage message, byte[] connectorId) {
+        final long timestamp = message.getConsensusTimestamp();
+        domainBuilder
+                .clprMessageLookup()
+                .customize(l -> l.channelId(message.getChannelId())
+                        .connectorId(connectorId)
+                        .firstMessageId(message.getMessageId())
+                        .lastMessageId(message.getMessageId())
+                        .messageCount(1)
+                        .timestampRange(Range.closedOpen(timestamp, timestamp + 1)))
                 .persist();
     }
 
