@@ -28,26 +28,6 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
     /** Marks a message without a connector in {@link #persistPartition}. */
     private static final byte[] NONE = new byte[0];
 
-    /** Reads the channel's messages like the service, within the span of all the channel's lookup rows. */
-    private List<ClprMessage> findByChannel(byte[] channelId, long lower, long upper, Direction order, int limit) {
-        final var lookups = lookupRepository.findLookups(channelId, ClprMessageLookup.NO_CONNECTOR_ID, lower, upper);
-        if (lookups.isEmpty()) {
-            return List.of();
-        }
-
-        final long timestampLower = lookups.stream()
-                .mapToLong(lookup -> lookup.getTimestampRange().lowerEndpoint())
-                .min()
-                .orElseThrow();
-        final long timestampUpper = lookups.stream()
-                .mapToLong(lookup -> lookup.getTimestampRange().upperEndpoint())
-                .max()
-                .orElseThrow();
-        return order.isAscending()
-                ? repository.findByChannelIdAsc(channelId, lower, upper, timestampLower, timestampUpper, limit)
-                : repository.findByChannelIdDesc(channelId, lower, upper, timestampLower, timestampUpper, limit);
-    }
-
     private final ClprMessageLookupRepository lookupRepository;
     private final ClprMessageRepository repository;
 
@@ -303,6 +283,36 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
         });
     }
 
+    /** Reads the channel's messages like the service, within the span of all the channel's lookup rows. */
+    private List<ClprMessage> findByChannel(byte[] channelId, long lower, long upper, Direction order, int limit) {
+        final var lookups = lookupRepository.findLookups(channelId, ClprMessageLookup.NO_CONNECTOR_ID, lower, upper);
+        if (lookups.isEmpty()) {
+            return List.of();
+        }
+
+        final long timestampLower = lookups.stream()
+                .mapToLong(lookup -> lookup.getTimestampRange().lowerEndpoint())
+                .min()
+                .orElseThrow();
+        final long timestampUpper = lookups.stream()
+                .mapToLong(lookup -> lookup.getTimestampRange().upperEndpoint())
+                .max()
+                .orElseThrow();
+        return order.isAscending()
+                ? repository.findByChannelIdAsc(channelId, lower, upper, timestampLower, timestampUpper, limit)
+                : repository.findByChannelIdDesc(channelId, lower, upper, timestampLower, timestampUpper, limit);
+    }
+
+    /** Message ids from first to last, owned by the other connector except for the one owned by the connector. */
+    private static Map<Long, byte[]> owners(
+            long first, long last, byte[] connectorId, long connectorMessageId, byte[] other) {
+        final var owners = new TreeMap<Long, byte[]>();
+        for (long id = first; id <= last; id++) {
+            owners.put(id, id == connectorMessageId ? connectorId : other);
+        }
+        return owners;
+    }
+
     private ClprMessage persist(byte[] channelId, long timestamp, long messageId, int type) {
         return persist(channelId, timestamp, messageId, type, domainBuilder.bytes(32));
     }
@@ -321,14 +331,19 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
                 .persist());
     }
 
-    /** Message ids from first to last, owned by the other connector except for the one owned by the connector. */
-    private static Map<Long, byte[]> owners(
-            long first, long last, byte[] connectorId, long connectorMessageId, byte[] other) {
-        final var owners = new TreeMap<Long, byte[]>();
-        for (long id = first; id <= last; id++) {
-            owners.put(id, id == connectorMessageId ? connectorId : other);
+    /** A connector's messages are only found through the connector, so it has to exist. */
+    private void persistConnector(byte[] channelId, byte @Nullable [] connectorId, long createdTimestamp) {
+        if (connectorId == null) {
+            return;
         }
-        return owners;
+
+        domainBuilder
+                .clprConnector()
+                .customize(c -> c.channelId(channelId)
+                        .connectorId(connectorId)
+                        .createdTimestamp(createdTimestamp)
+                        .timestampRange(Range.atLeast(createdTimestamp)))
+                .persist();
     }
 
     /**
@@ -375,43 +390,6 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
                         .messageCount(ids.size())
                         .partition(partition)
                         .timestampRange(Range.closedOpen(timestampStart + first, timestampStart + last + 1)))
-                .persist();
-    }
-
-    /** The importer keeps the lookup rows of the channel and of the connector of every message, which readers use. */
-    private ClprMessage withLookups(ClprMessage message) {
-        persistLookup(message, ClprMessageLookup.NO_CONNECTOR_ID);
-        if (message.getConnectorId() != null) {
-            persistLookup(message, message.getConnectorId());
-        }
-        return message;
-    }
-
-    private void persistLookup(ClprMessage message, byte[] connectorId) {
-        final long timestamp = message.getConsensusTimestamp();
-        domainBuilder
-                .clprMessageLookup()
-                .customize(l -> l.channelId(message.getChannelId())
-                        .connectorId(connectorId)
-                        .firstMessageId(message.getMessageId())
-                        .lastMessageId(message.getMessageId())
-                        .messageCount(1)
-                        .timestampRange(Range.closedOpen(timestamp, timestamp + 1)))
-                .persist();
-    }
-
-    /** A connector's messages are only found through the connector, so it has to exist. */
-    private void persistConnector(byte[] channelId, byte @Nullable [] connectorId, long createdTimestamp) {
-        if (connectorId == null) {
-            return;
-        }
-
-        domainBuilder
-                .clprConnector()
-                .customize(c -> c.channelId(channelId)
-                        .connectorId(connectorId)
-                        .createdTimestamp(createdTimestamp)
-                        .timestampRange(Range.atLeast(createdTimestamp)))
                 .persist();
     }
 }

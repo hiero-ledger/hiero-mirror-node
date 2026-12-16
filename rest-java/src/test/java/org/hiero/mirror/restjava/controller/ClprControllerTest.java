@@ -17,7 +17,6 @@ import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.hiero.mirror.common.domain.clpr.ClprChannelHistory;
 import org.hiero.mirror.common.domain.clpr.ClprConnector;
 import org.hiero.mirror.common.domain.clpr.ClprMessage;
-import org.hiero.mirror.common.domain.clpr.ClprMessageLookup;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.rest.model.ClprChannel;
 import org.hiero.mirror.rest.model.ClprChannelsResponse;
@@ -1282,28 +1281,6 @@ final class ClprControllerTest extends ControllerTest {
                         .sender(null)
                         .targetApplication(null))
                 .persist());
-    }
-
-    /** The importer keeps the lookup rows of the channel and of the connector of every message, which readers use. */
-    private ClprMessage withLookups(ClprMessage message) {
-        persistLookup(message, ClprMessageLookup.NO_CONNECTOR_ID);
-        if (message.getConnectorId() != null) {
-            persistLookup(message, message.getConnectorId());
-        }
-        return message;
-    }
-
-    private void persistLookup(ClprMessage message, byte[] connectorId) {
-        final long timestamp = message.getConsensusTimestamp();
-        domainBuilder
-                .clprMessageLookup()
-                .customize(l -> l.channelId(message.getChannelId())
-                        .connectorId(connectorId)
-                        .firstMessageId(message.getMessageId())
-                        .lastMessageId(message.getMessageId())
-                        .messageCount(1)
-                        .timestampRange(Range.closedOpen(timestamp, timestamp + 1)))
-                .persist();
     }
 
     private static String hex(byte[] bytes) {

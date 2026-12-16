@@ -32,6 +32,9 @@ import org.springframework.data.domain.Sort.Direction;
 @RequiredArgsConstructor
 final class ClprServiceImpl implements ClprService {
 
+    /** The consensus timestamps of every partition, the upper bound is exclusive. */
+    private static final Bounds ALL_TIMESTAMPS = new Bounds(0L, Long.MAX_VALUE);
+
     private final ClprChannelRepository channelRepository;
     private final ClprConnectorRepository connectorRepository;
     private final ClprEndpointManifestRepository endpointManifestRepository;
@@ -112,12 +115,28 @@ final class ClprServiceImpl implements ClprService {
         return getChannelMessages(channelId, messageId, request.getOrder(), request.getLimit());
     }
 
+    /** Validates the timestamp and returns its inclusive bounds. */
+    private Bounds getBounds(Bound timestamp) {
+        timestamp.verifyUnsupported(RangeOperator.NE);
+        timestamp.verifySingleOccurrence();
+
+        final long lowerBound = timestamp.getAdjustedLowerRangeValue();
+        final long upperBound = timestamp.adjustUpperBound();
+        if (lowerBound > upperBound) {
+            throw new IllegalArgumentException("Invalid range provided for timestamp");
+        }
+
+        return new Bounds(lowerBound, upperBound);
+    }
+
     /**
      * Reads a channel's messages within the message id bounds. A message id has no partition key, so all the channel's
      * rows in {@code clpr_message_lookup}, which have an empty connector id, overlapping the bounds are read, and the
      * messages are queried within the consensus timestamp span from the start of the first row to the end of the last.
-     * The index order and the limit stop the read after the first partitions needed. Without message id bounds the span
-     * is every partition, so the rows aren't read and the timestamps are open.
+     * All the overlapping rows are read, as there is a row per partition, so the span only prunes the partitions outside
+     * the message id bounds, and the message query's index order and limit stop the read after the first messages
+     * needed. Without message id bounds the span is every partition, so the rows aren't read and the timestamps are
+     * open.
      */
     private List<ClprMessage> getChannelMessages(byte[] channelId, Bounds messageIds, Direction order, int limit) {
         final long lower = messageIds.lower();
@@ -137,7 +156,7 @@ final class ClprServiceImpl implements ClprService {
     /** The timestamp span of the channel's rows overlapping the message ids, or null if there are none. */
     private @Nullable Bounds getChannelTimestampBounds(byte[] channelId, Bounds messageIds) {
         if (messageIds.lower() == 0L && messageIds.upper() == Long.MAX_VALUE) {
-            return messageIds; // The same open range works for the timestamps
+            return ALL_TIMESTAMPS;
         }
 
         final var lookups = messageLookupRepository.findLookups(
@@ -180,6 +199,25 @@ final class ClprServiceImpl implements ClprService {
                         channelId, connectorId, lower, upper, timestamps.lower(), timestamps.upper(), limit);
     }
 
+    /**
+     * Message ids are assigned in sequence per channel, so a next link continues from the last message id returned. An
+     * equal id is the range of just that id. Not equal isn't supported.
+     */
+    private Bounds getMessageIdBounds(Bound messageId) {
+        messageId.verifyUnsupported(RangeOperator.NE);
+        messageId.verifyEqualOrRange();
+        messageId.verifySingleOccurrence();
+
+        final long lowerBound = messageId.getAdjustedLowerRangeValue();
+        final long upperBound =
+                messageId.getCardinality(RangeOperator.EQ) > 0 ? lowerBound : messageId.adjustUpperBound();
+        if (lowerBound > upperBound) {
+            throw new IllegalArgumentException("Invalid range provided for message.id");
+        }
+
+        return new Bounds(lowerBound, upperBound);
+    }
+
     /** The consensus timestamp span of the rows, the upper bound is exclusive. */
     private static Bounds getTimestampBounds(List<ClprMessageLookup> lookups) {
         final long lower = lookups.stream()
@@ -211,39 +249,6 @@ final class ClprServiceImpl implements ClprService {
         }
 
         return selected;
-    }
-
-    /** Validates the timestamp and returns its inclusive bounds. */
-    private Bounds getBounds(Bound timestamp) {
-        timestamp.verifyUnsupported(RangeOperator.NE);
-        timestamp.verifySingleOccurrence();
-
-        final long lowerBound = timestamp.getAdjustedLowerRangeValue();
-        final long upperBound = timestamp.adjustUpperBound();
-        if (lowerBound > upperBound) {
-            throw new IllegalArgumentException("Invalid range provided for timestamp");
-        }
-
-        return new Bounds(lowerBound, upperBound);
-    }
-
-    /**
-     * Message ids are assigned in sequence per channel, so a next link continues from the last message id returned. An
-     * equal id is the range of just that id. Not equal isn't supported.
-     */
-    private Bounds getMessageIdBounds(Bound messageId) {
-        messageId.verifyUnsupported(RangeOperator.NE);
-        messageId.verifyEqualOrRange();
-        messageId.verifySingleOccurrence();
-
-        final long lowerBound = messageId.getAdjustedLowerRangeValue();
-        final long upperBound =
-                messageId.getCardinality(RangeOperator.EQ) > 0 ? lowerBound : messageId.adjustUpperBound();
-        if (lowerBound > upperBound) {
-            throw new IllegalArgumentException("Invalid range provided for message.id");
-        }
-
-        return new Bounds(lowerBound, upperBound);
     }
 
     private record Bounds(long lower, long upper) {}
