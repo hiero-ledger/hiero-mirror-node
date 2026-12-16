@@ -11,7 +11,6 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.transaction.annotation.Transactional;
 
-@Transactional
 public interface EntityRepository extends CrudRepository<Entity, Long> {
     @Query(
             value = "select id from entity where alias = :alias and deleted <> true order by id desc limit 1",
@@ -31,5 +30,6 @@ public interface EntityRepository extends CrudRepository<Entity, Long> {
 
     @Modifying
     @Query(value = "update entity set type = 'CONTRACT' where id in (:ids) and type <> 'CONTRACT'", nativeQuery = true)
+    @Transactional
     int updateContractType(Iterable<Long> ids);
 }
