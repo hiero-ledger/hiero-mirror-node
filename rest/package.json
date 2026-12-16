@@ -92,7 +92,7 @@
     "js-yaml": "5.5.0",
     "minimatch": "11.0.11",
     "multer": "2.5.0",
-    "path-to-regexp": "9.0.1",
+    "path-to-regexp": "8.4.2",
     "protobufjs": "8.8.1",
     "proxy-addr": "2.0.8",
     "test-exclude": "8.0.0"
