@@ -190,7 +190,7 @@ public class EntityIdServiceImpl implements EntityIdService {
     }
 
     private Optional<EntityId> findByEvmAddress(byte[] evmAddress, boolean throwRecoverableError) {
-        var id = Optional.ofNullable(DomainUtils.fromEvmAddress(evmAddress))
+        final var id = Optional.ofNullable(DomainUtils.fromEvmAddress(evmAddress))
                 .or(() -> entityRepository.findByEvmAddress(evmAddress).map(EntityId::of));
 
         if (id.isEmpty() && throwRecoverableError) {
