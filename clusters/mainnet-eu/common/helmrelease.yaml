@@ -80,6 +80,10 @@ spec:
                 resources:
                   requests:
                     storage: 250Gi
+    psc:
+      enabled: true
+      natSubnets:
+        - mainnet-eu-psc-nat
     traefik:
       resources:
         limits:
