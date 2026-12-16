@@ -2,14 +2,13 @@
 
 package org.hiero.mirror.importer.repository;
 
-import jakarta.transaction.Transactional;
 import org.hiero.mirror.common.domain.token.AbstractNft;
 import org.hiero.mirror.common.domain.token.Nft;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.CrudRepository;
+import org.springframework.transaction.annotation.Transactional;
 
-@Transactional
 public interface NftRepository extends CrudRepository<Nft, AbstractNft.Id> {
 
     @Modifying
@@ -46,5 +45,6 @@ public interface NftRepository extends CrudRepository<Nft, AbstractNft.Id> {
             from updated_count
             where account_id in (:newTreasury, :previousTreasury) and token_id = :tokenId
             """, nativeQuery = true)
+    @Transactional
     void updateTreasury(long consensusTimestamp, long newTreasury, long previousTreasury, long tokenId);
 }
