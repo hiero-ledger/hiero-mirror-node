@@ -712,6 +712,23 @@ final class ContractCallServiceTest extends ContractCallServicePrecompileHistori
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
+    void transferFromEmptySenderWithoutPayerBalanceValidation(final boolean longZeroSender) {
+        // Given
+        evmProperties.setValidatePayerBalance(false);
+        final var receiverAddress = getAliasAddressFromEntity(accountEntityWithEvmAddressPersist());
+        final var sender = accountEntityPersistCustomizable(e -> e.balance(0L));
+        final var senderAddress = longZeroSender ? toAddress(sender.toEntityId()) : getAliasAddressFromEntity(sender);
+        final var serviceParameters = getContractExecutionParametersWithValue(
+                BlockType.LATEST, HEX_PREFIX, senderAddress, receiverAddress, ETH_CALL, 5L);
+
+        // Then
+        assertDoesNotThrow(() -> contractExecutionService.processCall(serviceParameters, _ -> {}));
+        assertGasLimit(serviceParameters);
+        evmProperties.setValidatePayerBalance(true);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
     void transferExceedsBalanceHistorical(boolean validatePayerBalance) {
         // Given
         evmProperties.setValidatePayerBalance(validatePayerBalance);

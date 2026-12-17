@@ -66,6 +66,8 @@ public interface CryptoAllowanceRepository extends CrudRepository<CryptoAllowanc
                             left join hts_contract_results cr
                             on cr.consensus_timestamp = ct.consensus_timestamp
                         where ct.is_approval is true
+                            and ct.entity_id = :owner
+                            and ct.consensus_timestamp > (select min(lower(timestamp_range)) from crypto_allowances)
                             and ca.spender = coalesce(cr.sender_id, ct.payer_account_id)
                             and ct.consensus_timestamp <= :blockTimestamp
                             and ct.consensus_timestamp > lower(ca.timestamp_range)
