@@ -82,7 +82,13 @@ spec:
         initialDiskSize: 75GB
       init:
         disk:
+          coordinator:
+            provisionedIops: 3000
+            provisionedThroughput: 140
           type: hyperdisk-balanced
+          worker:
+            provisionedIops: 3000
+            provisionedThroughput: 140
         diskPrefix: previewnet
       worker:
         initialDiskSize: 100GB
