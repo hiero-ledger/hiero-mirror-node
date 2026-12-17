@@ -82,11 +82,27 @@ spec:
         config:
           contract:
             contractId: "0.0.2664875"
+    redis:
+      replica:
+        persistence:
+          storageClass: hyperdisk-balanced
+      sentinel:
+        persistence:
+          size: 4Gi     # The minimal allowed hyperdisk size
+          storageClass: hyperdisk-balanced
     stackgres:
       coordinator:
         persistentVolume:
           size: 65Gi
+        resources:
+          cpu: 6200m
+          requests:
+            containers:
+              patroni:
+                cpu: 6200m
       worker:
+        config:
+          shared_buffers: "16GB"
         overrides:
           - index: 0
             pods:
@@ -102,6 +118,12 @@ spec:
                 size: 600Gi
         persistentVolume:
           size: 180Gi
+        resources:
+          cpu: 6200m
+          requests:
+            containers:
+              patroni:
+                cpu: 6200m
     test:
       cucumberTags: "@acceptance and not @estimateprecompile"
       enabled: true
