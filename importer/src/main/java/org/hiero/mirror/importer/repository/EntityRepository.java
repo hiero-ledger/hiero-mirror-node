@@ -12,12 +12,11 @@ import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.transaction.annotation.Transactional;
 
-@Transactional
 public interface EntityRepository extends CrudRepository<Entity, Long>, InsertUpdateRepository<Entity> {
-    @Query("select id from entity where alias = :alias and deleted <> true")
+    @Query("select id from entity where alias = :alias and deleted <> true order by id desc limit 1")
     Optional<Long> findByAlias(byte[] alias);
 
-    @Query("select id from entity where evm_address = :evmAddress and deleted <> true")
+    @Query("select id from entity where evm_address = :evmAddress and deleted <> true order by id desc limit 1")
     Optional<Long> findByEvmAddress(byte[] evmAddress);
 
     @Query("select evm_address,id from entity where id in (:ids) and length(evm_address) > 0")
@@ -25,5 +24,6 @@ public interface EntityRepository extends CrudRepository<Entity, Long>, InsertUp
 
     @Modifying
     @Query("update entity set type = 'CONTRACT' where id in (:ids) and type <> 'CONTRACT'")
+    @Transactional
     int updateContractType(Iterable<Long> ids);
 }

@@ -8,7 +8,6 @@ import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.transaction.annotation.Transactional;
 
-@Transactional
 public interface EntityHistoryRepository extends CrudRepository<EntityHistory, Long>, RetentionRepository {
 
     @Modifying
@@ -18,5 +17,6 @@ public interface EntityHistoryRepository extends CrudRepository<EntityHistory, L
 
     @Modifying
     @Query("update entity_history set type = 'CONTRACT' where id in (:ids) and type <> 'CONTRACT'")
+    @Transactional
     int updateContractType(Iterable<Long> ids);
 }

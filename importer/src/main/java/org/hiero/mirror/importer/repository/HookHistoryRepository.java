@@ -7,9 +7,7 @@ import org.hiero.mirror.common.domain.hook.HookHistory;
 import org.springframework.data.jdbc.repository.query.Modifying;
 import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
-import org.springframework.transaction.annotation.Transactional;
 
-@Transactional
 public interface HookHistoryRepository extends CrudRepository<HookHistory, AbstractHook.Id>, RetentionRepository {
 
     @Modifying

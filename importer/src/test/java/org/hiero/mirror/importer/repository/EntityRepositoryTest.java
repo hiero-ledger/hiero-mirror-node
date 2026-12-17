@@ -94,6 +94,23 @@ class EntityRepositoryTest extends ImporterIntegrationTest {
     }
 
     @Test
+    void findByAliasDuplicate() {
+        final var alias = domainBuilder.key();
+        final var older = domainBuilder.entity().customize(e -> e.alias(alias)).persist();
+        final var newer = domainBuilder.entity().customize(e -> e.alias(alias)).persist();
+        final var deleted = domainBuilder
+                .entity()
+                .customize(e -> e.alias(alias).deleted(true))
+                .persist();
+
+        assertThat(newer.getId()).isGreaterThan(older.getId());
+        assertThat(entityRepository.findByAlias(alias))
+                .get()
+                .isEqualTo(newer.getId())
+                .isNotEqualTo(deleted.getId());
+    }
+
+    @Test
     void findByEvmAddress() {
         var entity = domainBuilder.entity().persist();
         var entityDeleted =
@@ -105,6 +122,27 @@ class EntityRepositoryTest extends ImporterIntegrationTest {
         assertThat(entityRepository.findByEvmAddress(entityDeleted.getEvmAddress()))
                 .isEmpty();
         assertThat(entityRepository.findByEvmAddress(new byte[] {1, 2, 3})).isEmpty();
+    }
+
+    @Test
+    void findByEvmAddressDuplicate() {
+        final var evmAddress = domainBuilder.evmAddress();
+        evmAddress[0] = 1;
+        final var contract = domainBuilder
+                .entity()
+                .customize(e -> e.alias(null).evmAddress(evmAddress).type(CONTRACT))
+                .persist();
+        final var account =
+                domainBuilder.entity().customize(e -> e.evmAddress(evmAddress)).persist();
+        final var deleted = domainBuilder
+                .entity()
+                .customize(e -> e.deleted(true).evmAddress(evmAddress))
+                .persist();
+
+        assertThat(entityRepository.findByEvmAddress(evmAddress))
+                .get()
+                .isIn(contract.getId(), account.getId())
+                .isNotEqualTo(deleted.getId());
     }
 
     @Test

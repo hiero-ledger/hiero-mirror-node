@@ -9,7 +9,6 @@ import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.transaction.annotation.Transactional;
 
-@Transactional
 public interface NftRepository extends CrudRepository<Nft, AbstractNft.Id> {
 
     @Modifying
@@ -46,5 +45,6 @@ public interface NftRepository extends CrudRepository<Nft, AbstractNft.Id> {
             from updated_count
             where account_id in (:newTreasury, :previousTreasury) and token_id = :tokenId
             """)
+    @Transactional
     void updateTreasury(long consensusTimestamp, long newTreasury, long previousTreasury, long tokenId);
 }

@@ -6,9 +6,7 @@ import org.hiero.mirror.common.domain.contract.ContractTransaction;
 import org.springframework.data.jdbc.repository.query.Modifying;
 import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
-import org.springframework.transaction.annotation.Transactional;
 
-@Transactional
 public interface ContractTransactionRepository
         extends CrudRepository<ContractTransaction, ContractTransaction.Id>, RetentionRepository {
     @Modifying
