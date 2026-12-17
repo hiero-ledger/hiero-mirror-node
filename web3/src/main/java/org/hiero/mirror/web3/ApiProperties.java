@@ -34,8 +34,7 @@ public class ApiProperties {
     public static class RequestProperties {
 
         /**
-         * Maximum requests admitted for this endpoint before one must finish. Each permit is held until the response is
-         * fully written or the request ends, then restored. A value of zero disables endpoint-specific throttling.
+         * Maximum requests per second for this endpoint. A value of zero disables endpoint-specific throttling.
          */
         @Min(0)
         private long throttle;

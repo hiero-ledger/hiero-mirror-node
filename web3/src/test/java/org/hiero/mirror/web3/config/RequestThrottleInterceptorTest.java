@@ -90,29 +90,18 @@ final class RequestThrottleInterceptorTest {
     }
 
     @Test
-    void restoresThePermitWhenTheRequestCompletes() {
-        setEndpointThrottle(OPCODES, 2);
+    void doesNotReturnThePermitWhenTheRequestCompletes() {
+        setEndpointThrottle(OPCODES, 1);
         request.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, OPCODES.getPath());
 
         final var second = new MockHttpServletRequest();
         second.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, OPCODES.getPath());
-        final var third = new MockHttpServletRequest();
-        third.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, OPCODES.getPath());
 
         assertThat(interceptor.preHandle(request, response, new Object())).isTrue();
-        assertThat(interceptor.preHandle(second, response, new Object())).isTrue();
-        assertThatThrownBy(() -> interceptor.preHandle(third, response, new Object()))
-                .isInstanceOf(ThrottleException.class)
-                .hasMessageContaining("Requests per second rate limit exceeded");
-
         interceptor.afterCompletion(request, response, new Object(), null);
-        assertThat(interceptor.preHandle(third, response, new Object())).isTrue();
-
-        // Releasing the same request again must not free a second permit.
         interceptor.afterCompletion(request, response, new Object(), null);
-        final var fourth = new MockHttpServletRequest();
-        fourth.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, OPCODES.getPath());
-        assertThatThrownBy(() -> interceptor.preHandle(fourth, response, new Object()))
+
+        assertThatThrownBy(() -> interceptor.preHandle(second, response, new Object()))
                 .isInstanceOf(ThrottleException.class)
                 .hasMessageContaining("Requests per second rate limit exceeded");
     }
