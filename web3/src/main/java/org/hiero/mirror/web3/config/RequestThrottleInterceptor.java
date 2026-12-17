@@ -20,14 +20,13 @@ import org.hiero.mirror.web3.exception.ThrottleException;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 /**
- * Admits up to {@code request.throttle} requests per endpoint and returns each token from {@link #afterCompletion},
- * after the body is written or the request ends.
+ * Applies each endpoint's requests-per-second limit. A consumed token returns only through the bucket's per-second
+ * refill. {@link #afterCompletion} releases an opcode trace's memory reservation.
  */
 @Named
 @RequiredArgsConstructor
 final class RequestThrottleInterceptor implements HandlerInterceptor {
 
-    private static final String REQUEST_ATTRIBUTE = RequestThrottleInterceptor.class.getName();
     private static final String REQUEST_PER_SECOND_LIMIT_EXCEEDED = "Requests per second rate limit exceeded";
 
     private final Map<ApiEndpointName, Bucket> buckets = new ConcurrentHashMap<>();
@@ -40,7 +39,6 @@ final class RequestThrottleInterceptor implements HandlerInterceptor {
             final HttpServletResponse response,
             final Object handler,
             final Exception ex) {
-        releaseThrottle(request);
         traceMemoryBudget.release(request);
     }
 
@@ -65,7 +63,6 @@ final class RequestThrottleInterceptor implements HandlerInterceptor {
         if (!bucket.tryConsume(1)) {
             throw new ThrottleException(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
         }
-        request.setAttribute(REQUEST_ATTRIBUTE, bucket);
         return true;
     }
 
@@ -75,12 +72,5 @@ final class RequestThrottleInterceptor implements HandlerInterceptor {
                 .refillGreedy(rateLimit, Duration.ofSeconds(1))
                 .build();
         return Bucket.builder().addLimit(limit).build();
-    }
-
-    private void releaseThrottle(final HttpServletRequest request) {
-        if (request.getAttribute(REQUEST_ATTRIBUTE) instanceof Bucket bucket) {
-            request.removeAttribute(REQUEST_ATTRIBUTE);
-            bucket.addTokens(1);
-        }
     }
 }
