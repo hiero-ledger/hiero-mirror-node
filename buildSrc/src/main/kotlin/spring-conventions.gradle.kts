@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import org.springframework.boot.gradle.tasks.aot.ProcessAot
 import org.springframework.boot.gradle.tasks.run.BootRun
 
 plugins {
@@ -14,6 +15,24 @@ if (project.name != "graphql") {
     apply(plugin = "org.graalvm.buildtools.native")
     // This slows down tests too much to keep enabled
     tasks.named("processTestAot") { enabled = false }
+}
+
+// Spring Data AOT walks persistent types with ReflectionUtils; JDK internals (Throwable.backtrace,
+// FilterInputStream.in, Reference.referent, etc.) require explicit opens on Java 16+ when
+// third-party types subclass JDK classes (protobuf).
+tasks.withType<ProcessAot>().configureEach {
+    jvmArgs(
+        "--add-opens=java.base/java.lang=ALL-UNNAMED",
+        "--add-opens=java.base/java.lang.ref=ALL-UNNAMED",
+        "--add-opens=java.base/java.io=ALL-UNNAMED",
+    )
+
+    // Disable the bytecode property accessors Spring Data 4 generates (Entity__Accessor classes),
+    // so it gets and sets fields through reflection. With them, importer native image ingestion
+    // had higher and spikier batch latency than before the move from JPA. They also hit a GraalVM
+    // bug (oracle/graal#12596 / GR-71699) that's fixed in the pinned svm version, but the flag
+    // stays for ingestion performance. Measure ingestion with and without it before removing it.
+    jvmArgs("-Dspring.aot.data.accessors.enabled=false")
 }
 
 gitProperties { dotGitDirectory = rootDir.resolve(".git") }
@@ -71,7 +90,6 @@ tasks.bootBuildImage {
         listOf(
             "--enable-compression",
             "-H:NativeLinkerOption=-s",
-            "-H:ServiceLoaderFeatureExcludeServices=org.hibernate.bytecode.spi.BytecodeProvider",
             "-H:+SharedArenaSupport", // For Netty used via AWS SDK
             "-H:+StripDebugInfo",
             "-H:+UnlockExperimentalVMOptions",

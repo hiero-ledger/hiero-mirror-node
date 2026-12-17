@@ -299,8 +299,6 @@ final class ContractResultServiceImplTest {
         when(entityIdService.lookup(any(ContractID.class))).thenReturn(Optional.of(EntityId.of(365L)));
 
         var transaction = domainBuilder.transaction().get();
-        var hookStorageChangeCaptor =
-                ArgumentCaptor.forClass(org.hiero.mirror.common.domain.hook.HookStorageChange.class);
 
         // When
         contractResultService.process(recordItem, transaction);

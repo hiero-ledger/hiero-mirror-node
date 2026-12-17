@@ -4,10 +4,6 @@ package org.hiero.mirror.common.domain.clpr;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.google.common.collect.Range;
-import jakarta.persistence.Column;
-import jakarta.persistence.Convert;
-import jakarta.persistence.IdClass;
-import jakarta.persistence.MappedSuperclass;
 import java.io.Serial;
 import java.io.Serializable;
 import lombok.AllArgsConstructor;
@@ -15,44 +11,44 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 import lombok.ToString;
 import lombok.experimental.SuperBuilder;
-import org.hiero.mirror.common.converter.EntityIdConverter;
 import org.hiero.mirror.common.domain.History;
 import org.hiero.mirror.common.domain.Upsertable;
 import org.hiero.mirror.common.domain.entity.EntityId;
+import org.springframework.data.annotation.AccessType;
+import org.springframework.data.annotation.Transient;
+import org.springframework.data.relational.core.mapping.Embedded;
+import org.springframework.data.relational.core.mapping.InsertOnlyProperty;
 
 /**
  * On-ledger state for a single CLPR Connector, keyed by {@code (channelId, connectorId)} and created by a single
  * {@code ClprCreateConnector} transaction. {@code deleted} is set once the connector is deregistered or banned.
  */
 @Data
-@MappedSuperclass
 @NoArgsConstructor
 @SuperBuilder(toBuilder = true)
-@IdClass(AbstractClprConnector.Id.class)
 @Upsertable(history = true, skipPartialUpdate = true)
 public abstract class AbstractClprConnector implements History {
 
-    @Column(updatable = false)
+    @InsertOnlyProperty
     @ToString.Exclude
     private byte[] adminKey;
 
-    @jakarta.persistence.Id
+    @Transient
     private byte[] channelId;
 
-    @Column(updatable = false)
-    @Convert(converter = EntityIdConverter.class)
+    @InsertOnlyProperty
     private EntityId connectorContractId;
 
-    @jakarta.persistence.Id
+    @Transient
     private byte[] connectorId;
 
-    @Column(updatable = false)
+    @InsertOnlyProperty
     private Long createdTimestamp;
 
     private Boolean deleted;
 
     // The registering public key as a serialized Key; connector_id is keccak256(public key || salt).
-    @Column(updatable = false)
+    @InsertOnlyProperty
     @ToString.Exclude
     private byte[] identityKey;
 
@@ -61,20 +57,31 @@ public abstract class AbstractClprConnector implements History {
     // Mutable: ClprSubmitBundle slashing reduces this.
     private Long lockedStake;
 
-    @Column(updatable = false)
+    @InsertOnlyProperty
     @ToString.Exclude
     private byte[] salt;
 
     private Long slashCount;
 
-    @Convert(converter = EntityIdConverter.class)
     private EntityId stakeRecipientId;
 
     private Range<Long> timestampRange;
 
+    @AccessType(AccessType.Type.PROPERTY)
+    @Embedded.Nullable
+    @org.springframework.data.annotation.Id
     @JsonIgnore
     public Id getId() {
         return new Id(channelId, connectorId);
+    }
+
+    public void setId(Id id) {
+        if (id == null) {
+            return;
+        }
+
+        this.channelId = id.getChannelId();
+        this.connectorId = id.getConnectorId();
     }
 
     @AllArgsConstructor

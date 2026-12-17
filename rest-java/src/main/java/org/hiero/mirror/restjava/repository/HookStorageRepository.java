@@ -6,7 +6,7 @@ import java.util.List;
 import org.hiero.mirror.common.domain.hook.HookStorage;
 import org.hiero.mirror.common.domain.hook.HookStorage.Id;
 import org.springframework.data.domain.Sort.Direction;
-import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.PagingAndSortingRepository;
 
 /**
@@ -33,16 +33,16 @@ public interface HookStorageRepository extends PagingAndSortingRepository<HookSt
               and deleted is false
             """;
 
-    @Query(value = SELECT_BY_KEY_RANGE + "order by key asc limit :limit", nativeQuery = true)
+    @Query(SELECT_BY_KEY_RANGE + "order by key asc limit :limit")
     List<HookStorage> findByKeyBetweenAsc(long ownerId, long hookId, byte[] fromKey, byte[] toKey, int limit);
 
-    @Query(value = SELECT_BY_KEY_RANGE + "order by key desc limit :limit", nativeQuery = true)
+    @Query(SELECT_BY_KEY_RANGE + "order by key desc limit :limit")
     List<HookStorage> findByKeyBetweenDesc(long ownerId, long hookId, byte[] fromKey, byte[] toKey, int limit);
 
-    @Query(value = SELECT_BY_KEYS + "order by key asc limit :limit", nativeQuery = true)
+    @Query(SELECT_BY_KEYS + "order by key asc limit :limit")
     List<HookStorage> findByKeyInAsc(long ownerId, long hookId, List<byte[]> keys, int limit);
 
-    @Query(value = SELECT_BY_KEYS + "order by key desc limit :limit", nativeQuery = true)
+    @Query(SELECT_BY_KEYS + "order by key desc limit :limit")
     List<HookStorage> findByKeyInDesc(long ownerId, long hookId, List<byte[]> keys, int limit);
 
     default List<HookStorage> findByOwnerIdAndHookIdAndKeyBetweenAndDeletedIsFalse(
@@ -54,6 +54,11 @@ public interface HookStorageRepository extends PagingAndSortingRepository<HookSt
 
     default List<HookStorage> findByOwnerIdAndHookIdAndKeyInAndDeletedIsFalse(
             long ownerId, long hookId, List<byte[]> keys, Direction order, int limit) {
+        // An empty collection expands to "in ()", which is invalid SQL
+        if (keys.isEmpty()) {
+            return List.of();
+        }
+
         return order.isAscending()
                 ? findByKeyInAsc(ownerId, hookId, keys, limit)
                 : findByKeyInDesc(ownerId, hookId, keys, limit);
