@@ -119,5 +119,7 @@ spec:
               patroni:
                 cpu: 6200m
     test:
-      cucumberTags: "@acceptance and not @call and not @estimateprecompile"
+      cucumberTags: "@acceptance and not @estimateprecompile"
       enabled: true
+      env:
+        HIERO_MIRROR_TEST_ACCEPTANCE_RESTJAVA_FEEESTIMATION_ENABLED: "false"  # Remove when deploying 0.169.1
