@@ -4,11 +4,6 @@ package org.hiero.mirror.common.domain.token;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.google.common.collect.Range;
-import jakarta.persistence.EnumType;
-import jakarta.persistence.Enumerated;
-import jakarta.persistence.IdClass;
-import jakarta.persistence.MappedSuperclass;
-import jakarta.persistence.Transient;
 import java.io.Serial;
 import java.io.Serializable;
 import lombok.Data;
@@ -17,16 +12,17 @@ import lombok.experimental.SuperBuilder;
 import org.hiero.mirror.common.domain.History;
 import org.hiero.mirror.common.domain.UpsertColumn;
 import org.hiero.mirror.common.domain.Upsertable;
+import org.springframework.data.annotation.AccessType;
+import org.springframework.data.annotation.Transient;
+import org.springframework.data.relational.core.mapping.Embedded;
 
 @Data
-@IdClass(AbstractTokenAccount.Id.class)
-@MappedSuperclass
 @NoArgsConstructor
 @SuperBuilder(toBuilder = true)
 @Upsertable(history = true)
 public class AbstractTokenAccount implements History {
 
-    @jakarta.persistence.Id
+    @Transient
     private long accountId;
 
     private Boolean associated;
@@ -49,7 +45,6 @@ public class AbstractTokenAccount implements History {
 
     private Long createdTimestamp;
 
-    @Enumerated(EnumType.ORDINAL)
     @UpsertColumn(coalesce = """
             case when created_timestamp is not null then {0}
                  else coalesce({0}, e_{0})
@@ -57,7 +52,6 @@ public class AbstractTokenAccount implements History {
             """)
     private TokenFreezeStatusEnum freezeStatus;
 
-    @Enumerated(EnumType.ORDINAL)
     @UpsertColumn(coalesce = """
             case when created_timestamp is not null then {0}
                  else coalesce({0}, e_{0})
@@ -67,15 +61,27 @@ public class AbstractTokenAccount implements History {
 
     private Range<Long> timestampRange;
 
-    @jakarta.persistence.Id
+    @Transient
     private long tokenId;
 
+    @AccessType(AccessType.Type.PROPERTY)
+    @Embedded.Nullable
+    @org.springframework.data.annotation.Id
     @JsonIgnore
     public AbstractTokenAccount.Id getId() {
         Id id = new AbstractTokenAccount.Id();
         id.setAccountId(accountId);
         id.setTokenId(tokenId);
         return id;
+    }
+
+    public void setId(AbstractTokenAccount.Id id) {
+        if (id == null) {
+            return;
+        }
+
+        this.accountId = id.getAccountId();
+        this.tokenId = id.getTokenId();
     }
 
     @Data

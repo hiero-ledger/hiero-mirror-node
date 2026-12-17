@@ -9,11 +9,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.google.common.base.CaseFormat;
 import com.google.common.collect.Range;
 import jakarta.annotation.Resource;
-import jakarta.persistence.AttributeOverride;
-import jakarta.persistence.Column;
-import jakarta.persistence.Embedded;
-import jakarta.persistence.Id;
-import jakarta.persistence.IdClass;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
@@ -21,6 +16,7 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
@@ -28,11 +24,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 import lombok.Getter;
 import lombok.SneakyThrows;
 import org.apache.commons.io.FileUtils;
@@ -45,7 +40,6 @@ import org.flywaydb.core.Flyway;
 import org.hiero.mirror.common.CommonProperties;
 import org.hiero.mirror.common.config.CommonIntegrationTest;
 import org.hiero.mirror.common.config.RedisTestConfiguration;
-import org.hiero.mirror.common.converter.EntityIdConverter;
 import org.hiero.mirror.common.domain.DomainBuilder;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.node.ServiceEndpoint;
@@ -67,9 +61,13 @@ import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Import;
-import org.springframework.core.annotation.AnnotationUtils;
+import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.core.convert.ConversionService;
 import org.springframework.core.convert.support.DefaultConversionService;
+import org.springframework.data.annotation.Id;
+import org.springframework.data.relational.core.mapping.Column;
+import org.springframework.data.relational.core.mapping.Embedded;
+import org.springframework.data.relational.core.mapping.RelationalMappingContext;
 import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -117,6 +115,9 @@ public abstract class ImporterIntegrationTest extends CommonIntegrationTest {
     @Resource
     private ImporterProperties importerProperties;
 
+    @Resource
+    private RelationalMappingContext relationalMappingContext;
+
     @Getter
     @Value("#{environment.matchesProfiles('!v2')}")
     private boolean v1;
@@ -135,8 +136,7 @@ public abstract class ImporterIntegrationTest extends CommonIntegrationTest {
         conversionService.addConverter(
                 PGobject.class, ServiceEndpoint.class, s -> convertJsonb(s, ServiceEndpoint.class));
         conversionService.addConverter(PGobject.class, Range.class, source -> RangeUtils.rangeLong(source.getValue()));
-        conversionService.addConverter(
-                Long.class, EntityId.class, EntityIdConverter.INSTANCE::convertToEntityAttribute);
+        conversionService.addConverter(Long.class, EntityId.class, EntityId::of);
         conversionService.addConverter(PgArray.class, List.class, array -> {
             try {
                 return Arrays.asList((Object[]) array.getArray());
@@ -151,8 +151,10 @@ public abstract class ImporterIntegrationTest extends CommonIntegrationTest {
 
         // DataClassRowMapper can't populate @Embedded fields (e.g. ClprChannel.peerThrottle), since their columns
         // don't match any constructor parameter by name; map those separately onto the row it already built.
+        // Embedded ids are left to the caller, like the former @EmbeddedId.
         final var embeddedFields = Arrays.stream(FieldUtils.getAllFields(entityClass))
-                .filter(field -> field.isAnnotationPresent(Embedded.class))
+                .filter(field -> AnnotatedElementUtils.hasAnnotation(field, Embedded.class))
+                .filter(field -> !field.isAnnotationPresent(Id.class))
                 .toList();
         if (embeddedFields.isEmpty()) {
             return dataClassRowMapper;
@@ -174,8 +176,8 @@ public abstract class ImporterIntegrationTest extends CommonIntegrationTest {
 
     private static String columnName(Field field) {
         final var columnAnnotation = field.getAnnotation(Column.class);
-        return columnAnnotation != null && !columnAnnotation.name().isEmpty()
-                ? columnAnnotation.name()
+        return columnAnnotation != null && !columnAnnotation.value().isEmpty()
+                ? columnAnnotation.value()
                 : CaseFormat.LOWER_CAMEL.to(CaseFormat.LOWER_UNDERSCORE, field.getName());
     }
 
@@ -187,14 +189,14 @@ public abstract class ImporterIntegrationTest extends CommonIntegrationTest {
         }
     }
 
-    // Returns null, matching Hibernate's own behavior of leaving an @Embedded field null when every one of its
-    // columns is null, rather than setting it to an all-null instance.
+    // Returns null, matching @Embedded.Nullable leaving an embedded field null when every one of its columns is
+    // null, rather than setting it to an all-null instance.
     private static Object mapEmbedded(
             Field embeddedField, ResultSet rs, Set<String> columns, ConversionService conversionService)
             throws SQLException {
-        final var overrides = Arrays.stream(embeddedField.getAnnotationsByType(AttributeOverride.class))
-                .collect(Collectors.toMap(
-                        AttributeOverride::name, override -> override.column().name()));
+        final var prefix = Objects.requireNonNull(
+                        AnnotatedElementUtils.findMergedAnnotation(embeddedField, Embedded.class))
+                .prefix();
 
         final var embedded = BeanUtils.instantiateClass(embeddedField.getType());
         final var embeddedWrapper = new BeanWrapperImpl(embedded);
@@ -206,7 +208,7 @@ public abstract class ImporterIntegrationTest extends CommonIntegrationTest {
                 continue;
             }
 
-            final var column = overrides.getOrDefault(field.getName(), columnName(field));
+            final var column = prefix + columnName(field);
             if (!columns.contains(column.toLowerCase(Locale.ROOT))) {
                 continue;
             }
@@ -288,21 +290,23 @@ public abstract class ImporterIntegrationTest extends CommonIntegrationTest {
     }
 
     private String getDefaultIdColumns(Class<?> entityClass) {
-        Stream<Field> idFields;
-        var idClassAnnotation = AnnotationUtils.findAnnotation(entityClass, IdClass.class);
-        if (idClassAnnotation != null) {
-            var idClass = idClassAnnotation.value();
-            idFields = Arrays.stream(idClass.getDeclaredFields()).filter(f -> !Modifier.isStatic(f.getModifiers()));
-        } else {
-            idFields = Arrays.stream(FieldUtils.getAllFields(entityClass))
-                    .filter(f -> AnnotationUtils.findAnnotation(f, Id.class) != null);
+        final var idProperty = relationalMappingContext
+                .getRequiredPersistentEntity(entityClass)
+                .getIdProperty();
+
+        if (idProperty == null) {
+            return "id";
         }
 
-        var idColumns = idFields.map(Field::getName)
-                .map(name -> CaseFormat.LOWER_CAMEL.to(CaseFormat.LOWER_UNDERSCORE, name))
-                .collect(Collectors.joining(","));
+        if (!idProperty.isEmbedded()) {
+            return idProperty.getColumnName().getReference();
+        }
 
-        return !idColumns.isEmpty() ? idColumns : "id";
+        final var columns = new ArrayList<String>();
+        relationalMappingContext
+                .getRequiredPersistentEntity(idProperty.getType())
+                .forEach(property -> columns.add(property.getColumnName().getReference()));
+        return String.join(",", columns);
     }
 
     private class RequiredRepeatableMigrationExecutor {

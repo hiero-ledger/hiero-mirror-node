@@ -4,15 +4,15 @@ package org.hiero.mirror.importer.repository;
 
 import org.hiero.mirror.common.domain.token.AbstractNft;
 import org.hiero.mirror.common.domain.token.Nft;
-import org.springframework.data.jpa.repository.Modifying;
-import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jdbc.repository.query.Modifying;
+import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.transaction.annotation.Transactional;
 
 public interface NftRepository extends CrudRepository<Nft, AbstractNft.Id> {
 
     @Modifying
-    @Query(value = """
+    @Query("""
             with nft_history as (
               insert into nft_history (account_id, created_timestamp, delegating_spender, deleted, metadata,
                 serial_number, spender, token_id, timestamp_range)
@@ -44,7 +44,7 @@ public interface NftRepository extends CrudRepository<Nft, AbstractNft.Id> {
                   balance_timestamp = :consensusTimestamp
             from updated_count
             where account_id in (:newTreasury, :previousTreasury) and token_id = :tokenId
-            """, nativeQuery = true)
+            """)
     @Transactional
     void updateTreasury(long consensusTimestamp, long newTreasury, long previousTreasury, long tokenId);
 }

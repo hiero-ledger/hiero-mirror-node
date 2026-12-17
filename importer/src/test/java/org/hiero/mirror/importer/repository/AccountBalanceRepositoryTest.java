@@ -5,14 +5,12 @@ package org.hiero.mirror.importer.repository;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.google.common.collect.Range;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.CommonProperties;
 import org.hiero.mirror.common.domain.balance.AccountBalance;
-import org.hiero.mirror.common.domain.balance.TokenBalance;
 import org.hiero.mirror.common.domain.entity.Entity;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.entity.EntityType;
@@ -261,15 +259,15 @@ class AccountBalanceRepositoryTest extends ImporterIntegrationTest {
 
     @Test
     void findByConsensusTimestamp() {
-        AccountBalance accountBalance1 = create(1L, 1, 100, 0);
-        AccountBalance accountBalance2 = create(1L, 2, 200, 3);
-        create(2L, 1, 50, 1);
+        AccountBalance accountBalance1 = create(1L, 1, 100);
+        AccountBalance accountBalance2 = create(1L, 2, 200);
+        create(2L, 1, 50);
 
         List<AccountBalance> result = accountBalanceRepository.findByIdConsensusTimestamp(1);
         assertThat(result).containsExactlyInAnyOrder(accountBalance1, accountBalance2);
     }
 
-    private AccountBalance create(long consensusTimestamp, int accountNum, long balance, int numberOfTokenBalances) {
+    private AccountBalance create(long consensusTimestamp, int accountNum, long balance) {
         AccountBalance.Id id = new AccountBalance.Id();
         id.setConsensusTimestamp(consensusTimestamp);
         id.setAccountId(EntityId.of(0, 0, accountNum));
@@ -277,25 +275,7 @@ class AccountBalanceRepositoryTest extends ImporterIntegrationTest {
         AccountBalance accountBalance = new AccountBalance();
         accountBalance.setBalance(balance);
         accountBalance.setId(id);
-        accountBalance.setTokenBalances(
-                createTokenBalances(consensusTimestamp, accountNum, balance, numberOfTokenBalances));
         return accountBalanceRepository.save(accountBalance);
-    }
-
-    private List<TokenBalance> createTokenBalances(
-            long consensusTimestamp, int accountNum, long balance, int numberOfBalances) {
-        List<TokenBalance> tokenBalanceList = new ArrayList<>();
-        for (int i = 1; i <= numberOfBalances; i++) {
-            TokenBalance tokenBalance = new TokenBalance();
-            TokenBalance.Id id = new TokenBalance.Id();
-            id.setAccountId(EntityId.of(0, 0, accountNum));
-            id.setConsensusTimestamp(consensusTimestamp);
-            id.setTokenId(EntityId.of(0, 1, i));
-            tokenBalance.setBalance(balance);
-            tokenBalance.setId(id);
-            tokenBalanceList.add(tokenBalance);
-        }
-        return tokenBalanceList;
     }
 
     private AccountBalance buildAccountBalance(Entity entity, long timestamp) {

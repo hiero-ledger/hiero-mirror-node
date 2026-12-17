@@ -6,7 +6,7 @@ import java.util.List;
 import org.hiero.mirror.common.domain.clpr.AbstractClprConnector;
 import org.hiero.mirror.common.domain.clpr.ClprConnector;
 import org.springframework.data.domain.Sort.Direction;
-import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.Repository;
 
 /**
@@ -24,7 +24,7 @@ public interface ClprConnectorRepository extends Repository<ClprConnector, Abstr
      * {@code lower()} or {@code upper()} prevents. The inclusive upper bound is capped just below
      * {@code Long.MAX_VALUE}, since {@code int8range(..., '[]')} overflows when it canonicalizes that value.
      */
-    @Query(value = """
+    @Query("""
             select * from (
                 select * from clpr_connector
                 where channel_id = :channelId
@@ -38,7 +38,7 @@ public interface ClprConnectorRepository extends Repository<ClprConnector, Abstr
             ) as c
             order by c.timestamp_range desc
             limit 1
-            """, nativeQuery = true)
+            """)
     List<ClprConnector> findByChannelIdAndConnectorIdAndTimestampBetween(
             byte[] channelId, byte[] connectorId, long lowerBound, long upperBound);
 
@@ -50,10 +50,10 @@ public interface ClprConnectorRepository extends Repository<ClprConnector, Abstr
             and created_timestamp <= :upperBound
             """;
 
-    @Query(value = SELECT_ALL_CONNECTORS + "order by created_timestamp asc limit :limit", nativeQuery = true)
+    @Query(SELECT_ALL_CONNECTORS + "order by created_timestamp asc limit :limit")
     List<ClprConnector> findAllAsc(byte[] channelId, long lowerBound, long upperBound, int limit);
 
-    @Query(value = SELECT_ALL_CONNECTORS + "order by created_timestamp desc limit :limit", nativeQuery = true)
+    @Query(SELECT_ALL_CONNECTORS + "order by created_timestamp desc limit :limit")
     List<ClprConnector> findAllDesc(byte[] channelId, long lowerBound, long upperBound, int limit);
 
     default List<ClprConnector> findAllByChannelIdAndCreatedTimestampBetween(
