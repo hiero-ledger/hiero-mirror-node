@@ -13,7 +13,7 @@ spec:
       valuesFiles:
         - values.yaml
         - values-v2.yaml
-      version: '0.168.0'
+      version: '0.169.0'
   driftDetection:
     mode: enabled
     ignore:
@@ -35,8 +35,13 @@ spec:
         structuredConfig:
           ruler:
             external_url: https://mirrornode.grafana.net
+      singleBinary:
+        persistence:
+          storageClass: hyperdisk-balanced
     minio:
       enabled: true
+      persistence:
+        storageClass: hyperdisk-balanced
     prometheus:
       alertmanager:
         enabled: false
@@ -66,6 +71,10 @@ spec:
           resources:
             limits:
               memory: 6Gi
+          storageSpec:
+            volumeClaimTemplate:
+              spec:
+                storageClassName: hyperdisk-balanced
     psc:
       enabled: true
       natSubnets:
@@ -78,6 +87,14 @@ spec:
       coordinator:
         initialDiskSize: 75GB
       init:
+        disk:
+          coordinator:
+            provisionedIops: 4000
+            provisionedThroughput: 140
+          type: hyperdisk-balanced
+          worker:
+            provisionedIops: 8000
+            provisionedThroughput: 150
         diskPrefix: testnet-eu
       worker:
         initialDiskSize: 100GB
