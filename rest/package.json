@@ -6,7 +6,7 @@
   "main": "server.js",
   "private": true,
   "engines": {
-    "node": ">=26.15.0 <27"
+    "node": ">=26.15.1 <27"
   },
   "scripts": {
     "generate-proto-js": "node scripts/generate-proto-js.mjs",
