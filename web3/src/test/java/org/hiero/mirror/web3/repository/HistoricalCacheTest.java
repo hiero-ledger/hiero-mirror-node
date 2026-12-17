@@ -23,6 +23,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -144,8 +145,8 @@ final class HistoricalCacheTest extends Web3IntegrationTest {
         assertCached(
                 historicalContractStateCacheManager,
                 CACHE_NAME,
-                () -> contractStateRepository.findStorageByBlockTimestamp(
-                        contractId, Arrays.copyOf(change.getSlot(), change.getSlot().length), timestamp),
+                () -> Optional.ofNullable(contractStateRepository.findStorageByBlockTimestamp(
+                        contractId, Arrays.copyOf(change.getSlot(), change.getSlot().length), timestamp)),
                 () -> contractStateRepository.findStorageByBlockTimestamp(contractId, change.getSlot(), timestamp + 1));
     }
 

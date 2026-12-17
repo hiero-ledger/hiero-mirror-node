@@ -9,7 +9,7 @@ import java.util.Optional;
 import org.hiero.mirror.common.domain.token.AbstractNft;
 import org.hiero.mirror.common.domain.token.Nft;
 import org.springframework.cache.annotation.Cacheable;
-import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
 
 public interface NftRepository extends CrudRepository<Nft, AbstractNft.Id> {
@@ -21,12 +21,10 @@ public interface NftRepository extends CrudRepository<Nft, AbstractNft.Id> {
             unless = "@spelHelper.isNullOrEmpty(#result)")
     Optional<Nft> findById(AbstractNft.Id id);
 
-    @Query(
-            value = "select n.* from Nft n "
-                    + "left join Entity e on e.id = n.token_id "
-                    + "where n.token_id=:tokenId and n.serial_number=:serialNumber "
-                    + "and n.deleted is false and e.deleted is not true",
-            nativeQuery = true)
+    @Query("select n.* from Nft n "
+            + "left join Entity e on e.id = n.token_id "
+            + "where n.token_id=:tokenId and n.serial_number=:serialNumber "
+            + "and n.deleted is false and e.deleted is not true")
     Optional<Nft> findActiveById(long tokenId, long serialNumber);
 
     /**
@@ -41,7 +39,7 @@ public interface NftRepository extends CrudRepository<Nft, AbstractNft.Id> {
      * @return an Optional containing the nft's state at the specified timestamp. If there is no record found for the
      * given criteria, an empty Optional is returned.
      */
-    @Query(value = """
+    @Query("""
             select n.*
             from (
                 (
@@ -68,14 +66,12 @@ public interface NftRepository extends CrudRepository<Nft, AbstractNft.Id> {
             where (e.deleted is not true or lower(e.timestamp_range) > :blockTimestamp)
             order by n.timestamp_range desc
             limit 1
-            """, nativeQuery = true)
+            """)
     Optional<Nft> findActiveByIdAndTimestamp(long tokenId, long serialNumber, long blockTimestamp);
 
-    @Query(
-            value = "select count(*) from Nft n "
-                    + "join Entity e on e.id = n.token_id "
-                    + "where n.account_id=:accountId and n.deleted is false and e.deleted is not true",
-            nativeQuery = true)
+    @Query("select count(*) from Nft n "
+            + "join Entity e on e.id = n.token_id "
+            + "where n.account_id=:accountId and n.deleted is false and e.deleted is not true")
     long countByAccountIdNotDeleted(Long accountId);
 
     /**
@@ -87,7 +83,7 @@ public interface NftRepository extends CrudRepository<Nft, AbstractNft.Id> {
      * @param blockTimestamp the block timestamp used to filter the results.
      * @return the number of nfts the accountId owns at the specified timestamp.
      */
-    @Query(value = """
+    @Query("""
             select count(*)
             from (
                 (
@@ -108,7 +104,7 @@ public interface NftRepository extends CrudRepository<Nft, AbstractNft.Id> {
             ) as n
             left join entity e on e.id = n.token_id
             where (e.deleted is not true or lower(e.timestamp_range) > :blockTimestamp)
-            """, nativeQuery = true)
+            """)
     long countByAccountIdAndTimestampNotDeleted(long accountId, long blockTimestamp);
 
     /**
@@ -121,7 +117,7 @@ public interface NftRepository extends CrudRepository<Nft, AbstractNft.Id> {
      * @param blockTimestamp the block timestamp used to filter the results.
      * @return the number of nft serial numbers the accountId owns at the specified timestamp for specific tokenId.
      */
-    @Query(value = """
+    @Query("""
             select count(*)
             from (
                 (
@@ -148,7 +144,7 @@ public interface NftRepository extends CrudRepository<Nft, AbstractNft.Id> {
                 where e.id = :tokenId
                     and (e.deleted is not true or lower(e.timestamp_range) > :blockTimestamp)
             )
-            """, nativeQuery = true)
+            """)
     Optional<Long> nftBalanceByAccountIdTokenIdAndTimestamp(long accountId, long tokenId, long blockTimestamp);
 
     /**
@@ -160,7 +156,7 @@ public interface NftRepository extends CrudRepository<Nft, AbstractNft.Id> {
      * @param blockTimestamp the block timestamp used to filter the results.
      * @return the token's total supply at the specified timestamp.
      */
-    @Query(value = """
+    @Query("""
             select count(*)
             from nft as n
             left join entity as e on e.id = n.token_id
@@ -168,6 +164,6 @@ public interface NftRepository extends CrudRepository<Nft, AbstractNft.Id> {
               n.created_timestamp <= :blockTimestamp and
               (n.deleted is false or lower(n.timestamp_range) > :blockTimestamp) and
               (e.deleted is not true or lower(e.timestamp_range) > :blockTimestamp)
-            """, nativeQuery = true)
+            """)
     long findNftTotalSupplyByTokenIdAndTimestamp(long tokenId, long blockTimestamp);
 }

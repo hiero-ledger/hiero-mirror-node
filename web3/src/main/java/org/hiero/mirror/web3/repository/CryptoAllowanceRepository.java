@@ -5,10 +5,12 @@ package org.hiero.mirror.web3.repository;
 import java.util.List;
 import org.hiero.mirror.common.domain.entity.AbstractCryptoAllowance;
 import org.hiero.mirror.common.domain.entity.CryptoAllowance;
-import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
 
 public interface CryptoAllowanceRepository extends CrudRepository<CryptoAllowance, AbstractCryptoAllowance.Id> {
+
+    @Query("select * from crypto_allowance where owner = :owner")
     List<CryptoAllowance> findByOwner(long owner);
 
     /**
@@ -25,7 +27,7 @@ public interface CryptoAllowanceRepository extends CrudRepository<CryptoAllowanc
      * @return a list containing the crypto allowances' states for the specified owner at the specified timestamp.
      *         If there is no record found for the given criteria, an empty list is returned.
      */
-    @Query(value = """
+    @Query("""
                     with crypto_allowances as (
                         select *
                         from
@@ -77,6 +79,6 @@ public interface CryptoAllowanceRepository extends CrudRepository<CryptoAllowanc
                         from crypto_allowances ca
                     ) result
                     where amount > 0
-                    """, nativeQuery = true)
+                    """)
     List<CryptoAllowance> findByOwnerAndTimestamp(long owner, long blockTimestamp, long htsContractId);
 }

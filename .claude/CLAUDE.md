@@ -66,7 +66,7 @@ record files, validates the hash chain, and ingests normalized rows.
 
 | Module      | Language          | Role                                                                                                                                        |
 | ----------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `common`    | Java              | Shared domain entities, JPA repositories, configuration. Almost every JVM module depends on it.                                             |
+| `common`    | Java              | Shared domain entities, Spring Data JDBC setup, configuration. Almost every JVM module depends on it.                                       |
 | `graphql`   | Java/Spring       | GraphQL surface over the same data.                                                                                                         |
 | `grpc`      | Java/Spring       | gRPC subscription endpoints (HCS topic streaming, etc.).                                                                                    |
 | `importer`  | Java/Spring       | Stream-file downloader + parser + Flyway migrations. Owns the database schema (`importer/.../db/migration`).                                |
@@ -89,7 +89,7 @@ Single PostgreSQL database, schema owned by Flyway migrations under
 `importer/src/main/resources/db/migration/{v1,v2,common}`. The `v2` profile targets a Citus-sharded variant (
 `./gradlew :importer:bootRun --args='--spring.profiles.active=v2'`); migrations live in separate folders. There also
 exist Java migrations in `importer/src/main/java/org/hiero/mirror/importer/migration`. Most read-side
-modules use Spring Data JPA repositories from `common`; `rest-java` additionally uses jOOQ.
+modules use Spring Data JDBC repositories over the entities in `common`; `rest-java` additionally uses jOOQ.
 
 ### Configuration
 

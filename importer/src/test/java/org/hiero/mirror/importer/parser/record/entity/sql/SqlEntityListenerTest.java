@@ -413,7 +413,7 @@ final class SqlEntityListenerTest extends ImporterIntegrationTest {
 
     @Test
     void onClprChannelUpdatableFieldsFrozen() {
-        // given -- chainId is @Column(updatable = false); the SQL-level protection must hold even if something
+        // given -- chainId is @InsertOnlyProperty; the SQL-level protection must hold even if something
         // resent it
         final var create = domainBuilder.clprChannel().get();
         final var maliciousUpdate = ClprChannel.builder()
