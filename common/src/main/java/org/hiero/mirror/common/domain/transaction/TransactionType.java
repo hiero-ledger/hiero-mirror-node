@@ -78,7 +78,9 @@ public enum TransactionType {
     CLPRSUBMITBUNDLE(86, EntityOperation.NONE),
     CLPRCREATECONNECTOR(88, EntityOperation.NONE),
     CLPRDELETECONNECTOR(89, EntityOperation.NONE),
+    CLPRENDPOINTPUBLICATION(91, EntityOperation.NONE),
     CLPRMAINTENANCE(92, EntityOperation.NONE),
+    CLPREVICTPEERENDPOINT(93, EntityOperation.NONE),
     CLPRCREATECHANNEL(94, EntityOperation.NONE);
 
     private static final Map<Integer, TransactionType> idMap =

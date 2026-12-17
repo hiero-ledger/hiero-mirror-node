@@ -17,7 +17,6 @@ import org.hiero.mirror.importer.ImporterIntegrationTest;
 import org.hiero.mirror.importer.parser.domain.RecordFileBuilder;
 import org.hiero.mirror.importer.repository.RecordFileRepository;
 import org.hiero.mirror.importer.test.performance.PerformanceProperties;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.context.junit.jupiter.EnabledIf;
@@ -32,11 +31,6 @@ class RecordFileParserPerformanceTest extends ImporterIntegrationTest {
     private final RecordFileParser recordFileParser;
     private final RecordFileBuilder recordFileBuilder;
     private final RecordFileRepository recordFileRepository;
-
-    @BeforeEach
-    void setup() {
-        recordFileParser.clear();
-    }
 
     @Test
     void scenarios() {
