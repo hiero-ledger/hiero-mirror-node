@@ -120,6 +120,7 @@ spec:
           size: 180Gi
         resources:
           cpu: 6200m
+          memory: 38Gi  # Excludes the huge pages pool for the 16GB shared_buffers
           requests:
             containers:
               patroni:
