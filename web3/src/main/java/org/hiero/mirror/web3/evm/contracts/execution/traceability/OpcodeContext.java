@@ -8,11 +8,9 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.AccessLevel;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
-import lombok.Getter;
 import lombok.Setter;
 import lombok.ToString;
 import org.hiero.mirror.common.domain.contract.ContractAction;
@@ -100,16 +98,6 @@ public final class OpcodeContext {
     @ToString.Exclude
     private final TraceMemoryBudget traceMemoryBudget;
 
-    /**
-     * Set once {@link #releaseReservedBudget()} has run. The response can outlive the service method, so both request
-     * completion and a write abort release the same reservation; the second call must not return permits.
-     */
-    @EqualsAndHashCode.Exclude
-    @Getter(AccessLevel.NONE)
-    @Setter(AccessLevel.NONE)
-    @ToString.Exclude
-    private final AtomicBoolean budgetReleased = new AtomicBoolean();
-
     /** Total bytes reserved from {@link #traceMemoryBudget} so far. */
     @Setter(AccessLevel.NONE)
     private int reservedBytes;
@@ -188,13 +176,10 @@ public final class OpcodeContext {
     }
 
     /**
-     * Releases whatever this trace reserved from {@link #traceMemoryBudget}. Idempotent: the reservation stays until the
-     * response has been fully written or the request ends, and whichever completion path runs first releases it once.
+     * Releases whatever this trace reserved from {@link #traceMemoryBudget}. A repeat call releases nothing, because
+     * {@link #reservedBytes} is cleared on the first call.
      */
     public void releaseReservedBudget() {
-        if (!budgetReleased.compareAndSet(false, true)) {
-            return;
-        }
         final int bytes = reservedBytes;
         reservedBytes = 0;
         traceMemoryBudget.release(bytes);
