@@ -4439,6 +4439,65 @@ final class SqlEntityListenerTest extends ImporterIntegrationTest {
     }
 
     @Test
+    void onHookStorageChangeDeduplicatesSameKey() {
+        final var first = domainBuilder.hookStorageChange().get();
+        final var key = first.getKey().clone();
+        final var ignoredRead = domainBuilder.bytes(8);
+        final var middleWritten = domainBuilder.bytes(16);
+        final var lastWritten = new byte[0];
+        final var middle = first.toBuilder()
+                .key(key)
+                .valueRead(ignoredRead)
+                .valueWritten(middleWritten)
+                .build();
+        final var deleted = first.toBuilder()
+                .key(key.clone())
+                .valueRead(ignoredRead.clone())
+                .valueWritten(lastWritten)
+                .build();
+        final var trailingRead = first.toBuilder()
+                .key(key.clone())
+                .valueRead(domainBuilder.bytes(8))
+                .valueWritten(null)
+                .build();
+        final var other = domainBuilder.hookStorageChange().get();
+
+        sqlEntityListener.onHookStorageChange(first);
+        sqlEntityListener.onHookStorageChange(middle);
+        sqlEntityListener.onHookStorageChange(deleted);
+        sqlEntityListener.onHookStorageChange(trailingRead);
+        sqlEntityListener.onHookStorageChange(other);
+        completeFileAndCommit();
+
+        final var expected = first.toBuilder().valueWritten(lastWritten).build();
+        assertThat(hookStorageChangeRepository.findAll()).containsExactlyInAnyOrder(expected, other);
+        assertThat(hookStorageRepository.findAll()).containsExactlyInAnyOrder(fromChange(expected), fromChange(other));
+    }
+
+    @Test
+    void onHookStorageChangeDeduplicatesReadOnlyThenWrite() {
+        final var readOnly = domainBuilder
+                .hookStorageChange()
+                .customize(b -> b.valueWritten(null))
+                .get();
+        final var written = domainBuilder.bytes(32);
+        final var write = readOnly.toBuilder()
+                .key(readOnly.getKey().clone())
+                .valueRead(domainBuilder.bytes(8))
+                .valueWritten(written)
+                .build();
+
+        sqlEntityListener.onHookStorageChange(readOnly);
+        sqlEntityListener.onHookStorageChange(write);
+        completeFileAndCommit();
+
+        // First value read is kept; the later non-null write fills in valueWritten and creates hook storage.
+        final var expected = readOnly.toBuilder().valueWritten(written).build();
+        assertThat(hookStorageChangeRepository.findAll()).containsExactly(expected);
+        assertThat(hookStorageRepository.findAll()).containsExactly(fromChange(expected));
+    }
+
+    @Test
     void onHookStorageChangeWrittenNull() {
         final var hookStorage = domainBuilder.hookStorage().persist();
         final var hookStorageChange = domainBuilder
