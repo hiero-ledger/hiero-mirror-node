@@ -4475,6 +4475,29 @@ final class SqlEntityListenerTest extends ImporterIntegrationTest {
     }
 
     @Test
+    void onHookStorageChangeDeduplicatesReadOnlyThenWrite() {
+        final var readOnly = domainBuilder
+                .hookStorageChange()
+                .customize(b -> b.valueWritten(null))
+                .get();
+        final var written = domainBuilder.bytes(32);
+        final var write = readOnly.toBuilder()
+                .key(readOnly.getKey().clone())
+                .valueRead(domainBuilder.bytes(8))
+                .valueWritten(written)
+                .build();
+
+        sqlEntityListener.onHookStorageChange(readOnly);
+        sqlEntityListener.onHookStorageChange(write);
+        completeFileAndCommit();
+
+        // First value read is kept; the later non-null write fills in valueWritten and creates hook storage.
+        final var expected = readOnly.toBuilder().valueWritten(written).build();
+        assertThat(hookStorageChangeRepository.findAll()).containsExactly(expected);
+        assertThat(hookStorageRepository.findAll()).containsExactly(fromChange(expected));
+    }
+
+    @Test
     void onHookStorageChangeWrittenNull() {
         final var hookStorage = domainBuilder.hookStorage().persist();
         final var hookStorageChange = domainBuilder
