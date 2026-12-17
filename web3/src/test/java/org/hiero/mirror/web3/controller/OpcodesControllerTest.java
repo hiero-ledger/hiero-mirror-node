@@ -402,7 +402,7 @@ class OpcodesControllerTest extends Web3IntegrationTest {
 
         assertThat(tracerOptionsCaptor.getValue())
                 .usingRecursiveComparison()
-                .ignoringFields("budgetReleased", "opcodes")
+                .ignoringFields("opcodes")
                 .isEqualTo(options);
         assertThat(callServiceParametersCaptor.getValue())
                 .isEqualTo(expectedCallServiceParameters.get().toBuilder().build());
