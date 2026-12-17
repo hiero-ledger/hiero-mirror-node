@@ -2,17 +2,17 @@
 
 package org.hiero.mirror.web3.common;
 
+import com.google.common.primitives.Longs;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import lombok.AccessLevel;
 import lombok.Getter;
-import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
+import org.hiero.mirror.common.util.SignatureUtils;
 import org.hiero.mirror.web3.state.Utils;
-import org.hyperledger.besu.crypto.Hash;
 import org.hyperledger.besu.datatypes.Log;
 import org.jspecify.annotations.NullMarked;
 
@@ -24,7 +24,7 @@ public final class SimulateContext {
     private final RecordFile anchor;
 
     @Getter(AccessLevel.NONE)
-    private final Bytes anchorHash;
+    private final byte[] anchorHash;
 
     /** For each currently open frame, innermost on top, the number of its logs that are already in {@link #logs}. */
     private final Deque<Integer> frameLogCounts = new ArrayDeque<>();
@@ -39,7 +39,7 @@ public final class SimulateContext {
 
     public SimulateContext(final RecordFile anchor, final boolean traceTransfers) {
         this.anchor = anchor;
-        this.anchorHash = Utils.toBlockHash(anchor).getBytes();
+        this.anchorHash = Utils.toBlockHash(anchor).toArrayUnsafe();
         this.traceTransfers = traceTransfers;
     }
 
@@ -48,7 +48,9 @@ public final class SimulateContext {
      * anchor has one, including the numbers skipped between two simulated blocks.
      */
     public Bytes32 blockHash(final long blockNumber) {
-        return Hash.keccak256(Bytes.concatenate(anchorHash, Bytes.ofUnsignedLong(blockNumber)));
+        final var numberBytes = Longs.toByteArray(blockNumber);
+        final var concatenated = com.google.common.primitives.Bytes.concat(anchorHash, numberBytes);
+        return Bytes32.wrap(SignatureUtils.keccak256(concatenated));
     }
 
     public boolean isSimulatedBlock(final long blockNumber) {

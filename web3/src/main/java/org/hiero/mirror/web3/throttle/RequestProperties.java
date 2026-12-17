@@ -30,8 +30,7 @@ final class RequestProperties implements Predicate<ContractCallRequest> {
     private ActionType action = ActionType.LOG;
 
     @NotNull
-    @Valid
-    private List<RequestFilter> filters = List.of();
+    private List<@Valid RequestFilter> filters = List.of();
 
     // Ignored for REJECT.
     @PositiveOrZero
