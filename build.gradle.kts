@@ -27,7 +27,7 @@ extra.apply {
     set("mapStructVersion", "1.6.3")
     set("netty.version", "4.2.22.Final") // Temporary until next Spring Boot
     set("postgresql.version", "42.7.15") // Temporary until next Spring Boot
-    set("nodeJsVersion", "26.15.0")
+    set("nodeJsVersion", "26.15.1")
     set("tuweniVersion", "2.3.1")
     set("web3jVersion", "6.1.0")
 }
