@@ -5,7 +5,7 @@ package org.hiero.mirror.restjava.repository;
 import java.util.List;
 import org.hiero.mirror.common.domain.clpr.ClprMessage;
 import org.springframework.data.domain.Sort.Direction;
-import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.Repository;
 
 /**
@@ -100,18 +100,18 @@ public interface ClprMessageRepository extends Repository<ClprMessage, ClprMessa
     String SELECT_BY_CONNECTOR_DESC = SELECT_SPAN_START + "desc " + SELECT_SPAN_MIDDLE + ":connectorId"
             + SELECT_SPAN_END + "and m.connector_id = :connectorId order by m.message_id desc limit :limit";
 
-    @Query(value = SELECT_BY_CONNECTOR_ASC, nativeQuery = true)
+    @Query(SELECT_BY_CONNECTOR_ASC)
     List<ClprMessage> findByChannelIdAndConnectorIdAsc(
             byte[] channelId, byte[] connectorId, long messageIdLower, long messageIdUpper, int limit);
 
-    @Query(value = SELECT_BY_CONNECTOR_DESC, nativeQuery = true)
+    @Query(SELECT_BY_CONNECTOR_DESC)
     List<ClprMessage> findByChannelIdAndConnectorIdDesc(
             byte[] channelId, byte[] connectorId, long messageIdLower, long messageIdUpper, int limit);
 
-    @Query(value = SELECT_BY_CHANNEL_ASC, nativeQuery = true)
+    @Query(SELECT_BY_CHANNEL_ASC)
     List<ClprMessage> findByChannelIdAsc(byte[] channelId, long messageIdLower, long messageIdUpper, int limit);
 
-    @Query(value = SELECT_BY_CHANNEL_DESC, nativeQuery = true)
+    @Query(SELECT_BY_CHANNEL_DESC)
     List<ClprMessage> findByChannelIdDesc(byte[] channelId, long messageIdLower, long messageIdUpper, int limit);
 
     /** Returns a page of the channel's messages dispatched for the connector within the message id bounds, in the given order. */

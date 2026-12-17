@@ -4,9 +4,6 @@ package org.hiero.mirror.common.domain.clpr;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.google.common.collect.Range;
-import jakarta.persistence.Column;
-import jakarta.persistence.Entity;
-import jakarta.persistence.IdClass;
 import java.io.Serial;
 import java.io.Serializable;
 import lombok.AccessLevel;
@@ -17,6 +14,11 @@ import lombok.NoArgsConstructor;
 import lombok.ToString;
 import org.hiero.mirror.common.domain.UpsertColumn;
 import org.hiero.mirror.common.domain.Upsertable;
+import org.springframework.data.annotation.AccessType;
+import org.springframework.data.annotation.Transient;
+import org.springframework.data.relational.core.mapping.Embedded;
+import org.springframework.data.relational.core.mapping.InsertOnlyProperty;
+import org.springframework.data.relational.core.mapping.Table;
 
 /**
  * For a channel, optionally a connector, and a {@code clpr_message} partition, the first and last message id, the
@@ -31,9 +33,8 @@ import org.hiero.mirror.common.domain.Upsertable;
 @AllArgsConstructor(access = AccessLevel.PRIVATE) // For builder
 @Builder(toBuilder = true)
 @Data
-@Entity
-@IdClass(ClprMessageLookup.Id.class)
 @NoArgsConstructor
+@Table
 @Upsertable
 public class ClprMessageLookup {
 
@@ -43,15 +44,15 @@ public class ClprMessageLookup {
     private static final String COALESCE_COUNT = "coalesce(e_{0}, 0) + {0}";
     private static final String COALESCE_RANGE = "int8range(coalesce(lower(e_{0}), lower({0})), upper({0}))";
 
-    @jakarta.persistence.Id
+    @Transient
     @ToString.Exclude
     private byte[] channelId;
 
-    @jakarta.persistence.Id
+    @Transient
     @ToString.Exclude
     private byte[] connectorId;
 
-    @Column(updatable = false)
+    @InsertOnlyProperty
     private long firstMessageId;
 
     private long lastMessageId;
@@ -59,7 +60,7 @@ public class ClprMessageLookup {
     @UpsertColumn(coalesce = COALESCE_COUNT)
     private long messageCount;
 
-    @jakarta.persistence.Id
+    @Transient
     private String partition;
 
     @UpsertColumn(coalesce = COALESCE_RANGE)
@@ -75,6 +76,9 @@ public class ClprMessageLookup {
         return from(partition, message, message.getConnectorId());
     }
 
+    @AccessType(AccessType.Type.PROPERTY)
+    @Embedded.Nullable
+    @org.springframework.data.annotation.Id
     @JsonIgnore
     public Id getId() {
         final var id = new Id();
@@ -82,6 +86,16 @@ public class ClprMessageLookup {
         id.setConnectorId(connectorId);
         id.setPartition(partition);
         return id;
+    }
+
+    public void setId(final Id id) {
+        if (id == null) {
+            return;
+        }
+
+        this.channelId = id.getChannelId();
+        this.connectorId = id.getConnectorId();
+        this.partition = id.getPartition();
     }
 
     private static ClprMessageLookup from(final String partition, final ClprMessage message, final byte[] connectorId) {

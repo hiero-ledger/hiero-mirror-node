@@ -23,8 +23,8 @@ import java.util.List;
 import lombok.SneakyThrows;
 import org.hiero.block.api.protoc.BlockNodeServiceGrpc;
 import org.hiero.block.api.protoc.BlockRange;
+import org.hiero.block.api.protoc.ServerStatusDetailRequest;
 import org.hiero.block.api.protoc.ServerStatusDetailResponse;
-import org.hiero.block.api.protoc.ServerStatusRequest;
 import org.hiero.mirror.importer.downloader.block.BlockNode;
 import org.hiero.mirror.importer.downloader.block.BlockNodeDiscoveryService;
 import org.hiero.mirror.importer.downloader.block.BlockNodeProperties;
@@ -165,7 +165,8 @@ abstract class AbstractSchedulerTest {
         var service = new BlockNodeServiceGrpc.BlockNodeServiceImplBase() {
             @Override
             public void serverStatusDetail(
-                    ServerStatusRequest request, StreamObserver<ServerStatusDetailResponse> responseObserver) {
+                    final ServerStatusDetailRequest request,
+                    final StreamObserver<ServerStatusDetailResponse> responseObserver) {
                 responseObserver.onNext(response);
                 responseObserver.onCompleted();
             }

@@ -78,6 +78,16 @@ final class FeeEstimationServiceTest extends RestJavaIntegrationTest {
 
     @ParameterizedTest(name = "{0}")
     @CsvSource(textBlock = """
+    # clpr
+    CLPRCREATECHANNEL       , 11000000
+    CLPRCREATECONNECTOR     , 11000000
+    CLPRDELETECHANNEL       , 11000000
+    CLPRDELETECONNECTOR     , 11000000
+    CLPRENDPOINTPUBLICATION , 0
+    CLPREVICTPEERENDPOINT   , 11000000
+    CLPRSUBMITBUNDLE        , 11000000
+    CLPRUPDATELEDGERCONFIGURATION, 11000000
+
     # consensus
     CONSENSUSCREATETOPIC    , 20300000000
     CONSENSUSDELETETOPIC    , 50000000
@@ -429,7 +439,7 @@ final class FeeEstimationServiceTest extends RestJavaIntegrationTest {
     void estimatesFeesForAllKnownTransactionTypes() {
         for (final var type : TransactionType.values()) {
             final var supplier = recordItemBuilder.lookup(type);
-            if (type == TransactionType.UNKNOWN || type.name().startsWith("CLPR") || supplier == null) {
+            if (type == TransactionType.UNKNOWN || supplier == null) {
                 continue;
             }
             final var txn = toPbj(supplier.get().build().getTransaction());
@@ -452,6 +462,20 @@ final class FeeEstimationServiceTest extends RestJavaIntegrationTest {
                 assertLimitOrUnknownType(e);
             }
         }
+    }
+
+    @Test
+    void clprMaintenanceHasNoFee() {
+        // System-initiated and never charged, so the fee schedule intentionally has no entry for it.
+        final var txn = toPbj(recordItemBuilder
+                .lookup(TransactionType.CLPRMAINTENANCE)
+                .get()
+                .build()
+                .getTransaction());
+
+        assertThatThrownBy(() -> service.estimateFees(txn, FeeEstimateMode.INTRINSIC, 0))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Unknown transaction type");
     }
 
     @Test

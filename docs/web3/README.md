@@ -6,8 +6,8 @@ The Web3 API provides Java-based REST APIs for the mirror node.
 
 This module uses [Spring Boot](https://spring.io/projects/spring-boot) for its application framework. To serve the
 APIs, [Spring WebFlux](https://docs.spring.io/spring-framework/docs/current/reference/html/web-reactive.html)
-is used with annotation-based controllers. [Spring Data JPA](https://spring.io/projects/spring-data-jpa) with Hibernate
-is used for the persistence layer.
+is used with annotation-based controllers. [Spring Data JDBC](https://spring.io/projects/spring-data-jdbc) is used for the
+persistence layer.
 
 ## Supported Operations
 

@@ -21,7 +21,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 @RequiredArgsConstructor
-class AccountBalanceFileParserTest extends ImporterIntegrationTest {
+final class AccountBalanceFileParserTest extends ImporterIntegrationTest {
 
     private final AccountBalanceBuilder accountBalanceBuilder;
     private final AccountBalanceFileBuilder accountBalanceFileBuilder;
@@ -34,7 +34,6 @@ class AccountBalanceFileParserTest extends ImporterIntegrationTest {
 
     @BeforeEach
     void setup() {
-        accountBalanceFileParser.clear();
         parserProperties.setEnabled(true);
     }
 
@@ -132,8 +131,8 @@ class AccountBalanceFileParserTest extends ImporterIntegrationTest {
                 .flatMap(Collection::stream)
                 .collect(Collectors.toMap(TokenBalance::getId, t -> t, (previous, current) -> previous));
 
-        assertThat(accountBalanceFile.getBytes()).isNull();
-        assertThat(accountBalanceFile.getItems()).isEmpty();
+        assertThat(accountBalanceFile.getBytes()).isNotNull();
+        assertThat(accountBalanceFile.getItems()).isNotEmpty();
         assertThat(accountBalanceRepository.findAll()).containsExactlyInAnyOrderElementsOf(accountBalances);
         assertThat(tokenBalanceRepository.findAll()).containsExactlyInAnyOrderElementsOf(tokenBalances.values());
 
@@ -149,8 +148,8 @@ class AccountBalanceFileParserTest extends ImporterIntegrationTest {
     }
 
     void assertAccountBalanceFileWhenSkipped(AccountBalanceFile accountBalanceFile) {
-        assertThat(accountBalanceFile.getBytes()).isNull();
-        assertThat(accountBalanceFile.getItems()).isEmpty();
+        assertThat(accountBalanceFile.getBytes()).isNotNull();
+        assertThat(accountBalanceFile.getItems()).isNotEmpty();
         assertThat(accountBalanceRepository.count()).isZero();
         assertThat(tokenBalanceRepository.count()).isZero();
 

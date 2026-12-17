@@ -980,7 +980,7 @@ class TransactionExecutionServiceTest {
         @Test
         void treatsNullTransactionResultAsNonSuccessful() {
             final var hash = DOMAIN_BUILDER.bytes(32);
-            final var nullResult = new ContractTransactionHashLookupRecord(
+            final var nullResult = new ContractTransactionHashLookup(
                     2L, 0L, DOMAIN_BUILDER.entityId().getId(), null);
             final var other = lookup(1L, 0L, INSUFFICIENT_PAYER_BALANCE_VALUE);
             when(contractTransactionHashRepository.findAllByHash(hash)).thenReturn(List.of(nullResult, other));
@@ -1004,34 +1004,10 @@ class TransactionExecutionServiceTest {
                     new TransactionHashParameter(org.apache.tuweni.bytes.Bytes.of(hash)));
         }
 
-        private ContractTransactionHashLookupRecord lookup(
+        private ContractTransactionHashLookup lookup(
                 final long consensusTimestamp, final long entityId, final int transactionResult) {
-            return new ContractTransactionHashLookupRecord(
+            return new ContractTransactionHashLookup(
                     consensusTimestamp, entityId, DOMAIN_BUILDER.entityId().getId(), transactionResult);
-        }
-
-        private record ContractTransactionHashLookupRecord(
-                long consensusTimestamp, long entityId, long payerAccountId, Integer transactionResult)
-                implements ContractTransactionHashLookup {
-            @Override
-            public long getConsensusTimestamp() {
-                return consensusTimestamp;
-            }
-
-            @Override
-            public long getEntityId() {
-                return entityId;
-            }
-
-            @Override
-            public long getPayerAccountId() {
-                return payerAccountId;
-            }
-
-            @Override
-            public Integer getTransactionResult() {
-                return transactionResult;
-            }
         }
     }
 }

@@ -95,29 +95,9 @@ class AccountReadableKVStateTest {
     private static final ProtoBytes EVM_ADDRESS_BYTES =
             new ProtoBytes(Bytes.wrap("67d8d32e9bf1a9968a5ff53b87d777aa8ebbee69".getBytes()));
     private static final long DEFAULT_AUTO_RENEW_PERIOD = 7776000L;
-    private static final List<TokenAccountAssociationsCount> associationsCount = Arrays.asList(
-            new TokenAccountAssociationsCount() {
-                @Override
-                public Integer getTokenCount() {
-                    return POSITIVE_BALANCES;
-                }
-
-                @Override
-                public boolean getIsPositiveBalance() {
-                    return true;
-                }
-            },
-            new TokenAccountAssociationsCount() {
-                @Override
-                public Integer getTokenCount() {
-                    return NEGATIVE_BALANCES;
-                }
-
-                @Override
-                public boolean getIsPositiveBalance() {
-                    return false;
-                }
-            });
+    private static final List<TokenAccountAssociationsCount> associationsCount = List.of(
+            new TokenAccountAssociationsCount(POSITIVE_BALANCES, true),
+            new TokenAccountAssociationsCount(NEGATIVE_BALANCES, false));
 
     @AutoClose
     private static final MockedStatic<ContractCallContext> contextMockedStatic = mockStatic(ContractCallContext.class);

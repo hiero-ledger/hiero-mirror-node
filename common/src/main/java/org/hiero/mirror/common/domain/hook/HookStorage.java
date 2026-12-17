@@ -3,8 +3,6 @@
 package org.hiero.mirror.common.domain.hook;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import jakarta.persistence.Entity;
-import jakarta.persistence.IdClass;
 import java.io.Serial;
 import java.io.Serializable;
 import lombok.AllArgsConstructor;
@@ -16,11 +14,14 @@ import org.apache.commons.lang3.ArrayUtils;
 import org.hiero.mirror.common.domain.UpsertColumn;
 import org.hiero.mirror.common.domain.Upsertable;
 import org.hiero.mirror.common.util.DomainUtils;
+import org.springframework.data.annotation.AccessType;
+import org.springframework.data.annotation.Transient;
+import org.springframework.data.relational.core.mapping.Embedded;
+import org.springframework.data.relational.core.mapping.Table;
 
 @Data
-@Entity
-@IdClass(HookStorage.Id.class)
 @NoArgsConstructor
+@Table
 @Upsertable
 public class HookStorage {
     private static final String CREATED_TS_COALESCE = """
@@ -35,18 +36,18 @@ public class HookStorage {
     @UpsertColumn(coalesce = CREATED_TS_COALESCE)
     private long createdTimestamp;
 
-    @jakarta.persistence.Id
+    @Transient
     private long hookId;
 
     private boolean deleted;
 
-    @jakarta.persistence.Id
+    @Transient
     @ToString.Exclude
     private byte[] key;
 
     private Long modifiedTimestamp;
 
-    @jakarta.persistence.Id
+    @Transient
     private long ownerId;
 
     @ToString.Exclude
@@ -64,6 +65,9 @@ public class HookStorage {
         this.deleted = ArrayUtils.isEmpty(this.value);
     }
 
+    @AccessType(AccessType.Type.PROPERTY)
+    @Embedded.Nullable
+    @org.springframework.data.annotation.Id
     @JsonIgnore
     public HookStorage.Id getId() {
         HookStorage.Id id = new HookStorage.Id();
@@ -71,6 +75,16 @@ public class HookStorage {
         id.setKey(key);
         id.setOwnerId(ownerId);
         return id;
+    }
+
+    public void setId(HookStorage.Id id) {
+        if (id == null) {
+            return;
+        }
+
+        this.hookId = id.getHookId();
+        this.key = id.getKey();
+        this.ownerId = id.getOwnerId();
     }
 
     public void setKey(byte[] key) {
