@@ -35,6 +35,12 @@ spec:
         structuredConfig:
           ruler:
             external_url: https://mirrornode.grafana.net
+      singleBinary:
+        persistence:
+          storageClass: hyperdisk-balanced
+    minio:
+      persistence:
+        storageClass: hyperdisk-balanced
     prometheus:
       alertmanager:
         enabled: false
@@ -64,6 +70,10 @@ spec:
           resources:
             limits:
               memory: 6Gi
+          storageSpec:
+            volumeClaimTemplate:
+              spec:
+                storageClassName: hyperdisk-balanced
     psc:
       enabled: true
       natSubnets:
@@ -76,6 +86,8 @@ spec:
       coordinator:
         initialDiskSize: 75GB
       init:
+        disk:
+          type: hyperdisk-balanced
         diskPrefix: testnet-na
       worker:
         initialDiskSize: 100GB
