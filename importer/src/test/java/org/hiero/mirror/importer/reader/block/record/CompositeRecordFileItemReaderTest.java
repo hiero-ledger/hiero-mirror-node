@@ -47,6 +47,7 @@ import org.hiero.mirror.common.domain.transaction.RecordItem;
 import org.hiero.mirror.common.domain.transaction.SidecarFile;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.importer.TestUtils;
+import org.hiero.mirror.importer.exception.BlockStreamException;
 import org.hiero.mirror.importer.exception.HashMismatchException;
 import org.hiero.mirror.importer.parser.record.sidecar.SidecarProperties;
 import org.junit.jupiter.api.BeforeEach;
@@ -72,6 +73,9 @@ final class CompositeRecordFileItemReaderTest {
                     .build()
                     .toByteString())
             .build();
+
+    private static final String MISSING_SIDECAR_MESSAGE =
+            "Missing sidecar file content for id %d of wrapped record file 2025-08-02T02_55_14.210243Z.rcd";
 
     private static final RecursiveComparisonConfiguration RECORD_FILE_COMPARISON_CONFIG =
             RecursiveComparisonConfiguration.builder()
@@ -222,7 +226,7 @@ final class CompositeRecordFileItemReaderTest {
 
     @ParameterizedTest
     @ValueSource(ints = {0, 3})
-    void readWithSidecarAndMetadataIdOutOfBound(final int metadataIndex, final CapturedOutput output) {
+    void readWithSidecarAndMetadataIdOutOfBound(final int metadataIndex) {
         // given
         final var original = createRecordFileItemWithSidecar();
         final var recordFileItem = original.toBuilder()
@@ -233,19 +237,55 @@ final class CompositeRecordFileItemReaderTest {
                         .build())
                 .build();
 
+        // when, then
+        assertThatThrownBy(() -> reader.read(recordFileItem, 6))
+                .isInstanceOf(BlockStreamException.class)
+                .hasMessage(MISSING_SIDECAR_MESSAGE.formatted(metadataIndex));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, 1})
+    void readWithSidecarContentRemoved(final int remaining) {
+        // given
+        final var recordFileItem = removeSidecarFileContents(createRecordFileItemWithSidecar(), remaining);
+
+        // when, then
+        assertThatThrownBy(() -> reader.read(recordFileItem, 6))
+                .isInstanceOf(BlockStreamException.class)
+                .hasMessage(MISSING_SIDECAR_MESSAGE.formatted(remaining + 1));
+    }
+
+    @Test
+    void readWithSidecarContentRemovedAndTypeAccepted() {
+        // given
+        sidecarProperties.setTypes(Set.of(SidecarType.CONTRACT_BYTECODE));
+        final var recordFileItem = removeSidecarFileContents(createRecordFileItemWithSidecar(), 1);
+
+        // when, then
+        assertThatThrownBy(() -> reader.read(recordFileItem, 6))
+                .isInstanceOf(BlockStreamException.class)
+                .hasMessage(MISSING_SIDECAR_MESSAGE.formatted(2));
+    }
+
+    @ParameterizedTest
+    @MethodSource("sidecarNotProcessedArgumentsProvider")
+    void readWithSidecarContentRemovedAndNotProcessed(
+            final boolean enabled, final Set<SidecarType> types, final CapturedOutput output) {
+        // given
+        sidecarProperties.setEnabled(enabled);
+        sidecarProperties.setTypes(types);
+        final var recordFileItem = removeSidecarFileContents(createRecordFileItemWithSidecar(), 1);
+
         // when
         final var recordFile = reader.read(recordFileItem, 6);
 
         // then
-        assertRecordFileWithSidecars(
-                recordFile,
-                items -> assertThat(items)
-                        .extracting(recordItem -> recordItem.getSidecarRecords().size())
-                        .containsExactly(3, 0));
-        assertThat(output.getAll())
-                .contains(
-                        "Recoverable error. Missing sidecar file content for id %d of wrapped record file 2025-08-02T02_55_14.210243Z.rcd"
-                                .formatted(metadataIndex));
+        assertThat(recordFile)
+                .returns(1, RecordFile::getSidecarCount)
+                .extracting(RecordFile::getSidecars, InstanceOfAssertFactories.list(SidecarFile.class))
+                .extracting(SidecarFile::getIndex)
+                .containsExactly(1);
+        assertThat(output.getAll()).contains("Recoverable error. " + MISSING_SIDECAR_MESSAGE.formatted(2));
     }
 
     @Test
@@ -594,6 +634,18 @@ final class CompositeRecordFileItemReaderTest {
                         .setConsensusTimestamp(consensusTimestamp)
                         .setTransactionHash(transactionHash))
                 .build();
+    }
+
+    private static RecordFileItem removeSidecarFileContents(final RecordFileItem recordFileItem, final int remaining) {
+        return recordFileItem.toBuilder()
+                .clearSidecarFileContents()
+                .addAllSidecarFileContents(
+                        recordFileItem.getSidecarFileContentsList().subList(0, remaining))
+                .build();
+    }
+
+    private static Stream<Arguments> sidecarNotProcessedArgumentsProvider() {
+        return Stream.of(Arguments.of(false, Set.of()), Arguments.of(true, Set.of(SidecarType.CONTRACT_ACTION)));
     }
 
     private static Stream<Arguments> readTestArgumentsProvider() {
