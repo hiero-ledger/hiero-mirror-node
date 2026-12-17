@@ -48,9 +48,7 @@ public final class SimulateContext {
      * anchor has one, including the numbers skipped between two simulated blocks.
      */
     public Bytes32 blockHash(final long blockNumber) {
-        final var numberBytes = Longs.toByteArray(blockNumber);
-        final var concatenated = com.google.common.primitives.Bytes.concat(anchorHash, numberBytes);
-        return Bytes32.wrap(SignatureUtils.keccak256(concatenated));
+        return Bytes32.wrap(SignatureUtils.keccak256(anchorHash, Longs.toByteArray(blockNumber)));
     }
 
     public boolean isSimulatedBlock(final long blockNumber) {

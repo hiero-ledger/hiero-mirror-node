@@ -27,9 +27,11 @@ public class SimulateBlockStateCall {
 
     @JsonSetter(nulls = Nulls.AS_EMPTY)
     @Size(min = 1, max = MAX_CALLS)
-    private List<@NotNull @Valid ContractCallRequest> calls = List.of();
+    @Valid
+    private List<@NotNull ContractCallRequest> calls = List.of();
 
     @JsonSetter(nulls = Nulls.AS_EMPTY)
     @Size(max = ContractCallRequest.STATE_OVERRIDES_MAX_SIZE)
-    private List<@NotNull @Valid StateOverride> stateOverrides = List.of();
+    @Valid
+    private List<@NotNull StateOverride> stateOverrides = List.of();
 }

@@ -26,7 +26,8 @@ public class SimulateRequest {
 
     @JsonSetter(nulls = Nulls.AS_EMPTY)
     @Size(min = 1, max = MAX_BLOCK_STATE_CALLS)
-    private List<@NotNull @Valid SimulateBlockStateCall> blockStateCalls = List.of();
+    @Valid
+    private List<@NotNull SimulateBlockStateCall> blockStateCalls = List.of();
 
     private boolean traceTransfers;
 }

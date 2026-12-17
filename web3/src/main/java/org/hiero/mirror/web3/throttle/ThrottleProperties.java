@@ -27,7 +27,8 @@ public class ThrottleProperties {
     private long gasPerSecond = 7_500_000_000L;
 
     @NotNull
-    private List<@Valid RequestProperties> request = List.of();
+    @Valid
+    private List<RequestProperties> request = List.of();
 
     @Min(1)
     private long requestsPerSecond = 500;

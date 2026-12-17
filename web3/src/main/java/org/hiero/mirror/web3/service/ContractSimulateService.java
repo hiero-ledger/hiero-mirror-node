@@ -201,7 +201,7 @@ public class ContractSimulateService extends ContractCallService {
     // Derived from the call's inputs and its position, so it differs between calls.
     private String syntheticTransactionHash(
             final ContractExecutionParameters params, final long blockNumber, final long transactionIndex) {
-        final var seed = com.google.common.primitives.Bytes.concat(
+        final var seed = SignatureUtils.keccak256(
                 params.getSender().getBytes().toArrayUnsafe(),
                 params.getReceiver().getBytes().toArrayUnsafe(),
                 Longs.toByteArray(params.getValue()),
@@ -209,7 +209,7 @@ public class ContractSimulateService extends ContractCallService {
                 params.getCallData(),
                 Longs.toByteArray(blockNumber),
                 Longs.toByteArray(transactionIndex));
-        return ByteUtils.wrapToWordSize(SignatureUtils.keccak256(seed));
+        return ByteUtils.wrapToWordSize(seed);
     }
 
     private SimulateCallError toCallError(final MirrorEvmTransactionException e, final String returnData) {
