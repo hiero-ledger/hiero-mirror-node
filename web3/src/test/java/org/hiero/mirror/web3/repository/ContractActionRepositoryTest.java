@@ -9,7 +9,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.hiero.mirror.common.domain.contract.ContractAction;
 import org.hiero.mirror.web3.Web3IntegrationTest;
+import org.hiero.mirror.web3.repository.projections.PrestateAction;
 import org.junit.jupiter.api.Test;
 
 @RequiredArgsConstructor
@@ -60,7 +62,7 @@ class ContractActionRepositoryTest extends Web3IntegrationTest {
     }
 
     @Test
-    void findByConsensusTimestampAndPayerAccountIdOrderByIndexAscReturnsActionsSortedByIndex() {
+    void findPrestateActionsReturnsActionsSortedByIndex() {
         final var timestamp = domainBuilder.timestamp();
         final var payerAccountId = domainBuilder.entityId();
         // Persist out of order on purpose so the ordering must come from the query.
@@ -87,8 +89,16 @@ class ContractActionRepositoryTest extends Web3IntegrationTest {
                 .customize(a -> a.consensusTimestamp(timestamp).index(3))
                 .persist();
 
-        assertThat(contractActionRepository.findByConsensusTimestampAndPayerAccountIdOrderByIndexAsc(
-                        timestamp, payerAccountId))
-                .containsExactly(action0, action1, action2);
+        assertThat(contractActionRepository.findPrestateActions(timestamp, payerAccountId))
+                .containsExactly(prestateAction(action0), prestateAction(action1), prestateAction(action2));
+    }
+
+    private static PrestateAction prestateAction(final ContractAction action) {
+        return new PrestateAction(
+                action.getCaller(),
+                action.getRecipientAccount(),
+                action.getRecipientContract(),
+                action.getCallOperationType(),
+                action.getCallDepth());
     }
 }

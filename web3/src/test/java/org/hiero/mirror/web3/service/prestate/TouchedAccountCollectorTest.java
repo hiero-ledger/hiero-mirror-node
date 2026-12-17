@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package org.hiero.mirror.web3.service;
+package org.hiero.mirror.web3.service.prestate;
 
 import static com.hedera.services.stream.proto.CallOperationType.OP_CALL;
 import static com.hedera.services.stream.proto.CallOperationType.OP_CREATE;
 import static com.hedera.services.stream.proto.CallOperationType.OP_CREATE2;
-import static com.hedera.services.stream.proto.ContractAction.ResultDataCase.OUTPUT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.entry;
+import static org.hiero.mirror.common.domain.transaction.TransactionType.CONTRACTCALL;
+import static org.hiero.mirror.common.domain.transaction.TransactionType.ETHEREUMTRANSACTION;
 import static org.hiero.mirror.web3.utils.ByteUtils.ZERO_WORD;
 import static org.hiero.mirror.web3.utils.ByteUtils.wrapToWordSize;
 import static org.mockito.ArgumentMatchers.any;
@@ -19,28 +20,27 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.google.protobuf.ByteString;
 import com.hedera.services.stream.proto.CallOperationType;
-import com.hedera.services.stream.proto.ContractAction.ResultDataCase;
 import com.hederahashgraph.api.proto.java.ContractFunctionResult;
 import com.hederahashgraph.api.proto.java.ContractID;
+import com.hederahashgraph.api.proto.java.ContractLoginfo;
 import com.hederahashgraph.api.proto.java.ContractNonceInfo;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
-import java.util.Optional;
+import java.util.Map;
 import org.apache.tuweni.bytes.Bytes;
-import org.hiero.mirror.common.domain.contract.ContractAction;
-import org.hiero.mirror.common.domain.contract.ContractResult;
 import org.hiero.mirror.common.domain.contract.ContractStateChange;
 import org.hiero.mirror.common.domain.entity.EntityId;
-import org.hiero.mirror.common.domain.transaction.EthereumTransaction;
 import org.hiero.mirror.web3.common.TransactionHashParameter;
 import org.hiero.mirror.web3.controller.PrestateProperties;
 import org.hiero.mirror.web3.repository.ContractActionRepository;
 import org.hiero.mirror.web3.repository.ContractResultRepository;
 import org.hiero.mirror.web3.repository.ContractStateChangeRepository;
 import org.hiero.mirror.web3.repository.EthereumTransactionRepository;
-import org.hiero.mirror.web3.repository.TransactionRepository;
+import org.hiero.mirror.web3.repository.projections.PrestateAction;
+import org.hiero.mirror.web3.repository.projections.PrestateContractResult;
+import org.hiero.mirror.web3.repository.projections.PrestateEthereumTransaction;
 import org.hiero.mirror.web3.service.model.PrestateRequest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -81,163 +81,44 @@ final class TouchedAccountCollectorTest {
     @Mock
     private EthereumTransactionRepository ethereumTransactionRepository;
 
-    @Mock
-    private TransactionRepository transactionRepository;
-
     @InjectMocks
     private TouchedAccountCollector collector;
 
     @Test
     void collectAddsCallerAndRecipientsFromActions() {
         stubNoNonceSources();
-        when(contractActionRepository.findByConsensusTimestampAndPayerAccountIdOrderByIndexAsc(
-                        CONSENSUS_TIMESTAMP, PAYER))
-                .thenReturn(List.of(callAction(OP_CALL, 0, 0L, OUTPUT)));
+        stubActions(callAction(OP_CALL, 0));
 
         final var context = context(true, false);
         collector.collect(context);
 
         assertThat(context.getAccounts())
                 .containsExactlyInAnyOrder(CALLER.getId(), RECIPIENT_ACCOUNT.getId(), RECIPIENT_CONTRACT.getId());
-        assertThat(context.getBalanceTransfers()).isEmpty();
         assertThat(context.getNonceDeltas()).isEmpty();
     }
 
     @Test
     void collectIgnoresEmptyActionParticipants() {
         stubNoNonceSources();
-        when(contractActionRepository.findByConsensusTimestampAndPayerAccountIdOrderByIndexAsc(
-                        CONSENSUS_TIMESTAMP, PAYER))
-                .thenReturn(List.of(ContractAction.builder()
-                        .caller(EntityId.EMPTY)
-                        .recipientAccount(null)
-                        .recipientContract(EntityId.EMPTY)
-                        .callOperationType(OP_CALL.getNumber())
-                        .callDepth(0)
-                        .value(25L)
-                        .resultDataType(OUTPUT.getNumber())
-                        .build()));
+        stubActions(new PrestateAction(EntityId.EMPTY, null, EntityId.EMPTY, OP_CALL.getNumber(), 0));
 
         final var context = context(true, false);
         collector.collect(context);
 
         assertThat(context.getAccounts()).isEmpty();
-        assertThat(context.getBalanceTransfers()).isEmpty();
     }
 
     @Test
     void collectStopsWhenAccountCapIsReached() {
         stubNoNonceSources();
-        when(contractActionRepository.findByConsensusTimestampAndPayerAccountIdOrderByIndexAsc(
-                        CONSENSUS_TIMESTAMP, PAYER))
-                .thenReturn(List.of(
-                        callAction(OP_CALL, 0, 0L, OUTPUT),
-                        ContractAction.builder()
-                                .caller(SENDER)
-                                .recipientAccount(PAYER)
-                                .callOperationType(OP_CALL.getNumber())
-                                .build()));
+        stubActions(callAction(OP_CALL, 0), new PrestateAction(SENDER, PAYER, null, OP_CALL.getNumber(), 0));
 
         final var properties = new PrestateProperties();
         properties.setMaxTouchedAccounts(1);
-        final var context = context(properties, true, false);
+        final var context = context(properties, true, false, null);
         collector.collect(context);
 
         assertThat(context.getAccounts()).containsExactly(CALLER.getId());
-    }
-
-    @Test
-    void collectDoesNotApplyBalanceTransferWhenNotDiffMode() {
-        stubNoNonceSources();
-        when(contractActionRepository.findByConsensusTimestampAndPayerAccountIdOrderByIndexAsc(
-                        CONSENSUS_TIMESTAMP, PAYER))
-                .thenReturn(List.of(callAction(OP_CALL, 0, 25L, OUTPUT)));
-
-        final var context = context(false, false);
-        collector.collect(context);
-
-        assertThat(context.getBalanceTransfers()).isEmpty();
-    }
-
-    @Test
-    void collectAppliesBalanceTransferInDiffMode() {
-        stubNoNonceSources();
-        when(contractActionRepository.findByConsensusTimestampAndPayerAccountIdOrderByIndexAsc(
-                        CONSENSUS_TIMESTAMP, PAYER))
-                .thenReturn(List.of(callAction(OP_CALL, 0, 25L, OUTPUT)));
-
-        final var context = context(true, false);
-        collector.collect(context);
-
-        assertThat(context.getBalanceTransfers())
-                .containsEntry(CALLER.getId(), -25L)
-                .containsEntry(RECIPIENT_ACCOUNT.getId(), 25L)
-                .doesNotContainKey(RECIPIENT_CONTRACT.getId());
-    }
-
-    @Test
-    void collectPrefersRecipientContractWhenRecipientAccountIsEmpty() {
-        stubNoNonceSources();
-        when(contractActionRepository.findByConsensusTimestampAndPayerAccountIdOrderByIndexAsc(
-                        CONSENSUS_TIMESTAMP, PAYER))
-                .thenReturn(List.of(ContractAction.builder()
-                        .caller(CALLER)
-                        .recipientAccount(EntityId.EMPTY)
-                        .recipientContract(RECIPIENT_CONTRACT)
-                        .callOperationType(OP_CALL.getNumber())
-                        .value(10L)
-                        .resultDataType(OUTPUT.getNumber())
-                        .build()));
-
-        final var context = context(true, false);
-        collector.collect(context);
-
-        assertThat(context.getBalanceTransfers()).containsEntry(RECIPIENT_CONTRACT.getId(), 10L);
-    }
-
-    @ParameterizedTest
-    @EnumSource(
-            value = ResultDataCase.class,
-            names = {"REVERT_REASON", "ERROR"})
-    void collectSkipsBalanceTransferOnFailedResult(final ResultDataCase resultDataCase) {
-        stubNoNonceSources();
-        when(contractActionRepository.findByConsensusTimestampAndPayerAccountIdOrderByIndexAsc(
-                        CONSENSUS_TIMESTAMP, PAYER))
-                .thenReturn(List.of(callAction(OP_CALL, 0, 25L, resultDataCase)));
-
-        final var context = context(true, false);
-        collector.collect(context);
-
-        assertThat(context.getBalanceTransfers()).isEmpty();
-    }
-
-    @ParameterizedTest
-    @EnumSource(
-            value = CallOperationType.class,
-            names = {"OP_DELEGATECALL", "OP_STATICCALL"})
-    void collectSkipsBalanceTransferOnNonValueCall(final CallOperationType operationType) {
-        stubNoNonceSources();
-        when(contractActionRepository.findByConsensusTimestampAndPayerAccountIdOrderByIndexAsc(
-                        CONSENSUS_TIMESTAMP, PAYER))
-                .thenReturn(List.of(callAction(operationType, 0, 25L, OUTPUT)));
-
-        final var context = context(true, false);
-        collector.collect(context);
-
-        assertThat(context.getBalanceTransfers()).isEmpty();
-    }
-
-    @Test
-    void collectSkipsBalanceTransferWhenValueIsZero() {
-        stubNoNonceSources();
-        when(contractActionRepository.findByConsensusTimestampAndPayerAccountIdOrderByIndexAsc(
-                        CONSENSUS_TIMESTAMP, PAYER))
-                .thenReturn(List.of(callAction(OP_CALL, 0, 0L, OUTPUT)));
-
-        final var context = context(true, false);
-        collector.collect(context);
-
-        assertThat(context.getBalanceTransfers()).isEmpty();
     }
 
     @ParameterizedTest
@@ -246,9 +127,7 @@ final class TouchedAccountCollectorTest {
             names = {"OP_CREATE", "OP_CREATE2"})
     void collectAppliesCreateNonceDeltaForNestedCreate(final CallOperationType operationType) {
         stubNoNonceSources();
-        when(contractActionRepository.findByConsensusTimestampAndPayerAccountIdOrderByIndexAsc(
-                        CONSENSUS_TIMESTAMP, PAYER))
-                .thenReturn(List.of(callAction(operationType, 1, 0L, OUTPUT)));
+        stubActions(callAction(operationType, 1));
 
         final var context = context(false, false);
         collector.collect(context);
@@ -260,9 +139,7 @@ final class TouchedAccountCollectorTest {
     @ValueSource(ints = {0, -1})
     void collectDoesNotApplyCreateNonceDeltaForNonPositiveDepth(final int callDepth) {
         stubNoNonceSources();
-        when(contractActionRepository.findByConsensusTimestampAndPayerAccountIdOrderByIndexAsc(
-                        CONSENSUS_TIMESTAMP, PAYER))
-                .thenReturn(List.of(callAction(OP_CREATE, callDepth, 0L, OUTPUT)));
+        stubActions(callAction(OP_CREATE, callDepth));
 
         final var context = context(false, false);
         collector.collect(context);
@@ -273,9 +150,7 @@ final class TouchedAccountCollectorTest {
     @Test
     void collectDoesNotApplyCreateNonceDeltaForCall() {
         stubNoNonceSources();
-        when(contractActionRepository.findByConsensusTimestampAndPayerAccountIdOrderByIndexAsc(
-                        CONSENSUS_TIMESTAMP, PAYER))
-                .thenReturn(List.of(callAction(OP_CALL, 1, 0L, OUTPUT)));
+        stubActions(callAction(OP_CALL, 1));
 
         final var context = context(false, false);
         collector.collect(context);
@@ -286,14 +161,7 @@ final class TouchedAccountCollectorTest {
     @Test
     void collectDoesNotApplyCreateNonceDeltaWhenCallerIsEmpty() {
         stubNoNonceSources();
-        when(contractActionRepository.findByConsensusTimestampAndPayerAccountIdOrderByIndexAsc(
-                        CONSENSUS_TIMESTAMP, PAYER))
-                .thenReturn(List.of(ContractAction.builder()
-                        .caller(EntityId.EMPTY)
-                        .callOperationType(OP_CREATE2.getNumber())
-                        .callDepth(1)
-                        .resultDataType(OUTPUT.getNumber())
-                        .build()));
+        stubActions(new PrestateAction(EntityId.EMPTY, null, null, OP_CREATE2.getNumber(), 1));
 
         final var context = context(false, false);
         collector.collect(context);
@@ -314,7 +182,7 @@ final class TouchedAccountCollectorTest {
     }
 
     @Test
-    void collectLoadsAllStateChangesWhenNotDiffMode() {
+    void collectLoadsAllStateChangesWithoutPostStorageWhenNotDiffMode() {
         stubNoActions();
         stubNoNonceSources();
         when(contractStateChangeRepository.findByConsensusTimestamp(CONSENSUS_TIMESTAMP, -1L, new byte[0], 5000))
@@ -325,8 +193,7 @@ final class TouchedAccountCollectorTest {
 
         assertThat(context.getPreStorageByContract().get(RECIPIENT_CONTRACT.getId()))
                 .containsEntry(wrapToWordSize(STORAGE_SLOT), wrapToWordSize(VALUE_READ));
-        assertThat(context.getPostStorageByContract().get(RECIPIENT_CONTRACT.getId()))
-                .containsEntry(wrapToWordSize(STORAGE_SLOT), wrapToWordSize(VALUE_WRITTEN));
+        assertThat(context.getPostStorageByContract()).isEmpty();
         assertThat(context.getAccounts()).contains(RECIPIENT_CONTRACT.getId());
         verify(contractStateChangeRepository, never())
                 .findModifiedByConsensusTimestamp(anyLong(), anyLong(), any(), anyInt());
@@ -343,7 +210,10 @@ final class TouchedAccountCollectorTest {
         final var context = context(true, true);
         collector.collect(context);
 
-        assertThat(context.getPreStorageByContract()).containsKey(RECIPIENT_CONTRACT.getId());
+        assertThat(context.getPreStorageByContract().get(RECIPIENT_CONTRACT.getId()))
+                .containsExactly(entry(wrapToWordSize(STORAGE_SLOT), wrapToWordSize(VALUE_READ)));
+        assertThat(context.getPostStorageByContract().get(RECIPIENT_CONTRACT.getId()))
+                .containsExactly(entry(wrapToWordSize(STORAGE_SLOT), wrapToWordSize(VALUE_WRITTEN)));
         verify(contractStateChangeRepository, never()).findByConsensusTimestamp(anyLong(), anyLong(), any(), anyInt());
     }
 
@@ -354,13 +224,16 @@ final class TouchedAccountCollectorTest {
         final var zeroReadSlot = new byte[] {0x02};
         final var readOnlySlot = new byte[] {0x03};
         final var zeroWrittenSlot = new byte[] {0x04};
-        when(contractStateChangeRepository.findByConsensusTimestamp(CONSENSUS_TIMESTAMP, -1L, new byte[0], 5000))
+        final var nullReadSlot = new byte[] {0x05};
+        when(contractStateChangeRepository.findModifiedByConsensusTimestamp(
+                        CONSENSUS_TIMESTAMP, -1L, new byte[0], 5000))
                 .thenReturn(List.of(
                         stateChange(zeroReadSlot, new byte[0], VALUE_WRITTEN),
                         stateChange(readOnlySlot, VALUE_READ, null),
-                        stateChange(zeroWrittenSlot, VALUE_READ, new byte[] {0, 0})));
+                        stateChange(zeroWrittenSlot, VALUE_READ, new byte[] {0, 0}),
+                        stateChange(nullReadSlot, null, VALUE_WRITTEN)));
 
-        final var context = context(false, true);
+        final var context = context(true, true);
         collector.collect(context);
 
         assertThat(context.getPreStorageByContract().get(RECIPIENT_CONTRACT.getId()))
@@ -371,7 +244,8 @@ final class TouchedAccountCollectorTest {
         assertThat(context.getPostStorageByContract().get(RECIPIENT_CONTRACT.getId()))
                 .containsExactly(
                         entry(wrapToWordSize(zeroReadSlot), wrapToWordSize(VALUE_WRITTEN)),
-                        entry(wrapToWordSize(zeroWrittenSlot), ZERO_WORD));
+                        entry(wrapToWordSize(zeroWrittenSlot), ZERO_WORD),
+                        entry(wrapToWordSize(nullReadSlot), wrapToWordSize(VALUE_WRITTEN)));
     }
 
     @Test
@@ -393,7 +267,7 @@ final class TouchedAccountCollectorTest {
                         .valueWritten(VALUE_WRITTEN)
                         .build()));
 
-        final var context = context(properties, true, true);
+        final var context = context(properties, true, true, null);
         collector.collect(context);
 
         assertThat(context.getPreStorageByContract()).containsKeys(RECIPIENT_CONTRACT.getId(), CALLER.getId());
@@ -414,7 +288,7 @@ final class TouchedAccountCollectorTest {
                         CONSENSUS_TIMESTAMP, last.getContractId(), last.getSlot(), 2))
                 .thenReturn(List.of(stateChange(VALUE_READ, VALUE_WRITTEN)));
 
-        final var context = context(properties, true, true);
+        final var context = context(properties, true, true, null);
         collector.collect(context);
 
         verify(contractStateChangeRepository, times(2))
@@ -422,46 +296,23 @@ final class TouchedAccountCollectorTest {
     }
 
     @Test
-    void collectMarksSuccessfulCryptoCreateChildrenAsCreated() {
-        stubNoActions();
-        when(transactionRepository.findSuccessfulCryptoCreateChildEntityIds(CONSENSUS_TIMESTAMP, PAYER.getId()))
-                .thenReturn(Arrays.asList(RECIPIENT_ACCOUNT.getId(), null, 0L));
-        when(contractResultRepository.findByConsensusTimestampAndContractId(CONSENSUS_TIMESTAMP, CONTRACT_ID))
-                .thenReturn(Optional.empty());
-
-        final var context = context(false, false);
-        collector.collect(context);
-
-        assertThat(context.getCreatedIds()).containsExactly(RECIPIENT_ACCOUNT.getId());
-        assertThat(context.getAccounts()).containsExactly(RECIPIENT_ACCOUNT.getId());
-        assertThat(context.getPostNonces()).containsEntry(RECIPIENT_ACCOUNT.getId(), 0L);
-    }
-
-    @Test
     void collectDoesNothingWhenContractResultIsMissing() {
         stubNoActions();
-        when(transactionRepository.findSuccessfulCryptoCreateChildEntityIds(CONSENSUS_TIMESTAMP, PAYER.getId()))
-                .thenReturn(List.of());
-        when(contractResultRepository.findByConsensusTimestampAndContractId(CONSENSUS_TIMESTAMP, CONTRACT_ID))
-                .thenReturn(Optional.empty());
+        stubNoNonceSources();
 
         final var context = context(false, false);
         collector.collect(context);
 
         assertThat(context.getAccounts()).isEmpty();
-        verify(ethereumTransactionRepository, never()).findByConsensusTimestampAndPayerAccountId(anyLong(), any());
+        verify(ethereumTransactionRepository, never()).findPrestateTransaction(anyLong(), any());
         verify(authorizationExtractor, never()).extractSigners(any(), any());
     }
 
     @Test
     void collectAddsSenderAndCreatedContractIds() {
         stubNoActions();
-        when(transactionRepository.findSuccessfulCryptoCreateChildEntityIds(CONSENSUS_TIMESTAMP, PAYER.getId()))
-                .thenReturn(List.of());
-        when(contractResultRepository.findByConsensusTimestampAndContractId(CONSENSUS_TIMESTAMP, CONTRACT_ID))
-                .thenReturn(Optional.of(contractResult(SENDER, PAYER, List.of(CREATED_CONTRACT.getId()), new byte[0])));
-        when(ethereumTransactionRepository.findByConsensusTimestampAndPayerAccountId(CONSENSUS_TIMESTAMP, PAYER))
-                .thenReturn(Optional.empty());
+        stubContractResult(
+                contractResult(SENDER, PAYER, Arrays.asList(CREATED_CONTRACT.getId(), null, 0L), new byte[0]));
 
         final var context = context(false, false);
         collector.collect(context);
@@ -472,28 +323,90 @@ final class TouchedAccountCollectorTest {
     }
 
     @Test
+    void collectIgnoresNullCreatedContractIds() {
+        stubNoActions();
+        stubContractResult(contractResult(SENDER, EntityId.EMPTY, null, new byte[0]));
+
+        final var context = context(false, false);
+        collector.collect(context);
+
+        assertThat(context.getAccounts()).containsExactly(SENDER.getId());
+        assertThat(context.getCreatedIds()).isEmpty();
+    }
+
+    @Test
     void collectAppliesFunctionResultContractNonces() {
         stubNoActions();
-        stubNoCryptoCreates();
-        when(contractResultRepository.findByConsensusTimestampAndContractId(CONSENSUS_TIMESTAMP, CONTRACT_ID))
-                .thenReturn(Optional.of(contractResult(
-                        SENDER, EntityId.EMPTY, List.of(), createdContractNonceFunctionResult(CREATED_CONTRACT, 7L))));
+        stubContractResult(contractResult(
+                SENDER, EntityId.EMPTY, List.of(), createdContractNonceFunctionResult(CREATED_CONTRACT, 7L)));
 
         final var context = context(false, false);
         collector.collect(context);
 
         assertThat(context.getAccounts()).contains(CREATED_CONTRACT.getId());
         assertThat(context.getPostNonces()).containsEntry(CREATED_CONTRACT.getId(), 7L);
-        verify(ethereumTransactionRepository, never()).findByConsensusTimestampAndPayerAccountId(anyLong(), any());
+        verify(ethereumTransactionRepository, never()).findPrestateTransaction(anyLong(), any());
+    }
+
+    @Test
+    void collectAppliesContractNoncesAndSkipsOtherFunctionResultFields() {
+        stubNoActions();
+        final var otherContract = EntityId.of(3002L);
+        final var functionResult = ContractFunctionResult.newBuilder()
+                .setContractCallResult(ByteString.copyFrom(new byte[] {1, 2, 3}))
+                .setBloom(ByteString.copyFrom(new byte[256]))
+                .addLogInfo(ContractLoginfo.newBuilder().setData(ByteString.copyFrom(new byte[] {4, 5})))
+                .addContractNonces(nonceInfo(CREATED_CONTRACT, 7L))
+                .setGasUsed(100L)
+                .addContractNonces(nonceInfo(otherContract, 2L))
+                .build()
+                .toByteArray();
+        stubContractResult(contractResult(SENDER, EntityId.EMPTY, List.of(), functionResult));
+
+        final var context = context(false, false);
+        collector.collect(context);
+
+        assertThat(context.getPostNonces())
+                .containsExactlyInAnyOrderEntriesOf(Map.of(CREATED_CONTRACT.getId(), 7L, otherContract.getId(), 2L));
+    }
+
+    @Test
+    void collectIgnoresMalformedFunctionResult() {
+        stubNoActions();
+        stubContractResult(contractResult(SENDER, EntityId.EMPTY, List.of(), new byte[] {(byte) 0xFF, 0x01}));
+
+        final var context = context(false, false);
+        collector.collect(context);
+
+        assertThat(context.getPostNonces()).isEmpty();
+        assertThat(context.getAccounts()).containsExactly(SENDER.getId());
+    }
+
+    @Test
+    void collectAppliesNoNonceOfTruncatedFunctionResult() {
+        stubNoActions();
+        final var functionResult = ContractFunctionResult.newBuilder()
+                .addContractNonces(nonceInfo(CREATED_CONTRACT, 1L))
+                .addContractNonces(nonceInfo(RECIPIENT_CONTRACT, 2L))
+                .build()
+                .toByteArray();
+        // The first contract nonce is intact and the second one is cut off
+        final var truncated = Arrays.copyOf(functionResult, functionResult.length - 1);
+        stubContractResult(contractResult(SENDER, EntityId.EMPTY, List.of(), truncated));
+
+        final var context = context(false, false);
+        collector.collect(context);
+
+        assertThat(context.getPostNonces()).isEmpty();
+        assertThat(context.getAccounts()).containsExactly(SENDER.getId());
     }
 
     @Test
     void collectIgnoresNullAndEmptyFunctionResult() {
         stubNoActions();
-        stubNoCryptoCreates();
-        when(contractResultRepository.findByConsensusTimestampAndContractId(CONSENSUS_TIMESTAMP, CONTRACT_ID))
-                .thenReturn(Optional.of(contractResult(SENDER, EntityId.EMPTY, List.of(), null)))
-                .thenReturn(Optional.of(contractResult(SENDER, EntityId.EMPTY, List.of(), new byte[0])));
+        when(contractResultRepository.findPrestateResult(CONSENSUS_TIMESTAMP, CONTRACT_ID))
+                .thenReturn(contractResult(SENDER, EntityId.EMPTY, List.of(), null))
+                .thenReturn(contractResult(SENDER, EntityId.EMPTY, List.of(), new byte[0]));
 
         final var nullResultContext = context(false, false);
         collector.collect(nullResultContext);
@@ -507,15 +420,13 @@ final class TouchedAccountCollectorTest {
     @Test
     void collectIgnoresEmptyContractIdInFunctionResultNonces() {
         stubNoActions();
-        stubNoCryptoCreates();
         final var functionResult = ContractFunctionResult.newBuilder()
                 .addContractNonces(ContractNonceInfo.newBuilder()
                         .setContractId(ContractID.getDefaultInstance())
                         .setNonce(3L))
                 .build()
                 .toByteArray();
-        when(contractResultRepository.findByConsensusTimestampAndContractId(CONSENSUS_TIMESTAMP, CONTRACT_ID))
-                .thenReturn(Optional.of(contractResult(SENDER, EntityId.EMPTY, List.of(), functionResult)));
+        stubContractResult(contractResult(SENDER, EntityId.EMPTY, List.of(), functionResult));
 
         final var context = context(false, false);
         collector.collect(context);
@@ -527,11 +438,9 @@ final class TouchedAccountCollectorTest {
     @Test
     void collectDoesNotApplyEthereumSenderWhenEthTxIsMissing() {
         stubNoActions();
-        stubNoCryptoCreates();
-        when(contractResultRepository.findByConsensusTimestampAndContractId(CONSENSUS_TIMESTAMP, CONTRACT_ID))
-                .thenReturn(Optional.of(contractResult(SENDER, PAYER, List.of(), new byte[0])));
-        when(ethereumTransactionRepository.findByConsensusTimestampAndPayerAccountId(CONSENSUS_TIMESTAMP, PAYER))
-                .thenReturn(Optional.empty());
+        stubContractResult(contractResult(SENDER, PAYER, List.of(), new byte[0]));
+        when(ethereumTransactionRepository.findPrestateTransaction(CONSENSUS_TIMESTAMP, PAYER))
+                .thenReturn(null);
 
         final var context = context(false, false);
         collector.collect(context);
@@ -541,14 +450,41 @@ final class TouchedAccountCollectorTest {
     }
 
     @Test
+    void collectSkipsEthereumLookupForKnownNonEthereumTransaction() {
+        stubNoActions();
+        stubContractResult(contractResult(SENDER, PAYER, List.of(), new byte[0]));
+
+        final var context = context(new PrestateProperties(), false, false, CONTRACTCALL.getProtoId());
+        collector.collect(context);
+
+        assertThat(context.getNonceDeltas()).isEmpty();
+        verify(ethereumTransactionRepository, never()).findPrestateTransaction(anyLong(), any());
+        verify(authorizationExtractor, never()).extractSigners(any(), any());
+    }
+
+    @Test
+    void collectAppliesEthereumSenderNonceForKnownEthereumTransaction() {
+        stubNoActions();
+        final var ethereumTransaction = new PrestateEthereumTransaction(9L, null, null);
+        stubContractResult(contractResult(SENDER, PAYER, List.of(), new byte[0]));
+        when(ethereumTransactionRepository.findPrestateTransaction(CONSENSUS_TIMESTAMP, PAYER))
+                .thenReturn(ethereumTransaction);
+
+        final var context = context(new PrestateProperties(), false, false, ETHEREUMTRANSACTION.getProtoId());
+        collector.collect(context);
+
+        assertThat(context.getNonceDeltas()).containsEntry(SENDER.getId(), 1L);
+        assertThat(context.getPostNonces()).containsEntry(SENDER.getId(), 10L);
+        verify(authorizationExtractor).extractSigners(context, ethereumTransaction);
+    }
+
+    @Test
     void collectAppliesEthereumSenderNonceAndExtractsAuthorizations() {
         stubNoActions();
-        stubNoCryptoCreates();
-        final var ethereumTransaction = EthereumTransaction.builder().nonce(9L).build();
-        when(contractResultRepository.findByConsensusTimestampAndContractId(CONSENSUS_TIMESTAMP, CONTRACT_ID))
-                .thenReturn(Optional.of(contractResult(SENDER, PAYER, List.of(), new byte[0])));
-        when(ethereumTransactionRepository.findByConsensusTimestampAndPayerAccountId(CONSENSUS_TIMESTAMP, PAYER))
-                .thenReturn(Optional.of(ethereumTransaction));
+        final var ethereumTransaction = new PrestateEthereumTransaction(9L, null, null);
+        stubContractResult(contractResult(SENDER, PAYER, List.of(), new byte[0]));
+        when(ethereumTransactionRepository.findPrestateTransaction(CONSENSUS_TIMESTAMP, PAYER))
+                .thenReturn(ethereumTransaction);
 
         final var context = context(false, false);
         collector.collect(context);
@@ -561,13 +497,9 @@ final class TouchedAccountCollectorTest {
     @Test
     void collectAppliesSenderDeltaWhenEthNonceIsNull() {
         stubNoActions();
-        stubNoCryptoCreates();
-        final var ethereumTransaction =
-                EthereumTransaction.builder().nonce(null).build();
-        when(contractResultRepository.findByConsensusTimestampAndContractId(CONSENSUS_TIMESTAMP, CONTRACT_ID))
-                .thenReturn(Optional.of(contractResult(SENDER, PAYER, List.of(), new byte[0])));
-        when(ethereumTransactionRepository.findByConsensusTimestampAndPayerAccountId(CONSENSUS_TIMESTAMP, PAYER))
-                .thenReturn(Optional.of(ethereumTransaction));
+        stubContractResult(contractResult(SENDER, PAYER, List.of(), new byte[0]));
+        when(ethereumTransactionRepository.findPrestateTransaction(CONSENSUS_TIMESTAMP, PAYER))
+                .thenReturn(new PrestateEthereumTransaction(null, null, null));
 
         final var context = context(false, false);
         collector.collect(context);
@@ -580,12 +512,10 @@ final class TouchedAccountCollectorTest {
     @Test
     void collectDoesNotApplyEthereumSenderNonceWhenSenderIsEmpty() {
         stubNoActions();
-        stubNoCryptoCreates();
-        final var ethereumTransaction = EthereumTransaction.builder().nonce(4L).build();
-        when(contractResultRepository.findByConsensusTimestampAndContractId(CONSENSUS_TIMESTAMP, CONTRACT_ID))
-                .thenReturn(Optional.of(contractResult(EntityId.EMPTY, PAYER, List.of(), new byte[0])));
-        when(ethereumTransactionRepository.findByConsensusTimestampAndPayerAccountId(CONSENSUS_TIMESTAMP, PAYER))
-                .thenReturn(Optional.of(ethereumTransaction));
+        final var ethereumTransaction = new PrestateEthereumTransaction(4L, null, null);
+        stubContractResult(contractResult(EntityId.EMPTY, PAYER, List.of(), new byte[0]));
+        when(ethereumTransactionRepository.findPrestateTransaction(CONSENSUS_TIMESTAMP, PAYER))
+                .thenReturn(ethereumTransaction);
 
         final var context = context(false, false);
         collector.collect(context);
@@ -595,52 +525,45 @@ final class TouchedAccountCollectorTest {
         verify(authorizationExtractor).extractSigners(context, ethereumTransaction);
     }
 
+    private void stubActions(final PrestateAction... actions) {
+        when(contractActionRepository.findPrestateActions(CONSENSUS_TIMESTAMP, PAYER))
+                .thenReturn(List.of(actions));
+    }
+
     private void stubNoActions() {
-        when(contractActionRepository.findByConsensusTimestampAndPayerAccountIdOrderByIndexAsc(
-                        CONSENSUS_TIMESTAMP, PAYER))
-                .thenReturn(List.of());
+        stubActions();
+    }
+
+    private void stubContractResult(final PrestateContractResult contractResult) {
+        when(contractResultRepository.findPrestateResult(CONSENSUS_TIMESTAMP, CONTRACT_ID))
+                .thenReturn(contractResult);
     }
 
     private void stubNoNonceSources() {
-        stubNoCryptoCreates();
-        when(contractResultRepository.findByConsensusTimestampAndContractId(CONSENSUS_TIMESTAMP, CONTRACT_ID))
-                .thenReturn(Optional.empty());
-    }
-
-    private void stubNoCryptoCreates() {
-        when(transactionRepository.findSuccessfulCryptoCreateChildEntityIds(CONSENSUS_TIMESTAMP, PAYER.getId()))
-                .thenReturn(List.of());
+        when(contractResultRepository.findPrestateResult(CONSENSUS_TIMESTAMP, CONTRACT_ID))
+                .thenReturn(null);
     }
 
     private static PrestateContext context(final boolean diffMode, final boolean storage) {
-        return context(new PrestateProperties(), diffMode, storage);
+        return context(new PrestateProperties(), diffMode, storage, null);
     }
 
     private static PrestateContext context(
-            final PrestateProperties properties, final boolean diffMode, final boolean storage) {
+            final PrestateProperties properties,
+            final boolean diffMode,
+            final boolean storage,
+            final Integer transactionType) {
         return new PrestateContext(
                 properties,
                 CONSENSUS_TIMESTAMP,
                 CONTRACT_ID,
                 PAYER.getId(),
-                new PrestateRequest(
-                        new TransactionHashParameter(Bytes.repeat((byte) 1, 32)), diffMode, false, storage));
+                new PrestateRequest(new TransactionHashParameter(Bytes.repeat((byte) 1, 32)), diffMode, false, storage),
+                transactionType);
     }
 
-    private static ContractAction callAction(
-            final CallOperationType operationType,
-            final int callDepth,
-            final long value,
-            final ResultDataCase resultDataCase) {
-        return ContractAction.builder()
-                .caller(CALLER)
-                .recipientAccount(RECIPIENT_ACCOUNT)
-                .recipientContract(RECIPIENT_CONTRACT)
-                .callOperationType(operationType.getNumber())
-                .callDepth(callDepth)
-                .value(value)
-                .resultDataType(resultDataCase.getNumber())
-                .build();
+    private static PrestateAction callAction(final CallOperationType operationType, final int callDepth) {
+        return new PrestateAction(CALLER, RECIPIENT_ACCOUNT, RECIPIENT_CONTRACT, operationType.getNumber(), callDepth);
     }
 
     private static ContractStateChange stateChange(final byte[] valueRead, final byte[] valueWritten) {
@@ -657,29 +580,28 @@ final class TouchedAccountCollectorTest {
                 .build();
     }
 
-    private static ContractResult contractResult(
+    private static PrestateContractResult contractResult(
             final EntityId senderId,
             final EntityId payerAccountId,
             final List<Long> createdContractIds,
             final byte[] functionResult) {
-        return ContractResult.builder()
-                .consensusTimestamp(CONSENSUS_TIMESTAMP)
-                .senderId(senderId)
-                .payerAccountId(payerAccountId)
-                .createdContractIds(new ArrayList<>(createdContractIds))
-                .functionResult(functionResult)
-                .build();
+        return new PrestateContractResult(payerAccountId, senderId, createdContractIds, functionResult);
     }
 
     private static byte[] createdContractNonceFunctionResult(final EntityId contractId, final long nonce) {
         return ContractFunctionResult.newBuilder()
-                .addContractNonces(ContractNonceInfo.newBuilder()
-                        .setContractId(ContractID.newBuilder()
-                                .setShardNum(contractId.getShard())
-                                .setRealmNum(contractId.getRealm())
-                                .setContractNum(contractId.getNum()))
-                        .setNonce(nonce))
+                .addContractNonces(nonceInfo(contractId, nonce))
                 .build()
                 .toByteArray();
+    }
+
+    private static ContractNonceInfo nonceInfo(final EntityId contractId, final long nonce) {
+        return ContractNonceInfo.newBuilder()
+                .setContractId(ContractID.newBuilder()
+                        .setShardNum(contractId.getShard())
+                        .setRealmNum(contractId.getRealm())
+                        .setContractNum(contractId.getNum()))
+                .setNonce(nonce)
+                .build();
     }
 }

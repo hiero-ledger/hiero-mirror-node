@@ -2,7 +2,11 @@
 
 package org.hiero.mirror.web3.controller;
 
+import static org.hamcrest.Matchers.anEmptyMap;
+import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.hasEntry;
 import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.nullValue;
 import static org.hiero.mirror.common.domain.transaction.TransactionType.CONTRACTCALL;
 import static org.hiero.mirror.common.domain.transaction.TransactionType.CRYPTOTRANSFER;
 import static org.hiero.mirror.common.util.CommonUtils.instant;
@@ -43,7 +47,7 @@ import org.hiero.mirror.web3.common.TransactionHashParameter;
 import org.hiero.mirror.web3.common.TransactionIdOrHashParameter;
 import org.hiero.mirror.web3.common.TransactionIdParameter;
 import org.hiero.mirror.web3.exception.ThrottleException;
-import org.hiero.mirror.web3.service.PrestateService;
+import org.hiero.mirror.web3.service.prestate.PrestateService;
 import org.hiero.mirror.web3.utils.TransactionProviderEnum;
 import org.hiero.mirror.web3.viewmodel.GenericErrorResponse;
 import org.junit.jupiter.api.AfterEach;
@@ -232,7 +236,20 @@ final class PrestateControllerTest extends Web3IntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"deflate", "identity", "br", ""})
+    @ValueSource(
+            strings = {
+                "deflate",
+                "identity",
+                "br",
+                "",
+                "*",
+                "x-gzip",
+                "gzip;q=0",
+                "gzip;q=0.0",
+                "gzip; Q=0.000",
+                "gzip;q=abc",
+                "br, gzip;q=0"
+            })
     void rejectsWhenAcceptEncodingIsNotGzip(final String acceptEncoding) throws Exception {
         final var transactionIdOrHash = persistTransaction(TransactionProviderEnum.CONTRACT_CALL);
         final String param = switch (transactionIdOrHash) {
@@ -247,6 +264,37 @@ final class PrestateControllerTest extends Web3IntegrationTest {
                 .andExpect(status().isNotAcceptable())
                 .andExpect(responseBody(
                         new GenericErrorResponse(NOT_ACCEPTABLE.getReasonPhrase(), MISSING_GZIP_HEADER_MESSAGE)));
+    }
+
+    @Test
+    void rejectsWhenAcceptEncodingIsMissing() throws Exception {
+        final var transactionIdOrHash = persistTransaction(TransactionProviderEnum.CONTRACT_CALL);
+        final String param = switch (transactionIdOrHash) {
+            case TransactionHashParameter hashParameter -> hashParameter.hash().toHexString();
+            case TransactionIdParameter transactionIdParameter ->
+                transactionIdString(transactionIdParameter.payerAccountId(), transactionIdParameter.validStart());
+        };
+
+        mockMvc.perform(get(PRESTATE_URI, param).contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isNotAcceptable())
+                .andExpect(responseBody(
+                        new GenericErrorResponse(NOT_ACCEPTABLE.getReasonPhrase(), MISSING_GZIP_HEADER_MESSAGE)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"gzip", "GZIP", "gzip, deflate, br", "br;q=1.0, gzip;q=0.8", "gzip; q=0.001", "gzip;q=1"})
+    void acceptsWhenAcceptEncodingIncludesGzip(final String acceptEncoding) throws Exception {
+        final var transactionIdOrHash = persistTransaction(TransactionProviderEnum.CONTRACT_CALL);
+        final String param = switch (transactionIdOrHash) {
+            case TransactionHashParameter hashParameter -> hashParameter.hash().toHexString();
+            case TransactionIdParameter transactionIdParameter ->
+                transactionIdString(transactionIdParameter.payerAccountId(), transactionIdParameter.validStart());
+        };
+
+        mockMvc.perform(get(PRESTATE_URI, param)
+                        .header(HttpHeaders.ACCEPT_ENCODING, acceptEncoding)
+                        .contentType(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk());
     }
 
     @ParameterizedTest
@@ -345,6 +393,58 @@ final class PrestateControllerTest extends Web3IntegrationTest {
         mockMvc.perform(prestateRequest(transactionIdString(payerAccountId, instant(validStartNs))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.pre[*].address", hasItem(HEX_PREFIX + bytesToHex(payerAddress))));
+    }
+
+    @Test
+    void prestateSerializesUnchangedFieldsAsNullAndStorageAsEmpty() throws Exception {
+        final var payerAccountId = domainBuilder.entityId();
+        final var contractId = domainBuilder.entityId();
+        final var validStartNs = domainBuilder.timestamp();
+        final var createdTimestamp = validStartNs - 10L;
+        final var consensusTimestamp = validStartNs + 1_000L;
+        final var payerEvmAddress = domainBuilder.evmAddress();
+
+        persistTouchedAccount(payerAccountId, createdTimestamp, payerEvmAddress, EntityType.ACCOUNT);
+        persistTouchedAccount(contractId, createdTimestamp, domainBuilder.evmAddress(), EntityType.CONTRACT);
+        persistBalances(payerAccountId, createdTimestamp);
+        persistContractExecution(payerAccountId, contractId, consensusTimestamp);
+        domainBuilder
+                .cryptoTransfer()
+                .customize(transfer -> transfer.amount(-20L)
+                        .consensusTimestamp(consensusTimestamp)
+                        .entityId(payerAccountId.getId()))
+                .persist();
+        domainBuilder
+                .transaction()
+                .customize(transaction -> transaction
+                        .consensusTimestamp(consensusTimestamp)
+                        .entityId(contractId)
+                        .nonce(0)
+                        .parentConsensusTimestamp(null)
+                        .payerAccountId(payerAccountId)
+                        .scheduled(false)
+                        .type(CONTRACTCALL.getProtoId())
+                        .validStartNs(validStartNs))
+                .persist();
+
+        // Only the payer's balance changed, so its code and nonce are serialized as null and its storage as empty
+        mockMvc.perform(prestateRequest(transactionIdString(payerAccountId, instant(validStartNs)))
+                        .queryParam("diff", "true"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.post.length()").value(1))
+                .andExpect(jsonPath("$.post[0].address").value(HEX_PREFIX + bytesToHex(payerEvmAddress)))
+                .andExpect(jsonPath("$.post[0].balance").value(80))
+                .andExpect(jsonPath("$.post[0]", hasEntry(equalTo("code"), nullValue())))
+                .andExpect(jsonPath("$.post[0]", hasEntry(equalTo("nonce"), nullValue())))
+                .andExpect(jsonPath("$.post[0].storage", anEmptyMap()))
+                .andExpect(jsonPath("$.pre[0].storage", anEmptyMap()));
+
+        // Both the account and the contract, whose storage is not requested, report an empty storage
+        mockMvc.perform(prestateRequest(transactionIdString(payerAccountId, instant(validStartNs))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.pre.length()").value(2))
+                .andExpect(jsonPath("$.pre[0].storage", anEmptyMap()))
+                .andExpect(jsonPath("$.pre[1].storage", anEmptyMap()));
     }
 
     @Test

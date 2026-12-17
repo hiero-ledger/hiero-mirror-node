@@ -5,10 +5,10 @@ package org.hiero.mirror.web3.repository;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 
-import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.balance.AccountBalance;
 import org.hiero.mirror.common.domain.entity.Entity;
+import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.web3.Web3IntegrationTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -201,43 +201,190 @@ class AccountBalanceRepositoryTest extends Web3IntegrationTest {
     }
 
     @Test
-    void findHistoricalAccountBalancesUpToTimestampMatchesSingleAccountQuery() {
-        var treasuryAccount = systemEntity.treasuryAccount();
-        var treasuryBalance = domainBuilder
+    void findBalancesAroundTimestampMatchesSingleAccountQuery() {
+        final var treasuryAccount = systemEntity.treasuryAccount();
+        final var treasuryBalance = domainBuilder
                 .accountBalance()
                 .customize(ab -> ab.id(new AccountBalance.Id(domainBuilder.timestamp(), treasuryAccount)))
                 .persist();
-        long consensusTimestamp = treasuryBalance.getId().getConsensusTimestamp();
+        final long snapshotTimestamp = treasuryBalance.getId().getConsensusTimestamp();
 
-        var first = domainBuilder
+        final var first = domainBuilder
                 .accountBalance()
-                .customize(ab -> ab.id(new AccountBalance.Id(consensusTimestamp, domainBuilder.entityId()))
+                .customize(ab -> ab.id(new AccountBalance.Id(snapshotTimestamp, domainBuilder.entityId()))
                         .balance(100L))
                 .persist();
-        var second = domainBuilder
+        final var second = domainBuilder
                 .accountBalance()
-                .customize(ab -> ab.id(new AccountBalance.Id(consensusTimestamp, domainBuilder.entityId()))
+                .customize(ab -> ab.id(new AccountBalance.Id(snapshotTimestamp, domainBuilder.entityId()))
                         .balance(250L))
                 .persist();
-        persistCryptoTransfer(consensusTimestamp + 1, first);
+        final long consensusTimestamp = snapshotTimestamp + 10L;
+        persistCryptoTransfer(snapshotTimestamp + 1, first);
+        persistCryptoTransfer(snapshotTimestamp + 1, second);
+        // Transfers of the transaction itself only count towards the post balance
+        persistCryptoTransfer(consensusTimestamp, first);
+        // Transfers after the transaction are ignored
         persistCryptoTransfer(consensusTimestamp + 1, second);
 
-        long firstId = first.getId().getAccountId().getId();
-        long secondId = second.getId().getAccountId().getId();
-        long queryTimestamp = consensusTimestamp + 10L;
-        long treasuryAccountId = treasuryAccount.getId();
+        final long firstId = first.getId().getAccountId().getId();
+        final long secondId = second.getId().getAccountId().getId();
+        final long treasuryAccountId = treasuryAccount.getId();
 
-        long expectedFirst = accountBalanceRepository
-                .findHistoricalAccountBalanceUpToTimestamp(firstId, queryTimestamp, treasuryAccountId)
+        final long firstPre = accountBalanceRepository
+                .findHistoricalAccountBalanceUpToTimestamp(firstId, consensusTimestamp - 1, treasuryAccountId)
                 .orElseThrow();
-        long expectedSecond = accountBalanceRepository
-                .findHistoricalAccountBalanceUpToTimestamp(secondId, queryTimestamp, treasuryAccountId)
+        final long firstPost = accountBalanceRepository
+                .findHistoricalAccountBalanceUpToTimestamp(firstId, consensusTimestamp, treasuryAccountId)
+                .orElseThrow();
+        final long secondPre = accountBalanceRepository
+                .findHistoricalAccountBalanceUpToTimestamp(secondId, consensusTimestamp - 1, treasuryAccountId)
                 .orElseThrow();
 
-        assertThat(accountBalanceRepository.findHistoricalAccountBalancesUpToTimestamp(
-                        List.of(firstId, secondId, 999_999L), queryTimestamp, treasuryAccountId))
-                .extracting(row -> ((Number) row[0]).longValue(), row -> ((Number) row[1]).longValue())
-                .containsExactlyInAnyOrder(tuple(firstId, expectedFirst), tuple(secondId, expectedSecond));
+        assertThat(firstPost).isEqualTo(firstPre + TRANSFER_AMOUNT);
+        assertThat(accountBalanceRepository.findBalancesAroundTimestamp(
+                        new Long[] {firstId, secondId, 999_999L}, consensusTimestamp, treasuryAccountId))
+                .extracting(
+                        row -> ((Number) row[0]).longValue(),
+                        row -> ((Number) row[1]).longValue(),
+                        row -> ((Number) row[2]).longValue())
+                .containsExactlyInAnyOrder(tuple(firstId, firstPre, firstPost), tuple(secondId, secondPre, secondPre));
+    }
+
+    @Test
+    void findBalancesAroundTimestampOfNoAccounts() {
+        final var treasuryAccount = systemEntity.treasuryAccount();
+        final var treasuryBalance = domainBuilder
+                .accountBalance()
+                .customize(ab -> ab.id(new AccountBalance.Id(domainBuilder.timestamp(), treasuryAccount)))
+                .persist();
+        final long consensusTimestamp = treasuryBalance.getId().getConsensusTimestamp() + 10L;
+
+        assertThat(accountBalanceRepository.findBalancesAroundTimestamp(
+                        new Long[0], consensusTimestamp, treasuryAccount.getId()))
+                .isEmpty();
+    }
+
+    @Test
+    void findBalancesAroundTimestampSumsOnlyTransfersAfterAccountSnapshot() {
+        final var treasuryAccount = systemEntity.treasuryAccount();
+        final long treasuryAccountId = treasuryAccount.getId();
+        // The account only has a snapshot at the older of the two treasury snapshots
+        final var accountBalance =
+                domainBuilder.accountBalance().customize(ab -> ab.balance(100L)).persist();
+        final long accountSnapshotTimestamp = accountBalance.getId().getConsensusTimestamp();
+        final long accountId = accountBalance.getId().getAccountId().getId();
+        domainBuilder
+                .accountBalance()
+                .customize(ab -> ab.id(new AccountBalance.Id(accountSnapshotTimestamp, treasuryAccount)))
+                .persist();
+        // Already reflected in the snapshot of the account
+        persistCryptoTransfer(accountSnapshotTimestamp - 1, accountBalance);
+        persistCryptoTransfer(accountSnapshotTimestamp, accountBalance);
+        persistCryptoTransfer(accountSnapshotTimestamp + 1, accountBalance);
+        final long snapshotTimestamp = accountSnapshotTimestamp + 5L;
+        domainBuilder
+                .accountBalance()
+                .customize(ab -> ab.id(new AccountBalance.Id(snapshotTimestamp, treasuryAccount)))
+                .persist();
+        persistCryptoTransfer(snapshotTimestamp + 1, accountBalance);
+        final long consensusTimestamp = snapshotTimestamp + 10L;
+        persistCryptoTransfer(consensusTimestamp, accountBalance);
+        // An account without any snapshot gets all its transfers
+        final var transferOnly = domainBuilder
+                .cryptoTransfer()
+                .customize(ct -> ct.amount(TRANSFER_AMOUNT).consensusTimestamp(accountSnapshotTimestamp - 1))
+                .persist();
+        final long transferOnlyId = transferOnly.getId().getEntityId();
+
+        final long pre = accountBalanceRepository
+                .findHistoricalAccountBalanceUpToTimestamp(accountId, consensusTimestamp - 1, treasuryAccountId)
+                .orElseThrow();
+
+        assertThat(pre).isEqualTo(100L + 2 * TRANSFER_AMOUNT);
+        assertThat(accountBalanceRepository.findBalancesAroundTimestamp(
+                        new Long[] {accountId, transferOnlyId}, consensusTimestamp, treasuryAccountId))
+                .extracting(
+                        row -> ((Number) row[0]).longValue(),
+                        row -> ((Number) row[1]).longValue(),
+                        row -> ((Number) row[2]).longValue())
+                .containsExactlyInAnyOrder(
+                        tuple(accountId, pre, pre + TRANSFER_AMOUNT),
+                        tuple(transferOnlyId, TRANSFER_AMOUNT, TRANSFER_AMOUNT));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"98", "800"})
+    void findBalancesAroundTimestampOfAccountExcludedFromTransferIndex(final long accountId) {
+        final var treasuryAccount = systemEntity.treasuryAccount();
+        final long treasuryAccountId = treasuryAccount.getId();
+        final var treasuryBalance = domainBuilder
+                .accountBalance()
+                .customize(ab -> ab.id(new AccountBalance.Id(domainBuilder.timestamp(), treasuryAccount)))
+                .persist();
+        final long snapshotTimestamp = treasuryBalance.getId().getConsensusTimestamp();
+        final var accountBalance = domainBuilder
+                .accountBalance()
+                .customize(ab -> ab.id(new AccountBalance.Id(snapshotTimestamp, EntityId.of(accountId)))
+                        .balance(100L))
+                .persist();
+        final var other = domainBuilder
+                .accountBalance()
+                .customize(ab -> ab.id(new AccountBalance.Id(snapshotTimestamp, domainBuilder.entityId()))
+                        .balance(250L))
+                .persist();
+        final long otherId = other.getId().getAccountId().getId();
+        final long consensusTimestamp = snapshotTimestamp + 10L;
+        persistCryptoTransfer(snapshotTimestamp, accountBalance);
+        persistCryptoTransfer(snapshotTimestamp + 1, accountBalance);
+        persistCryptoTransfer(snapshotTimestamp + 1, other);
+        persistCryptoTransfer(consensusTimestamp, accountBalance);
+        persistCryptoTransfer(consensusTimestamp + 1, accountBalance);
+
+        final long pre = accountBalanceRepository
+                .findHistoricalAccountBalanceUpToTimestamp(accountId, consensusTimestamp - 1, treasuryAccountId)
+                .orElseThrow();
+
+        assertThat(pre).isEqualTo(100L + TRANSFER_AMOUNT);
+        assertThat(accountBalanceRepository.findBalancesAroundTimestamp(
+                        new Long[] {accountId, otherId}, consensusTimestamp, treasuryAccountId))
+                .extracting(
+                        row -> ((Number) row[0]).longValue(),
+                        row -> ((Number) row[1]).longValue(),
+                        row -> ((Number) row[2]).longValue())
+                .containsExactlyInAnyOrder(
+                        tuple(accountId, pre, pre + TRANSFER_AMOUNT),
+                        tuple(otherId, 250L + TRANSFER_AMOUNT, 250L + TRANSFER_AMOUNT));
+    }
+
+    @Test
+    void findBalancesAroundTimestampUsesSnapshotAtStartOfWindow() {
+        final var treasuryAccount = systemEntity.treasuryAccount();
+        final var treasuryBalance = domainBuilder
+                .accountBalance()
+                .customize(ab -> ab.id(new AccountBalance.Id(domainBuilder.timestamp(), treasuryAccount)))
+                .persist();
+        final long snapshotTimestamp = treasuryBalance.getId().getConsensusTimestamp();
+        final var accountBalance = domainBuilder
+                .accountBalance()
+                .customize(ab -> ab.id(new AccountBalance.Id(snapshotTimestamp, domainBuilder.entityId()))
+                        .balance(100L))
+                .persist();
+        final long accountId = accountBalance.getId().getAccountId().getId();
+        final long treasuryAccountId = treasuryAccount.getId();
+        // The only snapshot is exactly 31 days before the transaction
+        final long consensusTimestamp = snapshotTimestamp + 2_678_400_000_000_000L;
+
+        assertThat(accountBalanceRepository.findHistoricalAccountBalanceUpToTimestamp(
+                        accountId, consensusTimestamp - 1, treasuryAccountId))
+                .contains(100L);
+        assertThat(accountBalanceRepository.findBalancesAroundTimestamp(
+                        new Long[] {accountId}, consensusTimestamp, treasuryAccountId))
+                .extracting(
+                        row -> ((Number) row[0]).longValue(),
+                        row -> ((Number) row[1]).longValue(),
+                        row -> ((Number) row[2]).longValue())
+                .containsExactly(tuple(accountId, 100L, 100L));
     }
 
     private void persistCryptoTransfersBefore(int count, long baseTimestamp, AccountBalance accountBalance1) {

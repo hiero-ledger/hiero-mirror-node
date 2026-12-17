@@ -4,6 +4,7 @@ package org.hiero.mirror.web3.repository;
 
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_ENTITY;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_HISTORICAL;
+import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_PRESTATE;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_SYSTEM_ACCOUNT;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_ALIAS;
@@ -217,14 +218,16 @@ public interface EntityRepository extends CrudRepository<Entity, Long> {
     Optional<Entity> findActiveByIdAndTimestamp(long id, long blockTimestamp);
 
     /**
-     * Retrieves the most recent state of each requested entity by ID up to a given block timestamp.
-     * Returns at most one row per ID (the newest non-deleted version whose {@code timestamp_range} contains the
-     * block timestamp), consolidating the current {@code entity} row and any matching {@code entity_history} rows.
+     * Retrieves the state of each requested entity by ID at a given consensus timestamp, consolidating the current
+     * {@code entity} row and any matching {@code entity_history} rows. Unlike the active lookups, deleted states are
+     * returned too so callers can tell an entity deleted at the timestamp apart from one that did not exist. The
+     * result is pinned to the timestamp and cached; callers must pass an immutable collection since it is the key.
      *
-     * @param ids            the entity IDs to look up.
-     * @param blockTimestamp the block timestamp used to filter results.
-     * @return the list of active entities (at most one per requested ID); IDs with no active version are omitted.
+     * @param ids       the entity IDs to look up.
+     * @param timestamp the consensus timestamp the returned states must contain.
+     * @return at most one state per requested ID; IDs with no state at the timestamp are omitted.
      */
+    @Cacheable(cacheNames = CACHE_NAME_ENTITY, cacheManager = CACHE_MANAGER_PRESTATE, sync = true)
     @Query(value = """
                     select distinct on (id) *
                     from (
@@ -232,21 +235,19 @@ public interface EntityRepository extends CrudRepository<Entity, Long> {
                             select *
                             from entity
                             where id in (:ids)
-                              and timestamp_range @> :blockTimestamp
-                              and deleted is not true
+                              and timestamp_range @> :timestamp
                         )
                         union all
                         (
                             select *
                             from entity_history
                             where id in (:ids)
-                              and timestamp_range @> :blockTimestamp
-                              and deleted is not true
+                              and timestamp_range @> :timestamp
                         )
                     ) as merged
                     order by id, lower(timestamp_range) desc
                     """, nativeQuery = true)
-    List<Entity> findActiveByIdsAndTimestamp(Collection<Long> ids, long blockTimestamp);
+    List<Entity> findByIdsAndTimestamp(Collection<Long> ids, long timestamp);
 
     @Query(value = """
                     select id
