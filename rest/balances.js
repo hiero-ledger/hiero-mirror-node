@@ -198,6 +198,12 @@ const getAccountBalanceTimestampRange = async (tsQuery, tsParams) => {
   return {lower, upper};
 };
 
+// Lower bound of the partial index on account_balance(balance) where balance >= 1e14
+const SELECTIVE_BALANCE_THRESHOLD = 1e14;
+
+const isSelectiveBalanceFilter = (balanceQuery, balanceParams) =>
+  /^ab\.balance\s*(>=|>|=)\s*\?$/.test(balanceQuery) && Number(balanceParams[0]) >= SELECTIVE_BALANCE_THRESHOLD;
+
 const getBalancesQuery = async (
   accountQuery,
   accountParams,
@@ -227,16 +233,7 @@ const getBalancesQuery = async (
     return [sqlQuery, [upper, lower, upper, lower, upper, ...accountParams]];
   }
 
-  // The balance filter applies to an account's latest balance at the snapshot, so a matching row is only kept when no
-  // newer row exists for the account in the range. This keeps the scan ordered by account_id and able to stop early.
-  const sqlQuery = `
-      select
-        ab.account_id,
-        ab.balance,
-        ?::bigint as consensus_timestamp,
-        (${getTokenBalanceSubQuery(order, tsQueryResult.query)}) as token_balances
-      from account_balance ab
-      where ${whereClause}
+  const newerRowCheck = `
         and not exists (
           select 1
           from account_balance n
@@ -244,7 +241,50 @@ const getBalancesQuery = async (
             and n.consensus_timestamp >= ?
             and n.consensus_timestamp > ab.consensus_timestamp
             and n.consensus_timestamp <= ?
-        )
+        )`;
+
+  // The balance filter applies to an account's latest balance at the snapshot, so a matching row is only kept when no
+  // newer row exists for the account in the range.
+  if (isSelectiveBalanceFilter(balanceQuery, balanceParams)) {
+    // Few accounts match, so collect them first without an ordering requirement, letting the planner use the partial
+    // balance index, then order and limit only the candidates
+    const sqlQuery = `
+      with candidates as materialized (
+        select ab.account_id, ab.balance
+        from account_balance ab
+        where ${whereClause}${newerRowCheck}
+      )
+      select
+        ab.account_id,
+        ab.balance,
+        ?::bigint as consensus_timestamp,
+        (${getTokenBalanceSubQuery(order, tsQueryResult.query)}) as token_balances
+      from candidates ab
+      order by ab.account_id ${order}
+      ${limitQuery}`;
+    const sqlParams = [
+      lower, // where clause
+      upper,
+      ...accountParams,
+      ...balanceParams,
+      lower, // newer row check
+      upper,
+      upper, // consensus_timestamp in the select fields
+      lower, // token balance subquery
+      upper,
+    ];
+    return [sqlQuery, sqlParams];
+  }
+
+  // Scan in account_id order so the query can stop as soon as the limit is reached
+  const sqlQuery = `
+      select
+        ab.account_id,
+        ab.balance,
+        ?::bigint as consensus_timestamp,
+        (${getTokenBalanceSubQuery(order, tsQueryResult.query)}) as token_balances
+      from account_balance ab
+      where ${whereClause}${newerRowCheck}
       order by ab.account_id ${order}
       ${limitQuery}`;
   const sqlParams = [
