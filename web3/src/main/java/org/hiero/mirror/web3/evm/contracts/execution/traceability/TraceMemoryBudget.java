@@ -17,6 +17,13 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 @Named
 public class TraceMemoryBudget {
 
+    /**
+     * Set on a request whose completion releases any trace reservation parked on it. A request without this mark, such
+     * as the mock request a Spring test binds, releases the reservation as soon as the trace is captured.
+     */
+    public static final String RELEASE_ON_COMPLETION_ATTRIBUTE =
+            TraceMemoryBudget.class.getName() + ".releaseOnCompletion";
+
     private static final String REQUEST_ATTRIBUTE = TraceMemoryBudget.class.getName();
 
     private final Semaphore budget;
@@ -36,12 +43,14 @@ public class TraceMemoryBudget {
     }
 
     /**
-     * Parks {@code opcodeContext} on the current request when one exists, so its reservation is released when that
-     * request ends. Without a request, releases immediately.
+     * Parks {@code opcodeContext} on the current request when that request is marked to release the reservation on
+     * completion. Otherwise releases immediately, so a trace captured outside that request lifecycle cannot hold the
+     * budget after the caller returns.
      */
     public void retainForResponse(final OpcodeContext opcodeContext) {
         final var attributes = RequestContextHolder.getRequestAttributes();
-        if (!(attributes instanceof ServletRequestAttributes servletAttributes)) {
+        if (!(attributes instanceof ServletRequestAttributes servletAttributes)
+                || servletAttributes.getRequest().getAttribute(RELEASE_ON_COMPLETION_ATTRIBUTE) == null) {
             opcodeContext.releaseReservedBudget();
             return;
         }

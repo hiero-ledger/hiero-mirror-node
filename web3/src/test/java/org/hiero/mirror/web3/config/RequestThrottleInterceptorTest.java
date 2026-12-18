@@ -159,6 +159,7 @@ final class RequestThrottleInterceptorTest {
         final var budget = new TraceMemoryBudget(properties);
         final var context = new OpcodeContext(opcodeRequest(), 0, properties, budget);
         context.addOpcodes(new Opcode().memory(List.of("0x00")));
+        request.setAttribute(TraceMemoryBudget.RELEASE_ON_COMPLETION_ATTRIBUTE, Boolean.TRUE);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
         try {
             budget.retainForResponse(context);
@@ -228,6 +229,7 @@ final class RequestThrottleInterceptorTest {
             final MockHttpServletRequest servletRequest) {
         final var context = new OpcodeContext(opcodeRequest(), 0, properties, budget);
         context.addOpcodes(new Opcode().memory(List.of("0x00")));
+        servletRequest.setAttribute(TraceMemoryBudget.RELEASE_ON_COMPLETION_ATTRIBUTE, Boolean.TRUE);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(servletRequest));
         try {
             budget.retainForResponse(context);
