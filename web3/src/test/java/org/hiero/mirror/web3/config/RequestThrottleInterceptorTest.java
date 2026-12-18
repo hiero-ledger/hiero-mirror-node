@@ -8,6 +8,8 @@ import static org.hiero.mirror.web3.ApiEndpointName.OPCODES;
 import static org.hiero.mirror.web3.ApiEndpointName.PRESTATE;
 import static org.springframework.web.servlet.HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE;
 
+import io.github.bucket4j.TimeMeter;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import org.hiero.mirror.common.domain.entity.EntityId;
@@ -90,7 +92,10 @@ final class RequestThrottleInterceptorTest {
     }
 
     @Test
-    void doesNotReturnThePermitWhenTheRequestCompletes() {
+    void holdsThePermitUntilThePerSecondRefill() {
+        final var clock = new ManualTimeMeter();
+        interceptor =
+                new RequestThrottleInterceptor(new TraceMemoryBudget(new OpcodesProperties()), web3Properties, clock);
         setEndpointThrottle(OPCODES, 1);
         request.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, OPCODES.getPath());
 
@@ -98,12 +103,16 @@ final class RequestThrottleInterceptorTest {
         second.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, OPCODES.getPath());
 
         assertThat(interceptor.preHandle(request, response, new Object())).isTrue();
-        interceptor.afterCompletion(request, response, new Object(), null);
-        interceptor.afterCompletion(request, response, new Object(), null);
 
+        // Completing the request does not return the token. The refill does, one second after it was taken.
+        clock.advance(Duration.ofMillis(500));
+        interceptor.afterCompletion(request, response, new Object(), null);
         assertThatThrownBy(() -> interceptor.preHandle(second, response, new Object()))
                 .isInstanceOf(ThrottleException.class)
                 .hasMessageContaining("Requests per second rate limit exceeded");
+
+        clock.advance(Duration.ofMillis(500));
+        assertThat(interceptor.preHandle(second, response, new Object())).isTrue();
     }
 
     @Test
@@ -139,5 +148,24 @@ final class RequestThrottleInterceptorTest {
         final var apiProperties = new ApiProperties();
         apiProperties.getRequest().setThrottle(rateLimit);
         web3Properties.getApi().put(endpoint, apiProperties);
+    }
+
+    private static final class ManualTimeMeter implements TimeMeter {
+
+        private long nanos;
+
+        @Override
+        public long currentTimeNanos() {
+            return nanos;
+        }
+
+        @Override
+        public boolean isWallClockBased() {
+            return false;
+        }
+
+        private void advance(final Duration duration) {
+            nanos += duration.toNanos();
+        }
     }
 }

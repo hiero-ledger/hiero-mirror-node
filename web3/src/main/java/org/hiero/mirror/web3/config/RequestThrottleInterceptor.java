@@ -6,13 +6,14 @@ import static org.springframework.web.servlet.HandlerMapping.BEST_MATCHING_PATTE
 
 import io.github.bucket4j.Bandwidth;
 import io.github.bucket4j.Bucket;
+import io.github.bucket4j.TimeMeter;
+import jakarta.inject.Inject;
 import jakarta.inject.Named;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.web3.ApiEndpointName;
 import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.TraceMemoryBudget;
@@ -24,7 +25,6 @@ import org.springframework.web.servlet.HandlerInterceptor;
  * refill. {@link #afterCompletion} releases an opcode trace's memory reservation.
  */
 @Named
-@RequiredArgsConstructor
 final class RequestThrottleInterceptor implements HandlerInterceptor {
 
     private static final String REQUEST_PER_SECOND_LIMIT_EXCEEDED = "Requests per second rate limit exceeded";
@@ -32,6 +32,19 @@ final class RequestThrottleInterceptor implements HandlerInterceptor {
     private final Map<ApiEndpointName, Bucket> buckets = new ConcurrentHashMap<>();
     private final TraceMemoryBudget traceMemoryBudget;
     private final Web3Properties web3Properties;
+    private final TimeMeter timeMeter;
+
+    @Inject
+    RequestThrottleInterceptor(final TraceMemoryBudget traceMemoryBudget, final Web3Properties web3Properties) {
+        this(traceMemoryBudget, web3Properties, TimeMeter.SYSTEM_NANOTIME);
+    }
+
+    RequestThrottleInterceptor(
+            final TraceMemoryBudget traceMemoryBudget, final Web3Properties web3Properties, final TimeMeter timeMeter) {
+        this.traceMemoryBudget = traceMemoryBudget;
+        this.web3Properties = web3Properties;
+        this.timeMeter = timeMeter;
+    }
 
     @Override
     public void afterCompletion(
@@ -71,6 +84,9 @@ final class RequestThrottleInterceptor implements HandlerInterceptor {
                 .capacity(rateLimit)
                 .refillGreedy(rateLimit, Duration.ofSeconds(1))
                 .build();
-        return Bucket.builder().addLimit(limit).build();
+        return Bucket.builder()
+                .addLimit(limit)
+                .withCustomTimePrecision(timeMeter)
+                .build();
     }
 }
