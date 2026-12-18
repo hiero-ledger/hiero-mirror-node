@@ -340,7 +340,7 @@ class OpcodesControllerTest extends Web3IntegrationTest {
     }
 
     private static Stream<ResponseCodeEnum> serverResponseCodes() {
-        return GenericControllerAdvice.SERVER_RESPONSE_CODES.stream();
+        return MirrorEvmTransactionException.SERVER_RESPONSE_CODES.stream();
     }
 
     @ParameterizedTest
@@ -406,6 +406,12 @@ class OpcodesControllerTest extends Web3IntegrationTest {
                 .isEqualTo(options);
         assertThat(callServiceParametersCaptor.getValue())
                 .isEqualTo(expectedCallServiceParameters.get().toBuilder().build());
+    }
+
+    private void verifyTracerOptionsMatch(final OpcodeContext actual, final OpcodeContext expected) {
+        assertThat(actual.isStack()).isEqualTo(expected.isStack());
+        assertThat(actual.isMemory()).isEqualTo(expected.isMemory());
+        assertThat(actual.isStorage()).isEqualTo(expected.isStorage());
     }
 
     @ParameterizedTest

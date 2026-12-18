@@ -4,8 +4,6 @@ package org.hiero.mirror.web3.viewmodel;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonProperty;
-import com.fasterxml.jackson.annotation.JsonSetter;
-import com.fasterxml.jackson.annotation.Nulls;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Min;
@@ -32,11 +30,9 @@ public class ContractCallRequest {
     public static final int STATE_OVERRIDES_MAX_SIZE = 10;
 
     @JsonSerialize(using = BlockTypeSerializer.class)
-    @JsonSetter(nulls = Nulls.SKIP)
     @NotNull
     private BlockType block = BlockType.LATEST;
 
-    @JsonSetter(nulls = Nulls.SKIP)
     @NotNull
     @Valid
     private BlockOverride blockOverride = BlockOverride.EMPTY;
@@ -63,15 +59,10 @@ public class ContractCallRequest {
 
     @NotNull
     @Size(max = STATE_OVERRIDES_MAX_SIZE)
-    private List<@Valid StateOverride> stateOverrides = new ArrayList<>();
+    private List<@NotNull @Valid StateOverride> stateOverrides = new ArrayList<>();
 
     @PositiveOrZero
     private long value;
-
-    @AssertTrue(message = "must not be empty")
-    private boolean hasFrom() {
-        return value <= 0 || from != null;
-    }
 
     @AssertTrue(message = "must not be empty")
     private boolean hasTo() {

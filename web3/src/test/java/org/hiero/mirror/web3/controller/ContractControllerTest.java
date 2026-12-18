@@ -6,10 +6,12 @@ import static com.hedera.hapi.node.base.ResponseCodeEnum.CONTRACT_REVERT_EXECUTE
 import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.nullValue;
+import static org.hiero.mirror.web3.ApiEndpointName.ACTIONS;
 import static org.hiero.mirror.web3.ApiEndpointName.CALL;
 import static org.hiero.mirror.web3.ApiEndpointName.SIMULATE;
 import static org.hiero.mirror.web3.validation.HexValidator.HEX_PREFIX;
 import static org.hiero.mirror.web3.validation.HexValidator.MESSAGE;
+import static org.junit.jupiter.params.provider.Arguments.argumentSet;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
@@ -43,6 +45,8 @@ import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.hamcrest.core.StringContains;
 import org.hiero.mirror.common.CommonProperties;
+import org.hiero.mirror.rest.model.ActionResponse;
+import org.hiero.mirror.rest.model.ActionTraceResponse;
 import org.hiero.mirror.rest.model.SimulateCallError;
 import org.hiero.mirror.rest.model.SimulateCallResult;
 import org.hiero.mirror.rest.model.SimulateLog;
@@ -50,6 +54,7 @@ import org.hiero.mirror.rest.model.SimulateResponse;
 import org.hiero.mirror.web3.ApiProperties;
 import org.hiero.mirror.web3.Web3IntegrationTest;
 import org.hiero.mirror.web3.Web3Properties;
+import org.hiero.mirror.web3.evm.contracts.execution.traceability.ActionContext;
 import org.hiero.mirror.web3.evm.exception.PrecompileNotSupportedException;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.exception.BlockNumberNotFoundException;
@@ -57,10 +62,14 @@ import org.hiero.mirror.web3.exception.EntityNotFoundException;
 import org.hiero.mirror.web3.exception.InvalidParametersException;
 import org.hiero.mirror.web3.exception.MirrorEvmTransactionException;
 import org.hiero.mirror.web3.exception.ThrottleException;
+import org.hiero.mirror.web3.exception.TraceTimeoutException;
+import org.hiero.mirror.web3.service.ContractDebugService;
 import org.hiero.mirror.web3.service.ContractExecutionService;
 import org.hiero.mirror.web3.service.ContractSimulateService;
 import org.hiero.mirror.web3.service.model.ContractExecutionResult;
 import org.hiero.mirror.web3.throttle.ThrottleManager;
+import org.hiero.mirror.web3.viewmodel.ActionTraceBundle;
+import org.hiero.mirror.web3.viewmodel.ActionTraceRequest;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
@@ -83,32 +92,42 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EmptySource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentMatcher;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.dao.QueryTimeoutException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
 
 @AutoConfigureMockMvc
 @ExtendWith({MockitoExtension.class, OutputCaptureExtension.class})
 final class ContractControllerTest extends Web3IntegrationTest {
 
+    private static final String ACTIONS_CALL_URI = "/api/v1/contracts/call/actions";
     private static final String CALL_URI = "/api/v1/contracts/call";
     private static final String SIMULATE_URI = "/api/v1/contracts/simulate";
     private static final long THROTTLE_GAS_LIMIT = 10_000_000L;
     private static final String INIT_CODE = "0x6080604052348015600f57600080fd5b5060a38061001c6000396000f3";
+    private static final ActionResponse TRACE_RESPONSE =
+            new ActionResponse().from("0x01").to("0x02");
+    private static final List<ActionResponse> TRACE_RESPONSES = List.of(TRACE_RESPONSE);
 
     @Resource
     private MockMvc mockMvc;
@@ -126,22 +145,39 @@ final class ContractControllerTest extends Web3IntegrationTest {
     private ContractExecutionService service;
 
     @MockitoBean
+    private ContractDebugService contractDebugService;
+
+    @MockitoBean
     private ContractSimulateService contractSimulateService;
 
     @MockitoBean
     private ThrottleManager throttleManager;
 
     private static java.util.stream.Stream<ResponseCodeEnum> serverResponseCodes() {
-        return GenericControllerAdvice.SERVER_RESPONSE_CODES.stream();
+        return MirrorEvmTransactionException.SERVER_RESPONSE_CODES.stream();
     }
 
     @BeforeEach
     void setUp() {
+        evmProperties.setTraceMultipleTransactions(true);
         web3Properties.setEnableBlockOverrides(true);
         web3Properties.setEnableStateOverrides(true);
         throttleManager.throttle(any(ContractCallRequest.class));
         web3Properties.getApi(CALL).setEnabled(true);
+        enableActions(true);
+        given(contractDebugService.processTraceCall(any(), anyLong(), any())).willReturn(TRACE_RESPONSES);
         given(service.processCall(any(), any())).willReturn(new ContractExecutionResult(HEX_PREFIX, 0L));
+    }
+
+    // The properties are beans of the shared context, so every one a test changes goes back to its configured default.
+    @AfterEach
+    void tearDown() {
+        evmProperties.setSimulateMultipleBlocks(false);
+        evmProperties.setTraceMultipleTransactions(false);
+        web3Properties.setEnableBlockOverrides(false);
+        web3Properties.setEnableStateOverrides(false);
+        enableActions(false);
+        enableSimulate(false);
     }
 
     @SneakyThrows
@@ -211,8 +247,366 @@ final class ContractControllerTest extends Web3IntegrationTest {
     @Test
     void exceedingRateLimit() throws Exception {
         var request = request();
-        doThrow(new ThrottleException("")).when(throttleManager).throttle(request);
+        doThrow(new ThrottleException("")).when(throttleManager).throttle(any(ContractCallRequest.class));
         contractCall(request).andExpect(status().isTooManyRequests());
+    }
+
+    @ParameterizedTest
+    @MethodSource("traceResponses")
+    void actionsCallSuccess(
+            final boolean traceMultipleTransactions, final int bundles, final List<ActionResponse> responses)
+            throws Exception {
+        evmProperties.setTraceMultipleTransactions(traceMultipleTransactions);
+        given(contractDebugService.processTraceCall(any(), anyLong(), any())).willReturn(responses);
+
+        contractActionsCall(traceRequest(bundles, 1))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.bundles[0].from").value("0x01"))
+                .andExpect(content().string(convert(new ActionTraceResponse().bundles(responses))));
+
+        verifyTraced(call -> call.getBlock() == BlockType.LATEST
+                && !call.isOnlyTopCall()
+                && call.getTransactionIndex() == -1
+                && transactionCount(call) == bundles);
+        verify(throttleManager).throttle(any(ActionTraceRequest.class));
+    }
+
+    @Test
+    void actionsCallPassesTheThrottledGasToTheService() throws Exception {
+        final var request = traceRequest(2, 1);
+        final long throttledGas = 30_000_000L;
+        given(throttleManager.throttle(any(ActionTraceRequest.class))).willReturn(throttledGas);
+
+        contractActionsCall(request).andExpect(status().isOk());
+
+        verify(contractDebugService).processTraceCall(any(ActionTraceRequest.class), eq(throttledGas), any());
+    }
+
+    @Test
+    void traceMultipleTransactionsDisabledByDefault() {
+        assertThat(new EvmProperties().isTraceMultipleTransactions()).isFalse();
+    }
+
+    @Test
+    void actionsCallNotImplementedWhenDisabled() throws Exception {
+        enableActions(false);
+
+        contractActionsCall(traceRequest(1, 1))
+                .andExpect(status().isNotImplemented())
+                .andExpect(jsonPath("$._status.messages[0].detail").value(""));
+
+        verify(contractDebugService, never()).processTraceCall(any(), anyLong(), any());
+        verify(throttleManager, never()).throttle(any(ActionTraceRequest.class));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"2, 1", "1, 2"})
+    void actionsCallRejectsMultipleTransactionsWhenDisabled(final int bundles, final int transactions)
+            throws Exception {
+        // 400, not 501, so the relay can tell this apart from a disabled endpoint and still send debug_traceCall.
+        evmProperties.setTraceMultipleTransactions(false);
+
+        assertActionsCallRejected(
+                convert(traceRequest(bundles, transactions)), "debug_traceCallMany is not supported.");
+    }
+
+    @Test
+    void actionsCallExceedingRateLimit() throws Exception {
+        doThrow(new ThrottleException("")).when(throttleManager).throttle(any(ActionTraceRequest.class));
+
+        contractActionsCall(traceRequest()).andExpect(status().isTooManyRequests());
+
+        verify(contractDebugService, never()).processTraceCall(any(), anyLong(), any());
+        verify(throttleManager).throttle(any(ActionTraceRequest.class));
+        verify(throttleManager, never()).restore(anyLong());
+    }
+
+    @Test
+    void actionsCallDoesNotRequireGzip() throws Exception {
+        mockMvc.perform(post(ACTIONS_CALL_URI)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(convert(traceRequest())))
+                .andExpect(status().isOk());
+        verify(contractDebugService).processTraceCall(any(), anyLong(), any());
+    }
+
+    @Test
+    void actionsCallAcceptsValueWithoutSender() throws Exception {
+        contractActionsCall(traceBody("", "", "\"value\": 5,")).andExpect(status().isOk());
+
+        // The controller leaves the missing sender to the service, which rejects the value as eth_call does.
+        verifyTraced(call -> {
+            final var transaction = bundle(call).getTransactions().getFirst();
+            return transaction.getFrom() == null && transaction.getValue() == 5L;
+        });
+    }
+
+    @Test
+    void actionsCallRestoresThrottleOnInvalidParameters() throws Exception {
+        // The service failed before any transaction started, so all the reserved gas is refundable.
+        given(contractDebugService.processTraceCall(any(), anyLong(), any())).willAnswer(invocation -> {
+            invocation.<LongConsumer>getArgument(2).accept(THROTTLE_GAS_LIMIT);
+            throw new InvalidParametersException("invalid");
+        });
+
+        contractActionsCall(traceRequest()).andExpect(status().isBadRequest());
+        verify(contractDebugService).processTraceCall(any(), anyLong(), any());
+        verify(throttleManager).throttle(any(ActionTraceRequest.class));
+        verify(throttleManager).restore(THROTTLE_GAS_LIMIT);
+    }
+
+    @Test
+    void actionsCallTransactionFailureReturnsBadRequestAndRestoresRefundableGas() throws Exception {
+        // The service reports the gas its transactions did not use, then fails.
+        final long refundableGas = 80_000L;
+        given(contractDebugService.processTraceCall(any(), anyLong(), any())).willAnswer(invocation -> {
+            invocation.<LongConsumer>getArgument(2).accept(refundableGas);
+            throw new MirrorEvmTransactionException(ResponseCodeEnum.PAYER_ACCOUNT_NOT_FOUND, "sender not found", "0x");
+        });
+
+        contractActionsCall(traceRequest(3, 1))
+                .andExpect(status().isBadRequest())
+                .andExpect(content()
+                        .string(convert(new GenericErrorResponse(
+                                ResponseCodeEnum.PAYER_ACCOUNT_NOT_FOUND.name(), "sender not found", "0x"))));
+        verify(throttleManager).restore(refundableGas);
+        verify(throttleManager).restore(anyLong());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {1, 2})
+    void actionsCallTimeoutReturnsCollectedActions(final int bundles) throws Exception {
+        final var collected = Collections.nCopies(bundles, TRACE_RESPONSE);
+        given(contractDebugService.processTraceCall(any(), anyLong(), any()))
+                .willThrow(new TraceTimeoutException(collected));
+
+        contractActionsCall(traceRequest(bundles, 1))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.bundles[0].from").value("0x01"))
+                .andExpect(content().string(convert(new ActionTraceResponse().bundles(collected))));
+    }
+
+    @Test
+    void actionsCallReadsSnakeCaseFields() throws Exception {
+        final var override =
+                BlockOverride.builder().blockNumber(80L).time(1_793_619_195L).build();
+        final var body = """
+                {"block": "15", "only_top_call": true, "transaction_index": 3,
+                 "bundles": [{"block_override": {"block_number": 80, "time": 1793619195},
+                              "transactions": [{"to": "0x00000000000000000000000000000000000004e4"}]},
+                             {"transactions": [{"to": "0x00000000000000000000000000000000000004e4"}]}]}
+                """;
+
+        contractActionsCall(body).andExpect(status().isOk());
+
+        verifyTraced(call -> BlockType.of("15").equals(call.getBlock())
+                && call.isOnlyTopCall()
+                && call.getTransactionIndex() == 3
+                && transactionCount(call) == 2
+                && override.equals(call.getBundles().get(0).getBlockOverride())
+                && call.getBundles().get(1).getBlockOverride().isEmpty());
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            # request fields | bundle fields | transaction fields
+            '' | '' | ''
+            "block": null, "only_top_call": null, "state_overrides": null, "transaction_index": null, \
+              | "block_override": null, "state_overrides": null, | ''
+            '' | "state_overrides": [], | "state_overrides": [],
+            # Only the snake_case names are bound; any other field is accepted but ignored as an unknown property
+            "onlyTopCall":true, | '' | ''
+            "stateOverrides":[], | '' | ''
+            "timeout":"1ms", | '' | ''
+            "transactionIndex":1, | '' | ''
+            "unknown":1, | '' | ''
+            '' | "blockOverride":{"time":1}, | ''
+            '' | "block_override":{"blockNumber":1}, | ''
+            '' | "stateOverrides":[], | ''
+            '' | "unknown":1, | ''
+            """)
+    void actionsCallUsesDefaults(final String requestFields, final String bundleFields, final String transactionFields)
+            throws Exception {
+        contractActionsCall(traceBody(requestFields, bundleFields, transactionFields))
+                .andExpect(status().isOk());
+
+        verifyTraced(call -> BlockType.LATEST.equals(call.getBlock())
+                && !call.isOnlyTopCall()
+                && call.getStateOverrides().isEmpty()
+                && call.getTransactionIndex() == -1
+                && bundle(call).getBlockOverride().isEmpty());
+    }
+
+    @Test
+    void actionsCallIgnoresUnknownNestedOverrideFields() throws Exception {
+        final var body = """
+                {"state_overrides": [{"address": "0x00000000000000000000000000000000000004e2", "nonce": 42,
+                                      "stateDiff": [], "unknown": 1}],
+                 "bundles": [{"block_override": {"time": 1, "unknown": 1},
+                              "transactions": [{"to": "0x00000000000000000000000000000000000004e4"}]}]}
+                """;
+
+        contractActionsCall(body).andExpect(status().isOk());
+
+        verifyTraced(call -> {
+            final var stateOverrides = call.getStateOverrides();
+            return stateOverrides.size() == 1
+                    && "0x00000000000000000000000000000000000004e2"
+                            .equals(stateOverrides.getFirst().getAddress())
+                    && Long.valueOf(42L).equals(stateOverrides.getFirst().getNonce())
+                    && Long.valueOf(1L).equals(bundle(call).getBlockOverride().time());
+        });
+    }
+
+    @ParameterizedTest
+    @CsvSource(textBlock = """
+            # bundles, transactions, block, transaction_index, only_top_call, state overrides, bundle block_number, time
+            1, 1, latest, -1, true,  0,    ,
+            2, 1, latest, -1, true,  0,    ,
+            1, 2, latest, -1, true,  0,    ,
+            1, 1, latest, -1, false, 1,    ,
+            1, 1, latest, -1, false, 2,    ,
+            2, 1, latest, -1, false, 2,    ,
+            2, 1, 15,      5, false, 0,    ,
+            1, 1, latest,  0, false, 0,    ,
+            1, 1, latest,  2, false, 0,    ,
+            1, 1, pending, 5, false, 0,    ,
+            2, 1, 32,     -1, false, 0,    ,
+            2, 2, latest, -1, false, 0, 256, 1710874816
+            """)
+    void actionsCallForwardsRequest(
+            final int bundles,
+            final int transactions,
+            final String block,
+            final int transactionIndex,
+            final boolean onlyTopCall,
+            final int overrides,
+            final Long blockNumber,
+            final Long time)
+            throws Exception {
+        final var blockOverride =
+                BlockOverride.builder().blockNumber(blockNumber).time(time).build();
+        final var request = traceRequest(bundles, transactions);
+        request.setBlock(BlockType.of(block));
+        request.setOnlyTopCall(onlyTopCall);
+        request.setStateOverrides(List.of(
+                        balanceOverride("00000000000000000000000000000000000004e4", 100L),
+                        balanceOverride("00000000000000000000000000000000000004e5", 200L))
+                .subList(0, overrides));
+        request.setTransactionIndex(transactionIndex);
+        bundle(request).setBlockOverride(blockOverride);
+
+        contractActionsCall(request).andExpect(status().isOk());
+
+        // LATEST is recognized by identity, so it has to arrive as that constant and not as an equal copy
+        verifyTraced(call -> request.equals(call)
+                && (call.getBlock() == BlockType.LATEST) == (request.getBlock() == BlockType.LATEST));
+        verify(throttleManager).throttle(any(ActionTraceRequest.class));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"0, 1, bundles", "17, 1, bundles", "1, 17, bundles[0].transactions"})
+    void actionsCallRejectsInvalidSize(final int bundles, final int transactions, final String field) throws Exception {
+        assertActionsCallRejected(
+                convert(traceRequest(bundles, transactions)),
+                "%s field size must be between 1 and %d".formatted(field, ActionTraceRequest.MAX_TRACE_TRANSACTIONS));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"8, 3, 24", "16, 2, 32", "2, 9, 18"})
+    void actionsCallRejectsTooManyTransactionsInTotal(final int bundles, final int transactions, final int total)
+            throws Exception {
+        // Every bundle is within its own limit, so the message has to name the total.
+        assertActionsCallRejected(
+                convert(traceRequest(bundles, transactions)),
+                "The request has %d transactions, but all bundles together can have %d."
+                        .formatted(total, ActionTraceRequest.MAX_TRACE_TRANSACTIONS));
+    }
+
+    @Test
+    void actionsCallRejectsStateOverridesWhenDisabled() throws Exception {
+        web3Properties.setEnableStateOverrides(false);
+        final var request = traceRequest();
+        request.setStateOverrides(List.of(balanceOverride("00000000000000000000000000000000000004e4", 1L)));
+
+        assertActionsCallRejected(convert(request), "State overrides are not supported.");
+    }
+
+    @Test
+    void actionsCallRejectsBundleBlockOverrideWhenDisabled() throws Exception {
+        web3Properties.setEnableBlockOverrides(false);
+        final var request = traceRequest();
+        bundle(request)
+                .setBlockOverride(BlockOverride.builder().blockNumber(256L).build());
+
+        assertActionsCallRejected(convert(request), "Block overrides are not supported.");
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', textBlock = """
+            # request fields | bundle fields | transaction fields | message
+            "transaction_index": -2, | '' | '' | transaction_index field must be greater than or equal to -1
+            '' | "block_override": {"block_number": -1}, | '' \
+              | bundles[0].block_override.block_number field must be greater than or equal to 0
+            "block": "15", | '' | "block": "earliest", | block must be set on the request, not on a transaction.
+            "block": "15", | '' | "block": "15", | block must be set on the request, not on a transaction.
+            "block": "15", | '' | "block": "0xf", | block must be set on the request, not on a transaction.
+            "block": "15", | '' | "block_override": {"gas_limit": 1}, \
+              | block_override must be set on the bundle, not on a transaction.
+            "block": "15", | '' | "estimate": true, | Estimate is not supported for tracing.
+            "block": "15", | '' | "state_overrides": [{"address": "0x00000000000000000000000000000000000004e4", "balance": 1}], \
+              | state_overrides must be set on the request, not on a transaction.
+            """)
+    void actionsCallRejectsInvalidFields(
+            final String requestFields, final String bundleFields, final String transactionFields, final String message)
+            throws Exception {
+        assertActionsCallRejected(traceBody(requestFields, bundleFields, transactionFields), message);
+    }
+
+    @Test
+    void actionsCallBelowMinGasReportsTheErrorOnce() throws Exception {
+        final var request = traceRequest(2, 1);
+        request.getBundles().getLast().getTransactions().getFirst().setGas(1_000L);
+
+        contractActionsCall(convert(request))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$._status.messages.length()").value(1))
+                .andExpect(content().string(containsString(numberErrorString("gas", "greater", 21_000L))));
+        verify(contractDebugService, never()).processTraceCall(any(), anyLong(), any());
+    }
+
+    @Test
+    void actionsCallRejectsBlockOnALaterTransaction() throws Exception {
+        final var request = traceRequest(2, 1);
+        request.getBundles().getLast().getTransactions().getFirst().setBlock(BlockType.EARLIEST);
+
+        assertActionsCallRejected(convert(request), "block must be set on the request, not on a transaction.");
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "{\"to\":\"0x00000000000000000000000000000000000004e4\",\"state_overrides\":[null]}",
+                "{\"to\":\"0x00000000000000000000000000000000000004e4\",\"state_overrides\":[{\"address\":\"0x0000000000000000000000000000000000000001\",\"state\":[null]}]}"
+            })
+    void callRejectsNullElements(final String body) throws Exception {
+        mockMvc.perform(post(CALL_URI).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(new StringContains("must not be null")));
+        verify(service, never()).processCall(any(), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "{\"bundles\":[null]}",
+                "{\"bundles\":[{\"transactions\":[null]}]}",
+                "{\"bundles\":[{\"transactions\":[{}]}],\"state_overrides\":[null]}",
+                "{\"bundles\":[{\"transactions\":[{}]}],\"state_overrides\":[{\"address\":\"0x0000000000000000000000000000000000000001\",\"state\":[null]}]}"
+            })
+    void actionsCallRejectsNullElements(final String body) throws Exception {
+        assertActionsCallRejected(body, "must not be null");
     }
 
     @ValueSource(
@@ -451,14 +845,13 @@ final class ContractControllerTest extends Web3IntegrationTest {
 
     @Test
     void transferWithoutSender() throws Exception {
-        final var errorString = "from field must not be empty";
         final var request = request();
         request.setFrom(null);
 
-        contractCall(request)
-                .andExpect(status().isBadRequest())
-                .andExpect(content()
-                        .string(convert(new GenericErrorResponse(BAD_REQUEST.getReasonPhrase(), errorString))));
+        // The controller leaves the missing sender to the service, which rejects the value as no default payer pays
+        // it.
+        contractCall(request).andExpect(status().isOk());
+        verify(service).processCall(any(), any());
     }
 
     @Test
@@ -556,7 +949,7 @@ final class ContractControllerTest extends Web3IntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"1", "1aa"})
+    @ValueSource(strings = {"1", "1aa", "0x1aa"})
     void callBadRequestWithInvalidHexData(String data) throws Exception {
         clearInvocations(throttleManager);
         final var request = request();
@@ -565,7 +958,7 @@ final class ContractControllerTest extends Web3IntegrationTest {
 
         contractCall(request)
                 .andExpect(status().isBadRequest())
-                .andExpect(content().string(new StringContains("Odd number of characters")));
+                .andExpect(content().string(new StringContains("data field invalid hexadecimal string")));
 
         verify(throttleManager, never()).throttle(any(ContractCallRequest.class));
         verify(throttleManager, never()).restore(anyLong());
@@ -735,7 +1128,7 @@ final class ContractControllerTest extends Web3IntegrationTest {
         request.setStateOverrides(overrides);
         contractCall(request)
                 .andExpect(status().isBadRequest())
-                .andExpect(content().string(new StringContains("stateOverrides field size must be between 0 and 10")));
+                .andExpect(content().string(new StringContains("state_overrides field size must be between 0 and 10")));
     }
 
     @Test
@@ -867,19 +1260,28 @@ final class ContractControllerTest extends Web3IntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(content()
                         .string(new StringContains(
-                                "stateOverrides[0]." + field + " field must be greater than or equal to 0")));
+                                "state_overrides[0]." + field + " field must be greater than or equal to 0")));
     }
 
     @ParameterizedTest
     @CsvSource({
         "balance, \"0x1\"",
         "balance, \"abc\"",
+        "balance, \"100\"",
+        "balance, \"\"",
+        "balance, 1.5",
+        "balance, 1.0",
+        "balance, 1e2",
         "balance, 9223372036854775808",
         "balance, 18446744073709551615",
         "balance, true",
         "balance, []",
         "nonce, \"0x2a\"",
         "nonce, \"abc\"",
+        "nonce, \"5\"",
+        "nonce, \" 7 \"",
+        "nonce, 1.5",
+        "nonce, 1.0",
         "nonce, 9223372036854775808",
         "nonce, 18446744073709551615",
         "nonce, true",
@@ -920,10 +1322,26 @@ final class ContractControllerTest extends Web3IntegrationTest {
         final var override = BlockOverride.builder().blockNumber(256L).build();
         request.setBlockOverride(override);
 
+        // The reason is the detail, without the status prefix of the exception message.
         contractCall(request)
                 .andExpect(status().isBadRequest())
-                .andExpect(content().string(new StringContains("Block overrides are not supported.")));
+                .andExpect(content()
+                        .string(convert(new GenericErrorResponse(
+                                BAD_REQUEST.getReasonPhrase(), "Block overrides are not supported.", ""))));
         verify(service, never()).processCall(any(), any());
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = HttpStatus.class,
+            names = {"INTERNAL_SERVER_ERROR", "NOT_IMPLEMENTED", "SERVICE_UNAVAILABLE"})
+    void callServerErrorReasonIsNotReturned(final HttpStatus httpStatus) throws Exception {
+        given(service.processCall(any(), any()))
+                .willThrow(new ResponseStatusException(httpStatus, "internal reason at 10.0.0.1"));
+
+        contractCall(request())
+                .andExpect(status().is(httpStatus.value()))
+                .andExpect(content().string(convert(new GenericErrorResponse(httpStatus.getReasonPhrase(), "", ""))));
     }
 
     @Test
@@ -1038,6 +1456,7 @@ final class ContractControllerTest extends Web3IntegrationTest {
                 "prev_randao      | -1",
                 "prev_randao      | 18446744073709551615",
                 "time             | -1",
+                "time             | 9223372036854775808",
                 "time             | []",
                 "time             | 1.5",
                 "time             | 1e2",
@@ -1199,6 +1618,46 @@ final class ContractControllerTest extends Web3IntegrationTest {
         verify(service, never()).processCall(any(), any());
     }
 
+    /** Expects a 400 with the message, returned before the request is throttled or traced. */
+    private void assertActionsCallRejected(final String body, final String message) throws Exception {
+        contractActionsCall(body)
+                .andExpect(status().isBadRequest())
+                .andExpect(content().string(new StringContains(message)));
+        verify(contractDebugService, never()).processTraceCall(any(), anyLong(), any());
+        verify(throttleManager, never()).throttle(any(ActionTraceRequest.class));
+    }
+
+    private static StateOverride balanceOverride(final String address, final long balance) {
+        final var override = new StateOverride();
+        override.setAddress(address);
+        override.setBalance(balance);
+        return override;
+    }
+
+    private static ActionTraceBundle bundle(final ActionTraceRequest request) {
+        return request.getBundles().getFirst();
+    }
+
+    private ResultActions contractActionsCall(final ActionTraceRequest request) throws Exception {
+        return contractActionsCall(convert(request));
+    }
+
+    /** Posts a raw JSON body, so the snake_case field names of the public API are checked as clients send them. */
+    private ResultActions contractActionsCall(final String body) throws Exception {
+        return mockMvc.perform(post(ACTIONS_CALL_URI)
+                .accept(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.ACCEPT_ENCODING, "gzip")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body));
+    }
+
+    private void enableActions(final boolean enabled) {
+        web3Properties
+                .getApi()
+                .computeIfAbsent(ACTIONS, _ -> new ApiProperties())
+                .setEnabled(enabled);
+    }
+
     private ContractCallRequest request() {
         final var request = new ContractCallRequest();
         request.setBlock(BlockType.LATEST);
@@ -1218,14 +1677,57 @@ final class ContractControllerTest extends Web3IntegrationTest {
                 """.formatted(field, value);
     }
 
-    private String numberErrorString(String field, String direction, long num) {
-        return String.format("%s field must be %s than or equal to %d", field, direction, num);
+    /** A single-transaction trace body. Each argument is empty or holds extra JSON fields ending with a comma. */
+    private static String traceBody(final String request, final String bundle, final String transaction) {
+        return """
+                {%s "bundles": [{%s "transactions": [{%s "to": "0x00000000000000000000000000000000000004e4"}]}]}
+                """.formatted(request, bundle, transaction);
     }
 
-    @AfterEach
-    void resetWeb3Properties() {
-        enableSimulate(false);
-        web3Properties.setEnableStateOverrides(false);
+    private ActionTraceRequest traceRequest() {
+        return traceRequest(1, 1);
+    }
+
+    private ActionTraceRequest traceRequest(final int bundles, final int transactions) {
+        final var request = new ActionTraceRequest();
+        for (int i = 0; i < bundles; i++) {
+            final var bundle = new ActionTraceBundle();
+            bundle.setTransactions(
+                    Stream.generate(this::request).limit(transactions).toList());
+            request.getBundles().add(bundle);
+        }
+        return request;
+    }
+
+    private static Stream<Arguments> traceResponses() {
+        final var second = new ActionResponse().from("0x03").to("0x04");
+        final var reverted =
+                new ActionResponse().from("0x01").to("0x02").error("REVERT").revertReason("0x08c379a0");
+        // The tracer retains at most ActionContext.MAX_DEPTH frames, so that is the deepest response to serialize.
+        var nested = new ActionResponse().from("0x01");
+        for (int i = 1; i < ActionContext.MAX_DEPTH; i++) {
+            nested = new ActionResponse().from("0x01").calls(List.of(nested));
+        }
+        return Stream.of(
+                argumentSet("one transaction", true, 1, TRACE_RESPONSES),
+                argumentSet("one transaction, multiple transactions disabled", false, 1, TRACE_RESPONSES),
+                argumentSet("two bundles", true, 2, List.of(TRACE_RESPONSE, second)),
+                argumentSet("revert payload", true, 1, List.of(reverted)),
+                argumentSet("deeply nested calls", true, 1, List.of(nested)));
+    }
+
+    private static int transactionCount(final ActionTraceRequest request) {
+        return request.getBundles().stream()
+                .mapToInt(bundle -> bundle.getTransactions().size())
+                .sum();
+    }
+
+    private void verifyTraced(final ArgumentMatcher<ActionTraceRequest> matcher) {
+        verify(contractDebugService).processTraceCall(argThat(matcher), anyLong(), any());
+    }
+
+    private String numberErrorString(String field, String direction, long num) {
+        return String.format("%s field must be %s than or equal to %d", field, direction, num);
     }
 
     private void enableSimulate(final boolean enabled) {

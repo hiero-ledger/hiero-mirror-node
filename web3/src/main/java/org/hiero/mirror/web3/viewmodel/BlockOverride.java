@@ -7,10 +7,10 @@ import static org.hiero.mirror.web3.viewmodel.ContractCallRequest.ADDRESS_LENGTH
 import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.JsonAutoDetect.Visibility;
 import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.google.common.math.LongMath;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.time.Duration;
-import java.util.Objects;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -71,37 +71,63 @@ public class BlockOverride {
     /** EVM {@code block.timestamp} in Unix seconds. */
     private @Nullable @PositiveOrZero Long time;
 
+    /** EVM {@code block.timestamp} of a block that is not overridden, in Unix seconds. */
+    public static long anchorTime(final RecordFile anchor) {
+        return anchor.getConsensusStart() / DomainUtils.NANOS_PER_SECOND;
+    }
+
     /** Value returned by {@code COINBASE}, or null to keep the frame value. */
     public @Nullable Address feeRecipientAddress() {
         return feeRecipient == null || feeRecipient.isBlank() ? null : Address.fromHexString(feeRecipient.trim());
     }
 
     /**
-     * Completes the override of a simulated block that follows {@code previous}, or the selected {@code anchor} block
-     * for the first one. The block is the next block number unless overridden, and its time is one {@code blockPeriod}
-     * later for every block number it advances, unless overridden. Block numbers and times must increase, and a block
-     * number can be at most {@link #MAX_BLOCK_SPAN} blocks ahead of the selected block, as HIP-1485 requires.
+     * Completes the override of a block that follows the block numbered {@code previousNumber} at {@code previousTime}
+     * Unix seconds. An unset block number is the next one, and an unset time is one {@code blockPeriod} later for every
+     * block number it advances, at least one second. With {@code validate}, as HIP-1485 requires of simulated blocks,
+     * block numbers and times must increase, and a block number can be at most {@link #MAX_BLOCK_SPAN} blocks ahead of
+     * the selected block numbered {@code anchorNumber}. Without it, a set block number and time apply as given, and
+     * an unset one that would pass {@link Long#MAX_VALUE} stays at it.
      */
     public void initialize(
-            final RecordFile anchor, final @Nullable BlockOverride previous, final Duration blockPeriod) {
-        final long previousNumber = previous != null ? Objects.requireNonNull(previous.blockNumber) : anchor.getIndex();
-        final long previousTime = previous != null
-                ? Objects.requireNonNull(previous.time)
-                : anchor.getConsensusStart() / DomainUtils.NANOS_PER_SECOND;
-        if (blockNumber == null) {
-            blockNumber = previousNumber + 1;
-        } else if (blockNumber <= previousNumber) {
+            final long anchorNumber,
+            final long previousNumber,
+            final long previousTime,
+            final Duration blockPeriod,
+            final boolean validate) {
+        if (validate && blockNumber != null && blockNumber <= previousNumber) {
             throw new InvalidParametersException(
                     "block_override.block_number must be greater than the previous block's");
         }
-        if (blockNumber - anchor.getIndex() > MAX_BLOCK_SPAN) {
-            throw new InvalidParametersException("block_override.block_number is too far ahead of the selected block");
-        }
-        if (time == null) {
-            // Block times must increase, so a block is at least a second after the previous one.
-            time = previousTime + (blockNumber - previousNumber) * Math.max(1L, blockPeriod.toSeconds());
-        } else if (time <= previousTime) {
+        if (validate && time != null && time <= previousTime) {
             throw new InvalidParametersException("block_override.time must be greater than the previous block's");
+        }
+
+        final long period = Math.max(1L, blockPeriod.toSeconds());
+        try {
+            if (blockNumber == null) {
+                blockNumber = Math.addExact(previousNumber, 1L);
+            }
+            if (time == null) {
+                final long blocks = Math.max(1L, blockNumber - previousNumber);
+                time = Math.addExact(previousTime, Math.multiplyExact(blocks, period));
+            }
+        } catch (final ArithmeticException _) {
+            if (validate) {
+                throw new InvalidParametersException("block_override.block_number or time is out of range");
+            }
+            // A trace takes any block number and time, so what follows the largest ones stays at the largest value.
+            if (blockNumber == null) {
+                blockNumber = Long.MAX_VALUE;
+            }
+            if (time == null) {
+                final long blocks = Math.max(1L, blockNumber - previousNumber);
+                time = LongMath.saturatedAdd(previousTime, LongMath.saturatedMultiply(blocks, period));
+            }
+        }
+
+        if (validate && blockNumber - anchorNumber > MAX_BLOCK_SPAN) {
+            throw new InvalidParametersException("block_override.block_number is too far ahead of the selected block");
         }
     }
 

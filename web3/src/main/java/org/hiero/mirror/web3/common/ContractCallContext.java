@@ -23,6 +23,7 @@ import lombok.Setter;
 import lombok.SneakyThrows;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.web3.ApiEndpointName;
+import org.hiero.mirror.web3.evm.contracts.execution.traceability.ActionContext;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.OpcodeContext;
 import org.hiero.mirror.web3.service.model.CallServiceParameters;
 import org.hiero.mirror.web3.state.Utils;
@@ -58,6 +59,9 @@ public class ContractCallContext {
     @Getter(AccessLevel.NONE)
     private final StateCaches writeCache = new StateCaches();
 
+    @Setter
+    private ActionContext actionContext;
+
     /**
      * Optional API endpoint used to resolve a per-endpoint request timeout.
      */
@@ -70,6 +74,10 @@ public class ContractCallContext {
     @Setter
     private CallServiceParameters callServiceParameters;
 
+    /**
+     * Throttle gas the controller returns once the request ends. A trace adds up the refunds of the transactions that
+     * ran and the whole gas limit of those that did not.
+     */
     @Setter
     private long refundableGas;
 
@@ -87,6 +95,13 @@ public class ContractCallContext {
 
     @Setter
     private long gasRequirement;
+
+    /**
+     * Whether the database cancelled a statement of this request. The consensus node reports such a failure inside a
+     * precompile as a failed call, so the EVM result alone looks like an ordinary revert.
+     */
+    @Setter
+    private boolean queryCanceled;
 
     /** The state of a simulate request, or null for any other request. */
     @Setter
@@ -210,10 +225,11 @@ public class ContractCallContext {
     /**
      * Returns the set timestamp or the consensus end timestamp from the set record file only if we are in a historical
      * context. For opcode replay, returns the pre-transaction {@link #timestamp} so entity state is read as-of before
-     * the replayed transaction.
+     * the replayed transaction. An action trace returns the {@link #timestamp} resolved from its
+     * {@code transaction_index} when one is set.
      */
     public Optional<Long> getTimestamp() {
-        if (opcodeContext != null) {
+        if (opcodeContext != null || (ApiEndpointName.ACTIONS.equals(getApi()) && timestamp.isPresent())) {
             return timestamp;
         }
         if (useHistorical()) {
