@@ -44,11 +44,11 @@ about the peer's state authenticated by a pluggable **verifier contract** rather
 concepts from the HIP:
 
 - **Channel** — a permissionless, 32-byte-ID entity representing a communication path to one peer CLPR Service
-  instance, bound at creation to one immutable verifier contract. A Channel moves through a lifecycle of
+  instance, bound at creation to one immutable verifier contract. A Channel moves through a lifecycle:
   `ACTIVE ⇄ PAUSED → CLOSING → DRAINED → CLOSED`. It is created in `ACTIVE` by a single `ClprCreateChannel`
   transaction.
-- **Connector** — an economic actor, created by a single `ClprCreateConnector` transaction, that authorizes messages
-  on one ledger and pays for their execution on the other via a locked, slashable stake plus a funded balance.
+- **Connector** — an economic actor, created by a single `ClprCreateConnector` transaction, that authorizes messages on one ledger and
+  pays for their execution on the other via a locked, slashable stake plus a funded balance.
 - **Message / Bundle** — messages (Data, Response, or Control) travel in an ordered, per-Channel queue sharing one
   running-hash chain, and are relayed between ledgers in **bundles** submitted as `ClprSubmitBundle` transactions.
   Every Data Message produces exactly one Response Message.
@@ -63,17 +63,15 @@ concepts from the HIP:
 CLPR transactions flow through the mirror node's existing, single transaction-processing pipeline — there is no
 separate ingestion path for CLPR:
 
-1. The CLPR `TransactionBody` cases `clprCreateChannel`, `clprDeleteChannel`, `clprCreateConnector`,
-   `clprDeleteConnector` and `clprMaintenance` get a dedicated `TransactionHandler`, the same as any other transaction
-   type (see [Importer Module Changes](#importer-module-changes)). `clprSubmitBundle` and
-   `clprUpdateLedgerConfiguration` have no dedicated handler; their state changes are persisted by
-   `ClprStateChangeHandler` (see point 5).
-2. **Most CLPR fields (e.g. `ClprSubmitBundle`'s dispatched messages, a Channel's `trust_anchor`) only exist as
-   `state_changes.proto` `StateChange` entries**, so a `TransactionHandler` can't read them off the transaction body or
-   `TransactionRecord`. The fix: add a `ClprContext`
-   (`common/src/main/java/org/hiero/mirror/common/domain/transaction/ClprContext.java`) to `RecordItem`, populated by
-   block stream transformers that read `StateChangeContext` at build time. Since CLPR has no legacy record-stream
-   carrier, this design assumes block-stream-only delivery. The fields:
+1. Every CLPR `TransactionBody` case (`clprCreateChannel`, `clprDeleteChannel`, `clprCreateConnector`, `clprDeleteConnector`, `clprMaintenance`) gets a dedicated `TransactionHandler`, the same as any other transaction type (see [Importer Module Changes](#importer-module-changes)). `clprSubmitBundle` and `clprUpdateLedgerConfiguration` have none; `ClprStateChangeHandler` persists their state changes. These cases aren't the only source of CLPR state changes, though — see point 5 below.
+2. **Verifier-derived fields (e.g. `ClprCreateChannel`'s `trust_anchor`/`channel_context`, `ClprSubmitBundle`'s
+   dispatched messages) only exist as `state_changes.proto` `StateChange` entries** — not in
+   `transaction_receipt.proto`, `transaction_record.proto`, the sidecar proto, or `RecordItem`
+   (`common/src/main/java/org/hiero/mirror/common/domain/transaction/RecordItem.java`, which wraps those same
+   classic protos), so a `TransactionHandler` can't read them off the transaction body or `TransactionRecord`. The
+   fix: add a new `ClprContext` to `RecordItem` (an importer-internal class, not a strict proto
+   mirror — it already carries non-proto fields like `hookParent`), populated by block stream transformers that read `StateChangeContext` at build time; the corresponding `TransactionHandler` or `ClprStateChangeHandler` then reads it. Since CLPR has no legacy record-stream carrier to begin with, this design assumes
+   block-stream-only delivery and builds no separate record-stream path. The `ClprContext` fields:
 
    | Field                                                         | Type                                                      | Populated by                                                                                                                     |
    | ------------------------------------------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
@@ -83,41 +81,41 @@ separate ingestion path for CLPR:
    | `clprMessages`                                                | `List<StateChangeContext.ClprMessageEntry>` (key + value) | `AbstractBlockTransactionTransformer`                                                                                            |
    | `clprEndpointManifestUpdate`, `clprLedgerConfigurationUpdate` | `SingletonUpdateChange` (full or partial)                 | `ClprMaintenanceTransformer`, `ClprUpdateLedgerConfigurationTransformer`                                                         |
 
-   `AbstractBlockTransactionTransformer` populates the channel, connector and message fields for every successful,
-   non-nested transaction that has CLPR state changes.
+   `StateChangeContext` buffers each of these from its `STATE_ID_CLPR_*` state changes (channels, connectors, message
+   queue, and the two singletons).
 
    **Rule: wherever a field exists on both a state change and the transaction body, this design reads it from the
    state change** — the transaction body is used only for fields genuinely absent from state.
 
 3. The importer persists to PostgreSQL following the existing current + history table pattern.
 4. `rest-java` (jOOQ-based) exposes read endpoints over the persisted state.
-5. **CLPR state changes are not confined to the transaction types above.** They are persisted generically by
-   `ClprStateChangeHandler.process()`, which `EntityRecordItemListener` calls for every successful transaction when
-   `persist.clpr` is enabled. It is a no-op when the `RecordItem` has no `ClprContext`, and skips the types whose own
-   handler writes the channel/connector (`CLPRCREATECHANNEL`, `CLPRDELETECHANNEL`, `CLPRCREATECONNECTOR`,
-   `CLPRDELETECONNECTOR`). It covers:
+5. **CLPR state changes are not confined to the `TransactionBody` cases above.** Two real exceptions exist
+   in `hiero-consensus-node`, and they don't need the same fix:
 
-   - **`ClprSubmitBundle`** — message rows, Channel and Connector patches, and banned Connectors.
-   - **`sendMessage`** — a system-contract call (`ClprSystemContract`) made inside a `ContractCall` or
-     `EthereumTransaction`. `SendMessageCall.execute()` calls `ClprServiceApi.sendMessage(...)` synchronously inside
-     that same transaction, so its state changes (outbound Data message, Channel `next_message_id`/`sent_running_hash`,
-     Connector `in_flight_message_count`) land in that transaction's own `StateChanges`. CLPR state changes carry
-     dedicated `StateIdentifier`s (`STATE_ID_CLPR_MESSAGE_QUEUE`/`STATE_ID_CLPR_CHANNELS`/`STATE_ID_CLPR_CONNECTORS`), so
-     no detection of which contract was called is needed. No new tables: the writes land in
-     `clpr_message`/`clpr_channel`/`clpr_connector`.
-   - **The ledger configuration and endpoint manifest singletons** — written by `ClprUpdateLedgerConfiguration` and by
-     `ClprMaintenance` (`TransactionBody` field 92), a system-initiated, block-stream-only transaction tagged with a
-     `ClprMaintenanceReason` (`GENESIS_INITIALIZATION`, `UPGRADE_INITIALIZATION`, `UPGRADE_ROSTER_RECONCILIATION`,
-     `ENDPOINT_MANIFEST_RECONCILIATION`). A single firing can touch either singleton or both, so each is checked
-     independently. `ClprMaintenanceTransactionHandler` only records the `reason` in `clpr_maintenance`.
+   - **`sendMessage`** is a system-contract call (`ClprSystemContract`, address `0x16e`/`0.0.366`) made inside a
+     `ContractCall` or `EthereumTransaction`. `SendMessageCall.execute()` calls `ClprServiceApi.sendMessage(...)`
+     directly, synchronously, inside that same transaction's handling — no child transaction is dispatched — so
+     its resulting state changes (outbound Data message, Channel `next_message_id`/`sent_running_hash`, Connector
+     `in_flight_message_count`) land in that same transaction's own block-stream `StateChanges` entry. This is a
+     **mirror-node-only fix**: CLPR state changes carry their own dedicated, self-describing `StateIdentifier`s
+     (`STATE_ID_CLPR_MESSAGE_QUEUE`/`STATE_ID_CLPR_CHANNELS`/`STATE_ID_CLPR_CONNECTORS`), not raw, anonymous
+     contract storage — so no detection of which contract was called is needed. `StateChangeContext` already
+     buffers these (see point 2), so `ClprStateChangeHandler.process()`, which `EntityRecordItemListener` calls for every successful transaction when `persist.clpr` is enabled, persists them when present. No new tables — the
+     writes land in `clpr_message`/`clpr_channel`/`clpr_connector`, which already exist; `sendMessage` is simply a
+     second source feeding them, alongside `ClprSubmitBundle`.
+   - **The ledger configuration and endpoint manifest singletons** are written outside the eight cases above too —
+     genesis/post-upgrade initialization (`HandleWorkflow.initializeMissingClprSingletons`), post-upgrade roster
+     reconciliation, and per-round endpoint-manifest reconciliation all happen with no user-submitted transaction.
+     These are anchored by `ClprMaintenance` (`TransactionBody` field 92, `HederaFunctionality` 129,
+     `clpr_maintenance.proto`), a system-initiated, block-stream-only transaction (never in the record stream, never
+     charged, never dispatched to a handler by the consensus node itself) tagged with a `ClprMaintenanceReason`
+     (`GENESIS_INITIALIZATION`, `UPGRADE_INITIALIZATION`, `UPGRADE_ROSTER_RECONCILIATION`,
+     `ENDPOINT_MANIFEST_RECONCILIATION`) and carrying no other body — its state changes are authoritative. A single
+     firing can touch the ledger-configuration singleton, the endpoint-manifest singleton, or both, depending on
+     which actually changed (`ClprMaintenanceTransactions.perform` only includes a singleton if its value changed),
+     so each must be checked independently rather than assuming a fixed shape. A partial singleton update is merged against the last known full value (`ClprLedgerConfigurationService`/`ClprEndpointManifestService`).
 
-   A state change can be partial (`partial = true`, listing the changed or cleared fields). Channel and Connector
-   patches write only the present fields. A partial singleton update is merged against the last known full value, held
-   in a one-entry Caffeine cache (`ClprLedgerConfigurationService`/`ClprEndpointManifestService`,
-   `hiero.mirror.importer.cache.clprLedgerConfiguration`/`clprEndpointManifest`); a missing baseline is a recoverable
-   error.
-
-This covers the transaction-anchored cases in the inventory below, plus `sendMessage` (point 5 above).
+This covers the CLPR transaction types in point 1, plus `ClprSubmitBundle` and `ClprUpdateLedgerConfiguration` (point 5 above), plus `sendMessage` (point 5 above).
 
 `ClprEndpointPublicationTransactionBody` (field 91) and the `ClprEndpointManifestConstruction` singleton are a
 separate, Hiero-internal concern (explicitly called out as "not part of the cross-ledger CLPR spec" in the proto
@@ -126,37 +124,34 @@ bookkeeping (see [Non-Goals](#non-goals)).
 
 ## Transaction & Query Inventory
 
-All CLPR transaction types in scope for this design, keyed by `TransactionBody` field number (see `TransactionType`).
-`ClprRedactMessage` is deliberately excluded — see [Non-Goals](#non-goals). `ClprEndpointPublication` (91) and
-`ClprEvictPeerEndpoint` (93) are Hiero-internal and have a `TransactionType` but no handler or table.
+All CLPR `HederaFunctionality` values that are in scope for this design (verified against `basic_types.proto`,
+`transaction.proto`, and `query.proto` in `hiero-consensus-node`). `ClprRedactMessage` (123) is deliberately
+excluded — see [Non-Goals](#non-goals). `ClprEndpointPublication` (127)
+is also undocumented in the HIP text itself, but for a different reason (it's Hiero-internal) — see above.
 
-| Field | `TransactionType`               | What mirror node must persist                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| ----- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 82    | `CLPRUPDATELEDGERCONFIGURATION` | Insert a new `clpr_ledger_configuration` row keyed by this transaction's `consensus_timestamp`, populated from the `clpr_ledger_configuration_value` state change by `ClprStateChangeHandler` — `protocol_version`/`chain_id` are immutable past genesis and always reflect existing state regardless of what's submitted, and `initial_trust_anchor`/`initial_trust_anchor_id` are never on the transaction body.                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| 94    | `CLPRCREATECHANNEL`             | Insert the new `clpr_channel` row from the `clpr_channel_value` state change (via `ClprCreateChannelTransformer`) plus `config_proof_bytes`/`endpoint_manifest_proof_bytes`/`peer_verifier`/`salt` directly off this transaction's body, since none exist on `ClprChannel` state. The entity is the `verifier_contract`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| 85    | `CLPRDELETECHANNEL`             | Patch the `clpr_channel` row from the resulting `clpr_channel_value` state change (via `ClprDeleteChannelTransformer`): status moves toward `CLOSING`/`DRAINED`/`CLOSED`. Always historizes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| 86    | `CLPRSUBMITBUNDLE`              | `ClprStateChangeHandler` appends `clpr_message` rows for the dispatched `ClprMessage`/`ClprControlMessage` entries and `ClprMessageReply` entries this ledger itself generated answering inbound Data (from the `clpr_message_key`/`clpr_message_value` state changes); updates the Channel's `next_message_id`/`received_message_id`/`acked_message_id`/running hashes/status from `clpr_channel_value`, and the sending and receiving Connectors' `in_flight_message_count`/`slash_count` from `clpr_connector_value`. A Connector whose `slash_count` crosses the ban threshold is removed from state; a `clpr_connector_value` deletion sets `deleted = true`. A reply confirming this ledger's own earlier outbound Data arrives as a `clpr_message_value` deletion, not a new row. `connector_id` is read for Data rows and is `null` for Response and Control rows. |
-| 88    | `CLPRCREATECONNECTOR`           | Insert a `clpr_connector` row keyed by `(channel_id, connector_id)`, with every field read from this transaction's body (`admin_key`, `channel_id`, `connector_id`, `identity_key`, `locked_stake`, `salt`). The entity is the `connector_contract`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| 89    | `CLPRDELETECONNECTOR`           | Set `deleted = true` on the `clpr_connector` row by `(channel_id, connector_id)` and record `stake_recipient_id` from this transaction's body. `stake_recipient_id IS NOT NULL` distinguishes a voluntary deletion from a ban.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| 92    | `CLPRMAINTENANCE`               | System-initiated. Insert a `clpr_maintenance` row with the `reason`, and insert a `clpr_ledger_configuration` and/or `clpr_endpoint_manifest` row, via `ClprStateChangeHandler`, for each singleton state change present on this firing. This is the only source for each singleton table's very first row.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| #   | `HederaFunctionality`           | `TransactionBody` / `Query` field    | What mirror node must persist                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| --- | ------------------------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 117 | `ClprUpdateLedgerConfiguration` | `clprUpdateLedgerConfiguration` (tx) | Insert a new `clpr_ledger_configuration` row keyed by this transaction's own `consensus_timestamp`, populated from the `clpr_ledger_configuration_value` state change via `ClprUpdateLedgerConfigurationTransformer` — `protocol_version`/`chain_id` are immutable past genesis and always reflect existing state regardless of what's submitted, and `initial_trust_anchor`/`initial_trust_anchor_id` are never on the transaction body at all.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| 120 | `ClprDeleteChannel`             | `clprDeleteChannel` (tx)             | Patch the existing `clpr_channel` row from the resulting `clpr_channel_value` state change (via `ClprDeleteChannelTransformer`): status moves toward `CLOSING`/`DRAINED`/`CLOSED`. Always historizes.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| 122 | `ClprSubmitBundle`              | `clprSubmitBundle` (tx)              | Append dispatched `ClprMessage`/`ClprControlMessage` entries, and `ClprMessageReply` entries this ledger itself generated answering inbound Data, to `clpr_message` (populated by `ClprStateChangeHandler` from `clpr_message_value`/`clpr_message_key` PUT changes, since payload contents come from the verifier, not the transaction body); `connector_id` is read directly for `ClprMessage` rows, left `null` for `ClprControlMessage` rows, and left `null` for generated `ClprMessageReply` rows too (see [Database Schema Design](#database-schema-design)). A reply confirming this ledger's own earlier outbound Data arrives as a `clpr_message_value` deletion of that Data entry, not a new row (see [Database Schema Design](#database-schema-design)); update `channel.next_message_id` / `received_message_id` / `acked_message_id` / running hashes / status from `clpr_channel_value`, and `clpr_connector.in_flight_message_count` / `slash_count` from `clpr_connector_value` for both the sending and receiving Connector. The `clpr_channel` update historizes only when a non-counter field changes (see [Domain Models](#1-domain-models)). Per `ClprSlashingUtils.applySlash` (called from this same handler), a Connector whose `slash_count` crosses `clpr.slashBanThreshold` is banned — removed from state outright, the identical `connectorStore.remove(...)` operation `ClprDeleteConnector` uses — so a `clpr_connector_value` deletion can arrive via `ClprSubmitBundle` too, not just via `ClprDeleteConnector`; the mirror node must set `deleted = true` for that case the same way (see [Database Schema Design](#database-schema-design)). |
+| 124 | `ClprCreateConnector`           | `clprCreateConnector` (tx)           | Insert a `clpr_connector` row keyed by `(channel_id, connector_id)`, with every field (`admin_key`, `channel_id`, `connector_id`, `identity_key`, `locked_stake`, `salt`, and `connector_contract` as the transaction's entity) read from this transaction's body.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| 125 | `ClprDeleteConnector`           | `clprDeleteConnector` (tx)           | Look up the `clpr_connector` row by `(channel_id, connector_id)`, set `deleted = true`, and record `stake_recipient_id` from this transaction's own body. Real consensus state removes the Connector from its map entirely (`stake_recipient` is only a one-time transfer destination on the transaction body), so this is a mirror-node-only soft-delete.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| 127 | `ClprEndpointPublication`       | `clpr_endpoint_publication` (tx)     | Hiero-internal, node-to-node protocol transaction — **out of scope** for the cross-ledger-facing tables; optionally worth ingesting only if the mirror node wants to expose per-node CLPR endpoint publication history as an operational/debugging aid.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| 129 | `ClprMaintenance`               | `clprMaintenance` (tx)               | System-initiated, no user-submitted body; fires for `GENESIS_INITIALIZATION`/`UPGRADE_INITIALIZATION`/`UPGRADE_ROSTER_RECONCILIATION`/`ENDPOINT_MANIFEST_RECONCILIATION`. Insert a `clpr_maintenance` row with the `reason`, and insert a new `clpr_ledger_configuration` row and/or a new `clpr_endpoint_manifest` row, via `ClprStateChangeHandler`, depending on whether `clpr_ledger_configuration_value`/`clpr_endpoint_manifest_value` is present on this particular firing — this is the only source for each singleton table's very first row, since `ClprUpdateLedgerConfiguration` is an admin action that presumes a config already exists.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| 131 | `ClprCreateChannel`             | `clprCreateChannel` (tx)             | Insert the new `clpr_channel` row in `ACTIVE` status from the `clpr_channel_value` state change (the complete `ClprChannel` object, via `ClprCreateChannelTransformer`), plus `config_proof_bytes`/`endpoint_manifest_proof_bytes`/`peer_verifier`/`salt` directly off this transaction's body, since none of the four exist on real `ClprChannel` state (see [Database Schema Design](#database-schema-design)). `verifier_contract_id` is the transaction's entity.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 
 ## Database Schema Design
 
 **Channel** and **Connector** get current + history table pairs (their state mutates repeatedly over their
-lifetime and history has audit value per HIP-1535). **Ledger configuration**, the **endpoint manifest** and **maintenance** are
-each a single, append-only table keyed by `consensus_timestamp`: every update is a complete, self-sufficient
+lifetime and history has audit value per HIP-1535). **Ledger configuration**, the **endpoint manifest** and **maintenance** are each a single, append-only table keyed by `consensus_timestamp`: every update is a complete, self-sufficient
 value, so the latest row is simply the one with the highest `consensus_timestamp`, with no separate history pair
 needed. The **message queue** is likewise append-only (each `(channel_id, message_id)` is written once and never
 mutated), so it too is modeled as a single table, not a current/history pair.
 
 Table and column definitions are identical between the `v1` and `v2` (Citus) migrations.
 
-`status`, message type, reply status and maintenance reason are stored as `smallint` proto wire numbers (e.g.
-`clpr_channel.status`: 0=PENDING, 1=ACTIVE, 2=PAUSED, 3=CLOSING, 4=DRAINED, 5=CLOSED), not native enums, so a value
-from a newer consensus node isn't lost. The REST layer maps an unrecognized value to `UNKNOWN`.
-
-A Channel and a Connector are each created by a single transaction, so `clpr_channel` is keyed by `channel_id` and
-`clpr_connector` by `(channel_id, connector_id)`, with no pending state.
+`status`, message type, reply status and maintenance reason are stored as `smallint` proto wire numbers; the REST
+layer maps an unrecognized value to `UNKNOWN`.
 
 ### 1. Channel Tables
 
@@ -164,12 +159,12 @@ A Channel and a Connector are each created by a single transaction, so `clpr_cha
 -- V1.132.0 / V1.133.2 (v1), V2.37.0 / V2.38.2 (v2)
 create table if not exists clpr_channel
 (
-    acked_message_id                  bigint     not null default 0,
-    created_timestamp                 bigint     not null,
+    acked_message_id                  bigint                not null default 0,
+    created_timestamp                 bigint                not null,
     endpoint_manifest_proof_timestamp bigint,
-    endpoint_manifest_version         bigint     not null default 0,
+    endpoint_manifest_version         bigint                not null default 0,
     last_config_timestamp             bigint,
-    next_message_id                   bigint     not null default 1,
+    next_message_id                   bigint                not null default 1,
     peer_config_timestamp             bigint,
     peer_max_gas_per_message          bigint,
     peer_max_local_endpoints          bigint,
@@ -178,24 +173,24 @@ create table if not exists clpr_channel
     peer_max_peer_endpoints           bigint,
     peer_max_queue_depth              bigint,
     peer_max_sync_bytes               bigint,
-    received_message_id               bigint     not null default 0,
-    verifier_contract_id              bigint     not null,
-    timestamp_range                   int8range  not null,
-    channel_context                   bytea      not null,
-    channel_id                        bytea      not null,
-    chain_id                          varchar    not null,
-    config_proof_bytes                bytea      not null,
-    endpoint_manifest                 jsonb      not null,
-    endpoint_manifest_proof_bytes     bytea      not null,
-    peer_verifier                     bytea      not null,
-    received_running_hash             bytea      not null,
-    salt                              bytea      not null,
-    sent_running_hash                 bytea      not null,
-    trust_anchor                      bytea      not null,
-    trust_anchor_id                   bytea      not null,
-    verifier_fingerprint              bytea      not null,
-    status                            smallint   not null default 1,
-    peer_manifest_recovered           boolean    not null default false,
+    received_message_id               bigint                not null default 0,
+    verifier_contract_id              bigint                not null,
+    timestamp_range                   int8range             not null,
+    channel_context                   bytea                 not null,
+    channel_id                        bytea                 not null,
+    chain_id                          varchar               not null,
+    config_proof_bytes                bytea                 not null,
+    endpoint_manifest                 jsonb                 not null,
+    endpoint_manifest_proof_bytes     bytea                 not null,
+    peer_verifier                     bytea                 not null,
+    received_running_hash             bytea                 not null,
+    salt                              bytea                 not null,
+    sent_running_hash                 bytea                 not null,
+    trust_anchor                      bytea                 not null,
+    trust_anchor_id                   bytea                 not null,
+    verifier_fingerprint              bytea                 not null,
+    status                            smallint              not null default 1,
+    peer_manifest_recovered           boolean               not null default false,
 
     primary key (channel_id)
 );
@@ -214,32 +209,29 @@ create table if not exists clpr_channel_history
 create index if not exists clpr_channel_history__channel_id_timestamp_range
     on clpr_channel_history using gist (channel_id, timestamp_range);
 
--- v2 only
 call create_distributed_table_if_not_exists('clpr_channel', 'channel_id', 'clpr_message');
 call create_distributed_table_if_not_exists('clpr_channel_history', 'channel_id', 'clpr_channel');
 ```
 
-The history index leads with `channel_id` since the as-of queries filter by the distribution column and the id, then
-overlap the timestamp range.
-
 ### 2. Connector Tables
 
 ```sql
+-- add_clpr_connector_support.sql
 create table if not exists clpr_connector
 (
-    connector_contract_id    bigint    not null,
-    created_timestamp        bigint    not null,
-    in_flight_message_count  bigint    not null default 0,
-    locked_stake             bigint    not null default 0,
-    slash_count              bigint    not null default 0,
+    connector_contract_id    bigint                 not null,
+    created_timestamp        bigint                 not null,
+    in_flight_message_count  bigint                 not null default 0,
+    locked_stake             bigint                 not null default 0,
+    slash_count              bigint                 not null default 0,
     stake_recipient_id       bigint,
-    timestamp_range          int8range not null,
-    admin_key                bytea     not null,
-    channel_id               bytea     not null,
-    connector_id             bytea     not null,
-    identity_key             bytea     not null,
-    salt                     bytea     not null,
-    deleted                  boolean   not null default false,
+    timestamp_range          int8range              not null,
+    admin_key                bytea                  not null,
+    channel_id               bytea                  not null,
+    connector_id             bytea                  not null,
+    identity_key             bytea                  not null,
+    salt                     bytea                  not null,
+    deleted                  boolean                not null default false,
 
     primary key (channel_id, connector_id)
 );
@@ -255,7 +247,6 @@ create table if not exists clpr_connector_history
 create index if not exists clpr_connector_history__channel_connector_timestamp_range
     on clpr_connector_history using gist (channel_id, connector_id, timestamp_range);
 
--- v2 only
 call create_distributed_table_if_not_exists('clpr_connector', 'channel_id', 'clpr_channel');
 call create_distributed_table_if_not_exists('clpr_connector_history', 'channel_id', 'clpr_connector');
 ```
@@ -266,6 +257,7 @@ call create_distributed_table_if_not_exists('clpr_connector_history', 'channel_i
 ### 3. Ledger Configuration, Endpoint Manifest and Maintenance
 
 ```sql
+-- V1.132.0 / V1.133.2 (v1), V2.37.0 / V2.38.2 (v2)
 create table if not exists clpr_ledger_configuration
 (
     configuration_timestamp     bigint      not null,
@@ -305,9 +297,6 @@ create table if not exists clpr_maintenance
 );
 ```
 
-`configuration_timestamp` is the timestamp embedded in the consensus node configuration, which at genesis and after
-schema migrations can differ from the consensus timestamp of the transaction externalizing the state.
-
 ### 4. Message Queue (Append-Only)
 
 `clpr_channel`, `clpr_connector`, and `clpr_message` all stay colocated by `channel_id`. This keeps `Messages
@@ -345,21 +334,21 @@ constraint. Reads are not ordered or filtered by timestamp, so there are no time
 #### `v1`
 
 ```sql
--- V1.132.0 / V1.133.2 / V1.134.0
+-- add_clpr_message_support.sql (v1)
 create table if not exists clpr_message
 (
     consensus_timestamp    bigint                      not null,
     message_id             bigint                      not null,
     reply_to_message_id    bigint,
+    message_type           smallint                    not null,
+    reply_status           smallint,
     channel_id             bytea                       not null,
     connector_id           bytea,
     control_message        jsonb,
     message_data           bytea,
     running_hash           bytea                       not null,
     sender                 bytea,
-    target_application     bytea,
-    message_type           smallint                    not null,
-    reply_status           smallint
+    target_application     bytea
 ) partition by range (consensus_timestamp);
 
 create index if not exists clpr_message__channel_id_message_id
@@ -386,30 +375,54 @@ create table if not exists clpr_message_lookup
 
 create index if not exists clpr_message_lookup__first_message_id
     on clpr_message_lookup (channel_id, connector_id, first_message_id);
+
+create or replace procedure partition_clpr_message() as
+$$
+declare
+    one_sec_in_ns constant bigint := 10^9;
+    partition_from timestamp;
+    partition_from_ns bigint;
+    partition_name text;
+    partition_to timestamp;
+    partition_to_ns bigint;
+begin
+    partition_from := date_trunc('month', ${partitionStartDate}::timestamp);
+    while current_timestamp + ${partitionTimeInterval}::interval >= partition_from loop
+        partition_name := format('clpr_message_p%s', to_char(partition_from, 'YYYY_MM'));
+        partition_from_ns := extract(epoch from partition_from)::bigint * one_sec_in_ns;
+        partition_to := partition_from + ${partitionTimeInterval}::interval;
+        partition_to_ns := extract(epoch from partition_to)::bigint * one_sec_in_ns;
+        execute format('create table if not exists %I partition of clpr_message for values from (%L) to (%L)',
+            partition_name, partition_from_ns, partition_to_ns);
+        partition_from := partition_to;
+    end loop;
+end;
+$$ language plpgsql;
+
+call partition_clpr_message();
 ```
 
-`V1.132.0` creates the initial partitions with a temporary `partition_clpr_message()` procedure (also setting each
-partition's autovacuum insert thresholds), then drops it. For ongoing partitions, `create_mirror_node_time_partitions()`
-in `R__time_partition_maintenance.sql` calls `create_time_partition_for_table('clpr_message', 6000000)`.
+`partition_clpr_message()` only creates the initial batch of partitions, and is dropped once the migration runs. For ongoing partitions, add `call create_time_partition_for_table('clpr_message', 6000000);` to `create_mirror_node_time_partitions()` in
+`R__time_partition_maintenance.sql`.
 
 #### `v2`
 
 ```sql
--- V2.37.0 / V2.38.2 / V2.39.0
+-- add_clpr_message_support.sql (v2)
 create table if not exists clpr_message
 (
     consensus_timestamp    bigint                      not null,
     message_id             bigint                      not null,
     reply_to_message_id    bigint,
+    message_type           smallint                    not null,
+    reply_status           smallint,
     channel_id             bytea                       not null,
     connector_id           bytea,
     control_message        jsonb,
     message_data           bytea,
     running_hash           bytea                       not null,
     sender                 bytea,
-    target_application     bytea,
-    message_type           smallint                    not null,
-    reply_status           smallint
+    target_application     bytea
 ) partition by range (consensus_timestamp);
 
 create index if not exists clpr_message__channel_id_message_id
@@ -460,7 +473,7 @@ timestamp, so that lookup would scan every partition.
 
 **`connector_id` is not available for every message type.** Data rows carry it directly and Control rows have none.
 `ClprMessageReply` has no `connector_id` on the wire, and the inbound Data it answers is never persisted to state, so
-it is `null` for Response rows, like Control rows.
+there is nothing to copy it from. It stays `null` for Response rows, like Control rows.
 
 The `(channel_id, connector_id, message_id)` index serves the `connector.id`-filtered lookup in
 [Messages per Channel](#2-messages-per-channel-api), using the same `message_id` key as every other read there.
@@ -471,13 +484,14 @@ partitions.
 
 > **Distribution strategy.** `channel_id` and `connector_id` are protocol-level 32-byte values with no numeric
 > entity id. Since `channel_id` is the root of the natural parent-child relationship (Connectors and Messages both
-> belong to exactly one Channel), `clpr_message` is hash-distributed by `channel_id`, and
-> `clpr_channel`/`clpr_channel_history`, `clpr_connector(_history)` and `clpr_message_lookup` are colocated with it by
-> `channel_id`, so per-channel queries stay shard-local in `v2`. `clpr_message` is additionally time-partitioned by
-> `consensus_timestamp` in both profiles (see above) — distribution (shard dimension, `v2` only) and partitioning
-> (time dimension, both profiles) are orthogonal and both apply to it. `clpr_ledger_configuration`,
-> `clpr_endpoint_manifest` and `clpr_maintenance` stay plain, undistributed tables: none is joined against from a
-> distributed table, and each has a write pattern too low-volume to need sharding.
+> belong to exactly one Channel), `clpr_message` is hash-distributed by `channel_id`, and `clpr_channel`/`clpr_channel_history`, `clpr_connector(_history)` and `clpr_message_lookup` are colocated with it by `channel_id`, so per-channel queries stay shard-local in `v2`. `clpr_message` is additionally
+> time-partitioned by `consensus_timestamp` in both profiles (see above) — distribution (shard dimension, `v2`
+> only) and partitioning (time dimension, both profiles) are orthogonal and both apply to it.
+> `clpr_ledger_configuration`, `clpr_endpoint_manifest`, and `clpr_maintenance` all stay plain, undistributed tables (see above): none is joined against from a distributed table, and each has a
+> write pattern too low-volume to need sharding. Tables that aren't colocated with another table need an explicit
+> `shard_count`, since otherwise they each start a new colocation group at Citus's configured default — `clpr_channel`
+> is the only such table here, using `${shardCount}` since `channel_id` is an opaque, registrant-chosen 32-byte
+> value.
 >
 > **Open risk, not yet resolved**: each Channel represents a whole cross-ledger relationship, so there will
 > realistically be too few of them to spread evenly across 16 shards — a busy Channel's entire
@@ -523,44 +537,50 @@ public class ClprChannelHistory extends AbstractClprChannel {
 
 **Field sources:**
 
-Fields sourced from the `clpr_channel_value` state change are read from the complete or partial `ClprChannel` value.
+Fields sourced from the `clpr_channel_value` state change are read from the `ClprChannel` value in `ClprContext`, populated by the transformers (see
+[Database Schema Design](#database-schema-design)).
 
-`ClprStateChangeHandler` sets `timestampRange` on a `clpr_channel` update only when it historizes: a full state change
-always does, and a partial one does only when it touches a field other than the counters (`next_message_id`,
-`acked_message_id`, `sent_running_hash`, `received_message_id`, `received_running_hash`). A counter-only update leaves it
-unset, the same mechanism `Entity.balance` uses to avoid a history row per transfer (`upsert_history.vm`'s "non-history
-rows" branch treats a null `timestampRange` as a patch to the current row only; `SqlEntityListener.mergeClprChannel`
-has the matching in-memory merge branch for same-block-file batches). `ClprCreateChannel` and `ClprDeleteChannel`
-always set `timestampRange`.
+`ClprStateChangeHandler` sets `timestampRange` on its `clpr_channel` update only when a non-counter field actually changes (`status`, `trust_anchor`, `trust_anchor_id`, etc.) — a pure counter update (queue positions,
+running hashes) leaves it unset, the same mechanism `Entity.balance` uses to avoid a history row per transfer
+(`upsert_history.vm`'s "non-history rows" branch treats a null `timestampRange` as a patch to the current row only;
+`mergeClprChannel` needs the matching in-memory merge branch for same-block-file batches, mirroring
+`SqlEntityListener.mergeEntity`). `ClprCreateChannel` (creation) and `ClprDeleteChannel` (status transitions) always set `timestampRange`; `ClprSubmitBundle` does so conditionally, so a bundle-triggered `status`/`trust_anchor` change
+still produces a `clpr_channel_history` row, while a counter-only bundle doesn't.
 
-| Field                               | Access path                                                                              | Set by                                                       |
-| ----------------------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `channel_id`                        | `clpr_channel_value` state change (`ClprChannel.channel_id`)                             | `ClprCreateChannel`                                          |
-| `created_timestamp`                 | Derived (consensus timestamp)                                                            | `ClprCreateChannel`                                          |
-| `verifier_contract_id`              | `ClprCreateChannel.verifier_contract` (the transaction's entity)                         | `ClprCreateChannel`                                          |
-| `chain_id`                          | `clpr_channel_value` state change (immutable past creation)                              | `ClprCreateChannel`                                          |
-| `verifier_fingerprint`              | `clpr_channel_value` state change (immutable past creation)                              | `ClprCreateChannel`                                          |
-| `channel_context`                   | `clpr_channel_value` state change (immutable past creation)                              | `ClprCreateChannel`                                          |
-| `status`                            | `clpr_channel_value` state change                                                        | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
-| `next_message_id` (counter)         | `clpr_channel_value` state change                                                        | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
-| `acked_message_id` (counter)        | `clpr_channel_value` state change                                                        | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
-| `sent_running_hash` (counter)       | `clpr_channel_value` state change                                                        | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
-| `received_message_id` (counter)     | `clpr_channel_value` state change                                                        | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
-| `received_running_hash` (counter)   | `clpr_channel_value` state change                                                        | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
-| `trust_anchor`                      | `clpr_channel_value` state change                                                        | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
-| `trust_anchor_id`                   | `clpr_channel_value` state change                                                        | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
-| `endpoint_manifest`                 | `clpr_channel_value` state change                                                        | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
-| `endpoint_manifest_version`         | `clpr_channel_value` state change                                                        | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
-| `endpoint_manifest_proof_timestamp` | `clpr_channel_value` state change                                                        | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
-| `last_config_timestamp`             | `clpr_channel_value` state change                                                        | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
-| `peer_config_timestamp`             | `clpr_channel_value` state change                                                        | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
-| `peer_manifest_recovered`           | `clpr_channel_value` state change                                                        | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
-| `peer_max_*` (7 throttle columns)   | `clpr_channel_value` state change (`peer_throttles`)                                     | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
-| `config_proof_bytes`                | `TransactionBody` (`ClprCreateChannel.config_proof_bytes`); not on real state            | `ClprCreateChannel`                                          |
-| `endpoint_manifest_proof_bytes`     | `TransactionBody` (`ClprCreateChannel.endpoint_manifest_proof_bytes`); not on real state | `ClprCreateChannel`                                          |
-| `peer_verifier`                     | `TransactionBody` (`ClprCreateChannel.peer_verifier`); not on real state                 | `ClprCreateChannel`                                          |
-| `salt`                              | `TransactionBody` (`ClprCreateChannel.salt`); not on real state                          | `ClprCreateChannel`                                          |
-| `timestamp_range`                   | Framework-managed (`@Upsertable`)                                                        | —                                                            |
+| Field                               | Access path                                                                               | Set by                                                       |
+| ----------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `channel_id`                        | `clpr_channel_value` state change (`ClprChannel.channel_id`)                              | `ClprCreateChannel`                                          |
+| `created_timestamp`                 | Derived (consensus timestamp)                                                             | `ClprCreateChannel`                                          |
+| `chain_id`                          | `clpr_channel_value` state change (immutable past creation)                               | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `status`                            | `clpr_channel_value` state change                                                         | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `verifier_contract_id`              | `ClprCreateChannel.verifier_contract` (the transaction's entity); immutable past creation | `ClprCreateChannel`                                          |
+| `verifier_fingerprint`              | `clpr_channel_value` state change (immutable past creation)                               | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `next_message_id` (counter)         | `clpr_channel_value` state change                                                         | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `acked_message_id` (counter)        | `clpr_channel_value` state change                                                         | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `sent_running_hash` (counter)       | `clpr_channel_value` state change                                                         | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `received_message_id` (counter)     | `clpr_channel_value` state change                                                         | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `received_running_hash` (counter)   | `clpr_channel_value` state change                                                         | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `trust_anchor`                      | `clpr_channel_value` state change                                                         | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `trust_anchor_id`                   | `clpr_channel_value` state change                                                         | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `channel_context`                   | `clpr_channel_value` state change (immutable past creation)                               | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `endpoint_manifest`                 | `clpr_channel_value` state change                                                         | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `endpoint_manifest_version`         | `clpr_channel_value` state change                                                         | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `endpoint_manifest_proof_timestamp` | `clpr_channel_value` state change                                                         | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `last_config_timestamp`             | `clpr_channel_value` state change                                                         | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `peer_config_timestamp`             | `clpr_channel_value` state change                                                         | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `peer_manifest_recovered`           | `clpr_channel_value` state change                                                         | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `peer_max_gas_per_message`          | `clpr_channel_value` state change                                                         | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `peer_max_local_endpoints`          | `clpr_channel_value` state change                                                         | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `peer_max_message_payload_bytes`    | `clpr_channel_value` state change                                                         | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `peer_max_messages_per_bundle`      | `clpr_channel_value` state change                                                         | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `peer_max_peer_endpoints`           | `clpr_channel_value` state change                                                         | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `peer_max_queue_depth`              | `clpr_channel_value` state change                                                         | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `peer_max_sync_bytes`               | `clpr_channel_value` state change                                                         | `ClprCreateChannel`, `ClprSubmitBundle`, `ClprDeleteChannel` |
+| `config_proof_bytes`                | `TransactionBody` (`ClprCreateChannel.config_proof_bytes`); not on real state             | `ClprCreateChannel`                                          |
+| `endpoint_manifest_proof_bytes`     | `TransactionBody` (`ClprCreateChannel.endpoint_manifest_proof_bytes`); not on real state  | `ClprCreateChannel`                                          |
+| `peer_verifier`                     | `TransactionBody` (`ClprCreateChannel.peer_verifier`); not on real state                  | `ClprCreateChannel`                                          |
+| `salt`                              | `TransactionBody` (`ClprCreateChannel.salt`); not on real state                           | `ClprCreateChannel`                                          |
+| `timestamp_range`                   | Framework-managed (`@Upsertable`)                                                         | —                                                            |
 
 #### AbstractClprConnector.java
 
@@ -593,28 +613,26 @@ public class ClprConnectorHistory extends AbstractClprConnector {
 ```
 
 `skipPartialUpdate = true` drops an update that never saw its create — the same safeguard `AbstractToken` uses.
-`ClprStateChangeHandler` sets `timestampRange` on a `clpr_connector` update only when it historizes: a full state change
-always does, and a partial one does only when it touches `connector_contract`, `admin_key`, `locked_stake` or
-`slash_count`. An `in_flight_message_count`-only update doesn't. A ban (`clpr_connector_value` deletion) always sets
-`deleted = true` and `timestampRange`.
+`ClprStateChangeHandler` sets `timestampRange` on a `clpr_connector` update only when a non-counter field changes —
+a ban flipping `deleted` to `true` historizes; a counter-only update (`in_flight_message_count`/`slash_count`) doesn't.
 
 **Field sources:**
 
-| Field                               | Access path                                                                                                                                                                                                                                                                                                           | Set by                                                                    |
-| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `channel_id`                        | `TransactionBody` (`ClprCreateConnector.channel_id`, `ClprDeleteConnector.channel_id`)                                                                                                                                                                                                                                | `ClprCreateConnector`, `ClprDeleteConnector`                              |
-| `connector_id`                      | `TransactionBody` (`ClprCreateConnector.connector_id`, `ClprDeleteConnector.connector_id`)                                                                                                                                                                                                                            | `ClprCreateConnector`, `ClprDeleteConnector`                              |
-| `connector_contract_id`             | `TransactionBody` (`ClprCreateConnector.connector_contract`, the transaction's entity)                                                                                                                                                                                                                                | `ClprCreateConnector`                                                     |
-| `admin_key`                         | `TransactionBody` (`ClprCreateConnector.admin_key`)                                                                                                                                                                                                                                                                   | `ClprCreateConnector`                                                     |
-| `identity_key`                      | `TransactionBody` (`ClprCreateConnector.identity_key`); `connector_id` is `keccak256(identity_key, salt)`                                                                                                                                                                                                             | `ClprCreateConnector`                                                     |
-| `salt`                              | `TransactionBody` (`ClprCreateConnector.salt`)                                                                                                                                                                                                                                                                        | `ClprCreateConnector`                                                     |
-| `locked_stake` (counter)            | `TransactionBody` (`ClprCreateConnector.locked_stake`) at creation; thereafter the `clpr_connector_value` state change                                                                                                                                                                                                | `ClprCreateConnector` (initial); `ClprSubmitBundle` (ongoing)             |
-| `in_flight_message_count` (counter) | `clpr_connector_value` state change                                                                                                                                                                                                                                                                                   | `ClprSubmitBundle`, `sendMessage`                                         |
-| `slash_count` (counter)             | `clpr_connector_value` state change                                                                                                                                                                                                                                                                                   | `ClprSubmitBundle`                                                        |
-| `created_timestamp`                 | Derived (consensus timestamp)                                                                                                                                                                                                                                                                                         | `ClprCreateConnector`                                                     |
-| `deleted`                           | `false` on create; `true` on `ClprDeleteConnector`, and also on a ban (the Connector is removed from state once `slash_count` crosses the ban threshold; see [Transaction & Query Inventory](#transaction--query-inventory) field 86). `stake_recipient_id IS NOT NULL` distinguishes a voluntary deletion from a ban | `ClprCreateConnector`; `ClprDeleteConnector`; `ClprSubmitBundle` (on ban) |
-| `stake_recipient_id`                | `TransactionBody` (`ClprDeleteConnector.stake_recipient`); no state equivalent                                                                                                                                                                                                                                        | `ClprDeleteConnector`                                                     |
-| `timestamp_range`                   | Framework-managed (`@Upsertable`)                                                                                                                                                                                                                                                                                     | —                                                                         |
+| Field                               | Access path                                                                                                                                                                                                                                                                                                                                           | Set by                                                                    |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `channel_id`                        | `TransactionBody` (`ClprCreateConnector.channel_id`, `ClprDeleteConnector.channel_id`)                                                                                                                                                                                                                                                                | `ClprCreateConnector`, `ClprDeleteConnector`                              |
+| `connector_id`                      | `TransactionBody` (`ClprCreateConnector.connector_id`, `ClprDeleteConnector.connector_id`)                                                                                                                                                                                                                                                            | `ClprCreateConnector`, `ClprDeleteConnector`                              |
+| `connector_contract_id`             | `TransactionBody` (`ClprCreateConnector.connector_contract`, the transaction's entity)                                                                                                                                                                                                                                                                | `ClprCreateConnector`                                                     |
+| `admin_key`                         | `TransactionBody` (`ClprCreateConnector.admin_key`)                                                                                                                                                                                                                                                                                                   | `ClprCreateConnector`                                                     |
+| `identity_key`                      | `TransactionBody` (`ClprCreateConnector.identity_key`); `connector_id` is `keccak256(identity_key, salt)`                                                                                                                                                                                                                                             | `ClprCreateConnector`                                                     |
+| `salt`                              | `TransactionBody` (`ClprCreateConnector.salt`)                                                                                                                                                                                                                                                                                                        | `ClprCreateConnector`                                                     |
+| `locked_stake` (counter)            | `TransactionBody` (`ClprCreateConnector.locked_stake`) at creation; thereafter the `clpr_connector_value` state change                                                                                                                                                                                                                                | `ClprCreateConnector` (initial); `ClprSubmitBundle` (ongoing)             |
+| `in_flight_message_count` (counter) | `clpr_connector_value` state change                                                                                                                                                                                                                                                                                                                   | `ClprSubmitBundle`, `sendMessage`                                         |
+| `slash_count` (counter)             | `clpr_connector_value` state change                                                                                                                                                                                                                                                                                                                   | `ClprSubmitBundle`                                                        |
+| `created_timestamp`                 | Derived (consensus timestamp)                                                                                                                                                                                                                                                                                                                         | `ClprCreateConnector`                                                     |
+| `deleted`                           | `false` on create; `true` on `ClprDeleteConnector`, and also on a ban (`ClprSlashingUtils.applySlash` removes a Connector from state once `slash_count` crosses `clpr.slashBanThreshold`; see [Transaction & Query Inventory](#transaction--query-inventory) row 122). `stake_recipient_id IS NOT NULL` distinguishes a voluntary deletion from a ban | `ClprCreateConnector`; `ClprDeleteConnector`; `ClprSubmitBundle` (on ban) |
+| `stake_recipient_id`                | `TransactionBody` (`ClprDeleteConnector.stake_recipient`); no state equivalent                                                                                                                                                                                                                                                                        | `ClprDeleteConnector`                                                     |
+| `timestamp_range`                   | Framework-managed (`@Upsertable`)                                                                                                                                                                                                                                                                                                                     | —                                                                         |
 
 #### ClprLedgerConfiguration.java
 
@@ -719,9 +737,6 @@ public class ClprMaintenance implements Persistable<Long> {
 }
 ```
 
-`consensus_timestamp` is the transaction's consensus timestamp and `reason` comes from the `ClprMaintenance`
-transaction body.
-
 #### ClprMessage.java
 
 ```java
@@ -758,68 +773,72 @@ public class ClprMessage implements Persistable<ClprMessage.Id> {
 `ClprStateChangeHandler`, for rows this ledger generates — never for a reply confirming this ledger's own
 outbound Data, which produces no row at all (see [Database Schema Design](#database-schema-design)).
 
-| Field                     | Access path                                                                                                                       | Notes                                                                                                           |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `channel_id`              | `ClprMessageKey.channel_id`                                                                                                       |                                                                                                                 |
-| `message_id`              | `ClprMessageKey.message_id`                                                                                                       |                                                                                                                 |
-| `consensus_timestamp`     | Derived (consensus timestamp)                                                                                                     |                                                                                                                 |
-| `running_hash`            | `ClprMessageValue.running_hash_after_processing`                                                                                  |                                                                                                                 |
-| `message_type`            | `ClprMessageValue.payload` oneof field number (`message`=1, `message_reply`=2, `control`=3), stored raw; not itself a proto field |                                                                                                                 |
-| `connector_id`            | `ClprMessage.connector_id`                                                                                                        | DATA rows only (also pending on generated RESPONSE rows, see [Database Schema Design](#database-schema-design)) |
-| `sender`                  | `ClprMessage.sender`                                                                                                              | DATA rows only                                                                                                  |
-| `target_application`      | `ClprMessage.target_application`                                                                                                  | DATA rows only                                                                                                  |
-| `message_data`            | `ClprMessage.message_data` or `ClprMessageReply.message_reply_data`                                                               | DATA and generated-RESPONSE rows                                                                                |
-| `reply_to_message_id`     | `ClprMessageReply.message_id`                                                                                                     | generated-RESPONSE rows only                                                                                    |
-| `reply_status`            | `ClprMessageReply.status`                                                                                                         | generated-RESPONSE rows only                                                                                    |
-| `control_message` (jsonb) | `ClprControlMessage` (complete, including its `payload` oneof)                                                                    | CONTROL rows only                                                                                               |
+| Field                     | Access path                                                                                                                       | Notes                                                                                                     |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `channel_id`              | `ClprMessageKey.channel_id`                                                                                                       |                                                                                                           |
+| `message_id`              | `ClprMessageKey.message_id`                                                                                                       |                                                                                                           |
+| `consensus_timestamp`     | Derived (consensus timestamp)                                                                                                     |                                                                                                           |
+| `running_hash`            | `ClprMessageValue.running_hash_after_processing`                                                                                  |                                                                                                           |
+| `message_type`            | `ClprMessageValue.payload` oneof field number (`message`=1, `message_reply`=2, `control`=3), stored raw; not itself a proto field |                                                                                                           |
+| `connector_id`            | `ClprMessage.connector_id`                                                                                                        | DATA rows only (`null` on generated RESPONSE rows, see [Database Schema Design](#database-schema-design)) |
+| `sender`                  | `ClprMessage.sender`                                                                                                              | DATA rows only                                                                                            |
+| `target_application`      | `ClprMessage.target_application`                                                                                                  | DATA rows only                                                                                            |
+| `message_data`            | `ClprMessage.message_data` or `ClprMessageReply.message_reply_data`                                                               | DATA and generated-RESPONSE rows                                                                          |
+| `reply_to_message_id`     | `ClprMessageReply.message_id`                                                                                                     | generated-RESPONSE rows only                                                                              |
+| `reply_status`            | `ClprMessageReply.status`                                                                                                         | generated-RESPONSE rows only                                                                              |
+| `control_message` (jsonb) | `ClprControlMessage` (complete, including its `payload` oneof)                                                                    | CONTROL rows only                                                                                         |
 
 ### 2. Transaction Handlers
 
-One handler per `TransactionType` that has its own record-level data, following the existing
-`@Named class extends AbstractTransactionHandler` pattern:
+One handler per new `TransactionType`, following the existing `@Named class extends AbstractTransactionHandler`
+pattern:
 
 - `ClprCreateChannelTransactionHandler`
 - `ClprDeleteChannelTransactionHandler`
 - `ClprCreateConnectorTransactionHandler`
 - `ClprDeleteConnectorTransactionHandler`
-- `ClprMaintenanceTransactionHandler` — system-initiated; records only the `reason` in `clpr_maintenance`.
+- `ClprMaintenanceTransactionHandler` — system-initiated, no user-facing body; records only the `reason` in
+  `clpr_maintenance`.
 
-`ClprSubmitBundle` and `ClprUpdateLedgerConfiguration` have no dedicated handler: `ClprStateChangeHandler` persists
-their state changes (see [Architecture](#architecture) point 5), along with those of `ClprMaintenance` and `sendMessage`.
-
-Each new `TransactionType` constant is in `common/src/main/java/org/hiero/mirror/common/domain/transaction/TransactionType.java`,
+Each new `TransactionType` constant must be added to `common/src/main/java/org/hiero/mirror/common/domain/transaction/TransactionType.java`,
 keyed by each case's `TransactionBody` field number (e.g. `CLPRMAINTENANCE(92)`), not its `HederaFunctionality`
-value.
+value. `ClprEndpointPublication` is Hiero-internal and has a `TransactionType` but no handler, since it's not ingested; see the
+[Transaction & Query Inventory](#transaction--query-inventory).
 
-`ClprCreateChannelTransactionHandler` and `ClprDeleteChannelTransactionHandler` read the Channel from the
-`ClprContext` populated by their transformers; `ClprCreateChannelTransactionHandler` also reads
-`config_proof_bytes`/`endpoint_manifest_proof_bytes`/`peer_verifier`/`salt` off the transaction body.
-`ClprCreateConnectorTransactionHandler` and `ClprDeleteConnectorTransactionHandler` read only their own
-`TransactionBody`.
+`ClprCreateChannelTransactionHandler` and `ClprDeleteChannelTransactionHandler` also need fields sourced from state
+changes (see [Architecture](#architecture) point 2) — a `ClprXxxTransformer`
+(see [below](#3-block-stream-transformers-and-recorditem-extensions)) copies those onto the `ClprContext` on
+`RecordItem` for the handler to read instead. `ClprCreateConnectorTransactionHandler` and
+`ClprDeleteConnectorTransactionHandler` read fields straight off their own `TransactionBody`.
+
+See [Database Schema Design](#database-schema-design) for `ClprSubmitBundle`'s per-message dispatch and
+`connector_id` handling.
 
 **Recoverable errors.** A handler that reads a state change should throw a recoverable error if a _successful_
 transaction doesn't have the one it expects — that signals the consensus node accepted a transaction whose state
-change is missing, not a legitimate empty case. `ClprCreateConnectorTransactionHandler` and
-`ClprDeleteConnectorTransactionHandler` read no state change at all.
+change is missing, not a legitimate empty case. `ClprCreateConnectorTransactionHandler` and `ClprDeleteConnectorTransactionHandler` read no state change at all, only their own `TransactionBody`.
 
 ### 3. Block Stream Transformers and `RecordItem` Extensions
 
 Following the existing `importer/src/main/java/org/hiero/mirror/importer/downloader/block/transformer/` pattern
 (`AbstractBlockTransactionTransformer`, one `@Named` subclass per `TransactionType` needing enrichment), these
-transformers populate the `ClprContext` fields listed in [Architecture](#architecture) point 2:
+transformers populate the new CLPR-specific `RecordItem` fields listed in [Architecture](#architecture) point 2:
 
-- `ClprCreateChannelTransformer`/`ClprDeleteChannelTransformer` (via `AbstractClprChannelTransformer`) — copy the
-  `clpr_channel_value` state change for the Channel id on the transaction body into `clprChannels`. For
-  `ClprCreateChannel` it is the complete `ClprChannel` object `ClprCreateChannelHandler` builds; for
-  `ClprDeleteChannel` it is the resulting `CLOSING`/`DRAINED`/`CLOSED` status and queue state.
+- `ClprCreateChannelTransformer` — copies the complete `clpr_channel_value` state change (the full `ClprChannel`
+  object `ClprCreateChannelHandler` builds — `chain_id`, `status`, `verifier_contract`, `verifier_fingerprint`,
+  `trust_anchor`/`trust_anchor_id`, `channel_context`, `endpoint_manifest`/`endpoint_manifest_version`,
+  `peer_throttles`, `peer_config_timestamp`, and the fresh queue-state defaults) into `ClprContext.clprChannels`.
+- `ClprDeleteChannelTransformer` — copies the resulting `clpr_channel_value` state change for the admin-initiated
+  `CLOSING`/`DRAINED`/`CLOSED` push (`ClprSubmitBundle` can also drive these same transitions automatically).
 - `ClprCreateConnectorTransformer` — copies the `clpr_connector_value` state change for the transaction's
-  `(channel_id, connector_id)` into `clprConnectors`.
-- `ClprUpdateLedgerConfigurationTransformer` — copies the `clpr_ledger_configuration_value` singleton state change into
-  `clprLedgerConfigurationUpdate`, since `chain_id`/`protocol_version` always reflect existing state regardless of
-  what's submitted and `initial_trust_anchor`/`initial_trust_anchor_id` are never on the transaction body.
+  `(channel_id, connector_id)` into `ClprContext.clprConnectors`.
+- `ClprUpdateLedgerConfigurationTransformer` — copies the complete `clpr_ledger_configuration_value` state change
+  into `ClprContext.clprLedgerConfigurationUpdate`, since `chain_id`/`protocol_version` always reflect existing state
+  regardless of what's submitted (the handler ignores the transaction body for these — they're immutable past genesis)
+  and `initial_trust_anchor`/`initial_trust_anchor_id` are never on the transaction body at all.
 - `ClprMaintenanceTransformer` — copies whichever of `clpr_ledger_configuration_value`/`clpr_endpoint_manifest_value`
-  is present into `clprLedgerConfigurationUpdate`/`clprEndpointManifestUpdate` (a single `ClprMaintenance` only carries
-  the singleton(s) that actually changed, see [Architecture](#architecture) point 5).
+  is present into `ClprContext` (a single `ClprMaintenance` only carries the singleton(s) that actually changed, see
+  [Architecture](#architecture) point 5); there is no transaction body to fall back to.
 
 `ClprSubmitBundle` and `sendMessage` need no dedicated transformer: `AbstractBlockTransactionTransformer` populates
 `clprChannels`, `clprConnectors`, `clprConnectorsRemoved` and `clprMessages` for every successful, non-nested
@@ -837,11 +856,9 @@ existing `default void onX(X x) {}` pattern:
 - `onClprMaintenance(ClprMaintenance)`
 - `onClprMessage(ClprMessage)`
 
-All are gated by `hiero.mirror.importer.parser.record.entity.persist.clpr`.
-
 ### 5. Repository Classes
 
-New repositories:
+New `JpaRepository`-based repositories:
 
 - `ClprChannelRepository`
 - `ClprChannelHistoryRepository`
@@ -888,9 +905,7 @@ version in effect at that time. Without `channel.id`, `timestamp` keeps its list
 isn't extended to a multi-row "every Channel as of X" reconstruction, since no precedent for that exists in this
 codebase today.
 
-Without `channel.id`, results are paginated by `created_timestamp`, which is unique per Channel since each comes from a
-different `ClprCreateChannel` transaction. In `v2` this query scatter-gathers across shards. `channel.id` matches one
-Channel and returns no next link.
+Without `channel.id`, results are paginated by `created_timestamp`; in `v2` this query scatter-gathers across shards.
 
 Response format:
 
@@ -1242,7 +1257,8 @@ Endpoint Manifest.
 Staging environment needs, to exercise every endpoint variant:
 
 - At least one `ACTIVE` Channel with Connectors and messages of all three types (Data, Response, Control), so
-  Messages per Channel (plain and `connector.id`-filtered) and Connectors have real rows to page through.
+  Messages per Channel (plain and `connector.id`-filtered) and Connectors have real
+  rows to page through.
 - At least one Channel in a non-`ACTIVE` status, to exercise `status`-filtered queries on Channels.
 - At least one Channel and one Connector with a `clpr_channel_history`/`clpr_connector_history` row (a prior status
   change), to exercise the `channel.id`/`connector.id` + `timestamp` as-of lookup.
@@ -1313,10 +1329,6 @@ method returning the built SDK transaction — plus a new entry in the `Transact
 `CLPR_CREATE_CHANNEL(ClprCreateChannelTransactionSupplier::new)`), so it can be selected by name in a
 `hiero.mirror.monitor.publish.scenarios.<name>` YAML entry (`type`, `tps`, `properties`) — the same configuration
 shape every other scenario already uses.
-
-A Channel and a Connector are each created by a single transaction (`ClprCreateChannel`, `ClprCreateConnector`), so no
-supplier needs to hold state produced by another supplier; a Connector or bundle scenario only needs the id of an
-existing Channel.
 
 ### Round-trip verification needs no new code
 
