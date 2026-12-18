@@ -87,7 +87,13 @@ spec:
         initialDiskSize: 75GB
       init:
         disk:
+          coordinator:
+            provisionedIops: 4000
+            provisionedThroughput: 140
           type: hyperdisk-balanced
+          worker:
+            provisionedIops: 8000
+            provisionedThroughput: 150
         diskPrefix: testnet-na
       worker:
         initialDiskSize: 100GB
