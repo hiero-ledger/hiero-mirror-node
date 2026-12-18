@@ -121,5 +121,4 @@ spec:
     test:
       cucumberTags: "@acceptance and not @estimateprecompile"
       enabled: true
-      env:
-        HIERO_MIRROR_TEST_ACCEPTANCE_RESTJAVA_FEEESTIMATION_ENABLED: "false" # Remove when deploying 0.169.1
+
