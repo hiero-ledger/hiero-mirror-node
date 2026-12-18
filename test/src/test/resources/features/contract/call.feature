@@ -19,6 +19,8 @@ Feature: eth_call Contract Base Coverage Feature
     Then I call function with HederaTokenService getTokenDefaultFreezeStatus token FUNGIBLE
     Then I call function with HederaTokenService getTokenDefaultKycStatus token FUNGIBLE
     Then I call function with update and I expect return of the updated value
+    Then I simulate a call and get the same result as eth_call
+    Then I simulate calls in multiple blocks with overrides and transfer tracing
     Then I call function that makes N times state update
     Then I call function with nested deploy using create function
     Then I call function with nested deploy using create2 function

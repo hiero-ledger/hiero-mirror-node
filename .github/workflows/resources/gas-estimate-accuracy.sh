@@ -273,7 +273,7 @@ load_block_verdicts() {
     return 0
   fi
 
-  load_cached_response "block-${block}-results" "/api/v1/contracts/results?block.number=${block}&limit=${LIMIT}&order=asc" results
+  load_cached_response "block-${block}-results" "/api/v1/contracts/results?block.number=${block}&internal=true&limit=${LIMIT}&order=asc" results
   [[ -n "${cache_file}" ]] || return 0
   listing="${cache_file}"
   if ! jq -e --argjson index "${index}" '
@@ -291,7 +291,7 @@ load_block_verdicts() {
     return 0
   fi
 
-  jq -c --argjson index "${index}" '.results | sort_by(.transaction_index)[] | select(.transaction_index <= $index)' \
+  jq -c --argjson index "${index}" '.results | sort_by(.transaction_index)[] | select(.transaction_index <= $index and .child != true)' \
     "${listing}" > "${enriched}.selected"
   : > "${enriched}"
   while IFS= read -r summary; do
@@ -476,6 +476,18 @@ check_result() {
   post_contracts_call "${replay_request}"
   if ! is_reproducible_replay "${result_json}" "${http_code}" "${body}"; then
     return 0
+  fi
+
+  # Skip contracts that require more gas than they use, e.g. by checking gasleft(): they revert with their own error
+  # even at the lowest gas limit that the estimate is within tolerance of.
+  local min_gas
+  min_gas="$(awk -v e="${estimated}" -v t="${TOLERANCE_PERCENT}" 'BEGIN { printf "%d", e / (1 + t / 100) }')"
+  if ((min_gas > ${pre_refund:-${consumed}})); then
+    post_contracts_call "$(jq -c --argjson gas "${min_gas}" '.gas = $gas' <<<"${replay_request}")"
+    if jq -e '._status.messages[0] | .message == "CONTRACT_REVERT_EXECUTED" and (.data // "0x") != "0x"' \
+      <<<"${body}" >/dev/null; then
+      return 0
+    fi
   fi
 
   processed=$((processed + 1))
