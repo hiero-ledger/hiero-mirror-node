@@ -154,6 +154,24 @@ final class OpcodeContextTest {
     }
 
     @Test
+    void releaseReservedBudgetIsIdempotent() {
+        // Given
+        final var properties = new OpcodesProperties();
+        properties.setMaxConcurrentTraceBytes(117);
+        final var traceMemoryBudget = new TraceMemoryBudget(properties);
+        final var context = new OpcodeContext(request(), 0, properties, traceMemoryBudget);
+        context.addOpcodes(opcode(1, 0, 0));
+
+        // When the response-completion path and the write-abort path both release.
+        context.releaseReservedBudget();
+        context.releaseReservedBudget();
+
+        // Then the shared budget gained those bytes back once.
+        assertThat(traceMemoryBudget.tryReserve(117)).isTrue();
+        assertThat(traceMemoryBudget.tryReserve(1)).isFalse();
+    }
+
+    @Test
     void unlimitedSharedBudgetNeverTruncatesDueToCrossRequestPressure() {
         // Given
         final var context = new OpcodeContext(request(), 0, new OpcodesProperties());

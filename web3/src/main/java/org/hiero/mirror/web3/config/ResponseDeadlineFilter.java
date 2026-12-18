@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package org.hiero.mirror.web3.config;
+
+import jakarta.inject.Inject;
+import jakarta.inject.Named;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletOutputStream;
+import jakarta.servlet.WriteListener;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpServletResponseWrapper;
+import java.io.IOException;
+import java.io.OutputStreamWriter;
+import java.io.PrintWriter;
+import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.util.function.LongSupplier;
+import org.hiero.mirror.web3.ApiEndpointName;
+import org.hiero.mirror.web3.Web3Properties;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+/**
+ * Aborts a response that is still being written when the endpoint response timeout has elapsed since its first write.
+ * The failed write ends the request, which releases the in-flight permit and the trace memory reservation. A write
+ * already blocked on the socket ends under the server's own write timeout first.
+ */
+@Named
+final class ResponseDeadlineFilter extends OncePerRequestFilter {
+
+    private static final String RESPONSE_TIME_LIMIT_EXCEEDED = "Response time limit exceeded";
+
+    private final LongSupplier nanoTime;
+    private final Web3Properties web3Properties;
+
+    @Inject
+    ResponseDeadlineFilter(final Web3Properties web3Properties) {
+        this(web3Properties, System::nanoTime);
+    }
+
+    ResponseDeadlineFilter(final Web3Properties web3Properties, final LongSupplier nanoTime) {
+        this.web3Properties = web3Properties;
+        this.nanoTime = nanoTime;
+    }
+
+    @Override
+    protected void doFilterInternal(
+            final HttpServletRequest request, final HttpServletResponse response, final FilterChain filterChain)
+            throws IOException, ServletException {
+        final var endpoint = ApiEndpointName.fromUri(request.getRequestURI());
+        if (endpoint == null) {
+            filterChain.doFilter(request, response);
+            return;
+        }
+
+        final long timeoutNanos =
+                web3Properties.getApi(endpoint).getResponse().getTimeout().toNanos();
+        filterChain.doFilter(request, new DeadlineResponse(response, timeoutNanos, nanoTime));
+    }
+
+    private static final class DeadlineResponse extends HttpServletResponseWrapper {
+
+        private final long timeoutNanos;
+        private final LongSupplier nanoTime;
+        private DeadlineServletOutputStream outputStream;
+        private PrintWriter writer;
+
+        private DeadlineResponse(
+                final HttpServletResponse response, final long timeoutNanos, final LongSupplier nanoTime) {
+            super(response);
+            this.timeoutNanos = timeoutNanos;
+            this.nanoTime = nanoTime;
+        }
+
+        @Override
+        public ServletOutputStream getOutputStream() throws IOException {
+            if (writer != null) {
+                throw new IllegalStateException("getWriter() has already been called for this response");
+            }
+            return deadlineStream();
+        }
+
+        @Override
+        public PrintWriter getWriter() throws IOException {
+            if (writer == null) {
+                if (outputStream != null) {
+                    throw new IllegalStateException("getOutputStream() has already been called for this response");
+                }
+                final var encoding = getCharacterEncoding();
+                final var charset = encoding == null ? StandardCharsets.UTF_8 : Charset.forName(encoding);
+                writer = new PrintWriter(new OutputStreamWriter(deadlineStream(), charset), false);
+            }
+            return writer;
+        }
+
+        private DeadlineServletOutputStream deadlineStream() throws IOException {
+            if (outputStream == null) {
+                outputStream = new DeadlineServletOutputStream(super.getOutputStream(), timeoutNanos, nanoTime);
+            }
+            return outputStream;
+        }
+    }
+
+    /**
+     * Starts the deadline at the first write, so request processing does not consume the time allowed for writing,
+     * and an error response written after a processing timeout is still delivered.
+     */
+    private static final class DeadlineServletOutputStream extends ServletOutputStream {
+
+        private final ServletOutputStream delegate;
+        private final long timeoutNanos;
+        private final LongSupplier nanoTime;
+        private boolean started;
+        private long deadlineNanos;
+
+        private DeadlineServletOutputStream(
+                final ServletOutputStream delegate, final long timeoutNanos, final LongSupplier nanoTime) {
+            this.delegate = delegate;
+            this.timeoutNanos = timeoutNanos;
+            this.nanoTime = nanoTime;
+        }
+
+        @Override
+        public void write(final int b) throws IOException {
+            checkDeadline();
+            delegate.write(b);
+        }
+
+        @Override
+        public void write(final byte[] bytes, final int offset, final int length) throws IOException {
+            checkDeadline();
+            delegate.write(bytes, offset, length);
+        }
+
+        @Override
+        public void flush() throws IOException {
+            if (started) {
+                checkDeadline();
+            }
+            delegate.flush();
+        }
+
+        @Override
+        public boolean isReady() {
+            return delegate.isReady();
+        }
+
+        @Override
+        public void setWriteListener(final WriteListener writeListener) {
+            delegate.setWriteListener(writeListener);
+        }
+
+        private void checkDeadline() throws IOException {
+            final long now = nanoTime.getAsLong();
+            if (!started) {
+                started = true;
+                deadlineNanos = now + timeoutNanos;
+            } else if (now - deadlineNanos >= 0) {
+                throw new IOException(RESPONSE_TIME_LIMIT_EXCEEDED);
+            }
+        }
+    }
+}

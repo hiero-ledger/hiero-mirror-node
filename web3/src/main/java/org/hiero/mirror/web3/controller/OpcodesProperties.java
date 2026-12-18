@@ -15,7 +15,8 @@ public class OpcodesProperties {
     /**
      * Shared byte budget across all in-flight opcode traces. Each trace reserves the actual heap its captured
      * memory/stack/storage retains (not a worst-case estimate) as it captures it, truncating early once the budget
-     * runs out, and releases the reservation when the trace completes.
+     * runs out. The reservation is held until the response is fully written or the request ends (client abort or
+     * response timeout), then released once.
      */
     @Positive
     private int maxConcurrentTraceBytes = 1_000_000_000;

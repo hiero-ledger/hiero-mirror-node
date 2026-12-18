@@ -34,7 +34,7 @@ public class ApiProperties {
     public static class RequestProperties {
 
         /**
-         * Maximum requests per second for this API endpoint. A value of zero disables endpoint-specific throttling.
+         * Maximum requests per second for this endpoint. A value of zero disables endpoint-specific throttling.
          */
         @Min(0)
         private long throttle;
@@ -50,6 +50,10 @@ public class ApiProperties {
         @NotNull
         private Map<String, String> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 
+        /**
+         * Per-endpoint response timeout. A response still being written this long after its first byte is aborted and
+         * its memory is released.
+         */
         @NotNull
         @DurationMin(seconds = 1L)
         private Duration timeout = Duration.ofSeconds(4L);
