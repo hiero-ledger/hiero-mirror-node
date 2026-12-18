@@ -29,6 +29,7 @@ import org.hiero.mirror.web3.state.Utils;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hiero.mirror.web3.viewmodel.StateOverride;
+import org.hyperledger.besu.datatypes.Address;
 import org.jspecify.annotations.Nullable;
 import org.springframework.dao.QueryTimeoutException;
 
@@ -156,6 +157,13 @@ public class ContractCallContext {
         }
 
         return callServiceParameters.getGasPrice() > 0 || callServiceParameters.getValue() > 0;
+    }
+
+    /**
+     * Returns whether the address is the sender of the current call.
+     */
+    public boolean isSender(final Address address) {
+        return callServiceParameters != null && address.equals(callServiceParameters.getSender());
     }
 
     /**
