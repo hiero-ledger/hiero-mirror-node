@@ -14,7 +14,7 @@ spec:
         - values.yaml
         - values-prod.yaml
         - values-v2.yml
-      version: '0.169.0'
+      version: '0.169.1'
   dependsOn:
     - name: mirror
       namespace: common
@@ -76,7 +76,7 @@ spec:
           storageClass: hyperdisk-balanced
       sentinel:
         persistence:
-          size: 4Gi     # The minimal allowed hyperdisk size
+          size: 4Gi # The minimal allowed hyperdisk size
           storageClass: hyperdisk-balanced
     rosetta:
       env:
@@ -113,7 +113,7 @@ spec:
           size: 180Gi
         resources:
           cpu: 6200m
-          memory: 38Gi  # Excludes the huge pages pool for the 16GB shared_buffers
+          memory: 38Gi # Excludes the huge pages pool for the 16GB shared_buffers
           requests:
             containers:
               patroni:
@@ -121,5 +121,4 @@ spec:
     test:
       cucumberTags: "@acceptance and not @estimateprecompile"
       enabled: true
-      env:
-        HIERO_MIRROR_TEST_ACCEPTANCE_RESTJAVA_FEEESTIMATION_ENABLED: "false"  # Remove when deploying 0.169.1
+
