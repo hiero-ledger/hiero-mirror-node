@@ -12,12 +12,21 @@ import io.micrometer.core.instrument.Timer;
 import jakarta.inject.Named;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import org.apache.commons.lang3.ArrayUtils;
 import org.hiero.mirror.common.domain.StreamType;
+import org.hiero.mirror.common.domain.contract.ContractLog;
+import org.hiero.mirror.common.domain.contract.ContractResult;
+import org.hiero.mirror.common.domain.entity.Entity;
+import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.common.domain.transaction.RecordItem;
 import org.hiero.mirror.common.domain.transaction.TransactionType;
@@ -25,9 +34,11 @@ import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.common.util.LogsBloomFilter;
 import org.hiero.mirror.importer.config.DateRangeCalculator;
 import org.hiero.mirror.importer.parser.AbstractStreamFileParser;
+import org.hiero.mirror.importer.parser.contractlog.EvmAddressCache;
 import org.hiero.mirror.importer.parser.record.entity.EntityListener;
 import org.hiero.mirror.importer.parser.record.entity.EntityProperties;
 import org.hiero.mirror.importer.parser.record.entity.ParserContext;
+import org.hiero.mirror.importer.parser.record.receipt.ReceiptRoot;
 import org.hiero.mirror.importer.reader.block.BlockStreamReader;
 import org.hiero.mirror.importer.repository.RecordFileRepository;
 import org.hiero.mirror.importer.repository.StreamFileRepository;
@@ -44,6 +55,7 @@ public class RecordFileParser extends AbstractStreamFileParser<RecordFile> {
     private final DateRangeCalculator dateRangeCalculator;
     private final EntityListener entityListener;
     private final EntityProperties entityProperties;
+    private final EvmAddressCache evmAddressCache;
     private final ParserContext parserContext;
     private final RecordItemListener recordItemListener;
 
@@ -59,6 +71,7 @@ public class RecordFileParser extends AbstractStreamFileParser<RecordFile> {
             final DateRangeCalculator dateRangeCalculator,
             final EntityListener entityListener,
             final EntityProperties entityProperties,
+            final EvmAddressCache evmAddressCache,
             final MeterRegistry meterRegistry,
             final ParserContext parserContext,
             final RecordParserProperties parserProperties,
@@ -70,6 +83,7 @@ public class RecordFileParser extends AbstractStreamFileParser<RecordFile> {
         this.dateRangeCalculator = dateRangeCalculator;
         this.entityListener = entityListener;
         this.entityProperties = entityProperties;
+        this.evmAddressCache = evmAddressCache;
         this.parserContext = parserContext;
         this.recordItemListener = recordItemListener;
 
@@ -161,6 +175,7 @@ public class RecordFileParser extends AbstractStreamFileParser<RecordFile> {
             if (dateRangeFilter.filter(recordItem.getConsensusTimestamp())) {
                 recordItem.setLogIndex(logIndex);
                 recordItemListener.onItem(recordItem);
+                aggregator.putReceipt(recordItem);
                 recordMetrics(recordItem);
                 count.incrementAndGet();
             }
@@ -304,8 +319,22 @@ public class RecordFileParser extends AbstractStreamFileParser<RecordFile> {
 
     private final class RecordItemAggregator implements Consumer<RecordItem> {
 
-        private final LogsBloomFilter logsBloom = new LogsBloomFilter();
+        // Trimmed EVM addresses of the entities the file's receipts reference, which the receipt root reads
+        private final Map<Long, byte[]> evmAddressById = new HashMap<>();
         private long gasUsed = 0L;
+        private final LogsBloomFilter logsBloom = new LogsBloomFilter();
+        private final boolean receiptsEnabled = entityProperties.getPersist().isContractResults();
+        // The ids already looked up, since the cache doesn't keep the misses of entities without an alias
+        private final Set<Long> requestedEvmAddressIds = new HashSet<>();
+        // SyntheticLogListener resolves the persisted synthetic logs only when this lookup is enabled
+        private final boolean resolveSyntheticLogs =
+                entityProperties.getPersist().isSyntheticContractLogEvmAddressLookup();
+        // Declared after resolveSyntheticLogs, which its initializer reads
+        private final ReceiptRoot receiptRoot = new ReceiptRoot(evmAddressById, resolveSyntheticLogs);
+        // Number of ContractLogs already seen; the logs added past it were created by the current record item. The
+        // parser context accumulates logs across every record file parsed in the same batch, so start past them.
+        private int seenContractLogs =
+                receiptsEnabled ? parserContext.get(ContractLog.class).size() : 0;
 
         @Override
         public void accept(RecordItem recordItem) {
@@ -319,10 +348,76 @@ public class RecordFileParser extends AbstractStreamFileParser<RecordFile> {
             logsBloom.or(DomainUtils.toBytes(result.getBloom()));
         }
 
+        /**
+         * Puts the record item's contract result and the logs it created into the receipts root. An EVM child's
+         * contract result is left out of the receipts, and so are the logs stored on it. Only the synthetic logs the
+         * child attributes to its parent's transaction belong to the parent's receipt, which the receipts root adds
+         * them to since the child's record item follows the parent's.
+         */
+        public void putReceipt(RecordItem recordItem) {
+            if (!receiptsEnabled) {
+                return;
+            }
+
+            final long consensusTimestamp = recordItem.getConsensusTimestamp();
+            final var contractResult = parserContext.get(ContractResult.class, consensusTimestamp);
+            final boolean childResult = contractResult != null && recordItem.isEvmChild();
+            final var contractLogs = parserContext.get(ContractLog.class);
+            final int start = seenContractLogs;
+            seenContractLogs = contractLogs.size();
+
+            List<ContractLog> logs = List.of();
+            for (int i = start; i < contractLogs.size(); i++) {
+                final var contractLog = contractLogs.get(i);
+                if (contractLog.getTransactionIndex() == null
+                        || (childResult && contractLog.getConsensusTimestamp() == consensusTimestamp)) {
+                    continue;
+                }
+
+                if (logs.isEmpty()) {
+                    logs = new ArrayList<>(contractLogs.size() - i);
+                }
+                logs.add(contractLog);
+            }
+
+            final var result = childResult ? null : contractResult;
+            if (result == null && logs.isEmpty()) {
+                return;
+            }
+
+            ReceiptRoot.forEachEvmAddressLookupId(logs, resolveSyntheticLogs, this::resolveEvmAddress);
+            final var ethereumTransaction = recordItem.getEthereumTransaction();
+            receiptRoot.put(result, logs, ethereumTransaction != null ? ethereumTransaction.getType() : null);
+        }
+
         public void update(RecordFile recordFile) {
             recordFile.setGasUsed(gasUsed);
             recordFile.setLoadEnd(System.currentTimeMillis());
             recordFile.setLogsBloom(logsBloom.toArrayUnsafe());
+            if (receiptsEnabled) {
+                recordFile.setReceiptsRoot(receiptRoot.getRootHash());
+            }
+        }
+
+        private void resolveEvmAddress(final long entityId) {
+            if (!requestedEvmAddressIds.add(entityId)) {
+                return;
+            }
+
+            final var id = EntityId.of(entityId);
+            var evmAddress = evmAddressCache.get(id);
+            if (evmAddress == null) {
+                // Entities created earlier in this batch aren't visible to the cache's backing repository yet
+                final var entity = parserContext.get(Entity.class, entityId);
+                if (entity == null || ArrayUtils.isEmpty(entity.getEvmAddress())) {
+                    return;
+                }
+
+                evmAddress = DomainUtils.trim(entity.getEvmAddress());
+                evmAddressCache.put(id, evmAddress);
+            }
+
+            evmAddressById.put(entityId, evmAddress);
         }
     }
 }
