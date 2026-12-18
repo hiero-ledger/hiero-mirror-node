@@ -40,6 +40,7 @@ import static org.hiero.mirror.test.e2e.acceptance.steps.CallFeature.ContractMet
 import static org.hiero.mirror.test.e2e.acceptance.steps.CallFeature.ContractMethods.STATE_UPDATE_N_TIMES_SELECTOR;
 import static org.hiero.mirror.test.e2e.acceptance.steps.CallFeature.ContractMethods.UPDATE_COUNTER_SELECTOR;
 import static org.hiero.mirror.test.e2e.acceptance.steps.CallFeature.ContractMethods.WIPE_TOKEN_GET_TOTAL_SUPPLY_AND_BALANCE;
+import static org.hiero.mirror.test.e2e.acceptance.util.TestUtil.HEX_PREFIX;
 import static org.hiero.mirror.test.e2e.acceptance.util.TestUtil.asAddress;
 import static org.hiero.mirror.test.e2e.acceptance.util.TestUtil.asByteArray;
 import static org.hiero.mirror.test.e2e.acceptance.util.TestUtil.asLongArray;
@@ -66,6 +67,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.LongStream;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
+import org.hiero.mirror.rest.model.BlockOverride;
+import org.hiero.mirror.rest.model.ContractCallRequest;
+import org.hiero.mirror.rest.model.SimulateBlockStateCall;
+import org.hiero.mirror.rest.model.SimulateRequest;
+import org.hiero.mirror.rest.model.SimulateResponse;
 import org.hiero.mirror.rest.model.StateOverride;
 import org.hiero.mirror.test.e2e.acceptance.client.AccountClient;
 import org.hiero.mirror.test.e2e.acceptance.client.AccountClient.AccountNameEnum;
@@ -73,11 +79,14 @@ import org.hiero.mirror.test.e2e.acceptance.client.MirrorNodeClient;
 import org.hiero.mirror.test.e2e.acceptance.client.TokenClient;
 import org.hiero.mirror.test.e2e.acceptance.config.Web3Properties;
 import org.hiero.mirror.test.e2e.acceptance.props.ExpandedAccountId;
+import org.hiero.mirror.test.e2e.acceptance.props.Order;
 import org.hiero.mirror.test.e2e.acceptance.util.ContractCallResponseWrapper;
 import org.hiero.mirror.test.e2e.acceptance.util.ModelBuilder;
 import org.hiero.mirror.test.e2e.acceptance.util.StateOverrideBuilder;
 import org.hiero.mirror.test.e2e.acceptance.util.TestUtil;
+import org.jspecify.annotations.Nullable;
 import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpServerErrorException;
 import org.web3j.crypto.ContractUtils;
 import org.web3j.utils.Numeric;
 
@@ -85,7 +94,9 @@ import org.web3j.utils.Numeric;
 public class CallFeature extends AbstractFeature {
 
     private static final String HEX_REGEX = "^[0-9a-fA-F]+$";
+    private static final AtomicBoolean simulateSupported = new AtomicBoolean(true);
     private static final AtomicBoolean stateOverridesSupported = new AtomicBoolean(true);
+    private static final String TRANSFER_EVENT_EMITTER = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     private static DeployedContract deployedPrecompileContract;
     private final AccountClient accountClient;
     private final MirrorNodeClient mirrorClient;
@@ -444,6 +455,76 @@ public class CallFeature extends AbstractFeature {
         } catch (final StateOverridesUnsupportedException _) {
             assertUpdatedCounter(data, updateValue);
         }
+    }
+
+    @Then("I simulate a call and get the same result as eth_call")
+    public void simulateSingleCall() {
+        if (!shouldSimulate()) {
+            return;
+        }
+
+        final var data = encodeData(ESTIMATE_GAS, GET_COUNTER);
+        final var expected = callContract(data, estimateContractAddress).getResult();
+        final var request = new SimulateRequest()
+                .blockStateCalls(List.of(new SimulateBlockStateCall().calls(List.of(simulateCall(data, 0L)))));
+
+        final var response = simulate(request);
+        if (response == null) {
+            return;
+        }
+        assertThat(response.getResult()).singleElement().satisfies(result -> {
+            assertThat(result.getSuccess()).isTrue();
+            assertThat(result.getReturnData()).isEqualTo(expected);
+        });
+    }
+
+    @Then("I simulate calls in multiple blocks with overrides and transfer tracing")
+    public void simulateCallsInMultipleBlocks() {
+        if (!shouldSimulate()) {
+            return;
+        }
+
+        final long blockNumber =
+                mirrorClient.getBlocks(Order.DESC, 1).getBlocks().getFirst().getNumber();
+        final long secondBlockNumber = blockNumber + 10;
+        final var getCounter = encodeData(ESTIMATE_GAS, GET_COUNTER);
+        final var updateCounter = encodeData(ESTIMATE_GAS, UPDATE_COUNTER_SELECTOR, BigInteger.valueOf(5));
+        // The first block overrides the counter (slot 3) and then updates it. The second block reads the update and
+        // sends a tinybar, at a block number it overrides.
+        final var firstBlock = new SimulateBlockStateCall()
+                .calls(List.of(simulateCall(getCounter, 0L), simulateCall(updateCounter, 0L)))
+                .stateOverrides(List.of(StateOverrideBuilder.forAddress(estimateContractAddress)
+                        .stateDiff(3, 41)
+                        .build()));
+        final var secondBlock = new SimulateBlockStateCall()
+                .blockOverride(new BlockOverride().blockNumber(secondBlockNumber))
+                .calls(List.of(
+                        simulateCall(getCounter, 0L),
+                        simulateCall(HEX_PREFIX, 1L).to(receiverAccountAddress.toString())));
+        final var request = new SimulateRequest()
+                .block(String.valueOf(blockNumber))
+                .blockStateCalls(List.of(firstBlock, secondBlock))
+                .traceTransfers(true);
+
+        final var response = simulate(request);
+        if (response == null) {
+            return;
+        }
+        final var results = response.getResult();
+        assertThat(results)
+                .hasSize(4)
+                .allSatisfy(result -> assertThat(result.getSuccess()).isTrue());
+        assertThat(Numeric.toBigInt(results.get(0).getReturnData())).isEqualTo(41);
+        assertThat(Numeric.toBigInt(results.get(1).getReturnData())).isEqualTo(5);
+        assertThat(Numeric.toBigInt(results.get(2).getReturnData()))
+                .as("The second block runs on the state the first block left")
+                .isEqualTo(5);
+        assertThat(results.get(3).getLogs()).singleElement().satisfies(transfer -> {
+            assertThat(transfer.getAddress()).isEqualToIgnoringCase(TRANSFER_EVENT_EMITTER);
+            assertThat(transfer.getBlockNumber()).isEqualTo(secondBlockNumber);
+            assertThat(transfer.getTopics()).hasSize(3);
+            assertThat(Numeric.toBigInt(transfer.getData())).isEqualTo(1);
+        });
     }
 
     @RetryAsserts
@@ -1073,6 +1154,39 @@ public class CallFeature extends AbstractFeature {
         assertEquals(1000000, Integer.parseInt(balances[0], 16));
         // verify balance after transfer of 10,000
         assertEquals(990000, Integer.parseInt(balances[1], 16));
+    }
+
+    private boolean shouldSimulate() {
+        return web3Properties.isSimulate() && simulateSupported.get();
+    }
+
+    /**
+     * Returns null when the environment does not support the request: the simulate API is disabled, or one of the
+     * features it uses, such as overrides or multiple blocks, is.
+     */
+    private @Nullable SimulateResponse simulate(final SimulateRequest request) {
+        try {
+            return mirrorClient.contractsSimulate(request);
+        } catch (final HttpServerErrorException.NotImplemented _) {
+            if (simulateSupported.compareAndSet(true, false)) {
+                log.warn("The simulate API is not enabled in the environment. Skipping the simulate steps.");
+            }
+            return null;
+        } catch (final HttpClientErrorException.BadRequest e) {
+            if (!e.getResponseBodyAsString().contains("are not supported.")) {
+                throw e;
+            }
+            log.warn("The environment does not support the simulate request: {}", e.getResponseBodyAsString());
+            return null;
+        }
+    }
+
+    private ContractCallRequest simulateCall(final String data, final long value) {
+        return ModelBuilder.contractCallRequest()
+                .data(data)
+                .from(contractClient.getClientAddress())
+                .to(estimateContractAddress)
+                .value(value);
     }
 
     private boolean shouldUseStateOverrides() {

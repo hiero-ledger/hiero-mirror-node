@@ -77,6 +77,8 @@ import org.hiero.mirror.rest.model.OpcodesResponse;
 import org.hiero.mirror.rest.model.PrestateResponse;
 import org.hiero.mirror.rest.model.Schedule;
 import org.hiero.mirror.rest.model.SchedulesResponse;
+import org.hiero.mirror.rest.model.SimulateRequest;
+import org.hiero.mirror.rest.model.SimulateResponse;
 import org.hiero.mirror.rest.model.StakingRewardsResponse;
 import org.hiero.mirror.rest.model.TokenAirdropsResponse;
 import org.hiero.mirror.rest.model.TokenAllowancesResponse;
@@ -374,6 +376,17 @@ public class MirrorNodeClient {
 
     public ContractCallResponse contractsCall(ContractCallRequest request) {
         return callPostRestEndpoint("/contracts/call", ContractCallResponse.class, request);
+    }
+
+    // Not retried, so that a disabled endpoint fails fast with 501.
+    public SimulateResponse contractsSimulate(final SimulateRequest request) {
+        log.debug("Simulate contract calls with Mirror Node");
+        return web3Client
+                .post()
+                .uri("/contracts/simulate")
+                .body(request)
+                .retrieve()
+                .body(SimulateResponse.class);
     }
 
     public BlocksResponse getBlocks(Order order, long limit) {
