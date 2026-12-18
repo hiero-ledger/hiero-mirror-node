@@ -121,4 +121,3 @@ spec:
     test:
       cucumberTags: "@acceptance and not @estimateprecompile"
       enabled: true
-
