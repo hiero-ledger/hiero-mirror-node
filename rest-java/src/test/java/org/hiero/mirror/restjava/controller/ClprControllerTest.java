@@ -1229,14 +1229,14 @@ final class ClprControllerTest extends ControllerTest {
     }
 
     private ClprMessage persistMessage(byte[] channelId, long timestamp, long messageId, int type) {
-        final var message = domainBuilder
+        final var message = withLookups(domainBuilder
                 .clprMessage()
                 .customize(m -> m.channelId(channelId)
                         .consensusTimestamp(timestamp)
                         .controlMessage(null)
                         .messageId(messageId)
                         .messageType(type))
-                .persist();
+                .persist());
         domainBuilder
                 .clprConnector()
                 .customize(c -> c.channelId(channelId)
@@ -1249,7 +1249,7 @@ final class ClprControllerTest extends ControllerTest {
 
     /** A Response has no connector, sender or target application, but has a reply status and the replied-to id. */
     private ClprMessage persistResponse(byte[] channelId, long timestamp) {
-        return domainBuilder
+        return withLookups(domainBuilder
                 .clprMessage()
                 .customize(m -> m.channelId(channelId)
                         .connectorId(null)
@@ -1262,12 +1262,12 @@ final class ClprControllerTest extends ControllerTest {
                         .replyToMessageId(7L)
                         .sender(null)
                         .targetApplication(null))
-                .persist();
+                .persist());
     }
 
     /** A Control message has no connector, sender, target application, payload or reply. */
     private ClprMessage persistControl(byte[] channelId, long timestamp) {
-        return domainBuilder
+        return withLookups(domainBuilder
                 .clprMessage()
                 .customize(m -> m.channelId(channelId)
                         .connectorId(null)
@@ -1280,7 +1280,7 @@ final class ClprControllerTest extends ControllerTest {
                         .replyToMessageId(null)
                         .sender(null)
                         .targetApplication(null))
-                .persist();
+                .persist());
     }
 
     private static String hex(byte[] bytes) {

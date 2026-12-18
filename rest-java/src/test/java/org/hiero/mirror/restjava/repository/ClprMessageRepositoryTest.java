@@ -7,8 +7,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.google.common.collect.Range;
 import com.hederahashgraph.api.proto.java.ClprMessagePayload.PayloadCase;
 import com.hederahashgraph.api.proto.java.ClprMessageReplyStatus;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.TreeMap;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.clpr.ClprMessage;
+import org.hiero.mirror.common.domain.clpr.ClprMessageLookup;
 import org.hiero.mirror.restjava.RestJavaIntegrationTest;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
@@ -38,11 +46,28 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
 
     @Test
     void findByChannelIdAndMessageIdBetweenOrdersByMessageIdWithinTimestamp() {
-        // given: messages of one bundle share a timestamp
+        // given: messages of one bundle share a timestamp, and so a partition, which has a single lookup row
         final var channelId = domainBuilder.bytes(32);
-        persist(channelId, 200L, 3L, PayloadCase.MESSAGE.getNumber());
-        persist(channelId, 200L, 1L, PayloadCase.MESSAGE.getNumber());
-        persist(channelId, 200L, 2L, PayloadCase.MESSAGE.getNumber());
+        for (final long id : new long[] {3L, 1L, 2L}) {
+            domainBuilder
+                    .clprMessage()
+                    .customize(m -> m.channelId(channelId)
+                            .connectorId(null)
+                            .consensusTimestamp(200L)
+                            .controlMessage(null)
+                            .messageId(id)
+                            .messageType(PayloadCase.MESSAGE.getNumber()))
+                    .persist();
+        }
+        domainBuilder
+                .clprMessageLookup()
+                .customize(l -> l.channelId(channelId)
+                        .connectorId(ClprMessageLookup.NO_CONNECTOR_ID)
+                        .firstMessageId(1L)
+                        .lastMessageId(3L)
+                        .messageCount(3L)
+                        .timestampRange(Range.closedOpen(200L, 201L)))
+                .persist();
 
         // when / then
         assertThat(repository.findByChannelIdAndMessageIdBetween(channelId, 0L, Long.MAX_VALUE, Direction.ASC, 10))
@@ -57,6 +82,127 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
         assertThat(repository.findByChannelIdAndMessageIdBetween(channelId, 2L, Long.MAX_VALUE, Direction.ASC, 10))
                 .extracting(ClprMessage::getMessageId)
                 .containsExactly(2L, 3L);
+    }
+
+    @Test
+    void findByChannelIdAndMessageIdBetweenAcrossPartitions() {
+        // given: three partitions with three messages each, and another channel with the same ids
+        final var channelId = domainBuilder.bytes(32);
+        persistPartition(
+                channelId,
+                100L,
+                Map.of(
+                        1L,
+                        ClprMessageLookup.NO_CONNECTOR_ID,
+                        2L,
+                        ClprMessageLookup.NO_CONNECTOR_ID,
+                        3L,
+                        ClprMessageLookup.NO_CONNECTOR_ID));
+        persistPartition(
+                channelId,
+                1_000L,
+                Map.of(
+                        4L,
+                        ClprMessageLookup.NO_CONNECTOR_ID,
+                        5L,
+                        ClprMessageLookup.NO_CONNECTOR_ID,
+                        6L,
+                        ClprMessageLookup.NO_CONNECTOR_ID));
+        persistPartition(
+                channelId,
+                10_000L,
+                Map.of(
+                        7L,
+                        ClprMessageLookup.NO_CONNECTOR_ID,
+                        8L,
+                        ClprMessageLookup.NO_CONNECTOR_ID,
+                        9L,
+                        ClprMessageLookup.NO_CONNECTOR_ID));
+        persistPartition(
+                domainBuilder.bytes(32),
+                500L,
+                Map.of(
+                        1L,
+                        ClprMessageLookup.NO_CONNECTOR_ID,
+                        2L,
+                        ClprMessageLookup.NO_CONNECTOR_ID,
+                        3L,
+                        ClprMessageLookup.NO_CONNECTOR_ID));
+
+        // when / then: a limit crossing a partition boundary, in both orders
+        assertThat(repository.findByChannelIdAndMessageIdBetween(channelId, 0L, Long.MAX_VALUE, Direction.ASC, 5))
+                .extracting(ClprMessage::getMessageId)
+                .containsExactly(1L, 2L, 3L, 4L, 5L);
+        assertThat(repository.findByChannelIdAndMessageIdBetween(channelId, 0L, Long.MAX_VALUE, Direction.DESC, 5))
+                .extracting(ClprMessage::getMessageId)
+                .containsExactly(9L, 8L, 7L, 6L, 5L);
+
+        // a range starting and ending inside partitions
+        assertThat(repository.findByChannelIdAndMessageIdBetween(channelId, 3L, 8L, Direction.ASC, 10))
+                .extracting(ClprMessage::getMessageId)
+                .containsExactly(3L, 4L, 5L, 6L, 7L, 8L);
+        assertThat(repository.findByChannelIdAndMessageIdBetween(channelId, 3L, 8L, Direction.DESC, 4))
+                .extracting(ClprMessage::getMessageId)
+                .containsExactly(8L, 7L, 6L, 5L);
+
+        // a range within a partition
+        assertThat(repository.findByChannelIdAndMessageIdBetween(channelId, 5L, 6L, Direction.ASC, 10))
+                .extracting(ClprMessage::getMessageId)
+                .containsExactly(5L, 6L);
+    }
+
+    @Test
+    void findByChannelIdAndConnectorIdAndMessageIdBetweenAcrossPartitions() {
+        // given: a connector with one message in each of three partitions, among another connector's messages
+        final var channelId = domainBuilder.bytes(32);
+        final var connectorId = domainBuilder.bytes(32);
+        final var other = domainBuilder.bytes(32);
+        persistPartition(channelId, 100L, owners(1L, 5L, connectorId, 2L, other));
+        persistPartition(channelId, 1_000L, owners(6L, 10L, connectorId, 8L, other));
+        persistPartition(channelId, 10_000L, owners(11L, 15L, connectorId, 14L, other));
+
+        // when / then: the partitions are selected by the connector's own message counts, in either order
+        assertThat(repository.findByChannelIdAndConnectorIdAndMessageIdBetween(
+                        channelId, connectorId, 0L, Long.MAX_VALUE, Direction.ASC, 2))
+                .extracting(ClprMessage::getMessageId)
+                .containsExactly(2L, 8L);
+        assertThat(repository.findByChannelIdAndConnectorIdAndMessageIdBetween(
+                        channelId, connectorId, 0L, Long.MAX_VALUE, Direction.DESC, 2))
+                .extracting(ClprMessage::getMessageId)
+                .containsExactly(14L, 8L);
+        assertThat(repository.findByChannelIdAndConnectorIdAndMessageIdBetween(
+                        channelId, connectorId, 0L, Long.MAX_VALUE, Direction.ASC, 10))
+                .extracting(ClprMessage::getMessageId)
+                .containsExactly(2L, 8L, 14L);
+
+        // the bounds exclude the messages outside them, whose partitions' counts aren't trusted
+        assertThat(repository.findByChannelIdAndConnectorIdAndMessageIdBetween(
+                        channelId, connectorId, 3L, 13L, Direction.ASC, 10))
+                .extracting(ClprMessage::getMessageId)
+                .containsExactly(8L);
+        assertThat(repository.findByChannelIdAndConnectorIdAndMessageIdBetween(
+                        channelId, connectorId, 3L, Long.MAX_VALUE, Direction.ASC, 1))
+                .extracting(ClprMessage::getMessageId)
+                .containsExactly(8L);
+    }
+
+    @Test
+    void findByChannelIdAndMessageIdBetweenWithoutLookups() {
+        // given: messages without lookup rows can't be reached
+        final var channelId = domainBuilder.bytes(32);
+        domainBuilder
+                .clprMessage()
+                .customize(m -> m.channelId(channelId)
+                        .connectorId(null)
+                        .consensusTimestamp(100L)
+                        .controlMessage(null)
+                        .messageId(1L)
+                        .messageType(PayloadCase.MESSAGE.getNumber()))
+                .persist();
+
+        // when / then
+        assertThat(repository.findByChannelIdAndMessageIdBetween(channelId, 0L, Long.MAX_VALUE, Direction.ASC, 10))
+                .isEmpty();
     }
 
     @Test
@@ -83,7 +229,7 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
     }
 
     @Test
-    void findByChannelIdAndConnectorIdAndMessageIdBetween() {
+    void findByChannelIdAndConnectorIdAsc() {
         // given
         final var channelId = domainBuilder.bytes(32);
         final var connectorId = domainBuilder.bytes(32);
@@ -92,8 +238,7 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
         persist(channelId, 400L, 3L, PayloadCase.MESSAGE.getNumber(), domainBuilder.bytes(32)); // another connector
 
         // when
-        final var actual = repository.findByChannelIdAndConnectorIdAndMessageIdBetween(
-                channelId, connectorId, 2L, Long.MAX_VALUE, Direction.ASC, 10);
+        final var actual = repository.findByChannelIdAndConnectorIdAsc(channelId, connectorId, 2L, Long.MAX_VALUE, 10);
 
         // then
         assertThat(actual).extracting(ClprMessage::getMessageId).containsExactly(match.getMessageId());
@@ -109,8 +254,7 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
         persist(channelId, 300L, 3L, PayloadCase.MESSAGE_REPLY.getNumber(), null); // no connector
 
         // when
-        final var actual = repository.findByChannelIdAndConnectorIdAndMessageIdBetween(
-                channelId, connectorId, 0L, Long.MAX_VALUE, Direction.ASC, 10);
+        final var actual = repository.findByChannelIdAndConnectorIdAsc(channelId, connectorId, 0L, Long.MAX_VALUE, 10);
 
         // then
         assertThat(actual).extracting(ClprMessage::getMessageId).containsExactly(match.getMessageId());
@@ -120,14 +264,14 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
     void findByChannelIdReturnsResponseAndControlMessagesWithoutConnector() {
         // given
         final var channelId = domainBuilder.bytes(32);
-        final var response = domainBuilder
+        final var response = withLookups(domainBuilder
                 .clprResponseMessage()
                 .customize(m -> m.channelId(channelId).consensusTimestamp(100L).messageId(1L))
-                .persist();
-        final var control = domainBuilder
+                .persist());
+        final var control = withLookups(domainBuilder
                 .clprControlMessage()
                 .customize(m -> m.channelId(channelId).consensusTimestamp(200L).messageId(2L))
-                .persist();
+                .persist());
 
         // when
         final var actual =
@@ -155,7 +299,7 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
     void mapsColumns() {
         // given
         final var channelId = domainBuilder.bytes(32);
-        final var message = domainBuilder
+        final var message = withLookups(domainBuilder
                 .clprMessage()
                 .customize(m -> m.channelId(channelId)
                         .consensusTimestamp(100L)
@@ -164,7 +308,7 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
                         .messageType(PayloadCase.MESSAGE_REPLY.getNumber())
                         .replyStatus(ClprMessageReplyStatus.APPLICATION_ERROR_VALUE)
                         .replyToMessageId(4L))
-                .persist();
+                .persist());
 
         // when
         final var actual =
@@ -186,6 +330,16 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
         });
     }
 
+    /** Message ids from first to last, owned by the other connector except for the one owned by the connector. */
+    private static Map<Long, byte[]> owners(
+            long first, long last, byte[] connectorId, long connectorMessageId, byte[] other) {
+        final var owners = new TreeMap<Long, byte[]>();
+        for (long id = first; id <= last; id++) {
+            owners.put(id, id == connectorMessageId ? connectorId : other);
+        }
+        return owners;
+    }
+
     private ClprMessage persist(byte[] channelId, long timestamp, long messageId, int type) {
         return persist(channelId, timestamp, messageId, type, domainBuilder.bytes(32));
     }
@@ -193,7 +347,7 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
     private ClprMessage persist(
             byte[] channelId, long timestamp, long messageId, int type, byte @Nullable [] connectorId) {
         persistConnector(channelId, connectorId, 1L);
-        return domainBuilder
+        return withLookups(domainBuilder
                 .clprMessage()
                 .customize(m -> m.channelId(channelId)
                         .connectorId(connectorId)
@@ -201,7 +355,7 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
                         .controlMessage(null)
                         .messageId(messageId)
                         .messageType(type))
-                .persist();
+                .persist());
     }
 
     /** A connector's messages are only found through the connector, so it has to exist. */
@@ -216,6 +370,53 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
                         .connectorId(connectorId)
                         .createdTimestamp(createdTimestamp)
                         .timestampRange(Range.atLeast(createdTimestamp)))
+                .persist();
+    }
+
+    /**
+     * Persists a partition's messages, owned by the connector of the message id, and the lookup rows the importer
+     * would keep, one for the channel and one for each connector. A message's timestamp is the start plus its id.
+     */
+    private void persistPartition(byte[] channelId, long timestampStart, Map<Long, byte[]> connectorIds) {
+        final var perConnector = new HashMap<ByteBuffer, List<Long>>();
+        final var ids = connectorIds.keySet().stream().sorted().toList();
+        for (final long id : ids) {
+            final var connectorId = Objects.requireNonNull(connectorIds.get(id));
+            domainBuilder
+                    .clprMessage()
+                    .customize(m -> m.channelId(channelId)
+                            .connectorId(connectorId.length == 0 ? null : connectorId)
+                            .consensusTimestamp(timestampStart + id)
+                            .controlMessage(null)
+                            .messageId(id)
+                            .messageType(PayloadCase.MESSAGE.getNumber()))
+                    .persist();
+            if (connectorId.length != 0) {
+                perConnector
+                        .computeIfAbsent(ByteBuffer.wrap(connectorId), k -> new ArrayList<>())
+                        .add(id);
+            }
+        }
+
+        final var partition = String.format("clpr_message_p%d", timestampStart);
+        persistPartitionLookup(channelId, ClprMessageLookup.NO_CONNECTOR_ID, partition, ids, timestampStart);
+        perConnector.forEach((connectorId, connectorIds2) ->
+                persistPartitionLookup(channelId, connectorId.array(), partition, connectorIds2, timestampStart));
+    }
+
+    private void persistPartitionLookup(
+            byte[] channelId, byte[] connectorId, String partition, List<Long> ids, long timestampStart) {
+        final long first = ids.getFirst();
+        final long last = ids.getLast();
+        domainBuilder
+                .clprMessageLookup()
+                .customize(l -> l.channelId(channelId)
+                        .connectorId(connectorId)
+                        .firstMessageId(first)
+                        .lastMessageId(last)
+                        .messageCount(ids.size())
+                        .partition(partition)
+                        .timestampRange(Range.closedOpen(timestampStart + first, timestampStart + last + 1)))
                 .persist();
     }
 }
