@@ -15,13 +15,12 @@ configurations.all {
 
 dependencies {
     val blockNodeVersion = rootProject.extra["blockNodeVersion"] as String
-    val besuVersion = rootProject.extra["besuVersion"] as String
 
     implementation(platform("software.amazon.awssdk:bom"))
     implementation(project(":common"))
     implementation("com.esaulpaugh:headlong")
-    implementation("org.hyperledger.besu.internal:besu-ethereum-rlp:$besuVersion")
-    implementation("org.hyperledger.besu.internal:besu-ethereum-trie:$besuVersion") {
+    implementation("org.hyperledger.besu.internal:besu-ethereum-rlp:26.7.1")
+    implementation("org.hyperledger.besu.internal:besu-ethereum-trie:26.7.1") {
         // only modules related to the receipts root trie should be left
         exclude(group = "org.hyperledger.besu", module = "besu-datatypes")
         exclude(group = "org.hyperledger.besu", module = "besu-plugin-api")

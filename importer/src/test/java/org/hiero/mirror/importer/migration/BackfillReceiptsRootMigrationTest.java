@@ -273,7 +273,6 @@ class BackfillReceiptsRootMigrationTest extends AbstractAsyncJavaMigrationTest<B
     void migrateMatchesIngestion() {
         // given blocks parsed in one batch: a contract call whose HTS precompile child emits a synthetic log attributed
         // to the call, and token transfers producing synthetic-only receipts, one of them with a wildcard NFT transfer
-        recordFileParser.clear();
         var contractCall = recordItemBuilder.contractCall().build();
         var precompileChild = htsPrecompileChild(contractCall);
         var fileA = recordFile(List.of(contractCall, precompileChild), null);

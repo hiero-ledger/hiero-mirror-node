@@ -16,17 +16,18 @@ plugins {
 
 // Can't use typed variable syntax due to Dependabot limitations
 extra.apply {
-    set("besuVersion", "26.2.0")
-    set("blockNodeVersion", "0.46.0")
+    set("blockNodeVersion", "0.48.0")
     set("commons-codec.version", "1.23.0") // Temporary until next Spring Boot
     set("consensusNodeVersion", "0.80.0-rc.6")
+    set("glassfish-jaxb.version", "4.0.10") // Temporary until next Spring Boot
     set("hederaCryptographyVersion", "3.29.1")
-    set("jackson-bom.version", "3.3.0") // Temporary until next Spring Boot
-    set("jackson-2-bom.version", "2.23.0") // Temporary until next Spring Boot
+    set("jackson-bom.version", "3.3.1") // Temporary until next Spring Boot
+    set("jackson-2-bom.version", "2.23.1") // Temporary until next Spring Boot
     set("jooq.version", "3.21.10") // Must match buildSrc/build.gradle.kts
     set("mapStructVersion", "1.6.3")
+    set("netty.version", "4.2.22.Final") // Temporary until next Spring Boot
     set("postgresql.version", "42.7.15") // Temporary until next Spring Boot
-    set("nodeJsVersion", "26.15.0")
+    set("nodeJsVersion", "26.15.1")
     set("tuweniVersion", "2.3.1")
     set("web3jVersion", "6.1.0")
 }
@@ -35,7 +36,6 @@ extra.apply {
 // using a dependency
 dependencies {
     constraints {
-        val besuVersion = rootProject.extra["besuVersion"] as String
         val blockNodeVersion = rootProject.extra["blockNodeVersion"] as String
         val consensusNodeVersion = rootProject.extra["consensusNodeVersion"] as String
         val hederaCryptographyVersion = rootProject.extra["hederaCryptographyVersion"] as String
@@ -45,7 +45,7 @@ dependencies {
 
         api("com.asarkar.grpc:grpc-test:2.0.1")
         api("com.esaulpaugh:headlong:13.3.1")
-        api("com.github.luben:zstd-jni:1.6.0-1")
+        api("com.github.luben:zstd-jni:1.6.0-2")
         api("com.github.meanbeanlib:meanbean:3.0.0-M9")
         api("com.github.vertical-blank:sql-formatter:2.0.5")
         api("com.bucket4j:bucket4j-core:8.10.1")
@@ -67,7 +67,6 @@ dependencies {
         api("io.cucumber:cucumber-bom:7.34.9")
         api("io.fabric8:kubernetes-client-bom:8.0.0")
         api("io.github.mweirauch:micrometer-jvm-extras:0.3.0")
-        api("io.hypersistence:hypersistence-utils-hibernate-71:3.16.0")
         api("jakarta.inject:jakarta.inject-api:2.0.1")
         api("net.java.dev.jna:jna:5.19.1")
         api("org.apache.commons:commons-collections4:4.6.0")
@@ -81,9 +80,6 @@ dependencies {
         api("org.gaul:s3proxy:4.3.0")
         api("org.graalvm.nativeimage:svm:25.0.5.1")
         api("org.hiero.block-node:protobuf-sources:$blockNodeVersion")
-        api("org.hyperledger.besu.internal:besu-crypto-algorithms:$besuVersion")
-        api("org.hyperledger.besu:besu-datatypes:$besuVersion")
-        api("org.hyperledger.besu:evm:$besuVersion")
         api("org.json:json:20260814") // Temporary until next hedera-app
         api("org.mapstruct:mapstruct:$mapStructVersion")
         api("org.mapstruct:mapstruct-processor:$mapStructVersion")

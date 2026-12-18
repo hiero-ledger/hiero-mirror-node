@@ -611,6 +611,79 @@ final class EVMHookHandlerTest {
     }
 
     @Test
+    void processStorageUpdatesForSidecarEmitsRepeatedSlots() {
+        final long consensusTimestamp = 456L;
+        final long hookId = 10L;
+        final long ownerId = 2000L;
+        final var repeatedSlot = new byte[] {0x01};
+        final var otherSlot = new byte[] {0x02};
+        final var firstWritten = new byte[] {0x0a};
+        final var lastWritten = new byte[] {0x0b};
+        final var otherWritten = new byte[] {0x0c};
+        final var firstRead = new byte[] {0x21};
+        final var lastRead = new byte[] {0x11};
+        final var otherRead = new byte[] {0x12};
+
+        final var storageChanges = List.of(
+                storageChange(repeatedSlot, firstRead, firstWritten),
+                storageChange(otherSlot, otherRead, otherWritten),
+                storageChange(repeatedSlot, lastRead, lastWritten));
+
+        eVMHookHandler.processStorageUpdatesForSidecar(consensusTimestamp, hookId, ownerId, storageChanges);
+
+        final var captor = ArgumentCaptor.forClass(HookStorageChange.class);
+        verify(entityListener, times(3)).onHookStorageChange(captor.capture());
+        final var changes = captor.getAllValues();
+        assertThat(changes.get(0).getKey()).isEqualTo(repeatedSlot);
+        assertThat(changes.get(0).getValueRead()).isEqualTo(firstRead);
+        assertThat(changes.get(0).getValueWritten()).isEqualTo(firstWritten);
+        assertThat(changes.get(1).getKey()).isEqualTo(otherSlot);
+        assertThat(changes.get(1).getValueRead()).isEqualTo(otherRead);
+        assertThat(changes.get(1).getValueWritten()).isEqualTo(otherWritten);
+        assertThat(changes.get(2).getKey()).isEqualTo(repeatedSlot);
+        assertThat(changes.get(2).getValueRead()).isEqualTo(lastRead);
+        assertThat(changes.get(2).getValueWritten()).isEqualTo(lastWritten);
+        assertThat(changes.get(2).getHookId()).isEqualTo(hookId);
+        assertThat(changes.get(2).getOwnerId()).isEqualTo(ownerId);
+        assertThat(changes.get(2).getConsensusTimestamp()).isEqualTo(consensusTimestamp);
+    }
+
+    @Test
+    void processHookCreationDetailsEmitsRepeatedHookId() {
+        final var consensusTimestamp = 1234567890L;
+        final var entityId = EntityId.of(0, 0, 1000);
+        final var contractId = EntityId.of(0, 0, 2000);
+        final var slot = new byte[] {0x01};
+        final var otherSlot = new byte[] {0x02};
+        final var firstValue = new byte[] {0x0a};
+        final var lastValue = new byte[] {0x0b};
+        final var otherValue = new byte[] {0x0c};
+        final var otherHookValue = new byte[] {0x0d};
+
+        final var repeatedFirst = hookCreationWithStorage(1L, contractId, slot, firstValue, otherSlot, otherValue);
+        final var repeatedLast = hookCreationWithStorage(1L, contractId, slot, lastValue);
+        final var otherHook = hookCreationWithStorage(2L, contractId, slot, otherHookValue);
+
+        when(recordItem.getConsensusTimestamp()).thenReturn(consensusTimestamp);
+        when(entityIdService.lookup(contractId.toContractID())).thenReturn(Optional.of(contractId));
+
+        eVMHookHandler.process(
+                recordItem, entityId.getId(), List.of(repeatedFirst, repeatedLast, otherHook), List.of());
+
+        verify(entityListener, times(3)).onHook(any());
+        final var captor = ArgumentCaptor.forClass(HookStorageChange.class);
+        verify(entityListener, times(4)).onHookStorageChange(captor.capture());
+        assertThat(captor.getAllValues())
+                .extracting(
+                        HookStorageChange::getHookId, change -> change.getKey()[0], HookStorageChange::getValueWritten)
+                .containsExactlyInAnyOrder(
+                        org.assertj.core.groups.Tuple.tuple(1L, slot[0], firstValue),
+                        org.assertj.core.groups.Tuple.tuple(1L, otherSlot[0], otherValue),
+                        org.assertj.core.groups.Tuple.tuple(1L, slot[0], lastValue),
+                        org.assertj.core.groups.Tuple.tuple(2L, slot[0], otherHookValue));
+    }
+
+    @Test
     void processStorageUpdatesForSidecarWithEmptyList() {
         // Given
         final var consensusTimestamp = 789L;
@@ -623,6 +696,33 @@ final class EVMHookHandlerTest {
 
         // Then
         verify(entityListener, times(0)).onHookStorageChange(any());
+    }
+
+    private static StorageChange storageChange(byte[] slot, byte[] valueRead, byte[] valueWritten) {
+        return StorageChange.newBuilder()
+                .setSlot(ByteString.copyFrom(slot))
+                .setValueRead(ByteString.copyFrom(valueRead))
+                .setValueWritten(com.google.protobuf.BytesValue.of(ByteString.copyFrom(valueWritten)))
+                .build();
+    }
+
+    private HookCreationDetails hookCreationWithStorage(long hookId, EntityId contractId, byte[]... slotThenValue) {
+        final var evmHook = EvmHook.newBuilder()
+                .setSpec(EvmHookSpec.newBuilder()
+                        .setContractId(contractId.toContractID())
+                        .build());
+        for (int index = 0; index < slotThenValue.length; index += 2) {
+            evmHook.addStorageUpdates(EvmHookStorageUpdate.newBuilder()
+                    .setStorageSlot(EvmHookStorageSlot.newBuilder()
+                            .setKey(ByteString.copyFrom(slotThenValue[index]))
+                            .setValue(ByteString.copyFrom(slotThenValue[index + 1])))
+                    .build());
+        }
+        return HookCreationDetails.newBuilder()
+                .setExtensionPoint(com.hedera.hapi.node.hooks.legacy.HookExtensionPoint.ACCOUNT_ALLOWANCE_HOOK)
+                .setHookId(hookId)
+                .setEvmHook(evmHook)
+                .build();
     }
 
     private HookCreationDetails createHookCreationDetails(long hookId, EntityId contractId, byte[] adminKey) {

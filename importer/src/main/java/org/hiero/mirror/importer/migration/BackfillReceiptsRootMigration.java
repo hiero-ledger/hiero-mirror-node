@@ -18,7 +18,7 @@ import lombok.Data;
 import lombok.Getter;
 import org.apache.commons.lang3.ArrayUtils;
 import org.flywaydb.core.api.MigrationVersion;
-import org.hiero.mirror.common.converter.EntityIdConverter;
+import org.hiero.mirror.common.converter.LongToEntityIdConverter;
 import org.hiero.mirror.common.domain.contract.ContractLog;
 import org.hiero.mirror.common.domain.contract.ContractResult;
 import org.hiero.mirror.common.domain.entity.EntityId;
@@ -300,8 +300,7 @@ final class BackfillReceiptsRootMigration extends AsyncJavaMigration<Long> {
 
     private static <T> RowMapper<T> rowMapper(Class<T> type) {
         var conversionService = new DefaultConversionService();
-        conversionService.addConverter(
-                Long.class, EntityId.class, EntityIdConverter.INSTANCE::convertToEntityAttribute);
+        conversionService.addConverter(new LongToEntityIdConverter());
         var mapper = new DataClassRowMapper<>(type);
         mapper.setConversionService(conversionService);
         return mapper;

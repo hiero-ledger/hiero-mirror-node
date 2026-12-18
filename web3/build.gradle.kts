@@ -1,19 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import java.net.URI
 import org.gradle.api.file.RegularFile
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Provider
 import org.web3j.gradle.plugin.GenerateContractWrappers
-import org.web3j.gradle.plugin.Web3jExtension
 import org.web3j.solidity.gradle.plugin.SolidityCompile
 
 description = "Mirror Node Web3"
 
 plugins {
     id("openapi-conventions")
-    id("org.web3j") apply false
-    id("org.web3j.solidity") apply false
+    id("org.web3j")
+    id("org.web3j.solidity")
     id("spring-conventions")
 }
 
@@ -64,137 +62,73 @@ dependencies {
 val web3jGeneratedPackageName = "org.hiero.mirror.web3.web3j.generated"
 val historicalSolidityVersion = "0.8.7"
 
-val requestedTasks = gradle.startParameter.taskNames
-
-val isNativeBuild = requestedTasks.any {
-    it.contains("native", ignoreCase = true)
-    it.contains("bootBuildImage", ignoreCase = true)
+web3j {
+    generateBoth = true
+    generatedPackageName = web3jGeneratedPackageName
+    useNativeJavaTypes = true
 }
 
-if (!isNativeBuild) {
-    pluginManager.apply("org.web3j")
-    pluginManager.apply("org.web3j.solidity")
+sourceSets.register("testHistorical") {
+    java { setSrcDirs(listOf("src/testHistorical/java", "src/testHistorical/solidity")) }
+    resources { setSrcDirs(listOf("src/testHistorical/resources")) }
+    compileClasspath += sourceSets["test"].output + configurations["testRuntimeClasspath"]
+    runtimeClasspath += sourceSets["test"].output + configurations["testRuntimeClasspath"]
+}
 
-    extensions.configure<Web3jExtension>("web3j") {
-        generateBoth = true
-        generatedPackageName = web3jGeneratedPackageName
-        useNativeJavaTypes = true
+tasks.named("processTestResources") { dependsOn(tasks.withType<GenerateContractWrappers>()) }
+
+tasks.withType<GenerateContractWrappers>().configureEach {
+    dependsOn(tasks.withType<SolidityCompile>())
+}
+
+tasks.named("extractSolidityImports") {
+    val preDefinedPackageJson = layout.projectDirectory.file("src/test/resources/package.json")
+
+    actions.clear()
+
+    doLast {
+        @Suppress("UNCHECKED_CAST")
+        val packageJson = property("packageJson") as Provider<RegularFile>
+        preDefinedPackageJson.asFile.copyTo(packageJson.get().asFile, overwrite = true)
     }
+}
 
-    sourceSets.register("testHistorical") {
-        java { setSrcDirs(listOf("src/testHistorical/java", "src/testHistorical/solidity")) }
-        resources { setSrcDirs(listOf("src/testHistorical/resources")) }
-        compileClasspath += sourceSets["test"].output + configurations["testRuntimeClasspath"]
-        runtimeClasspath += sourceSets["test"].output + configurations["testRuntimeClasspath"]
-    }
+val resolveSolidity = tasks.named("resolveSolidity")
 
-    tasks.named("processTestResources") { dependsOn(tasks.withType<GenerateContractWrappers>()) }
+tasks.named<SolidityCompile>("compileTestHistoricalSolidity") {
+    dependsOn(resolveSolidity)
+    group = "historical"
+    resolvedImports.set(
+        providers.provider {
+            val getAllImports =
+                resolveSolidity.get().javaClass.methods.single { it.name == "getAllImports" }
+            val allImports = getAllImports.invoke(resolveSolidity.get()) as RegularFileProperty
+            allImports.get()
+        },
+    )
 
-    tasks.withType<GenerateContractWrappers>().configureEach {
-        dependsOn(tasks.withType<SolidityCompile>())
-    }
+    allowPaths = setOf("src/testHistorical/solidity/openzeppelin")
+    ignoreMissing = true
+    version = historicalSolidityVersion
+    source = fileTree("src/testHistorical/solidity") { include("*.sol") }
+}
 
-    tasks.named("extractSolidityImports") {
-        val preDefinedPackageJson = layout.projectDirectory.file("src/test/resources/package.json")
-
-        actions.clear()
-
-        doLast {
-            @Suppress("UNCHECKED_CAST")
-            val packageJson = property("packageJson") as Provider<RegularFile>
-            preDefinedPackageJson.asFile.copyTo(packageJson.get().asFile, overwrite = true)
-        }
-    }
-
-    // web3j-sokt 0.6.0 resolves solc by downloading a release index from its main branch and
-    // strict-parsing it.
-    // That upstream file now contains keys the released parser rejects (e.g. linux_arm64_url on the
-    // 0.8.31 entry),
-    // so any solc resolution fails on a cold cache, including CI. SolidityCompile uses its
-    // `executable` directly
-    // when set and skips the sokt resolver, so download pinned solc binaries and point the compile
-    // tasks at them.
-    val testSolidityVersion = "0.8.30"
-    val solcAsset =
-        if (System.getProperty("os.name").lowercase().contains("mac")) "solc-macos"
-        else "solc-static-linux"
-
-    fun provisionSolc(solcVersion: String) =
-        tasks.register("provisionSolc${solcVersion.replace(".", "")}") {
-            description =
-                "Download solc $solcVersion, bypassing the broken web3j-sokt version resolver"
-            val solc = layout.buildDirectory.file("solc/solc-$solcVersion")
-            outputs.file(solc)
-            doLast {
-                val file = solc.get().asFile
-                file.parentFile.mkdirs()
-                val url =
-                    URI(
-                            "https://github.com/ethereum/solidity/releases/download/v$solcVersion/$solcAsset",
-                        )
-                        .toURL()
-                url.openStream().use { input ->
-                    file.outputStream().use { output -> input.copyTo(output) }
-                }
-                file.setExecutable(true)
-            }
-        }
-
-    val provisionTestSolc = provisionSolc(testSolidityVersion)
-    val provisionHistoricalSolc = provisionSolc(historicalSolidityVersion)
-
-    val resolveSolidity = tasks.named("resolveSolidity")
-
-    tasks.named<SolidityCompile>("compileTestSolidity") {
-        dependsOn(provisionTestSolc)
-        executable.set(
-            layout.buildDirectory.file("solc/solc-$testSolidityVersion").map {
-                it.asFile.absolutePath
-            },
-        )
-    }
-
-    tasks.named<SolidityCompile>("compileTestHistoricalSolidity") {
-        dependsOn(resolveSolidity, provisionHistoricalSolc)
-        executable.set(
-            layout.buildDirectory.file("solc/solc-$historicalSolidityVersion").map {
-                it.asFile.absolutePath
-            },
-        )
-
+val moveTestHistoricalFiles =
+    tasks.register<Copy>("moveTestHistoricalFiles") {
+        description = "Move files from testHistorical to test"
         group = "historical"
-        resolvedImports.set(
-            providers.provider {
-                val getAllImports =
-                    resolveSolidity.get().javaClass.methods.single { it.name == "getAllImports" }
-                val allImports = getAllImports.invoke(resolveSolidity.get()) as RegularFileProperty
-                allImports.get()
-            },
-        )
 
-        allowPaths = setOf("src/testHistorical/solidity/openzeppelin")
-        ignoreMissing = true
-        version = historicalSolidityVersion
-        source = fileTree("src/testHistorical/solidity") { include("*.sol") }
+        val baseDir = layout.buildDirectory.dir("generated/sources/web3j").get()
+        val subDir = "java/" + web3jGeneratedPackageName.replace('.', '/')
+        val srcDir = baseDir.dir("testHistorical").dir(subDir).asFile
+        val destDir = baseDir.dir("test").dir(subDir).asFile
+
+        from(srcDir) { include("**/*Historical.java") }
+        into(destDir)
+        dependsOn(tasks.withType<GenerateContractWrappers>())
     }
 
-    val moveTestHistoricalFiles =
-        tasks.register<Copy>("moveTestHistoricalFiles") {
-            description = "Move files from testHistorical to test"
-            group = "historical"
-
-            val baseDir = layout.buildDirectory.dir("generated/sources/web3j").get()
-            val subDir = "java/" + web3jGeneratedPackageName.replace('.', '/')
-            val srcDir = baseDir.dir("testHistorical").dir(subDir).asFile
-            val destDir = baseDir.dir("test").dir(subDir).asFile
-
-            from(srcDir) { include("**/*Historical.java") }
-            into(destDir)
-            dependsOn(tasks.withType<GenerateContractWrappers>())
-        }
-
-    tasks.named("compileTestJava") { dependsOn(moveTestHistoricalFiles) }
-}
+tasks.named("compileTestJava") { dependsOn(moveTestHistoricalFiles) }
 
 tasks.withType<JavaCompile>().configureEach {
     options.compilerArgs.add("--enable-preview")

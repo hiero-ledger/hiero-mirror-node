@@ -64,14 +64,17 @@ import org.hiero.mirror.importer.repository.RecordFileRepository;
 import org.hiero.mirror.importer.repository.TransactionRepository;
 import org.hiero.mirror.importer.test.performance.PerformanceProperties.SubType;
 import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.context.ApplicationListener;
+import org.springframework.context.event.ApplicationEventMulticaster;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.redis.connection.ReactiveSubscription.Message;
 import org.springframework.data.redis.core.ReactiveRedisOperations;
 import org.springframework.data.util.Version;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import reactor.test.StepVerifier;
 
 @RequiredArgsConstructor
@@ -83,6 +86,7 @@ class RecordFileParserIntegrationTest extends ImporterIntegrationTest {
     private static final ContractID HTS_PRECOMPILE_CONTRACT_ID =
             ContractID.newBuilder().setContractNum(0x167).build();
 
+    private final ApplicationEventMulticaster applicationEventMulticaster;
     private final ClprChannelRepository clprChannelRepository;
     private final ClprConnectorRepository clprConnectorRepository;
     private final ClprLedgerConfigurationRepository clprLedgerConfigurationRepository;
@@ -97,11 +101,6 @@ class RecordFileParserIntegrationTest extends ImporterIntegrationTest {
     private final TransactionRepository transactionRepository;
     private final ContractLogRepository contractLogRepository;
     private final ContractResultRepository contractResultRepository;
-
-    @BeforeEach
-    void setup() {
-        recordFileParser.clear();
-    }
 
     @Test
     void parse() {
@@ -123,6 +122,38 @@ class RecordFileParserIntegrationTest extends ImporterIntegrationTest {
         assertThat(cryptoTransferRepository.count()).isEqualTo(2 * 5 * transactions);
         assertThat(entityRepository.count()).isZero(); // Partial entities ignored
         assertThat(transactionRepository.count()).isEqualTo(2 * transactions);
+    }
+
+    @Test
+    void retriesRecordFileAfterCommitFailure() {
+        int transactions = 4;
+        var recordFile = recordFileBuilder
+                .recordFile()
+                .recordItems(i -> i.count(transactions).entities(2).type(TransactionType.CRYPTOTRANSFER))
+                .build();
+        var attempts = new AtomicInteger();
+        ApplicationListener<RecordFileParsedEvent> listener = event -> {
+            if (attempts.getAndIncrement() == 0) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void beforeCommit(final boolean readOnly) {
+                        throw new RuntimeException();
+                    }
+                });
+            }
+        };
+        applicationEventMulticaster.addApplicationListener(listener);
+        try {
+            recordFileParser.parse(recordFile);
+        } finally {
+            applicationEventMulticaster.removeApplicationListener(listener);
+        }
+
+        assertThat(attempts.get()).isEqualTo(2);
+        assertThat(retryRecorder.getRetries(RuntimeException.class)).isEqualTo(1);
+        assertThat(transactionRepository.count()).isEqualTo(transactions);
+        assertThat(cryptoTransferRepository.count()).isEqualTo(5L * transactions);
+        assertThat(recordFileRepository.count()).isEqualTo(1);
     }
 
     @Test
@@ -1202,7 +1233,6 @@ class RecordFileParserIntegrationTest extends ImporterIntegrationTest {
 
     private void resetDatabase() throws IOException {
         jdbcOperations.execute(new ClassPathResource("cleanup.sql").getContentAsString(StandardCharsets.UTF_8));
-        recordFileParser.clear();
         reset();
     }
 

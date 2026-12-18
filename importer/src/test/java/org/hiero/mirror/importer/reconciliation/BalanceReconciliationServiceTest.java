@@ -14,6 +14,7 @@ import static org.hiero.mirror.importer.reconciliation.BalanceReconciliationServ
 import static org.hiero.mirror.importer.reconciliation.ReconciliationProperties.RemediationStrategy.ACCUMULATE;
 import static org.hiero.mirror.importer.reconciliation.ReconciliationProperties.RemediationStrategy.FAIL;
 import static org.hiero.mirror.importer.reconciliation.ReconciliationProperties.RemediationStrategy.RESET;
+import static org.mockito.Mockito.doAnswer;
 
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -39,6 +40,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.annotation.DirtiesContext.ClassMode;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @DirtiesContext(classMode = ClassMode.BEFORE_CLASS)
@@ -48,7 +50,10 @@ class BalanceReconciliationServiceTest extends ImporterIntegrationTest {
     private final DomainBuilder domainBuilder;
     private final MeterRegistry meterRegistry;
     private final ReconciliationJobRepository reconciliationJobRepository;
+
+    @MockitoSpyBean
     private final ReconciliationProperties reconciliationProperties;
+
     private final BalanceReconciliationService reconciliationService;
     private final TransactionTemplate transactionTemplate;
 
@@ -394,6 +399,28 @@ class BalanceReconciliationServiceTest extends ImporterIntegrationTest {
         // then
         assertReconciliationJob(SUCCESS, last).returns(1L, ReconciliationJob::getCount);
         assertThat(reconciliationJobRepository.count()).isEqualTo(2);
+    }
+
+    // Retention prunes jobs by consensus_timestamp, which for a running job is its progress point and can be old
+    @Test
+    void prunedWhileRunning() {
+        // given
+        balance(Map.of(2L, FIFTY_BILLION_HBARS));
+        transfer(2, 3, 1000);
+        var last = balance(Map.of(2L, FIFTY_BILLION_HBARS - 1000L, 3L, 1000L));
+        doAnswer(invocation -> {
+                    reconciliationJobRepository.prune(Long.MAX_VALUE);
+                    return invocation.callRealMethod();
+                })
+                .when(reconciliationProperties)
+                .getEndDate();
+
+        // when
+        reconcile();
+
+        // then the job's row is written again with its result
+        assertReconciliationJob(SUCCESS, last).returns(1L, ReconciliationJob::getCount);
+        assertThat(reconciliationJobRepository.count()).isOne();
     }
 
     private void assertMetric(ReconciliationStatus status) {

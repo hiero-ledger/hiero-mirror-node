@@ -254,7 +254,6 @@ final class RecordFileParserTest extends AbstractStreamFileParserTest<RecordFile
 
         var items = List.of(recordItem1, recordItem2, recordItem3, recordItem4, recordItem5);
         var recordFile = spy(getStreamFile(items, timestamp));
-        doReturn(recordFile).when(recordFile).clear();
 
         parser.parse(recordFile);
 
@@ -891,6 +890,8 @@ final class RecordFileParserTest extends AbstractStreamFileParserTest<RecordFile
         streamFile1.setIndex(streamFile2.getIndex() - offset);
         streamFile1.setVersion(5);
         streamFile2.setPreviousHash(streamFile1.getHash());
+        when(recordFileRepository.findLatest())
+                .thenReturn(Optional.empty(), Optional.empty(), Optional.of(streamFile1));
 
         // when
         parser.parse(streamFile1);
@@ -1013,7 +1014,7 @@ final class RecordFileParserTest extends AbstractStreamFileParserTest<RecordFile
         verify(applicationEventPublisher)
                 .publishEvent(argThat(e -> e instanceof RecordFileParsedEvent recordFileParsedEvent
                         && recordFileParsedEvent.getConsensusEnd() == streamFile2.getConsensusEnd()));
-        assertThat(streamFile2.getBytes()).isNull();
+        assertThat(streamFile2.getBytes()).isNotNull();
         verifyNoInteractions(entityListener);
     }
 
@@ -1065,7 +1066,7 @@ final class RecordFileParserTest extends AbstractStreamFileParserTest<RecordFile
                 .publishEvent(argThat(e -> e instanceof RecordFileParsedEvent recordFileParsedEvent
                         && recordFileParsedEvent.getConsensusEnd() == streamFile2.getConsensusEnd()));
         verifyNoInteractions(entityListener);
-        assertThat(streamFile2.getBytes()).isNull();
+        assertThat(streamFile2.getBytes()).isNotNull();
     }
 
     private RecordItem contractCall(

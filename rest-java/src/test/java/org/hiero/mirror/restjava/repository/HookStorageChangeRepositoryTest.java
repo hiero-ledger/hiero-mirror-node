@@ -231,6 +231,27 @@ final class HookStorageChangeRepositoryTest extends RestJavaIntegrationTest {
         assertThat(differentHookIdChanges).isEmpty();
     }
 
+    @ParameterizedTest
+    @EnumSource(Direction.class)
+    void findByKeyInAndTimestampBetweenEmptyKeys(Direction order) {
+        // given
+        final var ownerId = domainBuilder.entityId();
+        final var change = persistChange(ownerId, HOOK_ID, generateKeys(1).getFirst());
+
+        // when
+        final var changes = repository.findByKeyInAndTimestampBetween(
+                ownerId.getId(),
+                HOOK_ID,
+                List.of(),
+                change.getConsensusTimestamp(),
+                change.getConsensusTimestamp(),
+                order,
+                LIMIT);
+
+        // then
+        assertThat(changes).isEmpty();
+    }
+
     @Test
     void findByKeyInAndTimestampBetweenOutOfRange() {
         // given

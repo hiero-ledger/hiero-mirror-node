@@ -75,7 +75,6 @@ import org.hiero.mirror.importer.repository.ClprConnectorRepository;
 import org.hiero.mirror.importer.repository.ClprEndpointManifestRepository;
 import org.hiero.mirror.importer.repository.ClprLedgerConfigurationRepository;
 import org.hiero.mirror.importer.repository.ClprMessageRepository;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -104,11 +103,6 @@ final class ClprBlockFileE2ETest extends ImporterIntegrationTest {
     private final ClprMessageRepository clprMessageRepository;
     private final RecordFileParser recordFileParser;
     private final RecordItemBuilder recordItemBuilder;
-
-    @BeforeEach
-    void setup() {
-        recordFileParser.clear();
-    }
 
     @ParameterizedTest
     @CsvSource(textBlock = """

@@ -322,6 +322,28 @@ final class ThrottleManagerImplTest {
     }
 
     @Test
+    void requestFilterToWithoutPrefixRejects() {
+        requestFilter.setExpression("0x00000000000000000000000000000000000004e4");
+        requestFilter.setField(FilterField.TO);
+        requestFilter.setType(FilterType.EQUALS);
+        requestProperties.setAction(ActionType.REJECT);
+        final var request = request();
+        request.setTo("00000000000000000000000000000000000004e4");
+        assertThatThrownBy(() -> throttleManager.throttle(request)).isInstanceOf(ThrottleException.class);
+    }
+
+    @Test
+    void simulateAppliesTheRequestFiltersWithoutPrefix() {
+        requestFilter.setExpression("0xdeadbeef");
+        requestFilter.setField(FilterField.DATA);
+        requestFilter.setType(FilterType.CONTAINS);
+        requestProperties.setAction(ActionType.REJECT);
+        final var request = simulateRequest(21_000L);
+        request.getBlockStateCalls().getFirst().getCalls().getFirst().setData("deadbeef");
+        assertThatThrownBy(() -> throttleManager.throttle(request)).isInstanceOf(ThrottleException.class);
+    }
+
+    @Test
     void simulateAppliesTheRequestFiltersToEachCall() {
         requestFilter.setExpression("cafe");
         requestFilter.setField(FilterField.DATA);
