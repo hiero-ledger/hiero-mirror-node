@@ -4,14 +4,17 @@ package org.hiero.mirror.web3.config;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hiero.mirror.web3.ApiEndpointName.CALL;
 import static org.hiero.mirror.web3.ApiEndpointName.OPCODES;
 import static org.hiero.mirror.web3.ApiEndpointName.PRESTATE;
 import static org.springframework.web.servlet.HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE;
 
 import io.github.bucket4j.TimeMeter;
+import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicLong;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.rest.model.Opcode;
 import org.hiero.mirror.web3.ApiEndpointName;
@@ -68,6 +71,7 @@ final class RequestThrottleInterceptorTest {
         request.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, OPCODES.getPath());
 
         assertThat(interceptor.preHandle(request, response, new Object())).isTrue();
+        interceptor.afterCompletion(request, response, new Object(), null);
         assertThatThrownBy(() -> interceptor.preHandle(request, response, new Object()))
                 .isInstanceOf(ThrottleException.class)
                 .hasMessageContaining("Requests per second rate limit exceeded");
@@ -80,15 +84,48 @@ final class RequestThrottleInterceptorTest {
 
         request.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, OPCODES.getPath());
         assertThat(interceptor.preHandle(request, response, new Object())).isTrue();
+        interceptor.afterCompletion(request, response, new Object(), null);
         assertThatThrownBy(() -> interceptor.preHandle(request, response, new Object()))
                 .isInstanceOf(ThrottleException.class)
                 .hasMessageContaining("Requests per second rate limit exceeded");
 
         request.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, PRESTATE.getPath());
         assertThat(interceptor.preHandle(request, response, new Object())).isTrue();
+        interceptor.afterCompletion(request, response, new Object(), null);
         assertThatThrownBy(() -> interceptor.preHandle(request, response, new Object()))
                 .isInstanceOf(ThrottleException.class)
                 .hasMessageContaining("Requests per second rate limit exceeded");
+    }
+
+    @Test
+    void limitsInFlightResponsesAfterTheArrivalRateRefills() {
+        final var clock = new ManualTimeMeter();
+        interceptor =
+                new RequestThrottleInterceptor(new TraceMemoryBudget(new OpcodesProperties()), web3Properties, clock);
+        setEndpointThrottle(CALL, 2);
+        setEndpointThrottle(OPCODES, 2);
+        setEndpointThrottle(PRESTATE, 2);
+
+        final var first = opcodeRequestForThrottle();
+        final var second = opcodeRequestForThrottle();
+        final var third = opcodeRequestForThrottle();
+        final var call = new MockHttpServletRequest();
+        call.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, CALL.getPath());
+        final var prestate = new MockHttpServletRequest();
+        prestate.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, PRESTATE.getPath());
+
+        assertThat(interceptor.preHandle(first, response, new Object())).isTrue();
+        assertThat(interceptor.preHandle(second, response, new Object())).isTrue();
+        clock.advance(Duration.ofSeconds(1));
+
+        assertThatThrownBy(() -> interceptor.preHandle(third, response, new Object()))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining("Requests per second rate limit exceeded");
+        assertThat(interceptor.preHandle(call, response, new Object())).isTrue();
+        assertThat(interceptor.preHandle(prestate, response, new Object())).isTrue();
+
+        interceptor.afterCompletion(first, response, new Object(), null);
+        assertThat(interceptor.preHandle(third, response, new Object())).isTrue();
     }
 
     @Test
@@ -138,6 +175,71 @@ final class RequestThrottleInterceptorTest {
         } finally {
             RequestContextHolder.resetRequestAttributes();
         }
+    }
+
+    @Test
+    void slowReadersCannotGrowHeapBeyondTheConfiguredBudget() throws Exception {
+        final var properties = new OpcodesProperties();
+        properties.setMaxConcurrentTraceBytes(234);
+        final var budget = new TraceMemoryBudget(properties);
+        interceptor = new RequestThrottleInterceptor(budget, web3Properties);
+        setEndpointThrottle(OPCODES, 2);
+        web3Properties.getApi().get(OPCODES).getResponse().setTimeout(Duration.ofSeconds(10));
+
+        final var first = opcodeRequestForThrottle();
+        final var second = opcodeRequestForThrottle();
+        first.setRequestURI("/api/v1/contracts/results/0.0.2-1/opcodes");
+        second.setRequestURI("/api/v1/contracts/results/0.0.2-2/opcodes");
+
+        retainTrace(budget, properties, first);
+        retainTrace(budget, properties, second);
+        assertThat(interceptor.preHandle(first, response, new Object())).isTrue();
+        assertThat(interceptor.preHandle(second, response, new Object())).isTrue();
+
+        final var extra = new OpcodeContext(opcodeRequest(), 0, properties, budget);
+        extra.addOpcodes(new Opcode().memory(List.of("0x00")));
+        assertThat(extra.isTruncated()).isTrue();
+
+        abortSlowWrite(first);
+        abortSlowWrite(second);
+        interceptor.afterCompletion(first, response, new Object(), null);
+        interceptor.afterCompletion(second, response, new Object(), null);
+
+        final var afterAbort = new OpcodeContext(opcodeRequest(), 0, properties, budget);
+        afterAbort.addOpcodes(new Opcode().memory(List.of("0x00")));
+        assertThat(afterAbort.isTruncated()).isFalse();
+    }
+
+    private void abortSlowWrite(final MockHttpServletRequest slowRequest) throws Exception {
+        final var clock = new AtomicLong();
+        final var deadlineFilter = new ResponseDeadlineFilter(web3Properties, clock::get);
+        deadlineFilter.doFilter(slowRequest, new MockHttpServletResponse(), (servletRequest, servletResponse) -> {
+            servletResponse.getOutputStream().write(1);
+            clock.set(Duration.ofSeconds(10).toNanos());
+            assertThatThrownBy(() -> servletResponse.getOutputStream().write(2))
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining("Response time limit exceeded");
+        });
+    }
+
+    private void retainTrace(
+            final TraceMemoryBudget budget,
+            final OpcodesProperties properties,
+            final MockHttpServletRequest servletRequest) {
+        final var context = new OpcodeContext(opcodeRequest(), 0, properties, budget);
+        context.addOpcodes(new Opcode().memory(List.of("0x00")));
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(servletRequest));
+        try {
+            budget.retainForResponse(context);
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
+    private static MockHttpServletRequest opcodeRequestForThrottle() {
+        final var servletRequest = new MockHttpServletRequest();
+        servletRequest.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, OPCODES.getPath());
+        return servletRequest;
     }
 
     private static OpcodeRequest opcodeRequest() {
