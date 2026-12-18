@@ -40,7 +40,7 @@ final class QueryTimeoutIntegrationTest extends Web3IntegrationTest {
 
     @Test
     @Timeout(30)
-    void recordsJpaQueryCanceledByTheDatabase() throws Exception {
+    void recordsRepositoryQueryCanceledByTheDatabase() throws Exception {
         // Another transaction holds an exclusive lock, so the query waits until the database cancels it. A statement
         // timeout cancels a query the same way.
         ContractCallContext.get().setApi(ApiEndpointName.CALL);

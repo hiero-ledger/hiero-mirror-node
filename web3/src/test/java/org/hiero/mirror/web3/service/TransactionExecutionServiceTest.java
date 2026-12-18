@@ -241,6 +241,22 @@ class TransactionExecutionServiceTest {
                 }));
     }
 
+    // The default payer does not send value, so a call that sends value without a sender is rejected by every call
+    // type, as Ethereum clients reject a value sent from the unfunded zero address.
+    @MockitoSettings(strictness = Strictness.LENIENT)
+    @ParameterizedTest
+    @EnumSource(CallType.class)
+    void testExecuteValueWithoutSenderIsPayerAccountNotFound(final CallType callType) {
+        // The zero address is the long-zero address of an account that does not exist.
+        when(accountReadableKVState.get(any())).thenReturn(null);
+
+        assertThatThrownBy(() -> transactionExecutionService.execute(valueWithoutSender(callType), DEFAULT_GAS))
+                .isInstanceOf(MirrorEvmTransactionException.class)
+                .hasMessage(PAYER_ACCOUNT_NOT_FOUND.name());
+        verify(transactionExecutor, never())
+                .execute(any(TransactionBody.class), any(Instant.class), any(ActionSidecarContentTracer[].class));
+    }
+
     @Test
     void executeUsesHistoricalGetConsensusTimeFromContext() {
         final var consensusNanos = 1_786_518_658_483_854_104L;
@@ -718,6 +734,18 @@ class TransactionExecutionServiceTest {
                 .receiver(isContractCreate ? Address.ZERO : Address.fromHexString("0x1234"))
                 .sender(senderAddress)
                 .value(0)
+                .build();
+    }
+
+    private static CallServiceParameters valueWithoutSender(final CallType callType) {
+        return ContractExecutionParameters.builder()
+                .block(BlockType.LATEST)
+                .callData(hexToBytes(HEX_PREFIX))
+                .callType(callType)
+                .gas(DEFAULT_GAS)
+                .receiver(Address.fromHexString("0x1234"))
+                .sender(Address.ZERO)
+                .value(5L)
                 .build();
     }
 

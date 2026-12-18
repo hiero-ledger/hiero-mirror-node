@@ -56,9 +56,9 @@ class ContractController {
         }
 
         validateActionsRequest(request);
-        throttleManager.throttle(request);
+        final long gas = throttleManager.throttle(request);
         return new ActionTraceResponse()
-                .bundles(contractDebugService.processTraceCall(request, throttleManager::restore));
+                .bundles(contractDebugService.processTraceCall(request, gas, throttleManager::restore));
     }
 
     @PostMapping(value = "/call")
@@ -98,7 +98,7 @@ class ContractController {
             transactionCount += bundle.getTransactions().size();
         }
         if (transactionCount > 1 && !evmProperties.isTraceMultipleTransactions()) {
-            throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED, "debug_traceCallMany is not supported.");
+            throw new InvalidParametersException("debug_traceCallMany is not supported.");
         }
         if (transactionCount > MAX_TRACE_TRANSACTIONS) {
             throw new InvalidParametersException(

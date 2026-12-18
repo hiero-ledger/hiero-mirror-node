@@ -95,6 +95,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EmptySource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.NullSource;
@@ -106,11 +107,13 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
 
 @AutoConfigureMockMvc
@@ -162,8 +165,19 @@ final class ContractControllerTest extends Web3IntegrationTest {
         throttleManager.throttle(any(ContractCallRequest.class));
         web3Properties.getApi(CALL).setEnabled(true);
         enableActions(true);
-        given(contractDebugService.processTraceCall(any(), any())).willReturn(TRACE_RESPONSES);
+        given(contractDebugService.processTraceCall(any(), anyLong(), any())).willReturn(TRACE_RESPONSES);
         given(service.processCall(any(), any())).willReturn(new ContractExecutionResult(HEX_PREFIX, 0L));
+    }
+
+    // The properties are beans of the shared context, so every one a test changes goes back to its configured default.
+    @AfterEach
+    void tearDown() {
+        evmProperties.setSimulateMultipleBlocks(false);
+        evmProperties.setTraceMultipleTransactions(false);
+        web3Properties.setEnableBlockOverrides(false);
+        web3Properties.setEnableStateOverrides(false);
+        enableActions(false);
+        enableSimulate(false);
     }
 
     @SneakyThrows
@@ -243,7 +257,7 @@ final class ContractControllerTest extends Web3IntegrationTest {
             final boolean traceMultipleTransactions, final int bundles, final List<ActionResponse> responses)
             throws Exception {
         evmProperties.setTraceMultipleTransactions(traceMultipleTransactions);
-        given(contractDebugService.processTraceCall(any(), any())).willReturn(responses);
+        given(contractDebugService.processTraceCall(any(), anyLong(), any())).willReturn(responses);
 
         contractActionsCall(traceRequest(bundles, 1))
                 .andExpect(status().isOk())
@@ -258,32 +272,42 @@ final class ContractControllerTest extends Web3IntegrationTest {
     }
 
     @Test
+    void actionsCallPassesTheThrottledGasToTheService() throws Exception {
+        final var request = traceRequest(2, 1);
+        final long throttledGas = 30_000_000L;
+        given(throttleManager.throttle(any(ActionTraceRequest.class))).willReturn(throttledGas);
+
+        contractActionsCall(request).andExpect(status().isOk());
+
+        verify(contractDebugService).processTraceCall(any(ActionTraceRequest.class), eq(throttledGas), any());
+    }
+
+    @Test
     void traceMultipleTransactionsDisabledByDefault() {
         assertThat(new EvmProperties().isTraceMultipleTransactions()).isFalse();
     }
 
-    @ParameterizedTest
-    @CsvSource({
-        "false, true, 1, 1, ''",
-        "true, false, 2, 1, debug_traceCallMany is not supported.",
-        "true, false, 1, 2, debug_traceCallMany is not supported."
-    })
-    void actionsCallNotImplementedWhenDisabled(
-            final boolean actions,
-            final boolean traceMultipleTransactions,
-            final int bundles,
-            final int transactions,
-            final String detail)
-            throws Exception {
-        enableActions(actions);
-        evmProperties.setTraceMultipleTransactions(traceMultipleTransactions);
+    @Test
+    void actionsCallNotImplementedWhenDisabled() throws Exception {
+        enableActions(false);
 
-        contractActionsCall(traceRequest(bundles, transactions))
+        contractActionsCall(traceRequest(1, 1))
                 .andExpect(status().isNotImplemented())
-                .andExpect(jsonPath("$._status.messages[0].detail").value(detail));
+                .andExpect(jsonPath("$._status.messages[0].detail").value(""));
 
-        verify(contractDebugService, never()).processTraceCall(any(), any());
+        verify(contractDebugService, never()).processTraceCall(any(), anyLong(), any());
         verify(throttleManager, never()).throttle(any(ActionTraceRequest.class));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"2, 1", "1, 2"})
+    void actionsCallRejectsMultipleTransactionsWhenDisabled(final int bundles, final int transactions)
+            throws Exception {
+        // 400, not 501, so the relay can tell this apart from a disabled endpoint and still send debug_traceCall.
+        evmProperties.setTraceMultipleTransactions(false);
+
+        assertActionsCallRejected(
+                convert(traceRequest(bundles, transactions)), "debug_traceCallMany is not supported.");
     }
 
     @Test
@@ -292,7 +316,7 @@ final class ContractControllerTest extends Web3IntegrationTest {
 
         contractActionsCall(traceRequest()).andExpect(status().isTooManyRequests());
 
-        verify(contractDebugService, never()).processTraceCall(any(), any());
+        verify(contractDebugService, never()).processTraceCall(any(), anyLong(), any());
         verify(throttleManager).throttle(any(ActionTraceRequest.class));
         verify(throttleManager, never()).restore(anyLong());
     }
@@ -304,14 +328,14 @@ final class ContractControllerTest extends Web3IntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(convert(traceRequest())))
                 .andExpect(status().isOk());
-        verify(contractDebugService).processTraceCall(any(), any());
+        verify(contractDebugService).processTraceCall(any(), anyLong(), any());
     }
 
     @Test
     void actionsCallAcceptsValueWithoutSender() throws Exception {
         contractActionsCall(traceBody("", "", "\"value\": 5,")).andExpect(status().isOk());
 
-        // The transaction leaves the sender to the default payer.
+        // The controller leaves the missing sender to the service, which rejects the value as eth_call does.
         verifyTraced(call -> {
             final var transaction = bundle(call).getTransactions().getFirst();
             return transaction.getFrom() == null && transaction.getValue() == 5L;
@@ -321,13 +345,13 @@ final class ContractControllerTest extends Web3IntegrationTest {
     @Test
     void actionsCallRestoresThrottleOnInvalidParameters() throws Exception {
         // The service failed before any transaction started, so all the reserved gas is refundable.
-        given(contractDebugService.processTraceCall(any(), any())).willAnswer(invocation -> {
-            invocation.<LongConsumer>getArgument(1).accept(THROTTLE_GAS_LIMIT);
+        given(contractDebugService.processTraceCall(any(), anyLong(), any())).willAnswer(invocation -> {
+            invocation.<LongConsumer>getArgument(2).accept(THROTTLE_GAS_LIMIT);
             throw new InvalidParametersException("invalid");
         });
 
         contractActionsCall(traceRequest()).andExpect(status().isBadRequest());
-        verify(contractDebugService).processTraceCall(any(), any());
+        verify(contractDebugService).processTraceCall(any(), anyLong(), any());
         verify(throttleManager).throttle(any(ActionTraceRequest.class));
         verify(throttleManager).restore(THROTTLE_GAS_LIMIT);
     }
@@ -336,8 +360,8 @@ final class ContractControllerTest extends Web3IntegrationTest {
     void actionsCallTransactionFailureReturnsBadRequestAndRestoresRefundableGas() throws Exception {
         // The service reports the gas its transactions did not use, then fails.
         final long refundableGas = 80_000L;
-        given(contractDebugService.processTraceCall(any(), any())).willAnswer(invocation -> {
-            invocation.<LongConsumer>getArgument(1).accept(refundableGas);
+        given(contractDebugService.processTraceCall(any(), anyLong(), any())).willAnswer(invocation -> {
+            invocation.<LongConsumer>getArgument(2).accept(refundableGas);
             throw new MirrorEvmTransactionException(ResponseCodeEnum.PAYER_ACCOUNT_NOT_FOUND, "sender not found", "0x");
         });
 
@@ -354,7 +378,8 @@ final class ContractControllerTest extends Web3IntegrationTest {
     @ValueSource(ints = {1, 2})
     void actionsCallTimeoutReturnsCollectedActions(final int bundles) throws Exception {
         final var collected = Collections.nCopies(bundles, TRACE_RESPONSE);
-        given(contractDebugService.processTraceCall(any(), any())).willThrow(new TraceTimeoutException(collected));
+        given(contractDebugService.processTraceCall(any(), anyLong(), any()))
+                .willThrow(new TraceTimeoutException(collected));
 
         contractActionsCall(traceRequest(bundles, 1))
                 .andExpect(status().isServiceUnavailable())
@@ -548,7 +573,7 @@ final class ContractControllerTest extends Web3IntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$._status.messages.length()").value(1))
                 .andExpect(content().string(containsString(numberErrorString("gas", "greater", 21_000L))));
-        verify(contractDebugService, never()).processTraceCall(any(), any());
+        verify(contractDebugService, never()).processTraceCall(any(), anyLong(), any());
     }
 
     @Test
@@ -823,8 +848,10 @@ final class ContractControllerTest extends Web3IntegrationTest {
         final var request = request();
         request.setFrom(null);
 
-        // The default payer sends the value of a call that names no sender.
+        // The controller leaves the missing sender to the service, which rejects the value as no default payer pays
+        // it.
         contractCall(request).andExpect(status().isOk());
+        verify(service).processCall(any(), any());
     }
 
     @Test
@@ -1295,10 +1322,26 @@ final class ContractControllerTest extends Web3IntegrationTest {
         final var override = BlockOverride.builder().blockNumber(256L).build();
         request.setBlockOverride(override);
 
+        // The reason is the detail, without the status prefix of the exception message.
         contractCall(request)
                 .andExpect(status().isBadRequest())
-                .andExpect(content().string(new StringContains("Block overrides are not supported.")));
+                .andExpect(content()
+                        .string(convert(new GenericErrorResponse(
+                                BAD_REQUEST.getReasonPhrase(), "Block overrides are not supported.", ""))));
         verify(service, never()).processCall(any(), any());
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = HttpStatus.class,
+            names = {"INTERNAL_SERVER_ERROR", "NOT_IMPLEMENTED", "SERVICE_UNAVAILABLE"})
+    void callServerErrorReasonIsNotReturned(final HttpStatus httpStatus) throws Exception {
+        given(service.processCall(any(), any()))
+                .willThrow(new ResponseStatusException(httpStatus, "internal reason at 10.0.0.1"));
+
+        contractCall(request())
+                .andExpect(status().is(httpStatus.value()))
+                .andExpect(content().string(convert(new GenericErrorResponse(httpStatus.getReasonPhrase(), "", ""))));
     }
 
     @Test
@@ -1580,7 +1623,7 @@ final class ContractControllerTest extends Web3IntegrationTest {
         contractActionsCall(body)
                 .andExpect(status().isBadRequest())
                 .andExpect(content().string(new StringContains(message)));
-        verify(contractDebugService, never()).processTraceCall(any(), any());
+        verify(contractDebugService, never()).processTraceCall(any(), anyLong(), any());
         verify(throttleManager, never()).throttle(any(ActionTraceRequest.class));
     }
 
@@ -1680,17 +1723,11 @@ final class ContractControllerTest extends Web3IntegrationTest {
     }
 
     private void verifyTraced(final ArgumentMatcher<ActionTraceRequest> matcher) {
-        verify(contractDebugService).processTraceCall(argThat(matcher), any());
+        verify(contractDebugService).processTraceCall(argThat(matcher), anyLong(), any());
     }
 
     private String numberErrorString(String field, String direction, long num) {
         return String.format("%s field must be %s than or equal to %d", field, direction, num);
-    }
-
-    @AfterEach
-    void resetWeb3Properties() {
-        enableSimulate(false);
-        web3Properties.setEnableStateOverrides(false);
     }
 
     private void enableSimulate(final boolean enabled) {

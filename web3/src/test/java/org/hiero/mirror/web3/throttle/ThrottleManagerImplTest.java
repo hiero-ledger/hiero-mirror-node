@@ -375,6 +375,11 @@ final class ThrottleManagerImplTest {
     }
 
     @Test
+    void traceReturnsTheTotalGas() {
+        assertThat(throttleManager.throttle(traceRequest(50_000L, 21_000L))).isEqualTo(71_000L);
+    }
+
+    @Test
     void traceOverTheGasLimitConsumesNoGas() {
         assertThatThrownBy(() -> throttleManager.throttle(traceRequest(GAS_PER_SECOND, 21_000L)))
                 .isInstanceOf(ThrottleException.class)

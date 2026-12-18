@@ -91,18 +91,13 @@ public class ContractDebugService extends ContractMultiCallService {
      * request block, and each later one is the block after the previous bundle's, one block period later, unless its block
      * override says otherwise. A transaction that fails before the EVM runs, such as one whose sender does not exist,
      * returns an action that holds the failure, and the transactions after it still run. A timeout returns the actions
-     * collected so far.
+     * collected so far. {@code gas} is the throttled gas of all transactions, which starts out refundable.
      */
-    public List<ActionResponse> processTraceCall(final ActionTraceRequest request, final LongConsumer restoreGas) {
-        int transactionCount = 0;
-        long gas = 0L;
-        for (final var bundle : request.getBundles()) {
-            for (final var transaction : bundle.getTransactions()) {
-                transactionCount++;
-                gas += transaction.getGas();
-            }
-        }
-        final boolean traceMany = transactionCount > 1;
+    public List<ActionResponse> processTraceCall(
+            final ActionTraceRequest request, final long gas, final LongConsumer restoreGas) {
+        final var bundles = request.getBundles();
+        final boolean traceMany = bundles.size() > 1
+                || (!bundles.isEmpty() && bundles.getFirst().getTransactions().size() > 1);
         return runInContext(ACTIONS, gas, restoreGas, context -> traceTransactions(request, traceMany, context));
     }
 
@@ -130,13 +125,14 @@ public class ContractDebugService extends ContractMultiCallService {
 
     /**
      * The root action of a transaction that failed before the EVM ran. It has no frame, so the action holds the values
-     * of the request, and the default payer when the request names no sender.
+     * of the request. A transaction that names no sender has the default payer as its sender, unless it sends value,
+     * which the default payer does not pay, so it keeps the zero address.
      */
     private ActionResponse rejectedAction(
             final ActionContext actionContext, final ContractExecutionParameters transaction, final String error) {
         final var receiver = transaction.getReceiver();
         final boolean creation = receiver.getBytes().isZero();
-        final var sender = transaction.getSender().getBytes().isZero()
+        final var sender = transaction.getSender().getBytes().isZero() && transaction.getValue() == 0L
                 ? EvmTokenUtils.toAddress(systemEntity.treasuryAccount())
                 : transaction.getSender();
         return new ActionResponse()

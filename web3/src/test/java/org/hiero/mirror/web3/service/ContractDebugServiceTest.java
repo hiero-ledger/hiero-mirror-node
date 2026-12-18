@@ -225,18 +225,20 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
     }
 
     @Test
-    void actionsEndpointSendsValueFromTheDefaultPayer() throws Exception {
+    void actionsEndpointRejectsValueWithoutSender() throws Exception {
         final var receiver = accountEntityWithEvmAddressPersist();
         publishFixtureBlock();
         final var body = """
                 {"bundles": [{"transactions": [{"to": "%s", "value": 100}]}]}
                 """.formatted(getAliasFromEntity(receiver));
 
+        // The default payer does not send value, so the zero address is the sender, the same as on eth_call.
         actionsCall(body)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.bundles", hasSize(1)))
-                .andExpect(jsonPath("$.bundles[0].error").value(nullValue()))
-                .andExpect(jsonPath("$.bundles[0].from", equalToIgnoringCase(getAliasFromEntity(treasuryEntity))))
+                .andExpect(jsonPath("$.bundles[0].error").value(PAYER_ACCOUNT_NOT_FOUND.name()))
+                .andExpect(jsonPath("$.bundles[0].from").value(Address.ZERO.toHexString()))
+                .andExpect(jsonPath("$.bundles[0].gas_used").value(0))
                 .andExpect(jsonPath("$.bundles[0].value").value(100));
     }
 
@@ -457,7 +459,7 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         publishFixtureBlock();
         final var restoredGas = new ArrayList<Long>();
 
-        final var result = contractDebugService.processTraceCall(traceRequest(transaction), restoredGas::add);
+        final var result = processTraceCall(traceRequest(transaction), restoredGas::add);
 
         assertThat(result).hasSize(1);
         final var root = result.getFirst();
@@ -602,7 +604,7 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         });
         final var restoredGas = new ArrayList<Long>();
 
-        final var result = contractDebugService.processTraceCall(emptyCalls(3), restoredGas::add);
+        final var result = processTraceCall(emptyCalls(3), restoredGas::add);
 
         // Each transaction that was not run still gets its entry, and its whole gas limit back.
         verify(transactionExecutionService).execute(any(), anyLong());
@@ -954,7 +956,7 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
                 bundle(BlockOverride.EMPTY, third));
         final var restoredGas = new ArrayList<Long>();
 
-        final var result = contractDebugService.processTraceCall(request, restoredGas::add);
+        final var result = processTraceCall(request, restoredGas::add);
 
         // The unused two thirds of every transaction, the failed one included.
         assertThat(restoredGas)
@@ -973,7 +975,7 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         stubGasUsed((_, gasLimit) -> gasLimit / 3);
         final var restoredGas = new ArrayList<Long>();
 
-        contractDebugService.processTraceCall(emptyCalls(3), restoredGas::add);
+        processTraceCall(emptyCalls(3), restoredGas::add);
 
         assertThat(restoredGas).containsExactly(3 * TRANSACTION_GAS_LIMIT * 2 / 3);
     }
@@ -1325,7 +1327,7 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
     }
 
     private List<ActionResponse> trace(final ActionTraceRequest request) {
-        return contractDebugService.processTraceCall(request, _ -> {});
+        return processTraceCall(request, _ -> {});
     }
 
     /**
@@ -1335,8 +1337,7 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
     private <T extends Throwable> T traceFailure(
             final ActionTraceRequest request, final Class<T> type, final long refundableGas) {
         final var restoredGas = new ArrayList<Long>();
-        final var thrown =
-                catchThrowableOfType(type, () -> contractDebugService.processTraceCall(request, restoredGas::add));
+        final var thrown = catchThrowableOfType(type, () -> processTraceCall(request, restoredGas::add));
         assertThat(thrown).isNotNull();
         assertThat(restoredGas).containsExactly(refundableGas);
         return thrown;

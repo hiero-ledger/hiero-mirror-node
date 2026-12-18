@@ -8,7 +8,6 @@ import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.transaction.Transaction;
 import org.jspecify.annotations.Nullable;
 import org.springframework.data.jdbc.repository.query.Query;
-import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -123,7 +122,7 @@ public interface TransactionRepository extends CrudRepository<Transaction, Long>
     }
 
     /** Up to {@code limit} timestamps of {@link #findConsensusTimestampAtPosition} after {@code after}, ascending. */
-    @Query(value = """
+    @Query("""
             select consensus_timestamp
             from transaction
             where nonce = 0
@@ -133,7 +132,7 @@ public interface TransactionRepository extends CrudRepository<Transaction, Long>
               and consensus_timestamp <= :consensusTimestampEnd
             order by consensus_timestamp
             limit :limit
-            """, nativeQuery = true)
+            """)
     List<Long> findConsensusTimestampsAfter(
             @Param("after") long after,
             @Param("consensusTimestampEnd") long consensusTimestampEnd,
@@ -149,13 +148,13 @@ public interface TransactionRepository extends CrudRepository<Transaction, Long>
                 consensusTimestamp, Math.min(consensusTimestampEnd, consensusTimestamp + FOLLOWING_CHILD_WINDOW_NS));
     }
 
-    @Query(value = """
+    @Query("""
             select coalesce(max(consensus_timestamp), :consensusTimestamp)
             from transaction
             where consensus_timestamp > :consensusTimestamp
               and consensus_timestamp <= :consensusTimestampEnd
               and parent_consensus_timestamp = :consensusTimestamp
-            """, nativeQuery = true)
+            """)
     long findLastRecordConsensusTimestampUpTo(
             @Param("consensusTimestamp") long consensusTimestamp,
             @Param("consensusTimestampEnd") long consensusTimestampEnd);

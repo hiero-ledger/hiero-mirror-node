@@ -37,6 +37,7 @@ import org.hiero.mirror.web3.utils.ByteUtils;
 import org.hiero.mirror.web3.viewmodel.SimulateRequest;
 import org.hyperledger.besu.datatypes.Log;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 
 @Named
 @NullMarked
@@ -156,6 +157,7 @@ public class ContractSimulateService extends ContractMultiCallService {
     }
 
     // Derived from the call's inputs and its position, so it differs between calls.
+    @Nullable
     private String syntheticTransactionHash(
             final ContractExecutionParameters params, final long blockNumber, final long transactionIndex) {
         final var seed = SignatureUtils.keccak256(

@@ -690,7 +690,7 @@ class AccountReadableKVStateTest {
                         .returns(EMPTY_KEY_LIST, Account::key));
     }
 
-    // The default payer sends the value of a call that names no sender, also at a time when it does not exist.
+    // The default payer pays for a call that names no sender, also at a time when it does not exist.
     @ParameterizedTest
     @CsvSource({"false, false, 500", "true, false, 0", "false, true, 0"})
     void returnsDummyDefaultPayerWithTheMinimumBalanceWhenNotFound(

@@ -192,9 +192,8 @@ class ContractDebugServiceTraceCommitTest extends AbstractContractCallServiceOpc
 
         // A trace keeps nothing, so tracing the creation on its own returns the address the token gets when the same
         // transaction runs first in the trace below. Nothing may be persisted in between.
-        final var expectedToken = createdToken(contractDebugService
-                .processTraceCall(traceRequest(createToken), _ -> {})
-                .getFirst());
+        final var expectedToken = createdToken(
+                processTraceCall(traceRequest(createToken), _ -> {}).getFirst());
         final var tokenAddress = expectedToken.toHexString();
 
         // Each transaction after the first works with the token the first one created, which exists only in the
@@ -243,7 +242,7 @@ class ContractDebugServiceTraceCommitTest extends AbstractContractCallServiceOpc
                 getContractCallRequest(contract.call_writeToStorageSlot(value), contract),
                 getContractCallRequest(contract.call_emptyStorageData(), contract));
 
-        final var actions = contractDebugService.processTraceCall(request, _ -> {});
+        final var actions = processTraceCall(request, _ -> {});
 
         assertSuccessful(actions, 2);
         // The first transaction returns the string it stored, and the second reads the same string back.
@@ -279,7 +278,7 @@ class ContractDebugServiceTraceCommitTest extends AbstractContractCallServiceOpc
                 .when(transactionExecutionService)
                 .execute(any(), anyLong());
 
-        contractDebugService.processTraceCall(traceRequest(transactions), _ -> {});
+        processTraceCall(traceRequest(transactions), _ -> {});
         return new TraceState(states, statuses);
     }
 
@@ -300,7 +299,7 @@ class ContractDebugServiceTraceCommitTest extends AbstractContractCallServiceOpc
                 })
                 .when(transactionExecutionService)
                 .execute(any(), anyLong());
-        return contractDebugService.processTraceCall(request, _ -> {});
+        return processTraceCall(request, _ -> {});
     }
 
     /**

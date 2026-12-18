@@ -13,8 +13,10 @@ public interface ThrottleManager {
     /**
      * Applies the request filters to each transaction, then throttles the request once for the gas of all of its
      * transactions.
+     *
+     * @return the gas of all transactions
      */
-    void throttle(ActionTraceRequest request);
+    long throttle(ActionTraceRequest request);
 
     void throttle(ContractCallRequest request);
 

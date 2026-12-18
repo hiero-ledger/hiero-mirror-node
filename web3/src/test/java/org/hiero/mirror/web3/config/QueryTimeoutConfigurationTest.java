@@ -30,6 +30,7 @@ import org.mockito.quality.Strictness;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.dao.QueryTimeoutException;
+import org.springframework.jdbc.UncategorizedSQLException;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -166,8 +167,8 @@ final class QueryTimeoutConfigurationTest {
     @ParameterizedTest
     @CsvSource({"57014, true", "57P01, false", "08006, false"})
     void queryCanceledIsRecordedOnlyForItsSqlState(final String sqlState, final boolean canceled) {
-        // The translator sees the JDBC exception wrapped by Hibernate before Spring replaces it.
-        final var exception = new RuntimeException(new SQLException("statement failed", sqlState));
+        // JdbcTemplate has already translated the SQLException, which the translator finds among the causes.
+        final var exception = jdbcException(sqlState);
         final var translator = new QueryTimeoutConfiguration().queryCanceledRecorder();
 
         ContractCallContext.run(context -> {
@@ -179,7 +180,7 @@ final class QueryTimeoutConfigurationTest {
 
     @Test
     void queryCanceledOutsideContractCallContextIsIgnored() {
-        final var exception = new RuntimeException(new SQLException("statement failed", "57014"));
+        final var exception = jdbcException("57014");
         final var translator = new QueryTimeoutConfiguration().queryCanceledRecorder();
 
         assertThat(translator.translateExceptionIfPossible(exception)).isNull();
@@ -259,6 +260,10 @@ final class QueryTimeoutConfigurationTest {
     @SneakyThrows
     private Statement createStatement(final Connection wrapped) {
         return wrapped.createStatement();
+    }
+
+    private static UncategorizedSQLException jdbcException(final String sqlState) {
+        return new UncategorizedSQLException("query", "select 1", new SQLException("statement failed", sqlState));
     }
 
     private BeanPostProcessor postProcessor() {

@@ -198,15 +198,27 @@ class GenericControllerAdvice extends ResponseEntityExceptionHandler {
         return handleExceptionInternal(cause, null, headers, status, request);
     }
 
+    /**
+     * Builds the error response of every endpoint. Its message is the reason phrase of the status. Its detail is the
+     * message of the exception, except in two cases:
+     * <ul>
+     *   <li>A 5xx response has an empty detail, so that it does not leak server errors. This includes the reason of a
+     *       {@link ResponseStatusException}.</li>
+     *   <li>A 4xx {@link ResponseStatusException} with a reason has the reason alone as its detail, as it is written
+     *       for the client. Its message adds the status, so a block override on {@code /contracts/call} with block
+     *       overrides disabled returns {@code Block overrides are not supported.} and not
+     *       {@code 400 BAD_REQUEST "Block overrides are not supported."}.</li>
+     * </ul>
+     */
     @Nullable
     @Override
     protected ResponseEntity<Object> handleExceptionInternal(
             Exception ex, @Nullable Object body, HttpHeaders headers, HttpStatusCode statusCode, WebRequest request) {
         var message = statusCode instanceof HttpStatus hs ? hs.getReasonPhrase() : statusCode.toString();
         var detail = !statusCode.is5xxServerError() ? ex.getMessage() : StringUtils.EMPTY; // Don't leak server errors
-        if (ex instanceof ResponseStatusException responseStatusException
+        if (!statusCode.is5xxServerError()
+                && ex instanceof ResponseStatusException responseStatusException
                 && responseStatusException.getReason() != null) {
-            // A reason is written for the client, so it is returned without the status prefix of the message.
             detail = responseStatusException.getReason();
         }
         var genericErrorResponse = new GenericErrorResponse(message, detail, StringUtils.EMPTY);

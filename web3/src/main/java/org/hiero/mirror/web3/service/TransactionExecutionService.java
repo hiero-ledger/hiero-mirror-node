@@ -319,9 +319,9 @@ public class TransactionExecutionService {
     }
 
     private AccountID getSenderAccountID(final CallServiceParameters params) {
-        // Set a default account to keep the sender parameter optional. It has the minimum account balance, so it
-        // can also send value.
-        if (params.getSender().getBytes().isZero()) {
+        // Set a default account to keep the sender parameter optional. A call that sends value has the zero address as
+        // its sender, as in Ethereum clients, and it does not exist, so every call type rejects it the same way.
+        if (params.getSender().getBytes().isZero() && params.getValue() == 0L) {
             return EntityIdUtils.toAccountId(systemEntity.treasuryAccount());
         }
         final var senderAddress = params.getSender();

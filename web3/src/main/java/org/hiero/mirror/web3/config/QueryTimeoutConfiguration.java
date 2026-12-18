@@ -37,8 +37,10 @@ class QueryTimeoutConfiguration {
     private static final String QUERY_CANCELED = "57014";
 
     /**
-     * Records a cancelled statement before the other translators replace the JDBC exception. Repository calls pass every
-     * exception through the translators in order, and this one translates nothing itself.
+     * Records a cancelled statement. Spring Data JDBC repositories pass every exception through the persistence
+     * exception translators in order. By then {@code JdbcTemplate} has translated the {@link SQLException} into a
+     * {@code DataAccessException} that keeps it as a cause, so this translator reads the cause and translates nothing
+     * itself.
      */
     @Bean
     @Order(Ordered.HIGHEST_PRECEDENCE)

@@ -654,7 +654,7 @@ paths:
       description:
         "Simulates contract calls and returns bundles, a list of one call-action tree per transaction, in bundle order. One bundle with
         one transaction maps to debug_traceCall. Multiple bundles, or a bundle with multiple transactions, map to
-        debug_traceCallMany, which returns 501 when it is disabled on the server. block, state_overrides, and transaction_index apply to the whole request.
+        debug_traceCallMany, which returns 400 when it is disabled on the server. block, state_overrides, and transaction_index apply to the whole request.
         only_top_call applies to every transaction. When true, each transaction returns only its root call and omits
         nested actions.
         Transactions share state for the whole request: later bundles keep earlier state changes. The request state
@@ -665,8 +665,9 @@ paths:
         no blocks.
         estimate, and a block other than latest, block_override or state_overrides on a transaction, are rejected.
         A request holds at most 16 transactions in all of its bundles together.
-        A transaction can leave out from, also when it sends value, and the default payer account, which has a
-        large balance at every block, is then its sender.
+        A transaction that sends no value can leave out from, and the default payer account is then its sender. A
+        transaction that sends value without from is sent from the zero address, which does not exist, so it fails
+        with PAYER_ACCOUNT_NOT_FOUND, the same as on /contracts/call.
         An EVM revert is returned in the
         200 trace, with error set to 'execution reverted', output set to the raw revert payload, and revert_reason set
         to the decoded Solidity Error(string) message when the payload has one.
@@ -700,7 +701,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ActionTraceResponse"
         400:
-          description: Validation error or failed transaction
+          description:
+            Validation error, failed transaction, or a debug_traceCallMany request (more than one bundle, or more than
+            one transaction in a bundle) when tracing of multiple transactions is disabled
           content:
             application/json:
               schema:
@@ -712,9 +715,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         501:
-          description:
-            Actions endpoint is not implemented, or the request is a debug_traceCallMany (more than one bundle, or more
-            than one transaction in a bundle) and tracing of multiple transactions is disabled
+          description: Actions endpoint is not implemented
           content:
             application/json:
               schema:
@@ -3897,7 +3898,7 @@ components:
         from:
           description:
             The 20-byte hexadecimal EVM address the transaction is sent from. When it is left out, the default payer
-            account is the sender, also of a transaction that sends value. Its balance is large enough at every block.
+            account is the sender of a transaction that sends no value. A transaction that sends value must set it.
           example: "00000000000000000000000000000000000004e2"
           format: binary
           maxLength: 42

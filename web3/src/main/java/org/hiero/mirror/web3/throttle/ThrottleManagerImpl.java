@@ -34,8 +34,8 @@ final class ThrottleManagerImpl implements ThrottleManager {
     private final ThrottleProperties throttleProperties;
 
     @Override
-    public void throttle(final ActionTraceRequest request) {
-        throttle(request.getBundles());
+    public long throttle(final ActionTraceRequest request) {
+        return throttle(request.getBundles());
     }
 
     @Override
