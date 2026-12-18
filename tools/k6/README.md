@@ -98,6 +98,7 @@ The following parameters can be used to configure a rest-java test:
 | DEFAULT_ACCOUNT_ID_AIRDROP_SENDER         |         | The account to be used for outstanding airdrops |
 | DEFAULT_ACCOUNT_ID_NFTS_ALLOWANCE_OWNER   |         |                                                 |
 | DEFAULT_ACCOUNT_ID_NFTS_ALLOWANCE_SPENDER |         |                                                 |
+| DEFAULT_CLPR_CHANNEL_ID                   |         | The CLPR channel id, hex encoded                |
 | DEFAULT_HOOK_ID                           |         | The hook id                                     |
 | DEFAULT_NETWORK_FEES_TRANSACTION          |         | Hex-encoded signed transaction for fee estimate |
 | DEFAULT_OWNER_ID                          |         | The owner of a hook                             |
@@ -148,6 +149,7 @@ The following parameters can be used to configure a web3 test:
 | RUN_MODIFICATION_TESTS                                    | false   | If set to false, modification tests will not run.                                                                                                                                                   |
 | RUN_OPCODE_TESTS                                          | true    | If set to false, opcode tests will not run.                                                                                                                                                         |
 | RUN_PRESTATE_TESTS                                        | true    | If set to false, prestate tests will not run.                                                                                                                                                       |
+| RUN_SIMULATE_TESTS                                        | true    | If set to false, simulate tests will not run.                                                                                                                                                       |
 | RUN_STATE_OVERRIDES_TESTS                                 | false   | If set to false, state overrides tests will not run.                                                                                                                                                |
 | RUN_FULL_COVERAGE_TESTS                                   | false   | If set to true, include all available web3 tests in accordance to the other configured RUN\_\* variables. Some of them are excluded by default as they are too lightweight for performance testing. |
 | RUN_TRAFFIC_REPLAY                                        | false   | If set to false, traffic replay tests will not run.                                                                                                                                                 |

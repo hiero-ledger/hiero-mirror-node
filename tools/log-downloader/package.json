@@ -1,11 +1,11 @@
 {
   "name": "@hiero-ledger/mirror-log-downloader",
-  "version": "0.169.0-SNAPSHOT",
+  "version": "0.170.0-SNAPSHOT",
   "description": "Bulk download REST API logs from google cloud logging",
   "main": "index.js",
   "private": true,
   "engines": {
-    "node": ">=26.13.1 <27"
+    "node": ">=26.15.1 <27"
   },
   "scripts": {
     "start": "node index.js"
@@ -13,9 +13,9 @@
   "author": "Mirror Node Team",
   "license": "Apache-2.0",
   "dependencies": {
-    "@google-cloud/logging": "12.3.1",
+    "@google-cloud/logging": "12.4.0",
     "parse-duration": "2.1.11",
-    "yargs": "18.2.0"
+    "yargs": "18.2.1"
   },
   "peerDependencies": {
     "ansi-regex": "6.6.0",

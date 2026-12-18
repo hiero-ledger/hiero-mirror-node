@@ -27,15 +27,15 @@ jobs:
     runs-on: hiero-mirror-node-linux-large
     timeout-minutes: 50
     env:
-      BLOCK_NODE_VERSION: v0.47.0
+      BLOCK_NODE_VERSION: v0.48.0
       BLOCK_STREAM_STREAM_MODE: RECORDS
-      CONSENSUS_NODE_VERSION: v0.79.2
+      CONSENSUS_NODE_VERSION: v0.80.0-rc.6
       HELM_RELEASE_NAME: mirror-1
       SOLO_CLUSTER_NAME: test
       SOLO_NAMESPACE: mirror
       SOLO_CLUSTER_SETUP_NAMESPACE: solo
       SOLO_DEPLOYMENT: solo-deployment
-      SOLO_VERSION: v0.98.0
+      SOLO_VERSION: v0.101.0
     if: github.event_name == 'push' || github.event_name == 'schedule' || github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       pull-requests: read
@@ -176,7 +176,11 @@ jobs:
             --block-node-tss-overlay
           # consensus node
           solo keys consensus generate --gossip-keys --tls-keys --deployment "${SOLO_DEPLOYMENT}" -i node1
-          solo consensus network deploy --deployment "${SOLO_DEPLOYMENT}" --consensus-node-version "${CONSENSUS_NODE_VERSION}"
+          cat > application.properties <<'EOF'
+          blockStream.streamWrappedRecordBlocks=true
+          EOF
+          solo consensus network deploy --deployment "${SOLO_DEPLOYMENT}" --consensus-node-version "${CONSENSUS_NODE_VERSION}" \
+            --application-properties application.properties
           solo consensus node setup --deployment "${SOLO_DEPLOYMENT}" -i node1 --consensus-node-version "${CONSENSUS_NODE_VERSION}"
 
           # Pre-seed block-node's RSA roster from genesis-network.json instead of scaling it down/up around the mirror deploy

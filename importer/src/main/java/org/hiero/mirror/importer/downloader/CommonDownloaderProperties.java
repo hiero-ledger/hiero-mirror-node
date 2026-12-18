@@ -69,7 +69,7 @@ public class CommonDownloaderProperties {
     @DataSizeMin(2L)
     @DataSizeUnit(DataUnit.BYTES) // For backwards compatibility w/ switch to DataSize
     @NotNull
-    private DataSize maxSize = DataSize.ofMegabytes(100L);
+    private DataSize maxSize = DataSize.ofMegabytes(250L);
 
     @NotNull
     private String pathPrefix = "";

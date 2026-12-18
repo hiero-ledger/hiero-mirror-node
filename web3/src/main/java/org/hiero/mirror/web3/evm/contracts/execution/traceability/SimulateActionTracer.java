@@ -10,11 +10,10 @@ import jakarta.inject.Named;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Objects;
-import org.apache.tuweni.bytes.Bytes;
 import org.apache.tuweni.bytes.Bytes32;
+import org.hiero.mirror.common.util.SignatureUtils;
 import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.common.SimulateContext;
-import org.hyperledger.besu.crypto.Hash;
 import org.hyperledger.besu.datatypes.Address;
 import org.hyperledger.besu.datatypes.Log;
 import org.hyperledger.besu.datatypes.LogTopic;
@@ -37,8 +36,8 @@ public class SimulateActionTracer implements ActionSidecarContentTracer {
     private static final int SELFDESTRUCT_OPCODE = 0xFF;
     private static final Address TRANSFER_EVENT_EMITTER =
             Address.fromHexString("0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
-    private static final LogTopic TRANSFER_EVENT_TOPIC0 = LogTopic.create(
-            Hash.keccak256(Bytes.wrap("Transfer(address,address,uint256)".getBytes(StandardCharsets.UTF_8))));
+    private static final LogTopic TRANSFER_EVENT_TOPIC0 = LogTopic.create(Bytes32.wrap(
+            SignatureUtils.keccak256("Transfer(address,address,uint256)".getBytes(StandardCharsets.UTF_8))));
 
     @Override
     public List<ContractAction> contractActions() {

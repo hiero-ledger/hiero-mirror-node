@@ -7,6 +7,7 @@ import static org.hiero.mirror.restjava.common.Constants.DEFAULT_LIMIT;
 import lombok.Builder;
 import lombok.Value;
 import org.hiero.mirror.rest.model.ClprChannelStatus;
+import org.hiero.mirror.restjava.parameter.ClprId;
 import org.hiero.mirror.restjava.service.Bound;
 import org.jspecify.annotations.Nullable;
 import org.springframework.data.domain.Sort.Direction;
@@ -17,7 +18,7 @@ import org.springframework.data.domain.Sort.Direction;
 public class ClprChannelsRequest {
 
     @Nullable
-    private final byte[] channelId;
+    private final ClprId channelId;
 
     @Builder.Default
     private final int limit = Integer.parseInt(DEFAULT_LIMIT);

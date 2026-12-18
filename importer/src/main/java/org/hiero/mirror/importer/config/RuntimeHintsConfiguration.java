@@ -63,6 +63,7 @@ final class RuntimeHintsConfiguration {
                     "db/migration/v1/**",
                     "db/migration/v2/**",
                     "errata/**",
+                    "networkledger/**",
                     // zstd native libraries
                     "linux/aarch64/libzstd-jni-*.so",
                     "linux/amd64/libzstd-jni-*.so",

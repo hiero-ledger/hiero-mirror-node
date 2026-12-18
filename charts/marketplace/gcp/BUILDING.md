@@ -47,9 +47,10 @@ them up to date. The image must be published as an OCI image for the required ma
 To republish postgresql-repmgr, run the following steps manually whenever it needs to change:
 
 ```shell
-export PG_VERSION=18.7.0-debian-12-r6
+export PG_VERSION=18.7.0-debian-12-r12
 git clone https://github.com/bitnami/containers.git
 cd containers/bitnami/postgresql-repmgr/18/debian-12
+git pull
 docker buildx build . -t gcr.io/mirror-node-public/hedera-mirror-node/postgresql-repmgr:${PG_VERSION} --push --provenance false --platform linux/amd64 --annotation "manifest,manifest-descriptor:com.googleapis.cloudmarketplace.product.service.name=services/hedera-mirror-node-mirror-node-public.cloudpartnerservices.goog"
 sed "s/postgresql_tag=.*/postgresql_tag=\"${PG_VERSION}\"/" release.sh
 ```

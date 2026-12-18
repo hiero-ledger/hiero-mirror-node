@@ -15,6 +15,7 @@ plugins {
 
 configurations.all {
     exclude(group = "com.github.jnr") // Unused and has licensing issues
+    exclude(group = "com.hedera.hashgraph", module = "swirlds-cli")
     exclude(group = "com.nimbusds") // Unused and has a vulnerability
     exclude(group = "commons-logging", "commons-logging")
     exclude(group = "io.swagger.parser.v3", module = "swagger-parser-v2-converter")
@@ -40,8 +41,8 @@ val mockitoAgent = configurations.register("mockitoAgent")
 dependencies {
     annotationProcessor(platform(project(":")))
     // Versions for errorprone don't seem to work when only specified in root build.gradle.kts
-    errorprone("com.google.errorprone:error_prone_core:2.42.0")
-    errorprone("com.uber.nullaway:nullaway:0.12.10")
+    errorprone("com.google.errorprone:error_prone_core:2.53.0")
+    errorprone("com.uber.nullaway:nullaway:0.14.4")
     implementation(platform(project(":")))
     mockitoAgent("org.mockito:mockito-core") { isTransitive = false }
     testImplementation("org.springframework.boot:spring-boot-starter-test")

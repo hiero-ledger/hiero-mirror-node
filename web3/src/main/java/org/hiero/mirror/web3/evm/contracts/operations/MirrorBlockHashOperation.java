@@ -12,7 +12,6 @@ import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.service.RecordFileService;
 import org.hiero.mirror.web3.state.Utils;
 import org.hiero.mirror.web3.viewmodel.BlockType;
-import org.hyperledger.besu.datatypes.Hash;
 import org.hyperledger.besu.evm.EVM;
 import org.hyperledger.besu.evm.frame.BlockValues;
 import org.hyperledger.besu.evm.frame.ExceptionalHaltReason;
@@ -72,10 +71,10 @@ class MirrorBlockHashOperation extends BlockHashOperation {
         } else if (currentBlockNumber == soughtBlock) {
             final var latestBlock = ContractCallContext.get().getRecordFile();
             final var blockHash = Utils.toBlockHash(latestBlock);
-            frame.pushStackItem(blockHash.getBytes());
+            frame.pushStackItem(blockHash);
         } else {
-            final Hash blockHash = getBlockHash(soughtBlock);
-            frame.pushStackItem(blockHash.getBytes());
+            final var blockHash = getBlockHash(soughtBlock);
+            frame.pushStackItem(blockHash);
         }
 
         return new OperationResult(cost, null);
@@ -86,21 +85,21 @@ class MirrorBlockHashOperation extends BlockHashOperation {
         return simulateContext != null && simulateContext.isSimulatedBlock(blockNumber);
     }
 
-    private Hash getBlockHash(long blockNumber) {
+    private Bytes32 getBlockHash(long blockNumber) {
         final var earliest = recordFileService.findByBlockType(BlockType.EARLIEST);
         if (earliest.isEmpty() || blockNumber < earliest.get().getIndex()) {
-            return Hash.ZERO;
+            return Bytes32.ZERO;
         }
 
         final var missingBlockIndexes = ContractCallContext.get().getMissingBlockIndexes();
         if (missingBlockIndexes.contains(blockNumber)) {
-            return Hash.ZERO;
+            return Bytes32.ZERO;
         }
 
         final var recordFile = recordFileService.findByIndex(blockNumber);
         if (recordFile.isEmpty()) {
             missingBlockIndexes.add(blockNumber);
-            return Hash.ZERO;
+            return Bytes32.ZERO;
         }
 
         return Utils.toBlockHash(recordFile.get());

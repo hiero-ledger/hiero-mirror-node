@@ -272,7 +272,8 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
 
     @Override
     public void onHookStorageChange(HookStorageChange storageChange) throws ImporterException {
-        context.add(storageChange);
+        // Repeated (owner, hook, key, consensus timestamp) keeps the first value read and the last non-null write.
+        context.merge(storageChange.getId(), storageChange, this::mergeHookStorageChange);
 
         if (storageChange.getValueWritten() != null) {
             final var hookStorage = HookStorage.builder()
@@ -1102,6 +1103,21 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
             }
         }
 
+        if (Objects.equals(previous.getTimestampLower(), current.getTimestampLower())) {
+            Utility.handleRecoverableError(
+                    "Duplicate token airdrop in the transaction record at consensus timestamp {} for sender {}, receiver {}, token {}, serial {}",
+                    current.getTimestampLower(),
+                    current.getSenderAccountId(),
+                    current.getReceiverAccountId(),
+                    current.getTokenId(),
+                    current.getSerialNumber());
+            previous.setAmount(current.getAmount());
+            if (current.getState() != null) {
+                previous.setState(current.getState());
+            }
+            return previous;
+        }
+
         previous.setTimestampUpper(current.getTimestampLower());
         return current;
     }
@@ -1143,6 +1159,13 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
         previous.setValue(current.getValue());
         previous.setModifiedTimestamp(current.getModifiedTimestamp());
 
+        return previous;
+    }
+
+    private HookStorageChange mergeHookStorageChange(HookStorageChange previous, HookStorageChange current) {
+        if (current.getValueWritten() != null) {
+            previous.setValueWritten(current.getValueWritten());
+        }
         return previous;
     }
 

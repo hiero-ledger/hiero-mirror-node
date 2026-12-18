@@ -33,8 +33,8 @@ import org.assertj.core.api.InstanceOfAssertFactories;
 import org.hiero.block.api.protoc.BlockNodeServiceGrpc;
 import org.hiero.block.api.protoc.BlockRange;
 import org.hiero.block.api.protoc.BlockStreamSubscribeServiceGrpc;
+import org.hiero.block.api.protoc.ServerStatusDetailRequest;
 import org.hiero.block.api.protoc.ServerStatusDetailResponse;
-import org.hiero.block.api.protoc.ServerStatusRequest;
 import org.hiero.block.api.protoc.SubscribeStreamRequest;
 import org.hiero.block.api.protoc.SubscribeStreamResponse;
 import org.hiero.block.api.protoc.SubscribeStreamResponse.Code;
@@ -508,7 +508,8 @@ final class BlockNodeSubscriberTest extends BlockNodeTestBase {
         var statusService = new BlockNodeServiceGrpc.BlockNodeServiceImplBase() {
             @Override
             public void serverStatusDetail(
-                    ServerStatusRequest request, StreamObserver<ServerStatusDetailResponse> responseObserver) {
+                    final ServerStatusDetailRequest request,
+                    final StreamObserver<ServerStatusDetailResponse> responseObserver) {
                 recordCall(name, statusCalls);
                 responseObserver.onNext(statusResponse);
                 responseObserver.onCompleted();

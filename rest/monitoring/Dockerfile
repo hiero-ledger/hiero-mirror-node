@@ -1,5 +1,8 @@
-FROM node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
+FROM node:26.15.1-trixie-slim@sha256:4c639e467eb49f2898bf18c790355d70dbc50d4b179af2370e202e30e57d96bf
 LABEL maintainer="mirrornode@hedera.com"
+
+# Lets the release workflows disable qemu pointer authentication when emulating arm64 (#14873)
+ARG QEMU_CPU
 
 # Setup
 ENV DEBIAN_FRONTEND=noninteractive

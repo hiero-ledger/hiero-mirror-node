@@ -29,7 +29,6 @@ import org.hiero.mirror.importer.domain.StreamFilename;
 import org.hiero.mirror.importer.parser.record.RecordFileParser;
 import org.hiero.mirror.importer.parser.record.RecordItemListener;
 import org.hiero.mirror.importer.parser.record.RecordParserProperties;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -50,11 +49,6 @@ final class FileDataServiceTest extends ImporterIntegrationTest {
     private final RecordItemBuilder recordItemBuilder;
     private final RecordParserProperties recordParserProperties;
     private final FileDataService service;
-
-    @AfterEach
-    void teardown() {
-        recordFileParser.clear();
-    }
 
     @Test
     void cacheEvicted() {

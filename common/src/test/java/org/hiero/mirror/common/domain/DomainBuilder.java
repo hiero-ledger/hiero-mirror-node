@@ -29,7 +29,6 @@ import com.hederahashgraph.api.proto.java.SignaturePair;
 import com.hederahashgraph.api.proto.java.ThresholdKey;
 import com.hederahashgraph.api.proto.java.Timestamp;
 import com.hederahashgraph.api.proto.java.TransactionID;
-import jakarta.persistence.EntityManager;
 import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.security.KeyPairGenerator;
@@ -76,6 +75,7 @@ import org.hiero.mirror.common.domain.clpr.ClprEndpointManifest;
 import org.hiero.mirror.common.domain.clpr.ClprLedgerConfiguration;
 import org.hiero.mirror.common.domain.clpr.ClprMaintenance;
 import org.hiero.mirror.common.domain.clpr.ClprMessage;
+import org.hiero.mirror.common.domain.clpr.ClprMessageLookup;
 import org.hiero.mirror.common.domain.clpr.ClprServiceEndpoint;
 import org.hiero.mirror.common.domain.clpr.ClprThrottle;
 import org.hiero.mirror.common.domain.contract.Contract;
@@ -164,6 +164,7 @@ import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.common.util.LogsBloomFilter;
 import org.springframework.beans.factory.config.ConfigurableBeanFactory;
 import org.springframework.context.annotation.Scope;
+import org.springframework.data.jdbc.core.JdbcAggregateTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionOperations;
 
@@ -183,7 +184,7 @@ public class DomainBuilder {
     }
 
     private final CommonProperties commonProperties;
-    private final EntityManager entityManager;
+    private final JdbcAggregateTemplate jdbcAggregateTemplate;
     private final TransactionOperations transactionOperations;
     private final AtomicLong num = new AtomicLong(0L);
     private final AtomicInteger transactionIndex = new AtomicInteger(0);
@@ -480,6 +481,20 @@ public class DomainBuilder {
                 .messageType(MESSAGE_FIELD_NUMBER)
                 .sender(bytes(20))
                 .targetApplication(bytes(20));
+        return new DomainWrapperImpl<>(builder, builder::build);
+    }
+
+    public DomainWrapper<ClprMessageLookup, ClprMessageLookup.ClprMessageLookupBuilder> clprMessageLookup() {
+        final long messageId = number();
+        final long timestamp = timestamp();
+        final var builder = ClprMessageLookup.builder()
+                .channelId(bytes(32))
+                .connectorId(bytes(32))
+                .firstMessageId(messageId)
+                .lastMessageId(messageId + 1)
+                .messageCount(2)
+                .partition(String.format("clpr_message_%d", number()))
+                .timestampRange(Range.closedOpen(timestamp, timestamp + 10));
         return new DomainWrapperImpl<>(builder, builder::build);
     }
 
@@ -1776,11 +1791,12 @@ public class DomainBuilder {
         public T persist() {
             T entity = get();
 
-            if (entityManager == null) {
-                throw new IllegalStateException("Unable to persist entity without an EntityManager");
+            if (jdbcAggregateTemplate == null || transactionOperations == null) {
+                throw new IllegalStateException(
+                        "Unable to persist entity without JdbcAggregateTemplate and TransactionOperations");
             }
 
-            transactionOperations.executeWithoutResult(t -> entityManager.persist(entity));
+            transactionOperations.executeWithoutResult(t -> jdbcAggregateTemplate.insert(entity));
             log.trace("Inserted {}", entity);
             return entity;
         }

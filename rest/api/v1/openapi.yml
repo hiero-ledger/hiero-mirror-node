@@ -494,6 +494,102 @@ paths:
           $ref: "#/components/responses/InvalidParameterError"
       tags:
         - clpr
+  /api/v1/clpr/channels/{channelId}/connectors:
+    get:
+      summary: List CLPR connectors on a channel
+      description: >-
+        Returns a list of the connectors created on a channel, ordered by `created_timestamp`. When `connector.id` is
+        supplied together with `timestamp`, returns that connector's state as of the given consensus timestamp.
+      operationId: getClprConnectors
+      parameters:
+        - $ref: "#/components/parameters/clprChannelIdPathParam"
+        - $ref: "#/components/parameters/clprConnectorIdQueryParam"
+        - $ref: "#/components/parameters/limitQueryParam"
+        - $ref: "#/components/parameters/orderQueryParamDesc"
+        - $ref: "#/components/parameters/timestampQueryParam"
+      responses:
+        200:
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClprConnectorsResponse"
+        400:
+          $ref: "#/components/responses/InvalidParameterError"
+      tags:
+        - clpr
+  /api/v1/clpr/channels/{channelId}/messages:
+    get:
+      summary: List CLPR messages on a channel
+      description: >-
+        Returns the messages (Data, Response and Control) of a channel's outbound queue, ordered by `message_id`.
+        Message ids are assigned in sequence per channel, so `message.id` is used to page
+        through the messages, and `links.next` continues from the last message id returned.
+        `connector.id` only matches Data messages since Response and Control messages have no connector.
+      operationId: getClprMessages
+      parameters:
+        - $ref: "#/components/parameters/clprChannelIdPathParam"
+        - $ref: "#/components/parameters/clprConnectorIdQueryParam"
+        - $ref: "#/components/parameters/clprMessageIdQueryParam"
+        - $ref: "#/components/parameters/limitQueryParam"
+        - $ref: "#/components/parameters/orderQueryParamDesc"
+      responses:
+        200:
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClprMessagesResponse"
+        400:
+          $ref: "#/components/responses/InvalidParameterError"
+      tags:
+        - clpr
+  /api/v1/clpr/configuration:
+    get:
+      summary: Get the CLPR ledger configuration
+      description: >-
+        Returns the CLPR ledger configuration. Without `timestamp`, the latest configuration is returned. With
+        `timestamp`, the latest configuration whose consensus timestamp is within the range is returned, so a single
+        upper bound gives the configuration in effect at that time.
+      operationId: getClprLedgerConfiguration
+      parameters:
+        - $ref: "#/components/parameters/timestampQueryParam"
+      responses:
+        200:
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClprLedgerConfiguration"
+        400:
+          $ref: "#/components/responses/InvalidParameterError"
+        404:
+          $ref: "#/components/responses/NotFoundError"
+      tags:
+        - clpr
+  /api/v1/clpr/endpoint-manifest:
+    get:
+      summary: Get the CLPR endpoint manifest
+      description: >-
+        Returns the CLPR endpoint manifest. Without `timestamp`, the latest manifest is returned. With `timestamp`,
+        the latest manifest whose consensus timestamp is within the range is returned, so a single upper bound gives
+        the manifest in effect at that time.
+      operationId: getClprEndpointManifest
+      parameters:
+        - $ref: "#/components/parameters/timestampQueryParam"
+      responses:
+        200:
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClprEndpointManifest"
+        400:
+          $ref: "#/components/responses/InvalidParameterError"
+        404:
+          $ref: "#/components/responses/NotFoundError"
+      tags:
+        - clpr
   /api/v1/contracts/call:
     post:
       summary: Invoke a smart contract
@@ -645,7 +741,7 @@ paths:
         block. An entry's `state_overrides` apply from that entry on. A reverted call does not abort the rest of the
         batch. `state_overrides` and `block_override` reuse the schemas of
         `POST /api/v1/contracts/call` and are subject to the same feature flags. More than one entry requires
-        `hiero.mirror.web3.evm.simulateMultipleBlocks`.
+        `hiero.mirror.web3.evm.simulateMultipleBlocks`, and is rejected with 400 otherwise.
       operationId: contractsSimulate
       requestBody:
         required: true
@@ -1737,7 +1833,7 @@ tags:
     description: The tokens object represents the information associated with a token entity and returns a list of token information.The tokens list endpoint is cached and not updated as frequently as the token lookup by a specific ID.
 info:
   title: Mirror Node REST API
-  version: 0.169.0-SNAPSHOT
+  version: 0.170.0-SNAPSHOT
   license:
     name: Apache-2.0
     url: "https://www.apache.org/licenses/LICENSE-2.0.html"
@@ -2713,7 +2809,7 @@ components:
           description: Whether the peer endpoint manifest was recovered
           type: boolean
         peer_throttles:
-          $ref: "#/components/schemas/ClprPeerThrottles"
+          $ref: "#/components/schemas/ClprThrottles"
           description: The throttle limits advertised by the peer ledger
         peer_verifier:
           $ref: "#/components/schemas/HexBytes"
@@ -2848,10 +2944,120 @@ components:
           type: integer
           example: 50211
     ClprChannelStatus:
-      description: The channel status
-      enum: [ACTIVE, PAUSED, CLOSING, DRAINED, CLOSED]
+      description: The channel status. `UNKNOWN` is a status the mirror node doesn't know yet.
+      enum: [ACTIVE, PAUSED, CLOSING, DRAINED, CLOSED, UNKNOWN]
       example: ACTIVE
       type: string
+    ClprConnector:
+      type: object
+      required:
+        - admin_key
+        - channel_id
+        - connector_contract_id
+        - connector_id
+        - created_timestamp
+        - deleted
+        - identity_key
+        - in_flight_message_count
+        - locked_stake
+        - salt
+        - slash_count
+        - stake_recipient_id
+        - timestamp
+      properties:
+        admin_key:
+          $ref: "#/components/schemas/Key"
+          description: The key that administers the connector
+        channel_id:
+          $ref: "#/components/schemas/HexBytes"
+          description: The id of the channel the connector was created on
+        connector_contract_id:
+          $ref: "#/components/schemas/EntityId"
+          description: The id of the connector contract
+        connector_id:
+          $ref: "#/components/schemas/HexBytes"
+          description: The connector id, keccak256(identity key, salt)
+        created_timestamp:
+          $ref: "#/components/schemas/Timestamp"
+          description: The consensus timestamp when the connector was created
+        deleted:
+          description: Whether the connector is deleted, either by its admin or banned by slashing
+          type: boolean
+        identity_key:
+          $ref: "#/components/schemas/HexBytes"
+          description: The serialized public key the connector was created with
+        in_flight_message_count:
+          description: The number of messages the connector has authorized that haven't been acknowledged yet
+          format: int64
+          type: integer
+        locked_stake:
+          description: The stake locked by the connector
+          type: string
+        salt:
+          $ref: "#/components/schemas/HexBytes"
+          description: The salt the connector id was derived with
+        slash_count:
+          description: The number of times the connector has been slashed
+          format: int64
+          type: integer
+        stake_recipient_id:
+          $ref: "#/components/schemas/EntityId"
+          description: The account that received the locked stake when the connector was deleted
+        timestamp:
+          $ref: "#/components/schemas/TimestampRangeNullable"
+          description: The consensus timestamp range during which this connector state was valid
+      example:
+        admin_key:
+          _type: ED25519
+          key: "e5b2c4f1a0d3b6e9172839a4b5c6d7e8f9011223344556677889900aabbccddee"
+        channel_id: "0x1a2b3c"
+        connector_contract_id: "0.0.789"
+        connector_id: "0x4d5e6f"
+        created_timestamp: "1726874345.123456789"
+        deleted: false
+        identity_key: "0x04a1b2c3"
+        in_flight_message_count: 2
+        locked_stake: "100000000"
+        salt: "0x0000000000000000000000000000000000000000000000000000000000000001"
+        slash_count: 0
+        stake_recipient_id: "0.0.1001"
+        timestamp:
+          from: "1726874345.123456789"
+          to: null
+    ClprConnectorsResponse:
+      type: object
+      required:
+        - connectors
+        - links
+      properties:
+        connectors:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClprConnector"
+        links:
+          $ref: "#/components/schemas/Links"
+    ClprEndpointManifest:
+      type: object
+      required:
+        - consensus_timestamp
+        - endpoints
+        - service_address
+        - version
+      properties:
+        consensus_timestamp:
+          $ref: "#/components/schemas/Timestamp"
+          description: The consensus timestamp when the endpoint manifest was recorded
+        endpoints:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClprChannelEndpoint"
+        service_address:
+          $ref: "#/components/schemas/HexBytes"
+          description: The service address of the endpoint manifest
+        version:
+          description: The version of the endpoint manifest
+          format: int64
+          type: integer
     HexBytes:
       description: Hex encoded bytes with an optional 0x prefix
       type: string
@@ -2864,8 +3070,139 @@ components:
       format: binary
       pattern: "^(0x)?[0-9a-fA-F]*$"
       example: "0x1a2b3c"
-    ClprPeerThrottles:
-      description: The throttle limits advertised by the peer ledger
+    ClprLedgerConfiguration:
+      type: object
+      required:
+        - chain_id
+        - configuration_timestamp
+        - consensus_timestamp
+        - initial_trust_anchor
+        - initial_trust_anchor_id
+        - protocol_version
+        - service_address
+        - throttles
+      properties:
+        chain_id:
+          description: The chain identifier of the ledger
+          type: string
+          example: "eip155:1"
+        configuration_timestamp:
+          $ref: "#/components/schemas/Timestamp"
+          description: The timestamp embedded in the source ledger configuration
+        consensus_timestamp:
+          $ref: "#/components/schemas/Timestamp"
+          description: The consensus timestamp when the ledger configuration was recorded
+        initial_trust_anchor:
+          $ref: "#/components/schemas/HexBytes"
+          description: The initial trust anchor of the ledger
+        initial_trust_anchor_id:
+          $ref: "#/components/schemas/HexBytes"
+          description: The id of the initial trust anchor
+        protocol_version:
+          description: The CLPR protocol version of the ledger configuration
+          format: int64
+          type: integer
+        service_address:
+          $ref: "#/components/schemas/HexBytes"
+          description: The service address of the ledger
+        throttles:
+          $ref: "#/components/schemas/ClprThrottles"
+          description: The throttle limits of the ledger
+    ClprMessage:
+      type: object
+      required:
+        - channel_id
+        - connector_id
+        - message_data
+        - message_id
+        - reply_status
+        - reply_to_message_id
+        - running_hash
+        - sender
+        - target_application
+        - timestamp
+        - type
+      properties:
+        channel_id:
+          $ref: "#/components/schemas/HexBytes"
+          description: The id of the channel the message belongs to. Never null
+        connector_id:
+          $ref: "#/components/schemas/HexBytesNullable"
+          description: The id of the connector that authorized the message. Null for Response and Control messages, which have no connector
+        message_data:
+          $ref: "#/components/schemas/HexBytesNullable"
+          description: The opaque application payload. Null when the message has no payload, such as a Control message
+        message_id:
+          description: The id of the message in the channel's queue. Never null
+          format: int64
+          type: integer
+        reply_status:
+          description: The status of a Response message. Null for Data and Control messages
+          oneOf:
+            - $ref: "#/components/schemas/ClprMessageReplyStatus"
+            - type: "null"
+        reply_to_message_id:
+          description: The id, in the peer ledger's queue, of the Data message this Response answers. Null for Data and Control messages
+          format: int64
+          type: [integer, "null"]
+        running_hash:
+          $ref: "#/components/schemas/HexBytes"
+          description: The running hash of the queue after processing the message. Never null
+        sender:
+          $ref: "#/components/schemas/HexBytesNullable"
+          description: The sender of a Data message. Null for Response and Control messages
+        target_application:
+          $ref: "#/components/schemas/HexBytesNullable"
+          description: The application a Data message is addressed to. Null for Response and Control messages
+        timestamp:
+          $ref: "#/components/schemas/Timestamp"
+          description: The consensus timestamp of the message
+        type:
+          $ref: "#/components/schemas/ClprMessageType"
+          description: The message type
+      example:
+        channel_id: "0x1a2b3c"
+        connector_id: "0x4d5e6f"
+        message_data: "0xdeadbeef"
+        message_id: 5
+        reply_status: null
+        reply_to_message_id: null
+        running_hash: "0xaa11"
+        sender: "0x4d5e6f"
+        target_application: "0x7788"
+        timestamp: "1726874345.123456789"
+        type: DATA
+    ClprMessageReplyStatus:
+      description: The status of a Response message
+      enum:
+        [
+          SUCCESS,
+          APPLICATION_ERROR,
+          CONNECTOR_NOT_FOUND,
+          CONNECTOR_UNDERFUNDED,
+          UNKNOWN,
+        ]
+      example: SUCCESS
+      type: [string, "null"]
+    ClprMessagesResponse:
+      type: object
+      required:
+        - links
+        - messages
+      properties:
+        links:
+          $ref: "#/components/schemas/Links"
+        messages:
+          type: array
+          items:
+            $ref: "#/components/schemas/ClprMessage"
+    ClprMessageType:
+      description: The message type. UNKNOWN is a type this version doesn't recognize
+      enum: [DATA, RESPONSE, CONTROL, UNKNOWN]
+      example: DATA
+      type: string
+    ClprThrottles:
+      description: The throttle limits of a ledger
       type: [object, "null"]
       required:
         - max_gas_per_message
@@ -5946,6 +6283,15 @@ components:
         channelId:
           summary: Example of a channel id
           value: 0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809
+    clprChannelIdPathParam:
+      name: channelId
+      description: The 32 byte channel id as hex with an optional 0x prefix
+      in: path
+      required: true
+      schema:
+        type: string
+        pattern: ^(0x)?[0-9a-fA-F]{64}$
+      example: "0x1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809"
     clprChannelStatusQueryParam:
       name: status
       description: Filter by channel status.
@@ -5960,6 +6306,37 @@ components:
         active:
           summary: Example of a status
           value: ACTIVE
+    clprConnectorIdQueryParam:
+      name: connector.id
+      description: The 32 byte connector id as hex with an optional 0x prefix.
+      in: query
+      schema:
+        type: string
+        pattern: ^(0x)?[0-9a-fA-F]{64}$
+      examples:
+        noValue:
+          summary: --
+          value: ""
+        connectorId:
+          summary: Example of a connector id
+          value: 0x4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c
+    clprMessageIdQueryParam:
+      name: message.id
+      description: The message id with a comparison operator. Message ids are assigned in sequence per channel, so it can be used to continue from a specific message, and `links.next` sets it. `eq` looks up a single message, and `ne` isn't supported.
+      in: query
+      explode: true
+      examples:
+        gtOperator:
+          summary: Example of message id greater than operator
+          value: gt:5
+        lteOperator:
+          summary: Example of message id less than or equals operator
+          value: lte:10
+      schema:
+        type: array
+        items:
+          type: string
+          pattern: ^((eq|gt|gte|lt|lte):)?\d{1,19}$
     limitQueryParam:
       name: limit
       in: query

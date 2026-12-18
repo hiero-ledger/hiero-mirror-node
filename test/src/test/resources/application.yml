@@ -10,6 +10,10 @@ hiero:
         network: testnet
         rest:
           baseUrl: https://testnet.mirrornode.hedera.com
+        restJava:
+          # Incompatible with the 0.79 consensus nodes on testnet and mainnet
+          feeEstimation:
+            enabled: false
 logging:
   level:
     root: warn

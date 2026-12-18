@@ -104,7 +104,11 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           annotations: "index,manifest,manifest-descriptor:com.googleapis.cloudmarketplace.product.service.name=services/hedera-mirror-node-mirror-node-public.cloudpartnerservices.goog"
-          build-args: VERSION=${{env.TAG}}
+          # qemu's pointer authentication emulation crashes the PIE Node.js arm64 binary (SIGILL in npm ci) on runner
+          # hosts with 5-level paging, so disable it for the Node.js images (#14873)
+          build-args: |
+            VERSION=${{env.TAG}}
+            ${{ (matrix.project == 'rest' || matrix.project == 'rest-monitor') && 'QEMU_CPU=max,pauth=off' || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           context: ${{env.CONTEXT}}

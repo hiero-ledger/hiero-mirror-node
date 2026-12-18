@@ -40,8 +40,8 @@ import org.hiero.block.api.protoc.BlockEnd;
 import org.hiero.block.api.protoc.BlockNodeServiceGrpc;
 import org.hiero.block.api.protoc.BlockRange;
 import org.hiero.block.api.protoc.BlockStreamSubscribeServiceGrpc;
+import org.hiero.block.api.protoc.ServerStatusDetailRequest;
 import org.hiero.block.api.protoc.ServerStatusDetailResponse;
-import org.hiero.block.api.protoc.ServerStatusRequest;
 import org.hiero.block.api.protoc.SubscribeStreamRequest;
 import org.hiero.block.api.protoc.SubscribeStreamResponse;
 import org.hiero.block.internal.protoc.BlockItemSetUnparsed;
@@ -72,7 +72,10 @@ public final class BlockNode implements AutoCloseable, Comparable<BlockNode> {
     private static final String REASON_TAG = "reason";
 
     private static final Comparator<BlockNode> COMPARATOR = Comparator.comparing(BlockNode::getProperties);
-    private static final ServerStatusRequest SERVER_STATUS_REQUEST = ServerStatusRequest.getDefaultInstance();
+    private static final ServerStatusDetailRequest SERVER_STATUS_DETAIL_REQUEST = ServerStatusDetailRequest.newBuilder()
+            .setExcludeStoredRanges(true)
+            .setExcludeVersions(true)
+            .build();
     // The generated subscribeBlockStream method, except that the response is parsed as SubscribeStreamResponseUnparsed
     // to keep the block items' serialized bytes as received
     private static final MethodDescriptor<SubscribeStreamRequest, SubscribeStreamResponseUnparsed>
@@ -277,7 +280,7 @@ public final class BlockNode implements AutoCloseable, Comparable<BlockNode> {
     private ServerStatusDetailResponse getServerStatusDetail() {
         return BlockNodeServiceGrpc.newBlockingStub(statusChannel)
                 .withDeadlineAfter(streamProperties.getResponseTimeout())
-                .serverStatusDetail(SERVER_STATUS_REQUEST);
+                .serverStatusDetail(SERVER_STATUS_DETAIL_REQUEST);
     }
 
     /**

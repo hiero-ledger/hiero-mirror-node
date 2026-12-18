@@ -67,6 +67,8 @@ import * as opcodesAllDisabled from './opcodes/opcodesAllDisabled.js';
 import * as opcodesAllEnabled from './opcodes/opcodesAllEnabled.js';
 import * as prestateAllDisabled from './prestate/prestateAllDisabled.js';
 import * as prestateAllEnabled from './prestate/prestateAllEnabled.js';
+import * as simulateAllDisabled from './simulate/simulateAllDisabled.js';
+import * as simulateAllEnabled from './simulate/simulateAllEnabled.js';
 import * as trafficReplay from './traffic-replay/trafficReplay.js';
 import * as rampUp from './rampUp.js';
 
@@ -180,6 +182,13 @@ if (__ENV.RUN_PRESTATE_TESTS !== 'false' && __ENV.TRANSACTION_IDS) {
   Object.assign(tests, {
     prestateAllDisabled,
     prestateAllEnabled,
+  });
+}
+
+if (__ENV.RUN_SIMULATE_TESTS !== 'false') {
+  Object.assign(tests, {
+    simulateAllDisabled,
+    simulateAllEnabled,
   });
 }
 

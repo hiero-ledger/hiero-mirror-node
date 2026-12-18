@@ -33,8 +33,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.hedera.hapi.node.base.ResponseCodeEnum;
-import io.micrometer.core.instrument.MeterRegistry;
-import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.annotation.Resource;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -54,8 +52,8 @@ import org.hiero.mirror.rest.model.SimulateCallResult;
 import org.hiero.mirror.rest.model.SimulateLog;
 import org.hiero.mirror.rest.model.SimulateResponse;
 import org.hiero.mirror.web3.ApiProperties;
+import org.hiero.mirror.web3.Web3IntegrationTest;
 import org.hiero.mirror.web3.Web3Properties;
-import org.hiero.mirror.web3.config.JacksonConfiguration;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.ActionContext;
 import org.hiero.mirror.web3.evm.exception.PrecompileNotSupportedException;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
@@ -70,7 +68,6 @@ import org.hiero.mirror.web3.service.ContractExecutionService;
 import org.hiero.mirror.web3.service.ContractSimulateService;
 import org.hiero.mirror.web3.service.model.ContractExecutionResult;
 import org.hiero.mirror.web3.throttle.ThrottleManager;
-import org.hiero.mirror.web3.throttle.ThrottleProperties;
 import org.hiero.mirror.web3.viewmodel.ActionTraceBundle;
 import org.hiero.mirror.web3.viewmodel.ActionTraceRequest;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
@@ -104,25 +101,21 @@ import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentMatcher;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
-import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.CannotCreateTransactionException;
 import tools.jackson.databind.json.JsonMapper;
 
-@ExtendWith({MockitoExtension.class, SpringExtension.class, OutputCaptureExtension.class})
-@WebMvcTest(controllers = ContractController.class)
-final class ContractControllerTest {
+@AutoConfigureMockMvc
+@ExtendWith({MockitoExtension.class, OutputCaptureExtension.class})
+final class ContractControllerTest extends Web3IntegrationTest {
 
     private static final String ACTIONS_CALL_URI = "/api/v1/contracts/call/actions";
     private static final String CALL_URI = "/api/v1/contracts/call";
@@ -1034,8 +1027,7 @@ final class ContractControllerTest {
         final var request = request();
         given(service.processCall(any(), any()))
                 .willThrow(new CannotCreateTransactionException(
-                        "Could not open JPA EntityManager for transaction",
-                        new QueryTimeoutException("Query timeout")));
+                        "Could not open JDBC Connection for transaction", new QueryTimeoutException("Query timeout")));
 
         contractCall(request)
                 .andExpect(status().isServiceUnavailable())
@@ -1064,7 +1056,7 @@ final class ContractControllerTest {
         final var request = request();
         given(service.processCall(any(), any()))
                 .willThrow(new CannotCreateTransactionException(
-                        "Could not open JPA EntityManager for transaction",
+                        "Could not open JDBC Connection for transaction",
                         new QueryTimeoutException("Query timeout", new SQLException("canceling statement", "57014"))));
 
         contractCall(request)
@@ -1079,7 +1071,7 @@ final class ContractControllerTest {
         final var request = request();
         given(service.processCall(any(), any()))
                 .willThrow(new CannotCreateTransactionException(
-                        "Could not open JPA EntityManager for transaction", new IllegalStateException("Pool closed")));
+                        "Could not open JDBC Connection for transaction", new IllegalStateException("Pool closed")));
 
         contractCall(request).andExpect(status().isInternalServerError());
     }
@@ -1779,14 +1771,18 @@ final class ContractControllerTest {
     }
 
     @Test
-    void simulateMultipleEntriesDisabledIsNotImplementedWithoutConsumingThrottle() throws Exception {
+    void simulateMultipleEntriesDisabledIsBadRequestWithoutConsumingThrottle() throws Exception {
+        final var errorString = "Multiple block_state_calls entries are not supported.";
         enableSimulate(true);
         final var request = simulateRequest(1);
         request.setBlockStateCalls(List.of(
                 request.getBlockStateCalls().getFirst(),
                 simulateRequest(1).getBlockStateCalls().getFirst()));
 
-        simulate(request).andExpect(status().isNotImplemented());
+        simulate(request)
+                .andExpect(status().isBadRequest())
+                .andExpect(content()
+                        .string(convert(new GenericErrorResponse(BAD_REQUEST.getReasonPhrase(), errorString))));
 
         verify(throttleManager, never()).throttle(any(SimulateRequest.class));
         verify(contractSimulateService, never()).simulate(any(SimulateRequest.class), anyLong(), any());
@@ -2065,30 +2061,5 @@ final class ContractControllerTest {
                 .willReturn(new SimulateResponse().result(List.of()));
 
         simulate(request).andExpect(status().isOk());
-    }
-
-    @TestConfiguration
-    @Import(JacksonConfiguration.class)
-    public static class TestConfig {
-
-        @Bean
-        EvmProperties evmProperties() {
-            return new EvmProperties();
-        }
-
-        @Bean
-        MeterRegistry meterRegistry() {
-            return new SimpleMeterRegistry();
-        }
-
-        @Bean
-        Web3Properties web3Properties() {
-            return new Web3Properties();
-        }
-
-        @Bean
-        ThrottleProperties throttleProperties() {
-            return new ThrottleProperties();
-        }
     }
 }

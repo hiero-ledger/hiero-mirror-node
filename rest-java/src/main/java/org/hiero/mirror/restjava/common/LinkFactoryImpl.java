@@ -351,7 +351,9 @@ final class LinkFactoryImpl implements LinkFactory {
             }
 
             int nextParamIndex = i + 1;
-            boolean exclusive = sortList.size() > nextParamIndex ? sortEqMap.get(sortList.get(nextParamIndex)) : true;
+            boolean exclusive = sortList.size() > nextParamIndex
+                    ? sortEqMap.getOrDefault(sortList.get(nextParamIndex), false)
+                    : true;
             var value = paginationParamsMap.get(key);
             var paramValue = getOperator(order, exclusive) + ":" + value;
             if (isSafeQueryValue(paramValue)) {
