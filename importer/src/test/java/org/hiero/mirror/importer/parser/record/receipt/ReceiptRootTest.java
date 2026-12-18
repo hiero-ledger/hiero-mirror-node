@@ -3,11 +3,14 @@
 package org.hiero.mirror.importer.parser.record.receipt;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hiero.mirror.importer.TestUtils.fill;
+import static org.hiero.mirror.importer.util.Utility.HALT_ON_ERROR_PROPERTY;
 
 import com.hederahashgraph.api.proto.java.ResponseCodeEnum;
 import java.io.ByteArrayOutputStream;
 import java.math.BigInteger;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import org.apache.tuweni.bytes.Bytes;
@@ -15,11 +18,14 @@ import org.bouncycastle.crypto.digests.KeccakDigest;
 import org.hiero.mirror.common.domain.contract.ContractLog;
 import org.hiero.mirror.common.domain.contract.ContractResult;
 import org.hiero.mirror.common.domain.entity.EntityId;
-import org.hiero.mirror.common.domain.transaction.EthereumTransaction;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.common.util.LogsBloomFilter;
+import org.hiero.mirror.importer.exception.ParserException;
 import org.hiero.mirror.importer.parser.contractlog.AbstractSyntheticContractLog;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 final class ReceiptRootTest {
 
@@ -93,6 +99,118 @@ final class ReceiptRootTest {
         final var plain = receiptRoot();
         plain.put(contractResult(0, true, 21000L, new byte[0]), List.of(persistedLog), null);
         assertThat(notOred.getRootHash()).isEqualTo(plain.getRootHash());
+    }
+
+    @Test
+    void syntheticLogsStayAsPersistedWhenNotResolved() {
+        // With synthetic contract log EVM address lookup disabled, SyntheticLogListener leaves the persisted synthetic
+        // logs' topics and their parent result's bloom unchanged, so the receipt must not resolve them either
+        final var contractId = EntityId.of(0, 0, 600);
+        final var senderId = EntityId.of(0, 0, 700);
+        final var syntheticLog = contractLog(1, 0, 600L, "0x", TRANSFER_TOPIC);
+        syntheticLog.setSynthetic(true);
+        syntheticLog.setBloom(AbstractSyntheticContractLog.CONTRACT_LOG_MARKER);
+        syntheticLog.setTopic1(DomainUtils.trim(DomainUtils.toEvmAddress(senderId)));
+        final var evmAddresses = Map.of(senderId.getId(), fill((byte) 0x0a, 20));
+
+        final var unresolved = new ReceiptRoot(evmAddresses, false);
+        unresolved.put(contractResult(0, true, 21000L, new byte[0]), List.of(syntheticLog), null);
+
+        // the log as persisted: its sender topic isn't resolved and its bloom isn't ORed into the result's bloom
+        final var persistedLog = contractLog(1, 0, 600L, "0x", TRANSFER_TOPIC);
+        persistedLog.setTopic1(syntheticLog.getTopic1());
+        final var asPersisted = receiptRoot();
+        asPersisted.put(contractResult(0, true, 21000L, new byte[0]), List.of(persistedLog), null);
+        assertThat(unresolved.getRootHash()).isEqualTo(asPersisted.getRootHash());
+
+        final var resolved = receiptRoot(evmAddresses);
+        resolved.put(contractResult(0, true, 21000L, new byte[0]), List.of(syntheticLog), null);
+        assertThat(resolved.getRootHash()).isNotEqualTo(unresolved.getRootHash());
+
+        // only the log's contract is looked up when synthetic logs aren't resolved
+        final var unresolvedIds = new HashSet<Long>();
+        ReceiptRoot.forEachEvmAddressLookupId(List.of(syntheticLog), false, unresolvedIds::add);
+        assertThat(unresolvedIds).containsExactly(contractId.getId());
+        final var resolvedIds = new HashSet<Long>();
+        ReceiptRoot.forEachEvmAddressLookupId(List.of(syntheticLog), true, resolvedIds::add);
+        assertThat(resolvedIds).containsExactlyInAnyOrder(contractId.getId(), senderId.getId());
+    }
+
+    @Test
+    void putWithSameIndexAddsToReceipt() {
+        // An EVM child's synthetic log is put after its parent's receipt, with the parent's transaction index
+        final var parentLog = contractLog(0, 0, 600L, "0x", TRANSFER_TOPIC);
+        final var childLog = contractLog(1, 0, 700L, "0x01", TRANSFER_TOPIC);
+        childLog.setSynthetic(true);
+        childLog.setBloom(AbstractSyntheticContractLog.CONTRACT_LOG_MARKER);
+        final var nextLog = contractLog(2, 1, 600L, "0x", TRANSFER_TOPIC);
+
+        final var incremental = receiptRoot();
+        incremental.put(contractResult(0, true, 21000L, new byte[0]), List.of(parentLog), null);
+        incremental.put(null, List.of(childLog), null);
+        incremental.put(contractResult(0, true, 50000L, new byte[0]), List.of(), null); // not the first, so ignored
+        incremental.put(contractResult(1, true, 30000L, new byte[0]), List.of(nextLog), null);
+
+        final var whole = receiptRoot();
+        whole.put(contractResult(0, true, 21000L, new byte[0]), List.of(parentLog, childLog), null);
+        whole.put(contractResult(1, true, 30000L, new byte[0]), List.of(nextLog), null);
+
+        assertThat(incremental.getRootHash()).isEqualTo(whole.getRootHash());
+    }
+
+    @Test
+    void putWithLowerIndexIsRecoverableError() {
+        final var previous = System.setProperty(HALT_ON_ERROR_PROPERTY, "false");
+        try {
+            final var outOfOrder = receiptRoot();
+            outOfOrder.put(contractResult(1, true, 30000L, new byte[0]), List.of(), null);
+            outOfOrder.put(contractResult(0, true, 21000L, new byte[0]), List.of(), null);
+            final var expected = receiptRoot();
+            expected.put(contractResult(1, true, 30000L, new byte[0]), List.of(), null);
+            assertThat(outOfOrder.getRootHash()).isEqualTo(expected.getRootHash());
+
+            System.setProperty(HALT_ON_ERROR_PROPERTY, "true");
+            final var receiptRoot = receiptRoot();
+            receiptRoot.put(contractResult(1, true, 30000L, new byte[0]), List.of(), null);
+            final var earlier = contractResult(0, true, 21000L, new byte[0]);
+            assertThatThrownBy(() -> receiptRoot.put(earlier, List.of(), null))
+                    .isInstanceOf(ParserException.class)
+                    .hasMessageContaining("index 0 put after the receipt of index 1");
+        } finally {
+            restoreHaltOnError(previous);
+        }
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void unexpectedBloomLengthIsReplacedByEmptyBloom(final CapturedOutput output) {
+        final var previous = System.setProperty(HALT_ON_ERROR_PROPERTY, "false");
+        try {
+            final var unexpectedLength = receiptRoot();
+            unexpectedLength.put(contractResult(0, true, 21000L, new byte[10]), List.of(), null);
+            final var emptyBloom = receiptRoot();
+            emptyBloom.put(contractResult(0, true, 21000L, new byte[0]), List.of(), null);
+
+            assertThat(unexpectedLength.getRootHash()).isEqualTo(emptyBloom.getRootHash());
+            assertThat(output.getAll()).contains("Unexpected bloom length 10");
+        } finally {
+            restoreHaltOnError(previous);
+        }
+    }
+
+    @Test
+    void unexpectedBloomLengthHaltsOnError() {
+        final var previous = System.setProperty(HALT_ON_ERROR_PROPERTY, "true");
+        try {
+            final var receiptRoot = receiptRoot();
+            final var contractResult = contractResult(0, true, 21000L, new byte[10]);
+
+            assertThatThrownBy(() -> receiptRoot.put(contractResult, List.of(), null))
+                    .isInstanceOf(ParserException.class)
+                    .hasMessageContaining("Unexpected bloom length 10");
+        } finally {
+            restoreHaltOnError(previous);
+        }
     }
 
     @Test
@@ -251,15 +369,15 @@ final class ReceiptRootTest {
                 .topic0(new byte[32])
                 .transactionIndex(1)
                 .build();
-        final var ethereumTransaction = EthereumTransaction.builder().type(2).build();
+        final Integer type = 2;
 
         final var receiptRoot = receiptRoot();
         receiptRoot.put(first, List.of(), null);
-        receiptRoot.put(second, List.of(secondLog), ethereumTransaction);
+        receiptRoot.put(second, List.of(secondLog), type);
 
         final var other = receiptRoot();
         other.put(first, List.of(), null);
-        other.put(second, List.of(secondLog), ethereumTransaction);
+        other.put(second, List.of(secondLog), type);
 
         assertThat(receiptRoot.getRootHash()).isEqualTo(other.getRootHash()).hasSize(32);
     }
@@ -274,12 +392,20 @@ final class ReceiptRootTest {
         assertThat(success.getRootHash()).isNotEqualTo(failure.getRootHash());
     }
 
+    private static void restoreHaltOnError(final String previous) {
+        if (previous == null) {
+            System.clearProperty(HALT_ON_ERROR_PROPERTY);
+        } else {
+            System.setProperty(HALT_ON_ERROR_PROPERTY, previous);
+        }
+    }
+
     private static ReceiptRoot receiptRoot() {
         return receiptRoot(Map.of());
     }
 
     private static ReceiptRoot receiptRoot(final Map<Long, byte[]> evmAddresses) {
-        return new ReceiptRoot(evmAddresses);
+        return new ReceiptRoot(evmAddresses, true);
     }
 
     private static long consensusTimestamp(final int transactionIndex) {

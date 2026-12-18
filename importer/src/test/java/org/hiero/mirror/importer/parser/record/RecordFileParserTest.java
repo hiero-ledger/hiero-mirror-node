@@ -40,13 +40,13 @@ import com.hederahashgraph.api.proto.java.TransactionRecord;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import org.hiero.mirror.common.domain.DomainBuilder;
 import org.hiero.mirror.common.domain.RecordItemBuilder;
 import org.hiero.mirror.common.domain.contract.Contract;
+import org.hiero.mirror.common.domain.contract.ContractLog;
 import org.hiero.mirror.common.domain.entity.Entity;
+import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.file.FileData;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.common.domain.transaction.RecordItem;
@@ -779,10 +779,12 @@ final class RecordFileParserTest extends AbstractStreamFileParserTest<RecordFile
     }
 
     @Test
-    void receiptsRootResolvesEvmAddressesInOneLookupPerFile() {
+    void receiptsRootLooksUpEachEvmAddressOncePerFile() {
         // given
         when(dateRangeCalculator.getFilter(parserProperties.getStreamType())).thenReturn(DateRangeFilter.all());
         when(entityProperties.getPersist().isContractResults()).thenReturn(true);
+        when(entityProperties.getPersist().isSyntheticContractLogEvmAddressLookup())
+                .thenReturn(true);
 
         final long timestamp = ++count;
         final var contractCallItem = contractCall(contractFunctionResult(1000L, new byte[] {1}), timestamp, 0);
@@ -791,23 +793,18 @@ final class RecordFileParserTest extends AbstractStreamFileParserTest<RecordFile
         final var tokenId = domainBuilder.entityId();
         final var senderId = domainBuilder.entityId();
         final var receiverId = domainBuilder.entityId();
-        final var evmAddress = domainBuilder.evmAddress();
-        when(evmAddressCache.getAll(any())).thenReturn(Map.of(senderId.getId(), evmAddress));
+        when(evmAddressCache.get(senderId)).thenReturn(domainBuilder.evmAddress());
         doAnswer(invocation -> {
                     final RecordItem recordItem = invocation.getArgument(0);
-                    final var contractLog = domainBuilder
-                            .contractLog()
-                            .customize(c -> c.contractId(contractId)
-                                    .consensusTimestamp(recordItem.getConsensusTimestamp())
-                                    .transactionIndex(recordItem.getEvmTransactionIndex()))
-                            .get();
+                    // both transactions emit a log of the same contract, which is looked up only once
+                    parserContext.add(contractLog(recordItem, contractId));
                     if (recordItem == tokenCallItem) {
-                        contractLog.setContractId(tokenId);
-                        contractLog.setSynthetic(true);
-                        contractLog.setTopic1(DomainUtils.trim(DomainUtils.toEvmAddress(senderId)));
-                        contractLog.setTopic2(DomainUtils.trim(DomainUtils.toEvmAddress(receiverId)));
+                        final var syntheticLog = contractLog(recordItem, tokenId);
+                        syntheticLog.setSynthetic(true);
+                        syntheticLog.setTopic1(DomainUtils.trim(DomainUtils.toEvmAddress(senderId)));
+                        syntheticLog.setTopic2(DomainUtils.trim(DomainUtils.toEvmAddress(receiverId)));
+                        parserContext.add(syntheticLog);
                     }
-                    parserContext.add(contractLog);
                     return null;
                 })
                 .when(recordItemListener)
@@ -819,14 +816,24 @@ final class RecordFileParserTest extends AbstractStreamFileParserTest<RecordFile
         parser.parse(recordFile);
 
         // then
-        verify(evmAddressCache)
-                .getAll(Set.of(contractId.getId(), tokenId.getId(), senderId.getId(), receiverId.getId()));
+        for (final var entityId : List.of(contractId, tokenId, senderId, receiverId)) {
+            verify(evmAddressCache).get(entityId);
+        }
         verifyNoMoreInteractions(evmAddressCache);
         assertThat(recordFile.getReceiptsRoot()).hasSize(32).isNotEqualTo(new byte[32]);
     }
 
     private ContractID contractId() {
         return ContractID.newBuilder().setContractNum(999).build();
+    }
+
+    private ContractLog contractLog(final RecordItem recordItem, final EntityId contractId) {
+        return domainBuilder
+                .contractLog()
+                .customize(c -> c.contractId(contractId)
+                        .consensusTimestamp(recordItem.getConsensusTimestamp())
+                        .transactionIndex(recordItem.getEvmTransactionIndex()))
+                .get();
     }
 
     private RecordItem hookContractCall(

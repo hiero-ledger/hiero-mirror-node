@@ -109,7 +109,14 @@ abstract class AsyncJavaMigration<T> extends RepeatableMigration implements Call
      */
     @Override
     public String getCallbackName() {
-        return "%03d_%s".formatted(getOrder(), getDescription());
+        final int order = getOrder();
+        // A wider prefix would sort out of order: "1000_" sorts before "100_"
+        if (order < 0 || order > LAST_ORDER) {
+            throw new IllegalStateException(
+                    "Async migration %s order %d is not between 0 and %d".formatted(getClass(), order, LAST_ORDER));
+        }
+
+        return "%03d_%s".formatted(order, getDescription());
     }
 
     /**
@@ -117,7 +124,7 @@ abstract class AsyncJavaMigration<T> extends RepeatableMigration implements Call
      * async migrations all execute serially on a single scheduler thread, so this order also determines the order in
      * which their work runs. Override to run before or after another async migration.
      *
-     * @return the execution order, lower runs first
+     * @return the execution order between 0 and {@link #LAST_ORDER}, lower runs first
      */
     protected int getOrder() {
         return DEFAULT_ORDER;

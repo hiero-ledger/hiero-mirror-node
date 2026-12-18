@@ -17,7 +17,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
@@ -27,7 +27,6 @@ import org.hiero.mirror.common.domain.contract.ContractLog;
 import org.hiero.mirror.common.domain.contract.ContractResult;
 import org.hiero.mirror.common.domain.entity.Entity;
 import org.hiero.mirror.common.domain.entity.EntityId;
-import org.hiero.mirror.common.domain.transaction.EthereumTransaction;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.common.domain.transaction.RecordItem;
 import org.hiero.mirror.common.domain.transaction.TransactionType;
@@ -320,19 +319,22 @@ public class RecordFileParser extends AbstractStreamFileParser<RecordFile> {
 
     private final class RecordItemAggregator implements Consumer<RecordItem> {
 
-        private final boolean receiptsEnabled = entityProperties.getPersist().isContractResults();
-        private final LogsBloomFilter logsBloom = new LogsBloomFilter();
-        // The file's complete receipts in ascending transaction index order. They're put into the trie at the file end,
-        // after the EVM addresses they need are resolved in one lookup.
-        private final List<PendingReceipt> receipts = new ArrayList<>();
+        // Trimmed EVM addresses of the entities the file's receipts reference, which the receipt root reads
+        private final Map<Long, byte[]> evmAddressById = new HashMap<>();
         private long gasUsed = 0L;
+        private final LogsBloomFilter logsBloom = new LogsBloomFilter();
+        private final boolean receiptsEnabled = entityProperties.getPersist().isContractResults();
+        // The ids already looked up, since the cache doesn't keep the misses of entities without an alias
+        private final Set<Long> requestedEvmAddressIds = new HashSet<>();
+        // SyntheticLogListener resolves the persisted synthetic logs only when this lookup is enabled
+        private final boolean resolveSyntheticLogs =
+                entityProperties.getPersist().isSyntheticContractLogEvmAddressLookup();
+        // Declared after resolveSyntheticLogs, which its initializer reads
+        private final ReceiptRoot receiptRoot = new ReceiptRoot(evmAddressById, resolveSyntheticLogs);
         // Number of ContractLogs already seen; the logs added past it were created by the current record item. The
         // parser context accumulates logs across every record file parsed in the same batch, so start past them.
         private int seenContractLogs =
                 receiptsEnabled ? parserContext.get(ContractLog.class).size() : 0;
-        // The receipt still collecting logs: synthetic logs created by an EVM child record item are attributed to the
-        // parent's EVM transaction, so a receipt is complete only once the next EVM transaction or the file end begins
-        private @Nullable PendingReceipt pendingReceipt;
 
         @Override
         public void accept(RecordItem recordItem) {
@@ -346,30 +348,46 @@ public class RecordFileParser extends AbstractStreamFileParser<RecordFile> {
             logsBloom.or(DomainUtils.toBytes(result.getBloom()));
         }
 
+        /**
+         * Puts the record item's contract result and the logs it created into the receipts root. An EVM child's
+         * contract result is left out of the receipts, and so are the logs stored on it. Only the synthetic logs the
+         * child attributes to its parent's transaction belong to the parent's receipt, which the receipts root adds
+         * them to since the child's record item follows the parent's.
+         */
         public void putReceipt(RecordItem recordItem) {
             if (!receiptsEnabled) {
                 return;
             }
 
-            final var evmTransactionIndex = recordItem.getEvmTransactionIndex();
-            if (!recordItem.isEvmChild()
-                    && evmTransactionIndex != null
-                    && (pendingReceipt == null || pendingReceipt.transactionIndex() != evmTransactionIndex)) {
-                putPendingReceipt();
-                final var contractResult = parserContext.get(ContractResult.class, recordItem.getConsensusTimestamp());
-                pendingReceipt = new PendingReceipt(
-                        evmTransactionIndex, contractResult, recordItem.getEthereumTransaction(), new ArrayList<>());
+            final long consensusTimestamp = recordItem.getConsensusTimestamp();
+            final var contractResult = parserContext.get(ContractResult.class, consensusTimestamp);
+            final boolean childResult = contractResult != null && recordItem.isEvmChild();
+            final var contractLogs = parserContext.get(ContractLog.class);
+            final int start = seenContractLogs;
+            seenContractLogs = contractLogs.size();
+
+            List<ContractLog> logs = List.of();
+            for (int i = start; i < contractLogs.size(); i++) {
+                final var contractLog = contractLogs.get(i);
+                if (contractLog.getTransactionIndex() == null
+                        || (childResult && contractLog.getConsensusTimestamp() == consensusTimestamp)) {
+                    continue;
+                }
+
+                if (logs.isEmpty()) {
+                    logs = new ArrayList<>(contractLogs.size() - i);
+                }
+                logs.add(contractLog);
             }
 
-            final var contractLogs = parserContext.get(ContractLog.class);
-            for (int i = seenContractLogs; i < contractLogs.size(); i++) {
-                final var contractLog = contractLogs.get(i);
-                if (pendingReceipt != null
-                        && Objects.equals(contractLog.getTransactionIndex(), pendingReceipt.transactionIndex())) {
-                    pendingReceipt.contractLogs().add(contractLog);
-                }
+            final var result = childResult ? null : contractResult;
+            if (result == null && logs.isEmpty()) {
+                return;
             }
-            seenContractLogs = contractLogs.size();
+
+            ReceiptRoot.forEachEvmAddressLookupId(logs, resolveSyntheticLogs, this::resolveEvmAddress);
+            final var ethereumTransaction = recordItem.getEthereumTransaction();
+            receiptRoot.put(result, logs, ethereumTransaction != null ? ethereumTransaction.getType() : null);
         }
 
         public void update(RecordFile recordFile) {
@@ -377,67 +395,29 @@ public class RecordFileParser extends AbstractStreamFileParser<RecordFile> {
             recordFile.setLoadEnd(System.currentTimeMillis());
             recordFile.setLogsBloom(logsBloom.toArrayUnsafe());
             if (receiptsEnabled) {
-                putPendingReceipt();
-                recordFile.setReceiptsRoot(receiptsRoot());
+                recordFile.setReceiptsRoot(receiptRoot.getRootHash());
             }
         }
 
-        private void putPendingReceipt() {
-            if (pendingReceipt == null) {
+        private void resolveEvmAddress(final long entityId) {
+            if (!requestedEvmAddressIds.add(entityId)) {
                 return;
             }
 
-            receipts.add(pendingReceipt);
-            pendingReceipt = null;
-        }
-
-        private byte[] receiptsRoot() {
-            final var receiptRoot = new ReceiptRoot(resolveEvmAddresses());
-            for (final var receipt : receipts) {
-                receiptRoot.put(receipt.contractResult(), receipt.contractLogs(), receipt.ethereumTransaction());
-            }
-
-            return receiptRoot.getRootHash();
-        }
-
-        /**
-         * Resolves the EVM addresses all the file's receipts need in one cache lookup, which loads every miss in a
-         * single query, instead of a lookup per entity.
-         */
-        private Map<Long, byte[]> resolveEvmAddresses() {
-            final var entityIds = new HashSet<Long>();
-            for (final var receipt : receipts) {
-                ReceiptRoot.addEvmAddressLookupIds(receipt.contractLogs(), entityIds);
-            }
-
-            if (entityIds.isEmpty()) {
-                return Map.of();
-            }
-
-            final var evmAddressById = new HashMap<>(evmAddressCache.getAll(entityIds));
-            for (final var entityId : entityIds) {
-                if (evmAddressById.containsKey(entityId)) {
-                    continue;
-                }
-
+            final var id = EntityId.of(entityId);
+            var evmAddress = evmAddressCache.get(id);
+            if (evmAddress == null) {
                 // Entities created earlier in this batch aren't visible to the cache's backing repository yet
                 final var entity = parserContext.get(Entity.class, entityId);
                 if (entity == null || ArrayUtils.isEmpty(entity.getEvmAddress())) {
-                    continue;
+                    return;
                 }
 
-                final var evmAddress = DomainUtils.trim(entity.getEvmAddress());
-                evmAddressCache.put(EntityId.of(entityId), evmAddress);
-                evmAddressById.put(entityId, evmAddress);
+                evmAddress = DomainUtils.trim(entity.getEvmAddress());
+                evmAddressCache.put(id, evmAddress);
             }
 
-            return evmAddressById;
+            evmAddressById.put(entityId, evmAddress);
         }
     }
-
-    private record PendingReceipt(
-            int transactionIndex,
-            @Nullable ContractResult contractResult,
-            @Nullable EthereumTransaction ethereumTransaction,
-            List<ContractLog> contractLogs) {}
 }

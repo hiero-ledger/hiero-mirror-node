@@ -5,8 +5,10 @@ package org.hiero.mirror.importer.migration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.google.protobuf.ByteString;
 import com.hederahashgraph.api.proto.java.ContractFunctionResult;
 import com.hederahashgraph.api.proto.java.ContractID;
+import com.hederahashgraph.api.proto.java.ContractLoginfo;
 import com.hederahashgraph.api.proto.java.NftTransfer;
 import com.hederahashgraph.api.proto.java.TokenTransferList;
 import java.util.HashMap;
@@ -21,7 +23,6 @@ import org.flywaydb.core.internal.callback.SimpleContext;
 import org.hiero.mirror.common.domain.RecordItemBuilder;
 import org.hiero.mirror.common.domain.RecordItemBuilder.TransferType;
 import org.hiero.mirror.common.domain.contract.ContractLog;
-import org.hiero.mirror.common.domain.transaction.EthereumTransaction;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.common.domain.transaction.RecordItem;
 import org.hiero.mirror.importer.ImporterProperties;
@@ -34,6 +35,8 @@ import org.hiero.mirror.importer.parser.record.receipt.ReceiptRoot;
 import org.hiero.mirror.importer.repository.RecordFileRepository;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcOperations;
@@ -117,9 +120,8 @@ class BackfillReceiptsRootMigrationTest extends AbstractAsyncJavaMigrationTest<B
         waitForCompletion();
 
         // then
-        var ethereumTransaction = EthereumTransaction.builder().type(2).build();
         var expectedRootBlock2 = receiptRoot(Map.of(contract.getId(), contract.getEvmAddress()));
-        expectedRootBlock2.put(contractResult, List.of(contractLog), ethereumTransaction);
+        expectedRootBlock2.put(contractResult, List.of(contractLog), 2);
         var expectedBlock2 = expectedRootBlock2.getRootHash();
 
         assertThat(recordFileRepository.findById(block1.getConsensusEnd()))
@@ -269,44 +271,15 @@ class BackfillReceiptsRootMigrationTest extends AbstractAsyncJavaMigrationTest<B
                 .isEqualTo(expectedRoot.getRootHash());
     }
 
-    @Test
-    void migrateMatchesIngestion() {
-        // given blocks parsed in one batch: a contract call whose HTS precompile child emits a synthetic log attributed
-        // to the call, and token transfers producing synthetic-only receipts, one of them with a wildcard NFT transfer
-        var contractCall = recordItemBuilder.contractCall().build();
-        var precompileChild = htsPrecompileChild(contractCall);
-        var fileA = recordFile(List.of(contractCall, precompileChild), null);
-        var tokenTransfer = recordItemBuilder
-                .cryptoTransfer(TransferType.TOKEN)
-                .recordItem(r -> r.previous(precompileChild))
-                .build();
-        var wildcardTransfer = recordItemBuilder
-                .cryptoTransfer(TransferType.TOKEN)
-                .record(r -> r.addTokenTransferLists(TokenTransferList.newBuilder()
-                        .setToken(recordItemBuilder.tokenId())
-                        .addNftTransfers(NftTransfer.newBuilder()
-                                .setSenderAccountID(recordItemBuilder.accountId())
-                                .setReceiverAccountID(recordItemBuilder.accountId())
-                                .setSerialNumber(
-                                        org.hiero.mirror.common.domain.token.NftTransfer.WILDCARD_SERIAL_NUMBER))))
-                .recordItem(r -> r.previous(tokenTransfer))
-                .build();
-        var fileB = recordFile(List.of(tokenTransfer, wildcardTransfer), fileA);
-        recordFileParser.parse(List.of(fileA, fileB));
-
-        var ingested = new HashMap<Long, byte[]>();
-        recordFileRepository.findAll().forEach(rf -> ingested.put(rf.getConsensusEnd(), rf.getReceiptsRoot()));
-        assertThat(ingested).hasSize(2).doesNotContainValue(new byte[32]);
-        ownerJdbcTemplate.update("update record_file set receipts_root = null");
-
-        // when
-        runMigration();
-        waitForCompletion();
-
-        // then
-        var backfilled = new HashMap<Long, byte[]>();
-        recordFileRepository.findAll().forEach(rf -> backfilled.put(rf.getConsensusEnd(), rf.getReceiptsRoot()));
-        assertThat(backfilled).containsExactlyInAnyOrderEntriesOf(ingested);
+    @ParameterizedTest(name = "synthetic log evm address lookup {0}")
+    @ValueSource(booleans = {true, false})
+    void migrateMatchesIngestion(final boolean syntheticLogEvmAddressLookup) {
+        entityProperties.getPersist().setSyntheticContractLogEvmAddressLookup(syntheticLogEvmAddressLookup);
+        try {
+            assertMigrationMatchesIngestion();
+        } finally {
+            entityProperties.getPersist().setSyntheticContractLogEvmAddressLookup(true);
+        }
     }
 
     @Test
@@ -494,6 +467,46 @@ class BackfillReceiptsRootMigrationTest extends AbstractAsyncJavaMigrationTest<B
                 dbProperties, environment, entityProperties, importerProperties, jdbcOperationsProvider);
     }
 
+    private void assertMigrationMatchesIngestion() {
+        // given blocks parsed in one batch: a contract call whose HTS precompile child emits a synthetic log attributed
+        // to the call and has a log of its own on its child contract result, and token transfers producing
+        // synthetic-only receipts, one of them with a wildcard NFT transfer
+        var contractCall = recordItemBuilder.contractCall().build();
+        var precompileChild = htsPrecompileChild(contractCall);
+        var fileA = recordFile(List.of(contractCall, precompileChild), null);
+        var tokenTransfer = recordItemBuilder
+                .cryptoTransfer(TransferType.TOKEN)
+                .recordItem(r -> r.previous(precompileChild))
+                .build();
+        var wildcardTransfer = recordItemBuilder
+                .cryptoTransfer(TransferType.TOKEN)
+                .record(r -> r.addTokenTransferLists(TokenTransferList.newBuilder()
+                        .setToken(recordItemBuilder.tokenId())
+                        .addNftTransfers(NftTransfer.newBuilder()
+                                .setSenderAccountID(recordItemBuilder.accountId())
+                                .setReceiverAccountID(recordItemBuilder.accountId())
+                                .setSerialNumber(
+                                        org.hiero.mirror.common.domain.token.NftTransfer.WILDCARD_SERIAL_NUMBER))))
+                .recordItem(r -> r.previous(tokenTransfer))
+                .build();
+        var fileB = recordFile(List.of(tokenTransfer, wildcardTransfer), fileA);
+        recordFileParser.parse(List.of(fileA, fileB));
+
+        var ingested = new HashMap<Long, byte[]>();
+        recordFileRepository.findAll().forEach(rf -> ingested.put(rf.getConsensusEnd(), rf.getReceiptsRoot()));
+        assertThat(ingested).hasSize(2).doesNotContainValue(new byte[32]);
+        ownerJdbcTemplate.update("update record_file set receipts_root = null");
+
+        // when
+        runMigration();
+        waitForCompletion();
+
+        // then
+        var backfilled = new HashMap<Long, byte[]>();
+        recordFileRepository.findAll().forEach(rf -> backfilled.put(rf.getConsensusEnd(), rf.getReceiptsRoot()));
+        assertThat(backfilled).containsExactlyInAnyOrderEntriesOf(ingested);
+    }
+
     private RecordItem htsPrecompileChild(final RecordItem parent) {
         var tokenTransfers = TokenTransferList.newBuilder()
                 .setToken(recordItemBuilder.tokenId())
@@ -502,8 +515,12 @@ class BackfillReceiptsRootMigrationTest extends AbstractAsyncJavaMigrationTest<B
         return recordItemBuilder
                 .contractCall(HTS_PRECOMPILE_CONTRACT_ID)
                 .record(r -> r.setTransactionID(r.getTransactionID().toBuilder().setNonce(1))
-                        .setContractCallResult(
-                                ContractFunctionResult.newBuilder().setContractID(HTS_PRECOMPILE_CONTRACT_ID))
+                        .setContractCallResult(ContractFunctionResult.newBuilder()
+                                .setContractID(HTS_PRECOMPILE_CONTRACT_ID)
+                                .addLogInfo(ContractLoginfo.newBuilder()
+                                        .setContractID(HTS_PRECOMPILE_CONTRACT_ID)
+                                        .addTopic(ByteString.copyFrom(TRANSFER_SIGNATURE))
+                                        .setData(ByteString.copyFrom(new byte[] {1}))))
                         .setParentConsensusTimestamp(
                                 parent.getTransactionRecord().getConsensusTimestamp())
                         .addTokenTransferLists(tokenTransfers))
@@ -545,7 +562,7 @@ class BackfillReceiptsRootMigrationTest extends AbstractAsyncJavaMigrationTest<B
     }
 
     private static ReceiptRoot receiptRoot(final Map<Long, byte[]> evmAddresses) {
-        return new ReceiptRoot(evmAddresses);
+        return new ReceiptRoot(evmAddresses, false);
     }
 
     private void seedProgressCheckpoint(long upperBound) {

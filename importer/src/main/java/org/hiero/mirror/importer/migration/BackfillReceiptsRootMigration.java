@@ -22,10 +22,10 @@ import org.hiero.mirror.common.converter.LongToEntityIdConverter;
 import org.hiero.mirror.common.domain.contract.ContractLog;
 import org.hiero.mirror.common.domain.contract.ContractResult;
 import org.hiero.mirror.common.domain.entity.EntityId;
-import org.hiero.mirror.common.domain.transaction.EthereumTransaction;
 import org.hiero.mirror.importer.ImporterProperties;
 import org.hiero.mirror.importer.config.Owner;
 import org.hiero.mirror.importer.db.DBProperties;
+import org.hiero.mirror.importer.parser.contractlog.AbstractSyntheticContractLog;
 import org.hiero.mirror.importer.parser.record.entity.EntityProperties;
 import org.hiero.mirror.importer.parser.record.receipt.ReceiptRoot;
 import org.jspecify.annotations.NonNull;
@@ -52,31 +52,35 @@ import org.springframework.transaction.support.TransactionTemplate;
 final class BackfillReceiptsRootMigration extends AsyncJavaMigration<Long> {
 
     static final int DEFAULT_BATCH_SIZE = 100;
+
     private static final String BATCH_SIZE_KEY = "batchSize";
+
+    private static final String CHECKPOINT_SQL = """
+            with clear_table as (delete from backfill_receipts_root_progress_temp)
+            insert into backfill_receipts_root_progress_temp(upper_bound)
+            values (:upperBound)
+            """;
+
     private static final RowMapper<ContractLogAndEvmAddress> CONTRACT_LOG_ROW_MAPPER =
             rowMapper(ContractLogAndEvmAddress.class);
+
     private static final RowMapper<ContractResultAndType> CONTRACT_RESULT_ROW_MAPPER =
             rowMapper(ContractResultAndType.class);
+
+    private static final String CREATE_PROGRESS_TABLE = """
+            create table if not exists backfill_receipts_root_progress_temp(
+                upper_bound bigint not null
+            );
+            """;
+
+    private static final String DROP_PROGRESS_TABLE = """
+            drop table if exists backfill_receipts_root_progress_temp;
+            """;
 
     private static final String SELECT_BLOCKS = """
             select consensus_start, consensus_end from record_file
             where consensus_end < :consensusEnd and receipts_root is null
             order by consensus_end desc limit :limit
-            """;
-
-    // Child contract results share their parent's transaction index and are excluded, like ingestion excludes EVM child
-    // record items. Results without a transaction index hold no slot in the trie. The materialized CTE keeps the join
-    // valid on citus, which rejects direct joins between tables distributed on different columns.
-    private static final String SELECT_CONTRACT_RESULTS = """
-            with et as materialized (
-              select consensus_timestamp, type from ethereum_transaction
-              where consensus_timestamp between :consensusStart and :consensusEnd and type is not null
-            )
-            select cr.bloom, cr.consensus_timestamp, cr.gas_used, cr.transaction_index, cr.transaction_result, et.type
-            from contract_result cr
-            left join et on et.consensus_timestamp = cr.consensus_timestamp
-            where cr.consensus_timestamp between :consensusStart and :consensusEnd and not cr.child
-              and cr.transaction_index is not null
             """;
 
     // Logs of child contract results are excluded, as are synthetic NFT treasury-change (wildcard serial) transfer
@@ -93,49 +97,51 @@ final class BackfillReceiptsRootMigration extends AsyncJavaMigration<Long> {
             left join entity e on e.id = cl.contract_id
             where cl.consensus_timestamp between :consensusStart and :consensusEnd
               and cl.consensus_timestamp not in (select consensus_timestamp from child)
-              and (cl.synthetic
-                and cl.topic0 = decode('ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef', 'hex')
-                and cl.topic3 = decode('ffffffffffffffff', 'hex')) is not true
+              and (cl.synthetic and cl.topic0 = :transferSignature and cl.topic3 = :wildcardSerialTopic) is not true
             """;
 
-    private static final String UPDATE_RECEIPTS_ROOT =
-            "update record_file set receipts_root = :receiptsRoot where consensus_end = :consensusEnd";
-
-    private static final String CREATE_PROGRESS_TABLE = """
-            create table if not exists backfill_receipts_root_progress_temp(
-                upper_bound bigint not null
-            );
-            """;
-
-    private static final String DROP_PROGRESS_TABLE = """
-            drop table if exists backfill_receipts_root_progress_temp;
+    // Child contract results share their parent's transaction index and are excluded, like ingestion excludes EVM child
+    // record items. Results without a transaction index hold no slot in the trie. They're in consensus order since,
+    // like
+    // in ingestion, the first result of a transaction index is the transaction's. The materialized CTE keeps the join
+    // valid on citus, which rejects direct joins between tables distributed on different columns.
+    private static final String SELECT_CONTRACT_RESULTS = """
+            with et as materialized (
+              select consensus_timestamp, type from ethereum_transaction
+              where consensus_timestamp between :consensusStart and :consensusEnd and type is not null
+            )
+            select cr.bloom, cr.consensus_timestamp, cr.gas_used, cr.transaction_index, cr.transaction_result, et.type
+            from contract_result cr
+            left join et on et.consensus_timestamp = cr.consensus_timestamp
+            where cr.consensus_timestamp between :consensusStart and :consensusEnd and not cr.child
+              and cr.transaction_index is not null
+            order by cr.consensus_timestamp
             """;
 
     private static final String SELECT_PROGRESS_UPPER_BOUND =
             "select (select upper_bound from backfill_receipts_root_progress_temp limit 1)";
 
-    private static final String CHECKPOINT_SQL = """
-            with clear_table as (delete from backfill_receipts_root_progress_temp)
-            insert into backfill_receipts_root_progress_temp(upper_bound)
-            values (:upperBound)
-            """;
+    // "local" scopes the setting to the batch's transaction, so it doesn't stay on the pooled connection afterwards
+    private static final String SET_CITUS_LIMIT = "set local citus.max_intermediate_result_size = -1";
 
-    private static final String SET_CITUS_LIMIT = "set citus.max_intermediate_result_size = -1";
+    private static final String UPDATE_RECEIPTS_ROOT =
+            "update record_file set receipts_root = :receiptsRoot where consensus_end = :consensusEnd";
 
     private final int batchSize;
     private final EntityProperties entityProperties;
-    private final boolean v2;
     private long initialUpperBound = Long.MAX_VALUE;
 
     @Getter(lazy = true)
     private final TransactionOperations transactionOperations = transactionOperations();
 
+    private final boolean v2;
+
     public BackfillReceiptsRootMigration(
-            DBProperties dbProperties,
-            Environment environment,
-            EntityProperties entityProperties,
-            ImporterProperties importerProperties,
-            @Owner ObjectProvider<JdbcOperations> jdbcOperationsProvider) {
+            final DBProperties dbProperties,
+            final Environment environment,
+            final EntityProperties entityProperties,
+            final ImporterProperties importerProperties,
+            @Owner final ObjectProvider<JdbcOperations> jdbcOperationsProvider) {
         super(importerProperties.getMigration(), jdbcOperationsProvider, dbProperties.getSchema());
         this.batchSize = Integer.parseInt(
                 migrationProperties.getParams().getOrDefault(BATCH_SIZE_KEY, String.valueOf(DEFAULT_BATCH_SIZE)));
@@ -151,19 +157,6 @@ final class BackfillReceiptsRootMigration extends AsyncJavaMigration<Long> {
         return "Backfill receipts_root for historical blocks";
     }
 
-    // Runs after every other async migration, since several of them rewrite its inputs: the EVM transaction index,
-    // the contract_result child flag, the contract_log synthetic flag and log indexes, and backfilled synthetic logs
-    @Override
-    protected int getOrder() {
-        return LAST_ORDER;
-    }
-
-    private TransactionOperations transactionOperations() {
-        var jdbcTemplate = (JdbcTemplate) getJdbcOperations();
-        var transactionManager = new DataSourceTransactionManager(Objects.requireNonNull(jdbcTemplate.getDataSource()));
-        return new TransactionTemplate(transactionManager);
-    }
-
     @Override
     protected Long getInitial() {
         return initialUpperBound;
@@ -175,29 +168,22 @@ final class BackfillReceiptsRootMigration extends AsyncJavaMigration<Long> {
         return v2 ? MigrationVersion.fromVersion("2.30.0") : MigrationVersion.fromVersion("1.125.0");
     }
 
+    // Runs after every other async migration, since several of them rewrite its inputs: the EVM transaction index,
+    // the contract_result child flag, the contract_log synthetic flag and log indexes, and backfilled synthetic logs
     @Override
-    protected boolean performSynchronousSteps() {
-        if (!entityProperties.getPersist().isContractResults()) {
-            log.info("Skipping receipts_root backfill since contract result persistence is disabled");
-            return false;
-        }
-
-        getJdbcOperations().execute(CREATE_PROGRESS_TABLE);
-        var savedProgress = getJdbcOperations().queryForObject(SELECT_PROGRESS_UPPER_BOUND, Long.class);
-        initialUpperBound = savedProgress != null ? savedProgress : Long.MAX_VALUE;
-        log.info("Starting receipts_root backfill with initial upper bound: {}", initialUpperBound);
-        return true;
+    protected int getOrder() {
+        return LAST_ORDER;
     }
 
     @NonNull
     @Override
-    protected Optional<Long> migratePartial(Long lastConsensusEnd) {
-        var jdbcOperations = getNamedParameterJdbcOperations();
+    protected Optional<Long> migratePartial(final Long lastConsensusEnd) {
+        final var jdbcOperations = getNamedParameterJdbcOperations();
         if (v2) {
             getJdbcOperations().execute(SET_CITUS_LIMIT);
         }
 
-        var blocks = jdbcOperations.query(
+        final var blocks = jdbcOperations.query(
                 SELECT_BLOCKS,
                 Map.of("consensusEnd", lastConsensusEnd, "limit", batchSize),
                 (rs, rowNum) -> new BlockRange(rs.getLong("consensus_start"), rs.getLong("consensus_end")));
@@ -206,34 +192,31 @@ final class BackfillReceiptsRootMigration extends AsyncJavaMigration<Long> {
             return Optional.empty();
         }
 
-        var rangeParams = Map.<String, Object>of(
-                "consensusStart", blocks.getLast().consensusStart(),
-                "consensusEnd", blocks.getFirst().consensusEnd());
-
-        var rows = jdbcOperations.query(SELECT_CONTRACT_RESULTS, rangeParams, CONTRACT_RESULT_ROW_MAPPER);
-        var contractResults = new ArrayList<ContractResult>(rows);
-
-        var logRows = jdbcOperations.query(SELECT_CONTRACT_LOGS, rangeParams, CONTRACT_LOG_ROW_MAPPER);
-        var contractLogs = new ArrayList<ContractLog>(logRows.size());
-        var evmAddresses = new HashMap<Long, byte[]>();
-        for (var row : logRows) {
-            contractLogs.add(row);
-            if (!ArrayUtils.isEmpty(row.getEvmAddress()) && !EntityId.isEmpty(row.getContractId())) {
-                evmAddresses.put(row.getContractId().getId(), row.getEvmAddress());
+        final var params = new MapSqlParameterSource()
+                .addValue("consensusStart", blocks.getLast().consensusStart())
+                .addValue("consensusEnd", blocks.getFirst().consensusEnd())
+                .addValue("transferSignature", AbstractSyntheticContractLog.TRANSFER_SIGNATURE)
+                .addValue("wildcardSerialTopic", AbstractSyntheticContractLog.WILDCARD_SERIAL_TOPIC);
+        final var contractResults = jdbcOperations.query(SELECT_CONTRACT_RESULTS, params, CONTRACT_RESULT_ROW_MAPPER);
+        final var contractLogs = jdbcOperations.query(SELECT_CONTRACT_LOGS, params, CONTRACT_LOG_ROW_MAPPER);
+        final var evmAddresses = new HashMap<Long, byte[]>();
+        for (final var contractLog : contractLogs) {
+            if (!ArrayUtils.isEmpty(contractLog.getEvmAddress()) && !EntityId.isEmpty(contractLog.getContractId())) {
+                evmAddresses.put(contractLog.getContractId().getId(), contractLog.getEvmAddress());
             }
         }
 
-        var blockRanges = new TreeMap<Long, Long>();
+        final var blockRanges = new TreeMap<Long, Long>();
         blocks.forEach(block -> blockRanges.put(block.consensusStart(), block.consensusEnd()));
-        var resultsByBlock = groupByBlock(contractResults, blockRanges, ContractResult::getConsensusTimestamp);
-        var logsByBlock = groupByBlock(contractLogs, blockRanges, ContractLog::getConsensusTimestamp);
+        final var resultsByBlock = groupByBlock(contractResults, blockRanges, ContractResult::getConsensusTimestamp);
+        final var logsByBlock = groupByBlock(contractLogs, blockRanges, ContractLog::getConsensusTimestamp);
 
-        // Persisted logs already carry resolved topics/addresses, so the receipts root is computed directly from the
-        // evm addresses joined into the log query; no further resolution is needed during the backfill.
-        var updates = new MapSqlParameterSource[blocks.size()];
+        // Persisted logs already carry resolved topics and their results the ORed blooms, so synthetic logs aren't
+        // resolved again; only the log contracts' evm addresses, joined into the log query, are needed.
+        final var updates = new MapSqlParameterSource[blocks.size()];
         for (int i = 0; i < blocks.size(); i++) {
-            var block = blocks.get(i);
-            var receiptRoot = new ReceiptRoot(evmAddresses);
+            final var block = blocks.get(i);
+            final var receiptRoot = new ReceiptRoot(evmAddresses, false);
             putReceipts(
                     receiptRoot,
                     resultsByBlock.getOrDefault(block.consensusStart(), List.of()),
@@ -244,19 +227,36 @@ final class BackfillReceiptsRootMigration extends AsyncJavaMigration<Long> {
         }
         jdbcOperations.batchUpdate(UPDATE_RECEIPTS_ROOT, updates);
 
-        var nextUpperBound = blocks.getLast().consensusEnd();
+        final var nextUpperBound = blocks.getLast().consensusEnd();
         jdbcOperations.update(CHECKPOINT_SQL, new MapSqlParameterSource("upperBound", nextUpperBound));
         return Optional.of(nextUpperBound);
     }
 
-    // Groups items into their enclosing blocks by consensus timestamp. An item belongs to the block whose consensus
-    // range [start, end] contains its timestamp; items falling outside every block are dropped.
+    @Override
+    protected boolean performSynchronousSteps() {
+        if (!entityProperties.getPersist().isContractResults()) {
+            log.info("Skipping receipts_root backfill since contract result persistence is disabled");
+            return false;
+        }
+
+        getJdbcOperations().execute(CREATE_PROGRESS_TABLE);
+        final var savedProgress = getJdbcOperations().queryForObject(SELECT_PROGRESS_UPPER_BOUND, Long.class);
+        initialUpperBound = savedProgress != null ? savedProgress : Long.MAX_VALUE;
+        log.info("Starting receipts_root backfill with initial upper bound: {}", initialUpperBound);
+        return true;
+    }
+
+    // Groups items into their enclosing blocks by consensus timestamp, keeping their order. An item belongs to the
+    // block
+    // whose consensus range [start, end] contains its timestamp; items falling outside every block are dropped.
     private static <T> Map<Long, List<T>> groupByBlock(
-            Collection<T> items, NavigableMap<Long, Long> consensusEndByStart, ToLongFunction<T> timestampExtractor) {
-        var grouped = new HashMap<Long, List<T>>();
-        for (var item : items) {
-            var timestamp = timestampExtractor.applyAsLong(item);
-            var block = consensusEndByStart.floorEntry(timestamp);
+            final Collection<T> items,
+            final NavigableMap<Long, Long> consensusEndByStart,
+            final ToLongFunction<T> timestampExtractor) {
+        final var grouped = new HashMap<Long, List<T>>();
+        for (final var item : items) {
+            final var timestamp = timestampExtractor.applyAsLong(item);
+            final var block = consensusEndByStart.floorEntry(timestamp);
             if (block != null && timestamp <= block.getValue()) {
                 grouped.computeIfAbsent(block.getKey(), k -> new ArrayList<>()).add(item);
             }
@@ -265,56 +265,65 @@ final class BackfillReceiptsRootMigration extends AsyncJavaMigration<Long> {
         return grouped;
     }
 
-    // Groups the block's persisted results and logs into per-transaction receipts and adds them to the trie in
-    // ascending transaction-index order, matching how ingestion streams each top-level transaction.
+    // Groups the block's persisted results and logs by transaction index and puts one receipt per index into the trie,
+    // in ascending order. Like in ingestion, a transaction's contract result is its first one in consensus order.
     private static void putReceipts(
-            ReceiptRoot receiptRoot, List<ContractResult> contractResults, List<ContractLog> contractLogs) {
-        var resultsByIndex = new TreeMap<Integer, ContractResult>();
-        for (var contractResult : contractResults) {
-            if (contractResult.getTransactionIndex() != null) {
-                resultsByIndex.put(contractResult.getTransactionIndex(), contractResult);
+            final ReceiptRoot receiptRoot,
+            final List<ContractResultAndType> contractResults,
+            final List<? extends ContractLog> contractLogs) {
+        final var resultsByIndex = new TreeMap<Integer, ContractResultAndType>();
+        for (final var contractResult : contractResults) {
+            final var transactionIndex = contractResult.getTransactionIndex();
+            if (transactionIndex != null) {
+                resultsByIndex.putIfAbsent(transactionIndex, contractResult);
             }
         }
 
-        var logsByIndex = new HashMap<Integer, List<ContractLog>>();
-        for (var contractLog : contractLogs) {
-            if (contractLog.getTransactionIndex() != null) {
+        final var logsByIndex = new TreeMap<Integer, List<ContractLog>>();
+        for (final var contractLog : contractLogs) {
+            final var transactionIndex = contractLog.getTransactionIndex();
+            if (transactionIndex != null) {
                 logsByIndex
-                        .computeIfAbsent(contractLog.getTransactionIndex(), k -> new ArrayList<>())
+                        .computeIfAbsent(transactionIndex, k -> new ArrayList<>())
                         .add(contractLog);
             }
         }
 
-        var indexes = new TreeSet<Integer>();
-        indexes.addAll(resultsByIndex.keySet());
+        final var indexes = new TreeSet<>(resultsByIndex.keySet());
         indexes.addAll(logsByIndex.keySet());
-
-        for (var index : indexes) {
-            var contractResult = resultsByIndex.get(index);
-            var type = contractResult instanceof ContractResultAndType typed ? typed.getType() : null;
-            var ethereumTransaction =
-                    type != null ? EthereumTransaction.builder().type(type).build() : null;
-            receiptRoot.put(contractResult, logsByIndex.getOrDefault(index, List.of()), ethereumTransaction);
+        for (final var index : indexes) {
+            final var contractResult = resultsByIndex.get(index);
+            receiptRoot.put(
+                    contractResult,
+                    logsByIndex.getOrDefault(index, List.of()),
+                    contractResult != null ? contractResult.getType() : null);
         }
     }
 
-    private static <T> RowMapper<T> rowMapper(Class<T> type) {
-        var conversionService = new DefaultConversionService();
+    private static <T> RowMapper<T> rowMapper(final Class<T> type) {
+        final var conversionService = new DefaultConversionService();
         conversionService.addConverter(new LongToEntityIdConverter());
-        var mapper = new DataClassRowMapper<>(type);
+        final var mapper = new DataClassRowMapper<>(type);
         mapper.setConversionService(conversionService);
         return mapper;
+    }
+
+    private TransactionOperations transactionOperations() {
+        final var jdbcTemplate = (JdbcTemplate) getJdbcOperations();
+        final var transactionManager =
+                new DataSourceTransactionManager(Objects.requireNonNull(jdbcTemplate.getDataSource()));
+        return new TransactionTemplate(transactionManager);
     }
 
     private record BlockRange(long consensusStart, long consensusEnd) {}
 
     @Data
-    static class ContractResultAndType extends ContractResult {
-        private Integer type;
+    static class ContractLogAndEvmAddress extends ContractLog {
+        private byte[] evmAddress;
     }
 
     @Data
-    static class ContractLogAndEvmAddress extends ContractLog {
-        private byte[] evmAddress;
+    static class ContractResultAndType extends ContractResult {
+        private Integer type;
     }
 }
