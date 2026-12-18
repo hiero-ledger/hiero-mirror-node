@@ -93,6 +93,7 @@ final class OpcodeServiceImplTest {
         final var budget = new TraceMemoryBudget(properties);
         final var started = budgetFixture(properties, budget);
         final var httpRequest = new MockHttpServletRequest();
+        httpRequest.setAttribute(TraceMemoryBudget.RELEASE_ON_COMPLETION_ATTRIBUTE, Boolean.TRUE);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(httpRequest));
         try {
             // When the service returns while the response is still in flight.
@@ -107,6 +108,24 @@ final class OpcodeServiceImplTest {
             final var afterTheResponseEnds = new OpcodeContext(started.request(), 0, properties, budget);
             afterTheResponseEnds.addOpcodes(new Opcode().memory(List.of("0x00")));
             assertThat(afterTheResponseEnds.isTruncated()).isFalse();
+        } finally {
+            RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
+    @Test
+    void releasesTheTraceBudgetImmediatelyWhenTheRequestWillNotReleaseIt() {
+        final var properties = new OpcodesProperties();
+        properties.setMaxConcurrentTraceBytes(117);
+        final var budget = new TraceMemoryBudget(properties);
+        final var started = budgetFixture(properties, budget);
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest()));
+        try {
+            started.opcodeService().processOpcodeCall(started.request());
+
+            final var next = new OpcodeContext(started.request(), 0, properties, budget);
+            next.addOpcodes(new Opcode().memory(List.of("0x00")));
+            assertThat(next.isTruncated()).isFalse();
         } finally {
             RequestContextHolder.resetRequestAttributes();
         }
