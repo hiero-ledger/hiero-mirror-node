@@ -970,6 +970,38 @@ class RecordFileParserIntegrationTest extends ImporterIntegrationTest {
         }
     }
 
+    @ParameterizedTest(name = "batch sizes {0}")
+    @ValueSource(strings = {"3", "1,2", "2,1"})
+    void receiptsRootIsIndependentOfBatchPartitioning(final String batchSizes) throws IOException {
+        // A: top-level contract call whose HTS precompile child emits a synthetic log attributed to the call
+        // B: hook-driven transfer whose synthetic log is attributed to the hook call
+        // C: no contract activity
+        final var fileA = recordFileWithItems(htsPrecompileChildUnderTopLevelContractCall(), null);
+        final var fileB = recordFileWithItems(hookDrivenTransferItems(), fileA);
+        final var fileC =
+                recordFileWithItems(List.of(recordItemBuilder.cryptoTransfer().build()), fileB);
+        final var files = List.of(fileA, fileB, fileC);
+        final var oneByOneFiles = copyFiles(files);
+        final var batchedFiles = copyFiles(files);
+
+        oneByOneFiles.forEach(recordFileParser::parse);
+        final var expectedRoots = persistedReceiptsRoots();
+
+        resetDatabase();
+        int from = 0;
+        for (final var batchSize : batchSizes.split(",")) {
+            final int to = from + Integer.parseInt(batchSize);
+            recordFileParser.parse(batchedFiles.subList(from, to));
+            from = to;
+        }
+
+        // A later file in a batch must not pick up the logs of the earlier files, which the parser context still holds
+        assertThat(persistedReceiptsRoots()).hasSize(files.size()).isEqualTo(expectedRoots);
+        assertThat(expectedRoots.get(fileA.getIndex()))
+                .isNotEqualTo(HexFormat.of().formatHex(new byte[32]));
+        assertThat(expectedRoots.get(fileC.getIndex())).isEqualTo(HexFormat.of().formatHex(new byte[32]));
+    }
+
     @Test
     @EnabledIfV1
     void rollback() {
@@ -1158,6 +1190,14 @@ class RecordFileParserIntegrationTest extends ImporterIntegrationTest {
                 .findAll()
                 .forEach(rf -> blooms.put(rf.getIndex(), HexFormat.of().formatHex(rf.getLogsBloom())));
         return blooms;
+    }
+
+    private Map<Long, String> persistedReceiptsRoots() {
+        final var roots = new HashMap<Long, String>();
+        recordFileRepository
+                .findAll()
+                .forEach(rf -> roots.put(rf.getIndex(), HexFormat.of().formatHex(rf.getReceiptsRoot())));
+        return roots;
     }
 
     private void resetDatabase() throws IOException {

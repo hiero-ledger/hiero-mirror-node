@@ -2,8 +2,9 @@
 
 package org.hiero.mirror.importer.parser.contractlog;
 
+import java.util.Map;
+import java.util.Set;
 import org.hiero.mirror.common.domain.entity.EntityId;
-import org.jspecify.annotations.Nullable;
 
 /**
  * A lookup for an entity's EVM address alias, backed by a shared cache. Lets components that need to resolve EVM
@@ -13,11 +14,13 @@ import org.jspecify.annotations.Nullable;
 public interface EvmAddressCache {
 
     /**
-     * @param entityId the entity to resolve
-     * @return the entity's trimmed EVM address alias, or {@code null} if it has none
+     * Resolves the entities in one lookup: cached entries are returned as is and all misses are loaded together.
+     *
+     * @param entityIds the ids of the entities to resolve
+     * @return the EVM address of each entity the cache holds or the database has an alias for, by entity id; other
+     *     entities are absent
      */
-    @Nullable
-    byte[] get(EntityId entityId);
+    Map<Long, byte[]> getAll(Set<Long> entityIds);
 
     /**
      * Caches the entity's trimmed EVM address alias.

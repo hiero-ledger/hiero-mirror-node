@@ -63,8 +63,8 @@ final class SyntheticLogListener implements EntityListener, RecordStreamFileList
     }
 
     @Override
-    public byte[] get(EntityId entityId) {
-        return EntityId.isEmpty(entityId) ? null : getEvmCache().get(entityId.getId());
+    public Map<Long, byte[]> getAll(Set<Long> entityIds) {
+        return entityIds.isEmpty() ? Map.of() : getEvmCache().getAll(entityIds);
     }
 
     @Override

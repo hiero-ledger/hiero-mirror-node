@@ -18,7 +18,7 @@ import org.springframework.data.util.Version;
 @RequiredArgsConstructor
 final class SyntheticContractLogServiceImpl implements SyntheticContractLogService {
 
-    static final byte[] CONTRACT_LOG_MARKER = Bytes.of(1).toArray();
+    static final byte[] CONTRACT_LOG_MARKER = AbstractSyntheticContractLog.CONTRACT_LOG_MARKER;
     static final Version HAPI_SYNTHETIC_LOG_VERSION = new Version(0, 71, 0);
     private static final byte[] EMPTY = Bytes.of(0).toArray();
 

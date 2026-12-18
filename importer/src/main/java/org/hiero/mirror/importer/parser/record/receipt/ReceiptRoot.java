@@ -4,6 +4,7 @@ package org.hiero.mirror.importer.parser.record.receipt;
 
 import com.hederahashgraph.api.proto.java.ResponseCodeEnum;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
@@ -18,6 +19,7 @@ import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.transaction.EthereumTransaction;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.common.util.LogsBloomFilter;
+import org.hiero.mirror.importer.parser.contractlog.AbstractSyntheticContractLog;
 import org.hiero.mirror.importer.util.Utility;
 import org.hyperledger.besu.ethereum.rlp.BytesValueRLPOutput;
 import org.hyperledger.besu.ethereum.trie.patricia.SimpleMerklePatriciaTrie;
@@ -30,8 +32,9 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>Because cumulative gas is accumulated incrementally, transactions must be put in ascending transaction-index order.
  * EVM addresses (a log's contract address and a synthetic log's resolved topics) come from {@code evmAddressById}, which
- * the caller populates incrementally as it processes each transaction, so the computation does not depend on the
- * synthetic log topics/blooms being finalized later in {@code SyntheticLogListener.onEnd()}.
+ * the caller resolves in one lookup for the ids {@link #addEvmAddressLookupIds(Collection, Set)} collects before putting
+ * any receipt, so the computation does not depend on the synthetic log topics/blooms being finalized later in
+ * {@code SyntheticLogListener.onEnd()}.
  */
 public final class ReceiptRoot {
 
@@ -48,6 +51,9 @@ public final class ReceiptRoot {
             ResponseCodeEnum.SUCCESS_VALUE,
             ResponseCodeEnum.FEE_SCHEDULE_FILE_PART_UPLOADED_VALUE,
             ResponseCodeEnum.SUCCESS_BUT_MISSING_EXPECTED_OPERATION_VALUE);
+    // The serial number topic of a synthetic NFT treasury-change transfer: the wildcard serial -1 as a trimmed uint64
+    private static final byte[] WILDCARD_SERIAL_TOPIC =
+            Bytes.ofUnsignedLong(-1L).toArrayUnsafe();
 
     // Trimmed EVM address aliases by entity id; entities absent from the map fall back to their long-zero address
     private final Map<Long, byte[]> evmAddressById;
@@ -58,6 +64,25 @@ public final class ReceiptRoot {
 
     public ReceiptRoot(final Map<Long, byte[]> evmAddressById) {
         this.evmAddressById = evmAddressById;
+    }
+
+    /**
+     * Adds the ids of the entities whose EVM address alias the receipts of these logs resolve: each log's contract and
+     * each synthetic log's sender and receiver topic.
+     *
+     * @param contractLogs the logs whose receipts will be put
+     * @param entityIds    the set to add the ids to
+     */
+    public static void addEvmAddressLookupIds(final Collection<ContractLog> contractLogs, final Set<Long> entityIds) {
+        for (final var contractLog : contractLogs) {
+            addEvmAddressLookupId(contractLog.getContractId(), entityIds);
+            if (!contractLog.isSynthetic()) {
+                continue;
+            }
+
+            addEvmAddressLookupId(topicEntityId(contractLog.getTopic1()), entityIds);
+            addEvmAddressLookupId(topicEntityId(contractLog.getTopic2()), entityIds);
+        }
     }
 
     /**
@@ -73,7 +98,20 @@ public final class ReceiptRoot {
             @Nullable final ContractResult contractResult,
             final Collection<ContractLog> contractLogs,
             @Nullable final EthereumTransaction ethereumTransaction) {
-        final var transactionIndex = transactionIndex(contractResult, contractLogs);
+        // Synthetic NFT treasury-change (wildcard serial) transfer logs are not exposed as logs by the REST API, so
+        // they are left out of the receipt's logs. A receipt left with no logs and no contract result is omitted.
+        final var logs = new ArrayList<ContractLog>(contractLogs.size());
+        for (final var contractLog : contractLogs) {
+            if (!isWildcardNftTransfer(contractLog)) {
+                logs.add(contractLog);
+            }
+        }
+
+        if (contractResult == null && logs.isEmpty()) {
+            return;
+        }
+
+        final var transactionIndex = transactionIndex(contractResult, logs);
         // A null transaction index means the transaction holds no EVM transaction index slot (e.g. a WRONG_NONCE
         // ethereum transaction that never entered EVM execution) and is not part of the receipts trie
         if (transactionIndex == null) {
@@ -84,10 +122,11 @@ public final class ReceiptRoot {
             cumulativeGas += contractResult.getGasUsed();
         }
 
-        final var logs = new ArrayList<>(contractLogs);
+        // The bloom covers every log, including the excluded ones, exactly like the persisted contract result bloom
+        final var bloom = bloom(contractResult, contractResult != null ? contractLogs : logs);
         logs.sort(Comparator.comparingInt(ContractLog::getIndex));
         final var type = ethereumTransaction != null ? ethereumTransaction.getType() : null;
-        trie.put(trieKey(transactionIndex), encodeReceipt(contractResult, logs, type, cumulativeGas));
+        trie.put(trieKey(transactionIndex), encodeReceipt(contractResult, logs, bloom, type, cumulativeGas));
         empty = false;
     }
 
@@ -95,7 +134,31 @@ public final class ReceiptRoot {
      * @return the 32-byte receipts-trie root; 32 zero bytes when nothing was added
      */
     public byte[] getRootHash() {
-        return empty ? EMPTY_RECEIPTS_ROOT : trie.getRootHash().toArrayUnsafe();
+        return empty ? EMPTY_RECEIPTS_ROOT.clone() : trie.getRootHash().toArrayUnsafe();
+    }
+
+    private static void addEvmAddressLookupId(@Nullable final EntityId entityId, final Set<Long> entityIds) {
+        if (!EntityId.isEmpty(entityId)) {
+            entityIds.add(entityId.getId());
+        }
+    }
+
+    /**
+     * Whether the log is a synthetic log of an EVM child that {@code SyntheticLogListener.onEnd()} ORs into its parent
+     * contract result's bloom: its bloom is still the marker before onEnd and the computed 256-byte bloom after it.
+     */
+    private static boolean isInResultBloom(final ContractLog contractLog) {
+        final var bloom = contractLog.getBloom();
+        return contractLog.isSynthetic()
+                && bloom != null
+                && (bloom.length == LogsBloomFilter.BYTE_SIZE
+                        || Arrays.equals(AbstractSyntheticContractLog.CONTRACT_LOG_MARKER, bloom));
+    }
+
+    private static boolean isWildcardNftTransfer(final ContractLog contractLog) {
+        return contractLog.isSynthetic()
+                && Arrays.equals(AbstractSyntheticContractLog.TRANSFER_SIGNATURE, contractLog.getTopic0())
+                && Arrays.equals(WILDCARD_SERIAL_TOPIC, contractLog.getTopic3());
     }
 
     @Nullable
@@ -120,6 +183,7 @@ public final class ReceiptRoot {
     private Bytes encodeReceipt(
             @Nullable final ContractResult contractResult,
             final List<ContractLog> contractLogs,
+            final Bytes bloom,
             @Nullable final Integer type,
             final long cumulativeGas) {
         final var out = new BytesValueRLPOutput();
@@ -133,7 +197,7 @@ public final class ReceiptRoot {
         }
 
         out.writeLongScalar(cumulativeGas);
-        out.writeBytes(normalizeBloom(bloom(contractResult, contractLogs)));
+        out.writeBytes(bloom);
         out.startList();
         for (final var contractLog : contractLogs) {
             out.startList();
@@ -155,13 +219,25 @@ public final class ReceiptRoot {
         return type == null || type == 0 ? encoded : Bytes.concatenate(Bytes.of(type), encoded);
     }
 
-    private byte[] bloom(@Nullable final ContractResult contractResult, final List<ContractLog> contractLogs) {
+    /**
+     * A contract result's bloom ORed with the blooms of its synthetic logs, which {@code SyntheticLogListener.onEnd()}
+     * adds to the persisted contract result only after the record file has been parsed; ORing them here makes the
+     * result independent of whether that already happened. Without a contract result, the bloom of the logs.
+     */
+    private Bytes bloom(@Nullable final ContractResult contractResult, final Collection<ContractLog> contractLogs) {
+        var bloom = new byte[LogsBloomFilter.BYTE_SIZE];
         if (contractResult != null) {
-            return contractResult.getBloom();
+            final var resultBloom = normalizeBloom(contractResult.getBloom());
+            if (contractLogs.stream().noneMatch(ReceiptRoot::isInResultBloom)) {
+                return resultBloom;
+            }
+            bloom = resultBloom.toArray();
         }
 
-        var bloom = new byte[LogsBloomFilter.BYTE_SIZE];
         for (final var contractLog : contractLogs) {
+            if (contractResult != null && !isInResultBloom(contractLog)) {
+                continue;
+            }
             final var filter = new LogsBloomFilter();
             filter.insertAddress(logAddress(contractLog));
             filter.insertTopic(contractLog.getTopic0());
@@ -171,7 +247,7 @@ public final class ReceiptRoot {
             bloom = LogsBloomFilter.or(filter.toArrayUnsafe(), bloom);
         }
 
-        return bloom;
+        return Bytes.wrap(bloom);
     }
 
     /**
@@ -212,14 +288,19 @@ public final class ReceiptRoot {
             return topic;
         }
 
-        final var evmAddress = resolveEvmAddress(DomainUtils.fromTrimmedEvmAddress(topic));
+        final var evmAddress = resolveEvmAddress(topicEntityId(topic));
         return evmAddress != null ? evmAddress : topic;
+    }
+
+    @Nullable
+    private static EntityId topicEntityId(final byte @Nullable [] topic) {
+        return topic == null ? null : DomainUtils.fromTrimmedEvmAddress(topic);
     }
 
     /**
      * @return the entity's trimmed EVM address alias, or {@code null} if it has none
      */
-    private byte @Nullable [] resolveEvmAddress(final EntityId entityId) {
+    private byte @Nullable [] resolveEvmAddress(@Nullable final EntityId entityId) {
         return EntityId.isEmpty(entityId) ? null : evmAddressById.get(entityId.getId());
     }
 

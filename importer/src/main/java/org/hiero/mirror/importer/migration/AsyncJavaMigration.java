@@ -32,7 +32,8 @@ import reactor.core.scheduler.Schedulers;
 @NullMarked
 abstract class AsyncJavaMigration<T> extends RepeatableMigration implements Callback {
 
-    private static final int DEFAULT_ORDER = 100;
+    static final int DEFAULT_ORDER = 100;
+    static final int LAST_ORDER = 999;
 
     private static final String ASYNC_JAVA_MIGRATION_HISTORY_FIXED = """
             select exists(select * from flyway_schema_history where version in ('1.109.0', '2.14.0'))

@@ -192,11 +192,6 @@ final class RecomputeEvmTransactionIndexMigration extends AsyncJavaMigration<Lon
     }
 
     @Override
-    protected int getOrder() {
-        return 1;
-    }
-
-    @Override
     protected MigrationVersion getMinimumVersion() {
         return MigrationVersion.fromVersion("1.127.0");
     }

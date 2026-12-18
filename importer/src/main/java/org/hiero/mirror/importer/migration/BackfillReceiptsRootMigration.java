@@ -64,9 +64,9 @@ final class BackfillReceiptsRootMigration extends AsyncJavaMigration<Long> {
             order by consensus_end desc limit :limit
             """;
 
-    // transaction_nonce = 0 excludes child contract results, matching the relay's behaviour.
-    // The materialized CTE keeps the join valid on citus, which rejects direct joins
-    // between tables distributed on different columns.
+    // Child contract results share their parent's transaction index and are excluded, like ingestion excludes EVM child
+    // record items. Results without a transaction index hold no slot in the trie. The materialized CTE keeps the join
+    // valid on citus, which rejects direct joins between tables distributed on different columns.
     private static final String SELECT_CONTRACT_RESULTS = """
             with et as materialized (
               select consensus_timestamp, type from ethereum_transaction
@@ -75,14 +75,17 @@ final class BackfillReceiptsRootMigration extends AsyncJavaMigration<Long> {
             select cr.bloom, cr.consensus_timestamp, cr.gas_used, cr.transaction_index, cr.transaction_result, et.type
             from contract_result cr
             left join et on et.consensus_timestamp = cr.consensus_timestamp
-            where cr.consensus_timestamp between :consensusStart and :consensusEnd and cr.transaction_nonce = 0
-              and cr.transaction_result <> 312
+            where cr.consensus_timestamp between :consensusStart and :consensusEnd and not cr.child
+              and cr.transaction_index is not null
             """;
 
+    // Logs of child contract results are excluded, as are synthetic NFT treasury-change (wildcard serial) transfer
+    // logs, which the REST API does not expose (see ReceiptRoot). The wildcard condition is tested with "is not true"
+    // because it is null for a log without topic3, such as a fungible token transfer, which must be kept.
     private static final String SELECT_CONTRACT_LOGS = """
             with child as materialized (
-              select distinct consensus_timestamp from contract_result
-              where consensus_timestamp between :consensusStart and :consensusEnd and transaction_nonce <> 0
+              select consensus_timestamp from contract_result
+              where consensus_timestamp between :consensusStart and :consensusEnd and child
             )
             select cl.consensus_timestamp, cl.contract_id, cl.data, cl.index, cl.topic0, cl.topic1, cl.topic2,
               cl.topic3, cl.transaction_index, e.evm_address
@@ -90,6 +93,9 @@ final class BackfillReceiptsRootMigration extends AsyncJavaMigration<Long> {
             left join entity e on e.id = cl.contract_id
             where cl.consensus_timestamp between :consensusStart and :consensusEnd
               and cl.consensus_timestamp not in (select consensus_timestamp from child)
+              and (cl.synthetic
+                and cl.topic0 = decode('ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef', 'hex')
+                and cl.topic3 = decode('ffffffffffffffff', 'hex')) is not true
             """;
 
     private static final String UPDATE_RECEIPTS_ROOT =
@@ -145,9 +151,11 @@ final class BackfillReceiptsRootMigration extends AsyncJavaMigration<Long> {
         return "Backfill receipts_root for historical blocks";
     }
 
+    // Runs after every other async migration, since several of them rewrite its inputs: the EVM transaction index,
+    // the contract_result child flag, the contract_log synthetic flag and log indexes, and backfilled synthetic logs
     @Override
     protected int getOrder() {
-        return 2;
+        return LAST_ORDER;
     }
 
     private TransactionOperations transactionOperations() {

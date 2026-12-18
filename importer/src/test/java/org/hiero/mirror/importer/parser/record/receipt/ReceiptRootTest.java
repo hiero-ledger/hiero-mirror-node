@@ -18,16 +18,81 @@ import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.transaction.EthereumTransaction;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.common.util.LogsBloomFilter;
+import org.hiero.mirror.importer.parser.contractlog.AbstractSyntheticContractLog;
 import org.junit.jupiter.api.Test;
 
 final class ReceiptRootTest {
 
+    private static final String TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
     private static final long ALIASED_CONTRACT_A = 100L;
     private static final long ALIASED_CONTRACT_B = 200L;
 
     @Test
     void empty() {
         assertThat(receiptRoot().getRootHash()).isEqualTo(new byte[32]);
+    }
+
+    @Test
+    void emptyRootIsNotShared() {
+        receiptRoot().getRootHash()[0] = 1;
+        assertThat(receiptRoot().getRootHash()).isEqualTo(new byte[32]);
+    }
+
+    @Test
+    void wildcardNftTransferLogIsExcluded() {
+        final var wildcardLog = wildcardNftTransferLog(0, 0);
+        final var otherLog = contractLog(1, 0, 600L, "0x", TRANSFER_TOPIC);
+        otherLog.setSynthetic(true);
+
+        // a synthetic-only receipt keeps its other logs
+        final var withWildcard = receiptRoot();
+        withWildcard.put(null, List.of(wildcardLog, otherLog), null);
+        final var withoutWildcard = receiptRoot();
+        withoutWildcard.put(null, List.of(otherLog), null);
+        assertThat(withWildcard.getRootHash()).isEqualTo(withoutWildcard.getRootHash());
+
+        // a synthetic-only receipt with nothing but the wildcard log is omitted
+        final var onlyWildcard = receiptRoot();
+        onlyWildcard.put(null, List.of(wildcardNftTransferLog(0, 1)), null);
+        assertThat(onlyWildcard.getRootHash()).isEqualTo(new byte[32]);
+
+        // a non-synthetic log with the same topics is a genuine EVM log and is kept
+        final var genuineLog = wildcardNftTransferLog(0, 0);
+        genuineLog.setSynthetic(false);
+        final var withGenuine = receiptRoot();
+        withGenuine.put(null, List.of(genuineLog, otherLog), null);
+        assertThat(withGenuine.getRootHash()).isNotEqualTo(withoutWildcard.getRootHash());
+    }
+
+    @Test
+    void childSyntheticLogBloomIsOredIntoResultBloom() {
+        // Before SyntheticLogListener.onEnd() the synthetic log of an EVM child still has the marker bloom and the
+        // contract result's bloom lacks it; afterwards both are updated. The receipts root must be the same either way.
+        final var syntheticLog = contractLog(1, 0, 600L, "0x", TRANSFER_TOPIC);
+        syntheticLog.setSynthetic(true);
+        syntheticLog.setBloom(AbstractSyntheticContractLog.CONTRACT_LOG_MARKER);
+        final var logBloom = new LogsBloomFilter();
+        logBloom.insertAddress(DomainUtils.toEvmAddress(syntheticLog.getContractId()));
+        logBloom.insertTopic(syntheticLog.getTopic0());
+
+        final var beforeOnEnd = receiptRoot();
+        beforeOnEnd.put(contractResult(0, true, 21000L, new byte[0]), List.of(syntheticLog), null);
+
+        final var persistedLog = contractLog(1, 0, 600L, "0x", TRANSFER_TOPIC);
+        final var afterOnEnd = receiptRoot();
+        afterOnEnd.put(contractResult(0, true, 21000L, logBloom.toArrayUnsafe()), List.of(persistedLog), null);
+
+        assertThat(beforeOnEnd.getRootHash()).isEqualTo(afterOnEnd.getRootHash());
+
+        // a synthetic log that isn't ORed into the persisted result bloom (EMPTY placeholder) doesn't change it
+        final var nonContractLog = contractLog(1, 0, 600L, "0x", TRANSFER_TOPIC);
+        nonContractLog.setSynthetic(true);
+        nonContractLog.setBloom(new byte[] {0});
+        final var notOred = receiptRoot();
+        notOred.put(contractResult(0, true, 21000L, new byte[0]), List.of(nonContractLog), null);
+        final var plain = receiptRoot();
+        plain.put(contractResult(0, true, 21000L, new byte[0]), List.of(persistedLog), null);
+        assertThat(notOred.getRootHash()).isEqualTo(plain.getRootHash());
     }
 
     @Test
@@ -251,6 +316,13 @@ final class ReceiptRootTest {
             builder.topic1(bytes(topics[1]));
         }
         return builder.build();
+    }
+
+    private static ContractLog wildcardNftTransferLog(final int index, final int transactionIndex) {
+        final var contractLog = contractLog(index, transactionIndex, 600L, "0x", TRANSFER_TOPIC);
+        contractLog.setSynthetic(true);
+        contractLog.setTopic3(fill((byte) 0xff, 8));
+        return contractLog;
     }
 
     private static byte[] bytes(final String hex) {

@@ -42,6 +42,12 @@ public abstract class AbstractSyntheticContractLog implements SyntheticContractL
         this.data = data;
     }
 
+    /**
+     * Placeholder bloom of a synthetic log created for an EVM child; replaced by the computed bloom, which is ORed into
+     * the parent contract result's bloom, once the log's addresses are resolved at the end of the record file.
+     */
+    public static final byte[] CONTRACT_LOG_MARKER = Bytes.of(1).toArray();
+
     public static final byte[] TRANSFER_SIGNATURE = Bytes.fromHexString(
                     "ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef")
             .toArray();
