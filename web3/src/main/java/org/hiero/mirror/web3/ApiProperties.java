@@ -50,6 +50,10 @@ public class ApiProperties {
         @NotNull
         private Map<String, String> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 
+        /**
+         * Per-endpoint response timeout. A response still being written this long after its first byte is aborted and
+         * its memory is released.
+         */
         @NotNull
         @DurationMin(seconds = 1L)
         private Duration timeout = Duration.ofSeconds(4L);

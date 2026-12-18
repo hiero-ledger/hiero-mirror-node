@@ -14,6 +14,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import org.hiero.mirror.web3.ApiEndpointName;
 import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.TraceMemoryBudget;
@@ -22,14 +23,17 @@ import org.springframework.web.servlet.HandlerInterceptor;
 
 /**
  * Applies each endpoint's requests-per-second limit. A consumed token returns only through the bucket's per-second
- * refill. {@link #afterCompletion} releases an opcode trace's memory reservation.
+ * refill. Responses are also limited to that many in flight, independent of how slowly a client reads, and
+ * {@link #afterCompletion} releases the in-flight permit and an opcode trace's memory reservation.
  */
 @Named
 final class RequestThrottleInterceptor implements HandlerInterceptor {
 
+    private static final String IN_FLIGHT_ATTRIBUTE = RequestThrottleInterceptor.class.getName() + ".inFlight";
     private static final String REQUEST_PER_SECOND_LIMIT_EXCEEDED = "Requests per second rate limit exceeded";
 
     private final Map<ApiEndpointName, Bucket> buckets = new ConcurrentHashMap<>();
+    private final Map<ApiEndpointName, AtomicLong> inFlight = new ConcurrentHashMap<>();
     private final TraceMemoryBudget traceMemoryBudget;
     private final Web3Properties web3Properties;
     private final TimeMeter timeMeter;
@@ -53,6 +57,7 @@ final class RequestThrottleInterceptor implements HandlerInterceptor {
             final Object handler,
             final Exception ex) {
         traceMemoryBudget.release(request);
+        releaseInFlight(request);
     }
 
     @Override
@@ -72,11 +77,38 @@ final class RequestThrottleInterceptor implements HandlerInterceptor {
             return true;
         }
 
+        if (!acquireInFlight(request, endpoint, rateLimit)) {
+            throw new ThrottleException(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
+        }
+
         final var bucket = buckets.computeIfAbsent(endpoint, ignored -> createBucket(rateLimit));
         if (!bucket.tryConsume(1)) {
+            releaseInFlight(request);
             throw new ThrottleException(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
         }
         return true;
+    }
+
+    private boolean acquireInFlight(
+            final HttpServletRequest request, final ApiEndpointName endpoint, final long rateLimit) {
+        final var counter = inFlight.computeIfAbsent(endpoint, ignored -> new AtomicLong());
+        while (true) {
+            final long current = counter.get();
+            if (current >= rateLimit) {
+                return false;
+            }
+            if (counter.compareAndSet(current, current + 1)) {
+                request.setAttribute(IN_FLIGHT_ATTRIBUTE, counter);
+                return true;
+            }
+        }
+    }
+
+    private void releaseInFlight(final HttpServletRequest request) {
+        if (request.getAttribute(IN_FLIGHT_ATTRIBUTE) instanceof AtomicLong counter) {
+            request.removeAttribute(IN_FLIGHT_ATTRIBUTE);
+            counter.decrementAndGet();
+        }
     }
 
     private Bucket createBucket(final long rateLimit) {
