@@ -13,7 +13,7 @@ spec:
       valuesFiles:
         - values.yaml
         - values-v2.yaml
-      version: '0.168.0'
+      version: '0.169.1'
   driftDetection:
     mode: enabled
     ignore:
