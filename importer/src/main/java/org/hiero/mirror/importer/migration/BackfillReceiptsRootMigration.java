@@ -2,6 +2,7 @@
 
 package org.hiero.mirror.importer.migration;
 
+import com.hederahashgraph.api.proto.java.ResponseCodeEnum;
 import jakarta.inject.Named;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -36,6 +37,7 @@ import org.springframework.core.env.Profiles;
 import org.springframework.jdbc.core.DataClassRowMapper;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -121,6 +123,19 @@ final class BackfillReceiptsRootMigration extends AsyncJavaMigration<Long> {
     private static final String SELECT_PROGRESS_UPPER_BOUND =
             "select (select upper_bound from backfill_receipts_root_progress_temp limit 1)";
 
+    // The status of each transaction with synthetic logs, for the synthetic contract result of one without a persisted
+    // contract result
+    private static final String SELECT_SYNTHETIC_TRANSACTION_RESULTS = """
+            with synthetic as materialized (
+              select distinct consensus_timestamp from contract_log
+              where consensus_timestamp between :consensusStart and :consensusEnd and synthetic
+            )
+            select t.consensus_timestamp, t.result
+            from transaction t
+            join synthetic s on s.consensus_timestamp = t.consensus_timestamp
+            where t.consensus_timestamp between :consensusStart and :consensusEnd
+            """;
+
     // "local" scopes the setting to the batch's transaction, so it doesn't stay on the pooled connection afterwards
     private static final String SET_CITUS_LIMIT = "set local citus.max_intermediate_result_size = -1";
 
@@ -199,6 +214,10 @@ final class BackfillReceiptsRootMigration extends AsyncJavaMigration<Long> {
                 .addValue("wildcardSerialTopic", AbstractSyntheticContractLog.WILDCARD_SERIAL_TOPIC);
         final var contractResults = jdbcOperations.query(SELECT_CONTRACT_RESULTS, params, CONTRACT_RESULT_ROW_MAPPER);
         final var contractLogs = jdbcOperations.query(SELECT_CONTRACT_LOGS, params, CONTRACT_LOG_ROW_MAPPER);
+        final var transactionResults = new HashMap<Long, Integer>();
+        final RowCallbackHandler transactionResultHandler =
+                rs -> transactionResults.put(rs.getLong("consensus_timestamp"), rs.getInt("result"));
+        jdbcOperations.query(SELECT_SYNTHETIC_TRANSACTION_RESULTS, params, transactionResultHandler);
         final var evmAddresses = new HashMap<Long, byte[]>();
         for (final var contractLog : contractLogs) {
             if (!ArrayUtils.isEmpty(contractLog.getEvmAddress()) && !EntityId.isEmpty(contractLog.getContractId())) {
@@ -220,7 +239,8 @@ final class BackfillReceiptsRootMigration extends AsyncJavaMigration<Long> {
             putReceipts(
                     receiptRoot,
                     resultsByBlock.getOrDefault(block.consensusStart(), List.of()),
-                    logsByBlock.getOrDefault(block.consensusStart(), List.of()));
+                    logsByBlock.getOrDefault(block.consensusStart(), List.of()),
+                    transactionResults);
             updates[i] = new MapSqlParameterSource()
                     .addValue("receiptsRoot", receiptRoot.getRootHash())
                     .addValue("consensusEnd", block.consensusEnd());
@@ -266,11 +286,13 @@ final class BackfillReceiptsRootMigration extends AsyncJavaMigration<Long> {
     }
 
     // Groups the block's persisted results and logs by transaction index and puts one receipt per index into the trie,
-    // in ascending order. Like in ingestion, a transaction's contract result is its first one in consensus order.
+    // in ascending order. Like in ingestion, a transaction's contract result is its first one in consensus order, and a
+    // transaction with logs but no contract result gets a synthetic one with its status.
     private static void putReceipts(
             final ReceiptRoot receiptRoot,
             final List<ContractResultAndType> contractResults,
-            final List<? extends ContractLog> contractLogs) {
+            final List<? extends ContractLog> contractLogs,
+            final Map<Long, Integer> transactionResults) {
         final var resultsByIndex = new TreeMap<Integer, ContractResultAndType>();
         for (final var contractResult : contractResults) {
             final var transactionIndex = contractResult.getTransactionIndex();
@@ -293,10 +315,15 @@ final class BackfillReceiptsRootMigration extends AsyncJavaMigration<Long> {
         indexes.addAll(logsByIndex.keySet());
         for (final var index : indexes) {
             final var contractResult = resultsByIndex.get(index);
-            receiptRoot.put(
-                    contractResult,
-                    logsByIndex.getOrDefault(index, List.of()),
-                    contractResult != null ? contractResult.getType() : null);
+            final var logs = logsByIndex.getOrDefault(index, List.of());
+            if (contractResult != null) {
+                receiptRoot.put(contractResult, logs, contractResult.getType());
+                continue;
+            }
+
+            final var transactionResult = transactionResults.getOrDefault(
+                    logs.getFirst().getConsensusTimestamp(), ResponseCodeEnum.SUCCESS_VALUE);
+            receiptRoot.put(ReceiptRoot.syntheticContractResult(index, transactionResult), logs, null);
         }
     }
 

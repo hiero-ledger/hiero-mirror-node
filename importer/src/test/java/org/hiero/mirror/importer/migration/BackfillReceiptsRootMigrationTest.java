@@ -36,7 +36,7 @@ import org.hiero.mirror.importer.repository.RecordFileRepository;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.JdbcOperations;
@@ -271,14 +271,18 @@ class BackfillReceiptsRootMigrationTest extends AbstractAsyncJavaMigrationTest<B
                 .isEqualTo(expectedRoot.getRootHash());
     }
 
-    @ParameterizedTest(name = "synthetic log evm address lookup {0}")
-    @ValueSource(booleans = {true, false})
-    void migrateMatchesIngestion(final boolean syntheticLogEvmAddressLookup) {
-        entityProperties.getPersist().setSyntheticContractLogEvmAddressLookup(syntheticLogEvmAddressLookup);
+    @ParameterizedTest(name = "synthetic log evm address lookup {0}, synthetic contract results {1}")
+    @CsvSource({"true, false", "false, false", "true, true"})
+    void migrateMatchesIngestion(final boolean syntheticLogEvmAddressLookup, final boolean syntheticContractResults) {
+        final var persist = entityProperties.getPersist();
+        final boolean previousSyntheticContractResults = persist.isSyntheticContractResults();
+        persist.setSyntheticContractLogEvmAddressLookup(syntheticLogEvmAddressLookup);
+        persist.setSyntheticContractResults(syntheticContractResults);
         try {
             assertMigrationMatchesIngestion();
         } finally {
-            entityProperties.getPersist().setSyntheticContractLogEvmAddressLookup(true);
+            persist.setSyntheticContractLogEvmAddressLookup(true);
+            persist.setSyntheticContractResults(previousSyntheticContractResults);
         }
     }
 

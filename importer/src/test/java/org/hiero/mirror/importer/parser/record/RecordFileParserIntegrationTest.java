@@ -421,10 +421,8 @@ class RecordFileParserIntegrationTest extends ImporterIntegrationTest {
      * failed (WRONG_NONCE) Ethereum transaction (which claims no EVM transaction index and is excluded) and a crypto
      * approve allowance producing a synthetic approval log. Under EVM-only transaction indexing the receipts sit at
      * trie keys 0, 1 and 2 (the synthetic receipt). All receipt-relevant values (gas, blooms, log
-     * addresses/topics/data, entity ids) mirror the mainnet block; the expected root was computed with an independent
-     * implementation (@ethereumjs/trie and @ethereumjs/rlp) over those receipts. It intentionally differs from the
-     * 0xd0795716... root the relay served for this block, whose calculation keyed receipts by the block-wide
-     * transaction index.
+     * addresses/topics/data, entity ids) mirror the mainnet block, and the expected root is the receiptsRoot the
+     * JSON-RPC relay serves for it (eth_getBlockByNumber on mainnet.hashio.io).
      */
     @Test
     void receiptsRootOfReplayedMainnetBlock() {
@@ -601,7 +599,7 @@ class RecordFileParserIntegrationTest extends ImporterIntegrationTest {
                 .isPresent()
                 .get()
                 .extracting(RecordFile::getReceiptsRoot)
-                .isEqualTo(HexFormat.of().parseHex("498f3a4b734e4a265438f8e346b06d2ef0f10d7596fda65c0d106b28ef3dd1bc"));
+                .isEqualTo(HexFormat.of().parseHex("076573062294663f9f5f5c3404f774516d7b4ece7da29477c420e6fdfbea940d"));
     }
 
     @Test

@@ -28,11 +28,11 @@ final class MerklePatriciaTrie {
     private final NavigableMap<byte[], byte[]> entries = new TreeMap<>(Arrays::compareUnsigned);
 
     /**
-     * @return the 32-byte root hash
+     * @return the 32-byte root hash. The array may be shared and must not be modified.
      */
     byte[] getRootHash() {
         if (entries.isEmpty()) {
-            return EMPTY_TRIE_ROOT.clone();
+            return EMPTY_TRIE_ROOT;
         }
 
         final var leaves = new ArrayList<Leaf>(entries.size());

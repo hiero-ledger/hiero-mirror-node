@@ -380,7 +380,15 @@ public class RecordFileParser extends AbstractStreamFileParser<RecordFile> {
                 logs.add(contractLog);
             }
 
-            final var result = childResult ? null : contractResult;
+            var result = childResult ? null : contractResult;
+            if (result == null && !recordItem.isEvmChild() && !logs.isEmpty()) {
+                // A transaction with synthetic logs but no contract result, such as an HTS transfer, gets a synthetic
+                // contract result whether or not synthetic contract results are persisted, so the root doesn't
+                // depend on that setting
+                result = ReceiptRoot.syntheticContractResult(
+                        logs.getFirst().getTransactionIndex(), recordItem.getTransactionStatus());
+            }
+
             if (result == null && logs.isEmpty()) {
                 return;
             }

@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import org.apache.tuweni.bytes.Bytes;
 import org.bouncycastle.crypto.digests.KeccakDigest;
+import org.hiero.mirror.common.CommonProperties;
 import org.hiero.mirror.common.domain.contract.ContractLog;
 import org.hiero.mirror.common.domain.contract.ContractResult;
 import org.hiero.mirror.common.domain.entity.EntityId;
@@ -35,12 +36,6 @@ final class ReceiptRootTest {
 
     @Test
     void empty() {
-        assertThat(receiptRoot().getRootHash()).isEqualTo(new byte[32]);
-    }
-
-    @Test
-    void emptyRootIsNotShared() {
-        receiptRoot().getRootHash()[0] = 1;
         assertThat(receiptRoot().getRootHash()).isEqualTo(new byte[32]);
     }
 
@@ -106,7 +101,9 @@ final class ReceiptRootTest {
         // With synthetic contract log EVM address lookup disabled, SyntheticLogListener leaves the persisted synthetic
         // logs' topics and their parent result's bloom unchanged, so the receipt must not resolve them either
         final var contractId = EntityId.of(0, 0, 600);
-        final var senderId = EntityId.of(0, 0, 700);
+        // A topic decodes to an entity of the configured shard and realm, so the sender must be one too
+        final var commonProperties = CommonProperties.getInstance();
+        final var senderId = EntityId.of(commonProperties.getShard(), commonProperties.getRealm(), 700);
         final var syntheticLog = contractLog(1, 0, 600L, "0x", TRANSFER_TOPIC);
         syntheticLog.setSynthetic(true);
         syntheticLog.setBloom(AbstractSyntheticContractLog.CONTRACT_LOG_MARKER);
@@ -231,8 +228,9 @@ final class ReceiptRootTest {
     }
 
     @Test
-    void syntheticReceiptUsesZeroFirstFieldAndEmptyScalarGas() {
-        // a transaction with a log but no contract result becomes a synthetic receipt
+    void syntheticReceiptIsEncodedLikeTheRelay() {
+        // a transaction with a log but no contract result is encoded like the relay encodes the synthetic contract
+        // result the REST API returns for it: status 0x01, no gas and an empty bloom ("0x")
         final var topic = fill((byte) 0x01, 32);
         final var contractLog = ContractLog.builder()
                 .consensusTimestamp(1000L)
@@ -245,18 +243,50 @@ final class ReceiptRootTest {
         receiptRoot.put(null, List.of(contractLog), null);
 
         final var address = DomainUtils.toEvmAddress(EntityId.of(0, 0, 600));
-        final var bloomFilter = new LogsBloomFilter();
-        bloomFilter.insertAddress(address);
-        bloomFilter.insertTopic(topic);
 
         final var value = rlpList(
-                rlpString(new byte[32]), // synthetic receipt first field = 32 zero bytes in place of the status
+                rlpString(new byte[] {0x01}), // status = 1
                 rlpString(new byte[0]), // cumulativeGasUsed = 0 -> canonical empty scalar (0x80)
-                rlpString(bloomFilter.toArrayUnsafe()),
+                rlpString(new byte[0]), // empty bloom
                 rlpList(rlpList(rlpString(address), rlpList(rlpString(topic)), rlpString(new byte[0]))));
         final var leaf = rlpList(rlpString(new byte[] {0x20, (byte) 0x80}), rlpString(value));
 
         assertThat(receiptRoot.getRootHash()).isEqualTo(keccak256(leaf));
+    }
+
+    @Test
+    void syntheticContractResultIsEncodedLikeTheRelay() {
+        final var contractLog = contractLog(0, 0, 600L, "0x", TRANSFER_TOPIC);
+        contractLog.setSynthetic(true);
+
+        final var withoutResult = receiptRoot();
+        withoutResult.put(null, List.of(contractLog), null);
+        final var materialized = receiptRoot();
+        materialized.put(
+                ReceiptRoot.syntheticContractResult(0, ResponseCodeEnum.SUCCESS_VALUE), List.of(contractLog), null);
+        // the synthetic contract result persisted when synthetic contract results are enabled has no gas or bloom
+        // either
+        final var persisted = receiptRoot();
+        persisted.put(
+                ContractResult.builder()
+                        .consensusTimestamp(consensusTimestamp(0))
+                        .contractId(600L)
+                        .gasLimit(0L)
+                        .transactionIndex(0)
+                        .transactionResult(ResponseCodeEnum.SUCCESS_VALUE)
+                        .build(),
+                List.of(contractLog),
+                null);
+        final var failed = receiptRoot();
+        failed.put(
+                ReceiptRoot.syntheticContractResult(0, ResponseCodeEnum.INSUFFICIENT_TOKEN_BALANCE_VALUE),
+                List.of(contractLog),
+                null);
+
+        assertThat(materialized.getRootHash())
+                .isEqualTo(withoutResult.getRootHash())
+                .isEqualTo(persisted.getRootHash())
+                .isNotEqualTo(failed.getRootHash());
     }
 
     @Test

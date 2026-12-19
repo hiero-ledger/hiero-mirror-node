@@ -31,6 +31,10 @@ import org.jspecify.annotations.Nullable;
  * the trie: an EVM child's synthetic logs belong to its parent's receipt, and its record item follows the parent's. All
  * state lives in this instance, which is created per record file.
  *
+ * <p>A transaction without an EVM contract result, such as an HTS transaction with synthetic logs, is encoded with a
+ * {@link #syntheticContractResult(int, int) synthetic contract result}, the way the JSON-RPC relay encodes the synthetic
+ * contract result the REST API returns for it: with the transaction's status, no gas and an empty bloom.
+ *
  * <p>EVM addresses (a log's contract address and a synthetic log's resolved topics) come from {@code evmAddressById},
  * which the caller fills in for the ids {@link #forEachEvmAddressLookupId(Collection, boolean, LongConsumer)} reports
  * before putting the logs, so the computation does not depend on the synthetic log topics/blooms being finalized later
@@ -50,9 +54,6 @@ public final class ReceiptRoot {
             ResponseCodeEnum.SUCCESS_VALUE,
             ResponseCodeEnum.FEE_SCHEDULE_FILE_PART_UPLOADED_VALUE,
             ResponseCodeEnum.SUCCESS_BUT_MISSING_EXPECTED_OPERATION_VALUE);
-    // The relay encodes the receipt of a transaction without a contract result (an HTS transaction whose synthetic
-    // contract result isn't persisted) with 32 zero bytes in place of the EIP-658 status
-    private static final byte[] SYNTHETIC_FIRST_FIELD = new byte[32];
     private static final int WORD_LENGTH = 32;
 
     private long cumulativeGas = 0L;
@@ -105,15 +106,17 @@ public final class ReceiptRoot {
     }
 
     /**
-     * @return the 32-byte receipts-trie root; 32 zero bytes when nothing was added
+     * @return the 32-byte receipts-trie root; 32 zero bytes when nothing was added. The array may be shared and must not
+     *     be modified.
      */
     public byte[] getRootHash() {
-        return empty ? EMPTY_RECEIPTS_ROOT.clone() : trie.getRootHash();
+        return empty ? EMPTY_RECEIPTS_ROOT : trie.getRootHash();
     }
 
     /**
      * Puts an EVM transaction's receipt into the trie. Child (internal) contract results and the logs stored on them
-     * must be excluded by the caller. A transaction with logs but no contract result is encoded as a synthetic receipt.
+     * must be excluded by the caller. A transaction with logs but no contract result is encoded like a successful
+     * synthetic contract result.
      * Puts must be in ascending transaction-index order so cumulative gas accumulates correctly; a put with the
      * transaction index of the previous put adds its contract result, if that receipt has none yet, and its logs to
      * that receipt.
@@ -162,6 +165,21 @@ public final class ReceiptRoot {
         putCurrent();
     }
 
+    /**
+     * A synthetic contract result of a transaction without an EVM one, like the one the importer persists when
+     * synthetic contract results are enabled: the transaction's status, and no gas or bloom.
+     *
+     * @param transactionIndex  the transaction's EVM transaction index
+     * @param transactionResult the transaction's status
+     * @return the synthetic contract result
+     */
+    public static ContractResult syntheticContractResult(final int transactionIndex, final int transactionResult) {
+        return ContractResult.builder()
+                .transactionIndex(transactionIndex)
+                .transactionResult(transactionResult)
+                .build();
+    }
+
     private static void acceptEntityId(@Nullable final EntityId entityId, final LongConsumer consumer) {
         if (entityId != null && !EntityId.isEmpty(entityId)) {
             consumer.accept(entityId.getId());
@@ -177,20 +195,23 @@ public final class ReceiptRoot {
     /**
      * A contract result's bloom ORed with the blooms of its synthetic logs, which {@code SyntheticLogListener.onEnd()}
      * adds to the persisted contract result only after the record file has been parsed; ORing them here makes the
-     * result independent of whether that already happened. Without a contract result, the bloom of the logs.
+     * result independent of whether that already happened. A synthetic contract result, without a bloom, and a
+     * transaction without a contract result have an empty bloom, which the REST API returns as "0x" for them.
      */
     private byte[] bloom(@Nullable final ContractResult contractResult, final Collection<ContractLog> contractLogs) {
-        var bloom = new byte[LogsBloomFilter.BYTE_SIZE];
-        if (contractResult != null) {
-            final var resultBloom = normalizeBloom(contractResult.getBloom());
-            if (!resolveSyntheticLogs || !hasLogInResultBloom(contractLogs)) {
-                return resultBloom;
-            }
-            bloom = resultBloom.clone();
+        final var resultBloom = contractResult != null ? contractResult.getBloom() : null;
+        if (resultBloom == null) {
+            return ArrayUtils.EMPTY_BYTE_ARRAY;
         }
 
+        var bloom = normalizeBloom(resultBloom);
+        if (!resolveSyntheticLogs || !hasLogInResultBloom(contractLogs)) {
+            return bloom;
+        }
+
+        bloom = bloom.clone();
         for (final var contractLog : contractLogs) {
-            if (contractResult != null && !isInResultBloom(contractLog)) {
+            if (!isInResultBloom(contractLog)) {
                 continue;
             }
             final var filter = new LogsBloomFilter();
@@ -285,11 +306,11 @@ public final class ReceiptRoot {
 
     /**
      * Ethereum receipt's logsBloom is 256 bytes by definition. Since the goal is to reproduce byte-for-byte the
-     * Ethereum block header's receipts root, if the input bloom is null or not 256 bytes, return a 256 byte zero bloom.
+     * Ethereum block header's receipts root, if the input bloom is empty or not 256 bytes, return a 256 byte zero bloom.
      */
-    private byte[] normalizeBloom(final byte @Nullable [] bloom) {
-        // covers the case with receipt with no bloom(null) and no-logs(length=0) bloom respectively
-        if (bloom == null || bloom.length == 0) {
+    private byte[] normalizeBloom(final byte[] bloom) {
+        // A contract result without logs has an empty bloom, which the REST API returns as 256 zero bytes
+        if (bloom.length == 0) {
             return EMPTY_BLOOM;
         }
         if (bloom.length != LogsBloomFilter.BYTE_SIZE) {
@@ -350,11 +371,11 @@ public final class ReceiptRoot {
     }
 
     /**
-     * The EIP-658 status; a transaction without a contract result is encoded with 32 zero bytes like the relay does.
+     * The EIP-658 status; a transaction without a contract result is successful, like the REST API returns it.
      */
     private byte[] status(@Nullable final ContractResult contractResult) {
         if (contractResult == null) {
-            return SYNTHETIC_FIRST_FIELD;
+            return STATUS_SUCCESS;
         }
 
         return SUCCESS_TRANSACTION_RESULTS.contains(contractResult.getTransactionResult())
