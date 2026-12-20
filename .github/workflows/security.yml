@@ -44,7 +44,7 @@ jobs:
           verify-signature: true
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v4
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v4
         with:
           gradle-home-cache-includes: |
             caches
@@ -93,7 +93,7 @@ jobs:
           rm -fr tmp
 
       - name: Run Gosec Security Scanner
-        uses: securego/gosec@4d3f35919d6561487c5a1f528f3086c8f35c34b3 # latest
+        uses: securego/gosec@69fbb8caa186ff4bf9b96fe4c9f580aef2bffa5e # latest
         with:
           args: ./...
 
@@ -118,7 +118,7 @@ jobs:
           verify-signature: true
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v4
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v4
 
       - name: Execute Gradle
         run: ./gradlew spotlessCheck --no-configuration-cache
