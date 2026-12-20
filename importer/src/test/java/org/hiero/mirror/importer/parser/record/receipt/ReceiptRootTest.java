@@ -156,6 +156,23 @@ final class ReceiptRootTest {
     }
 
     @Test
+    void putWithSameIndexAfterRootHashAddsToReceipt() {
+        final var parentLog = contractLog(0, 0, 600L, "0x", TRANSFER_TOPIC);
+        final var childLog = contractLog(1, 0, 700L, "0x01", TRANSFER_TOPIC);
+        childLog.setSynthetic(true);
+
+        final var incremental = receiptRoot();
+        incremental.put(contractResult(0, true, 21000L, new byte[0]), List.of(parentLog), null);
+        final var parentOnly = incremental.getRootHash();
+        incremental.put(null, List.of(childLog), null);
+
+        final var whole = receiptRoot();
+        whole.put(contractResult(0, true, 21000L, new byte[0]), List.of(parentLog, childLog), null);
+
+        assertThat(incremental.getRootHash()).isEqualTo(whole.getRootHash()).isNotEqualTo(parentOnly);
+    }
+
+    @Test
     void putWithLowerIndexIsRecoverableError() {
         final var previous = System.setProperty(HALT_ON_ERROR_PROPERTY, "false");
         try {
@@ -200,9 +217,10 @@ final class ReceiptRootTest {
         final var previous = System.setProperty(HALT_ON_ERROR_PROPERTY, "true");
         try {
             final var receiptRoot = receiptRoot();
-            final var contractResult = contractResult(0, true, 21000L, new byte[10]);
+            receiptRoot.put(contractResult(0, true, 21000L, new byte[10]), List.of(), null);
 
-            assertThatThrownBy(() -> receiptRoot.put(contractResult, List.of(), null))
+            // the receipt is encoded when the root is computed
+            assertThatThrownBy(receiptRoot::getRootHash)
                     .isInstanceOf(ParserException.class)
                     .hasMessageContaining("Unexpected bloom length 10");
         } finally {

@@ -39,6 +39,7 @@ import com.hederahashgraph.api.proto.java.TransactionReceipt;
 import com.hederahashgraph.api.proto.java.TransactionRecord;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
 import org.hiero.mirror.common.domain.DomainBuilder;
@@ -819,8 +820,44 @@ final class RecordFileParserTest extends AbstractStreamFileParserTest<RecordFile
         for (final var entityId : List.of(contractId, tokenId, senderId, receiverId)) {
             verify(evmAddressCache).get(entityId);
         }
+        // the entities without an alias get their placeholder cached
+        for (final var entityId : List.of(contractId, tokenId, receiverId)) {
+            verify(evmAddressCache).put(entityId, DomainUtils.trim(DomainUtils.toEvmAddress(entityId)));
+        }
         verifyNoMoreInteractions(evmAddressCache);
         assertThat(recordFile.getReceiptsRoot()).hasSize(32).isNotEqualTo(new byte[32]);
+    }
+
+    @Test
+    void receiptsRootLoadsEntityWithoutAliasOnce() {
+        // given
+        when(dateRangeCalculator.getFilter(parserProperties.getStreamType())).thenReturn(DateRangeFilter.all());
+        when(entityProperties.getPersist().isContractResults()).thenReturn(true);
+
+        final var contractId = domainBuilder.entityId();
+        final var cached = new HashMap<EntityId, byte[]>();
+        when(evmAddressCache.get(any())).thenAnswer(invocation -> cached.get(invocation.getArgument(0)));
+        doAnswer(invocation -> cached.put(invocation.getArgument(0), invocation.getArgument(1)))
+                .when(evmAddressCache)
+                .put(any(), any());
+        doAnswer(invocation -> {
+                    parserContext.add(contractLog(invocation.getArgument(0), contractId));
+                    return null;
+                })
+                .when(recordItemListener)
+                .onItem(any());
+
+        // when every file has a log of the same contract, which has no alias
+        final int files = 10;
+        for (int i = 0; i < files; i++) {
+            final long timestamp = count += 10;
+            final var contractCallItem = contractCall(contractFunctionResult(1000L, new byte[] {1}), timestamp, 0);
+            parser.parse(getStreamFile(List.of(contractCallItem), timestamp));
+        }
+
+        // then it's looked up once per file, but missed, which loads it from the database, only in the first file
+        verify(evmAddressCache, times(files)).get(contractId);
+        verify(evmAddressCache).put(contractId, DomainUtils.trim(DomainUtils.toEvmAddress(contractId)));
     }
 
     private ContractID contractId() {

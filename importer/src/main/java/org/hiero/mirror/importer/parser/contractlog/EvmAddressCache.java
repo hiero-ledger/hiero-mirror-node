@@ -21,10 +21,11 @@ public interface EvmAddressCache {
     byte @Nullable [] get(EntityId entityId);
 
     /**
-     * Caches the entity's trimmed EVM address alias.
+     * Caches the entity's trimmed EVM address alias or, for an entity without one, its trimmed long-zero address as a
+     * placeholder.
      *
      * @param entityId   the entity
-     * @param evmAddress the entity's trimmed EVM address alias
+     * @param evmAddress the entity's trimmed EVM address alias or placeholder
      */
     void put(EntityId entityId, byte[] evmAddress);
 }

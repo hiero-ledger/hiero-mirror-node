@@ -324,7 +324,7 @@ public class RecordFileParser extends AbstractStreamFileParser<RecordFile> {
         private long gasUsed = 0L;
         private final LogsBloomFilter logsBloom = new LogsBloomFilter();
         private final boolean receiptsEnabled = entityProperties.getPersist().isContractResults();
-        // The ids already looked up, since the cache doesn't keep the misses of entities without an alias
+        // The ids already looked up in this file
         private final Set<Long> requestedEvmAddressIds = new HashSet<>();
         // SyntheticLogListener resolves the persisted synthetic logs only when this lookup is enabled
         private final boolean resolveSyntheticLogs =
@@ -418,6 +418,9 @@ public class RecordFileParser extends AbstractStreamFileParser<RecordFile> {
                 // Entities created earlier in this batch aren't visible to the cache's backing repository yet
                 final var entity = parserContext.get(Entity.class, entityId);
                 if (entity == null || ArrayUtils.isEmpty(entity.getEvmAddress())) {
+                    // The cache doesn't keep a miss, so cache the entity's trimmed long-zero address as a placeholder,
+                    // like SyntheticLogListener does, instead of querying it again for every later record file
+                    evmAddressCache.put(id, DomainUtils.trim(DomainUtils.toEvmAddress(id)));
                     return;
                 }
 

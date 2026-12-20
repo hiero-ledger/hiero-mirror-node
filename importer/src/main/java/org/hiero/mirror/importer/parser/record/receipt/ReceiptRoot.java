@@ -27,9 +27,10 @@ import org.jspecify.annotations.Nullable;
 /**
  * Computes the block-header receipts-trie root for a record file. The trie is kept up to date as the file's EVM
  * transactions are {@link #put(ContractResult, Collection, Integer) put} in ascending transaction-index order, which
- * cumulative gas requires. A put with the transaction index of the previous put adds to that receipt and replaces it in
- * the trie: an EVM child's synthetic logs belong to its parent's receipt, and its record item follows the parent's. All
- * state lives in this instance, which is created per record file.
+ * cumulative gas requires. A put with the transaction index of the previous put adds to that receipt: an EVM child's
+ * synthetic logs belong to its parent's receipt, and its record item follows the parent's. So a receipt is encoded and
+ * put into the trie once, when the next transaction index is put or the root is computed, instead of again for every
+ * child. All state lives in this instance, which is created per record file.
  *
  * <p>A transaction without an EVM contract result, such as an HTS transaction with synthetic logs, is encoded with a
  * {@link #syntheticContractResult(int, int) synthetic contract result}, the way the JSON-RPC relay encodes the synthetic
@@ -58,6 +59,7 @@ public final class ReceiptRoot {
 
     private long cumulativeGas = 0L;
     // The current fields hold the receipt of the last transaction index put, which a put with the same index adds to
+    private boolean currentChanged = false;
     private final List<ContractLog> currentContractLogs = new ArrayList<>();
     private @Nullable ContractResult currentContractResult;
     private long currentCumulativeGas = 0L;
@@ -110,6 +112,7 @@ public final class ReceiptRoot {
      *     be modified.
      */
     public byte[] getRootHash() {
+        putCurrent();
         return empty ? EMPTY_RECEIPTS_ROOT : trie.getRootHash();
     }
 
@@ -119,7 +122,7 @@ public final class ReceiptRoot {
      * synthetic contract result.
      * Puts must be in ascending transaction-index order so cumulative gas accumulates correctly; a put with the
      * transaction index of the previous put adds its contract result, if that receipt has none yet, and its logs to
-     * that receipt.
+     * that receipt. The receipt is put into the trie when the next transaction index is put or the root is computed.
      *
      * @param contractResult the transaction's contract result, or {@code null} for none
      * @param contractLogs   the transaction's logs; encoded in ascending log index order
@@ -145,6 +148,7 @@ public final class ReceiptRoot {
         }
 
         if (transactionIndex > currentIndex) {
+            putCurrent();
             currentIndex = transactionIndex;
             currentContractResult = null;
             currentContractLogs.clear();
@@ -162,7 +166,7 @@ public final class ReceiptRoot {
         }
 
         currentContractLogs.addAll(contractLogs);
-        putCurrent();
+        currentChanged = true;
     }
 
     /**
@@ -321,12 +325,17 @@ public final class ReceiptRoot {
     }
 
     /**
-     * Encodes the current receipt and puts it into the trie, replacing an earlier encoding of it. Synthetic NFT
-     * treasury-change (wildcard serial) transfer logs are not exposed as logs by the REST API, so they are left out of
-     * the receipt's logs, though not out of its contract result's bloom. A receipt left with no logs and no contract
-     * result is omitted.
+     * Encodes the current receipt, if it changed since it was last put, and puts it into the trie, replacing an earlier
+     * encoding of it. Synthetic NFT treasury-change (wildcard serial) transfer logs are not exposed as logs by the REST
+     * API, so they are left out of the receipt's logs, though not out of its contract result's bloom. A receipt left
+     * with no logs and no contract result is omitted.
      */
     private void putCurrent() {
+        if (!currentChanged) {
+            return;
+        }
+
+        currentChanged = false;
         final var logs = new ArrayList<ContractLog>(currentContractLogs.size());
         for (final var contractLog : currentContractLogs) {
             if (!isWildcardNftTransfer(contractLog)) {
