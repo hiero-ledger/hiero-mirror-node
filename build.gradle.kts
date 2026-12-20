@@ -78,14 +78,14 @@ dependencies {
         api("org.gaul:s3proxy:4.3.0")
         api("org.graalvm.nativeimage:svm:25.0.5.1")
         api("org.hiero.block-node:protobuf-sources:$blockNodeVersion")
-        api("org.json:json:20260814") // Temporary until next hedera-app
+        api("org.json:json:20261213") // Temporary until next hedera-app
         api("org.mapstruct:mapstruct:$mapStructVersion")
         api("org.mapstruct:mapstruct-processor:$mapStructVersion")
         api("org.msgpack:jackson-dataformat-msgpack:0.9.12")
         api("org.web3j:core:$web3jVersion")
         api("org.web3j:utils:$web3jVersion")
         api("org.xerial.snappy:snappy-java:1.1.10.12") // Temporary until next Besu
-        api("software.amazon.awssdk:bom:2.60.3")
+        api("software.amazon.awssdk:bom:2.61.2")
         api("tech.pegasys:jc-kzg-4844:1.0.0")
         api("uk.org.webcompere:system-stubs-jupiter:2.1.8")
     }
