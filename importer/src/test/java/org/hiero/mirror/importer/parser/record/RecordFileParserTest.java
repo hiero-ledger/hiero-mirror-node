@@ -11,8 +11,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mock.Strictness.LENIENT;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
@@ -37,20 +39,25 @@ import com.hederahashgraph.api.proto.java.TransactionReceipt;
 import com.hederahashgraph.api.proto.java.TransactionRecord;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Optional;
 import org.hiero.mirror.common.domain.DomainBuilder;
 import org.hiero.mirror.common.domain.RecordItemBuilder;
 import org.hiero.mirror.common.domain.contract.Contract;
+import org.hiero.mirror.common.domain.contract.ContractLog;
 import org.hiero.mirror.common.domain.entity.Entity;
+import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.file.FileData;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.common.domain.transaction.RecordItem;
+import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.importer.config.DateRangeCalculator;
 import org.hiero.mirror.importer.config.DateRangeCalculator.DateRangeFilter;
 import org.hiero.mirror.importer.exception.HashMismatchException;
 import org.hiero.mirror.importer.exception.ParserException;
 import org.hiero.mirror.importer.parser.AbstractStreamFileParserTest;
+import org.hiero.mirror.importer.parser.contractlog.EvmAddressCache;
 import org.hiero.mirror.importer.parser.record.entity.EntityListener;
 import org.hiero.mirror.importer.parser.record.entity.EntityProperties;
 import org.hiero.mirror.importer.parser.record.entity.ParserContext;
@@ -68,6 +75,7 @@ import org.springframework.context.ApplicationEventPublisher;
 final class RecordFileParserTest extends AbstractStreamFileParserTest<RecordFile, RecordFileParser> {
 
     private final DomainBuilder domainBuilder = new DomainBuilder();
+    private final ParserContext parserContext = new ParserContext();
     private final RecordItemBuilder recordItemBuilder = new RecordItemBuilder();
 
     @Mock
@@ -87,6 +95,9 @@ final class RecordFileParserTest extends AbstractStreamFileParserTest<RecordFile
 
     @Mock
     private RecordItemListener recordItemListener;
+
+    @Mock(strictness = LENIENT)
+    private EvmAddressCache evmAddressCache;
 
     @Mock(strictness = LENIENT)
     private RecordStreamFileListener recordStreamFileListener;
@@ -120,13 +131,15 @@ final class RecordFileParserTest extends AbstractStreamFileParserTest<RecordFile
     protected RecordFileParser getParser() {
         final RecordParserProperties parserProperties = new RecordParserProperties();
         when(dateRangeCalculator.getFilter(parserProperties.getStreamType())).thenReturn(DateRangeFilter.all());
+        lenient().when(entityProperties.getPersist()).thenReturn(mock(EntityProperties.PersistProperties.class));
         return new RecordFileParser(
                 applicationEventPublisher,
                 dateRangeCalculator,
                 entityListener,
                 entityProperties,
+                evmAddressCache,
                 new SimpleMeterRegistry(),
-                new ParserContext(),
+                parserContext,
                 parserProperties,
                 recordItemListener,
                 recordStreamFileListener,
@@ -766,8 +779,98 @@ final class RecordFileParserTest extends AbstractStreamFileParserTest<RecordFile
                 () -> assertThat(contractCallItem.getEvmTransactionIndex()).isZero());
     }
 
+    @Test
+    void receiptsRootLooksUpEachEvmAddressOncePerFile() {
+        // given
+        when(dateRangeCalculator.getFilter(parserProperties.getStreamType())).thenReturn(DateRangeFilter.all());
+        when(entityProperties.getPersist().isContractResults()).thenReturn(true);
+        when(entityProperties.getPersist().isSyntheticContractLogEvmAddressLookup())
+                .thenReturn(true);
+
+        final long timestamp = ++count;
+        final var contractCallItem = contractCall(contractFunctionResult(1000L, new byte[] {1}), timestamp, 0);
+        final var tokenCallItem = contractCall(contractFunctionResult(2000L, new byte[] {2}), timestamp + 1, 0);
+        final var contractId = domainBuilder.entityId();
+        final var tokenId = domainBuilder.entityId();
+        final var senderId = domainBuilder.entityId();
+        final var receiverId = domainBuilder.entityId();
+        when(evmAddressCache.get(senderId)).thenReturn(domainBuilder.evmAddress());
+        doAnswer(invocation -> {
+                    final RecordItem recordItem = invocation.getArgument(0);
+                    // both transactions emit a log of the same contract, which is looked up only once
+                    parserContext.add(contractLog(recordItem, contractId));
+                    if (recordItem == tokenCallItem) {
+                        final var syntheticLog = contractLog(recordItem, tokenId);
+                        syntheticLog.setSynthetic(true);
+                        syntheticLog.setTopic1(DomainUtils.trim(DomainUtils.toEvmAddress(senderId)));
+                        syntheticLog.setTopic2(DomainUtils.trim(DomainUtils.toEvmAddress(receiverId)));
+                        parserContext.add(syntheticLog);
+                    }
+                    return null;
+                })
+                .when(recordItemListener)
+                .onItem(any());
+
+        final var recordFile = getStreamFile(List.of(contractCallItem, tokenCallItem), timestamp);
+
+        // when
+        parser.parse(recordFile);
+
+        // then
+        for (final var entityId : List.of(contractId, tokenId, senderId, receiverId)) {
+            verify(evmAddressCache).get(entityId);
+        }
+        // the entities without an alias get their placeholder cached
+        for (final var entityId : List.of(contractId, tokenId, receiverId)) {
+            verify(evmAddressCache).put(entityId, DomainUtils.trim(DomainUtils.toEvmAddress(entityId)));
+        }
+        verifyNoMoreInteractions(evmAddressCache);
+        assertThat(recordFile.getReceiptsRoot()).hasSize(32).isNotEqualTo(new byte[32]);
+    }
+
+    @Test
+    void receiptsRootLoadsEntityWithoutAliasOnce() {
+        // given
+        when(dateRangeCalculator.getFilter(parserProperties.getStreamType())).thenReturn(DateRangeFilter.all());
+        when(entityProperties.getPersist().isContractResults()).thenReturn(true);
+
+        final var contractId = domainBuilder.entityId();
+        final var cached = new HashMap<EntityId, byte[]>();
+        when(evmAddressCache.get(any())).thenAnswer(invocation -> cached.get(invocation.getArgument(0)));
+        doAnswer(invocation -> cached.put(invocation.getArgument(0), invocation.getArgument(1)))
+                .when(evmAddressCache)
+                .put(any(), any());
+        doAnswer(invocation -> {
+                    parserContext.add(contractLog(invocation.getArgument(0), contractId));
+                    return null;
+                })
+                .when(recordItemListener)
+                .onItem(any());
+
+        // when every file has a log of the same contract, which has no alias
+        final int files = 10;
+        for (int i = 0; i < files; i++) {
+            final long timestamp = count += 10;
+            final var contractCallItem = contractCall(contractFunctionResult(1000L, new byte[] {1}), timestamp, 0);
+            parser.parse(getStreamFile(List.of(contractCallItem), timestamp));
+        }
+
+        // then it's looked up once per file, but missed, which loads it from the database, only in the first file
+        verify(evmAddressCache, times(files)).get(contractId);
+        verify(evmAddressCache).put(contractId, DomainUtils.trim(DomainUtils.toEvmAddress(contractId)));
+    }
+
     private ContractID contractId() {
         return ContractID.newBuilder().setContractNum(999).build();
+    }
+
+    private ContractLog contractLog(final RecordItem recordItem, final EntityId contractId) {
+        return domainBuilder
+                .contractLog()
+                .customize(c -> c.contractId(contractId)
+                        .consensusTimestamp(recordItem.getConsensusTimestamp())
+                        .transactionIndex(recordItem.getEvmTransactionIndex()))
+                .get();
     }
 
     private RecordItem hookContractCall(
