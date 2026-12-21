@@ -79,7 +79,13 @@ spec:
         initialDiskSize: 75GB
       init:
         disk:
+          coordinator:
+            provisionedIops: 4000
+            provisionedThroughput: 140
           type: hyperdisk-balanced
+          worker:
+            provisionedIops: 4000
+            provisionedThroughput: 140
         diskPrefix: staging-lg
       worker:
         initialDiskSize: 100GB
