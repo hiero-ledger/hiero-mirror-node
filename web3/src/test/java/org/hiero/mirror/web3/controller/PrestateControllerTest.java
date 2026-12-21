@@ -242,7 +242,9 @@ final class PrestateControllerTest extends Web3IntegrationTest {
                 "identity",
                 "br",
                 "",
-                "*",
+                ";",
+                "*;q=0",
+                "gzip;q=0, *",
                 "x-gzip",
                 "gzip;q=0",
                 "gzip;q=0.0",
@@ -282,7 +284,18 @@ final class PrestateControllerTest extends Web3IntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"gzip", "GZIP", "gzip, deflate, br", "br;q=1.0, gzip;q=0.8", "gzip; q=0.001", "gzip;q=1"})
+    @ValueSource(
+            strings = {
+                "gzip",
+                "GZIP",
+                "gzip, deflate, br",
+                "br;q=1.0, gzip;q=0.8",
+                "gzip; q=0.001",
+                "gzip;q=1",
+                "*",
+                "br, *;q=0.5",
+                "*;q=0, gzip"
+            })
     void acceptsWhenAcceptEncodingIncludesGzip(final String acceptEncoding) throws Exception {
         final var transactionIdOrHash = persistTransaction(TransactionProviderEnum.CONTRACT_CALL);
         final String param = switch (transactionIdOrHash) {

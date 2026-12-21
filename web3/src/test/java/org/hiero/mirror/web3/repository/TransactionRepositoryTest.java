@@ -13,14 +13,17 @@ import static org.hiero.mirror.web3.utils.Constants.MAX_SCHEDULED_TRANSACTION_CO
 import static org.hiero.mirror.web3.utils.Constants.MAX_TRANSACTION_CONSENSUS_TIMESTAMP_RANGE_NS;
 
 import com.hederahashgraph.api.proto.java.ResponseCodeEnum;
+import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.CommonProperties;
 import org.hiero.mirror.common.domain.entity.EntityId;
+import org.hiero.mirror.common.domain.transaction.ErrataType;
 import org.hiero.mirror.common.domain.transaction.RecordItem;
 import org.hiero.mirror.common.domain.transaction.Transaction;
 import org.hiero.mirror.web3.Web3IntegrationTest;
 import org.hiero.mirror.web3.repository.projections.ChildCryptoCreate;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 @RequiredArgsConstructor
@@ -326,6 +329,66 @@ class TransactionRepositoryTest extends Web3IntegrationTest {
                 .isEmpty();
     }
 
+    @Test
+    void findChildCryptoCreatesReturnsPrecedingChildrenOfParent() {
+        final var parentConsensusTimestamp = domainBuilder.timestamp();
+        final var fromConsensusTimestamp = parentConsensusTimestamp - 4L;
+        final var toConsensusTimestamp = parentConsensusTimestamp + 50L;
+        final var payerAccountId = domainBuilder.entityId();
+        final var validStartNs = domainBuilder.timestamp();
+        final var unlinkedAccountId = domainBuilder.entityId();
+        final var linkedAccountId = domainBuilder.entityId();
+        final var followingAccountId = domainBuilder.entityId();
+        domainBuilder
+                .transaction()
+                .customize(transaction -> transaction
+                        .consensusTimestamp(parentConsensusTimestamp)
+                        .nonce(0)
+                        .parentConsensusTimestamp(null)
+                        .payerAccountId(payerAccountId)
+                        .validStartNs(validStartNs))
+                .persist();
+
+        // A preceding child that shares the parent's transaction ID but does not reference it
+        persistPrecedingCryptoCreate(
+                unlinkedAccountId, payerAccountId, parentConsensusTimestamp - 1L, null, validStartNs, 1);
+        // A preceding child that references the parent
+        persistPrecedingCryptoCreate(
+                linkedAccountId,
+                payerAccountId,
+                parentConsensusTimestamp - 2L,
+                parentConsensusTimestamp,
+                domainBuilder.timestamp(),
+                2);
+        persistCryptoCreateChild(
+                followingAccountId,
+                payerAccountId,
+                parentConsensusTimestamp + 1L,
+                parentConsensusTimestamp,
+                ResponseCodeEnum.SUCCESS);
+        // A user transaction of the same payer with another valid start
+        persistPrecedingCryptoCreate(
+                domainBuilder.entityId(),
+                payerAccountId,
+                parentConsensusTimestamp - 3L,
+                null,
+                domainBuilder.timestamp(),
+                1);
+        // A user transaction of the same payer and valid start, e.g. a duplicate, is not a child
+        persistPrecedingCryptoCreate(
+                domainBuilder.entityId(), payerAccountId, fromConsensusTimestamp, null, validStartNs, 0);
+        // A preceding child outside the window
+        persistPrecedingCryptoCreate(
+                domainBuilder.entityId(), payerAccountId, fromConsensusTimestamp - 1L, null, validStartNs, 3);
+
+        assertThat(transactionRepository.findChildCryptoCreates(
+                        parentConsensusTimestamp, fromConsensusTimestamp, toConsensusTimestamp, payerAccountId))
+                .containsExactlyInAnyOrder(
+                        new ChildCryptoCreate(unlinkedAccountId, parentConsensusTimestamp - 1L),
+                        new ChildCryptoCreate(linkedAccountId, parentConsensusTimestamp - 2L),
+                        new ChildCryptoCreate(followingAccountId, parentConsensusTimestamp + 1L));
+    }
+
     private Optional<Transaction> findByTransactionId(
             final long payerAccountId, final long validStartNs, final long consensusTimestampEnd) {
         return transactionRepository.findByTransactionId(
@@ -359,6 +422,44 @@ class TransactionRepositoryTest extends Web3IntegrationTest {
                 .persist();
     }
 
+    @Test
+    void findFeeRecipientsReturnsFeeAndNodeAccountsWithTransfers() {
+        final var payer = domainBuilder.entityId();
+        final var nodeAccount = domainBuilder.entityId();
+        final var feeAccount = domainBuilder.entityId();
+        final var idleFeeAccount = domainBuilder.entityId();
+        final var otherAccount = domainBuilder.entityId();
+        final var transaction = domainBuilder
+                .transaction()
+                .customize(t -> t.payerAccountId(payer).nodeAccountId(nodeAccount))
+                .persist();
+        final long consensusTimestamp = transaction.getConsensusTimestamp();
+        persistTransfer(nodeAccount, payer, consensusTimestamp, null);
+        persistTransfer(feeAccount, payer, consensusTimestamp, null);
+        persistTransfer(feeAccount, payer, consensusTimestamp + 1, null);
+        persistTransfer(otherAccount, payer, consensusTimestamp, null);
+        // The transfers of another payer and the deleted ones are not those of the transaction
+        persistTransfer(idleFeeAccount, domainBuilder.entityId(), consensusTimestamp, null);
+        persistTransfer(idleFeeAccount, payer, consensusTimestamp, ErrataType.DELETE);
+
+        assertThat(transactionRepository.findFeeRecipients(
+                        consensusTimestamp, payer.getId(), List.of(feeAccount.getId(), idleFeeAccount.getId())))
+                .containsExactlyInAnyOrder(nodeAccount.getId(), feeAccount.getId());
+    }
+
+    @Test
+    void findFeeRecipientsWithoutTransactionReturnsOnlyFeeAccounts() {
+        final var payer = domainBuilder.entityId();
+        final var feeAccount = domainBuilder.entityId();
+        final long consensusTimestamp = domainBuilder.timestamp();
+        persistTransfer(feeAccount, payer, consensusTimestamp, null);
+        persistTransfer(domainBuilder.entityId(), payer, consensusTimestamp, null);
+
+        assertThat(transactionRepository.findFeeRecipients(
+                        consensusTimestamp, payer.getId(), List.of(feeAccount.getId())))
+                .containsExactly(feeAccount.getId());
+    }
+
     private static EntityId hookContractEntityId() {
         final var commonProperties = CommonProperties.getInstance();
         return EntityId.of(commonProperties.getShard(), commonProperties.getRealm(), RecordItem.HOOK_CONTRACT_NUM);
@@ -380,6 +481,42 @@ class TransactionRepositoryTest extends Web3IntegrationTest {
                         .payerAccountId(payerAccountId)
                         .result(result.getNumber())
                         .type(CRYPTOCREATEACCOUNT.getProtoId()))
+                .persist();
+    }
+
+    private void persistPrecedingCryptoCreate(
+            final EntityId entityId,
+            final EntityId payerAccountId,
+            final long consensusTimestamp,
+            final @Nullable Long parentConsensusTimestamp,
+            final long validStartNs,
+            final int nonce) {
+        domainBuilder
+                .transaction()
+                .customize(transaction -> transaction
+                        .consensusTimestamp(consensusTimestamp)
+                        .parentConsensusTimestamp(parentConsensusTimestamp)
+                        .entityId(entityId)
+                        .nonce(nonce)
+                        .payerAccountId(payerAccountId)
+                        .result(ResponseCodeEnum.SUCCESS.getNumber())
+                        .type(CRYPTOCREATEACCOUNT.getProtoId())
+                        .validStartNs(validStartNs))
+                .persist();
+    }
+
+    private void persistTransfer(
+            final EntityId accountId,
+            final EntityId payerAccountId,
+            final long consensusTimestamp,
+            final @Nullable ErrataType errata) {
+        domainBuilder
+                .cryptoTransfer()
+                .customize(c -> c.amount(1L)
+                        .consensusTimestamp(consensusTimestamp)
+                        .entityId(accountId.getId())
+                        .errata(errata)
+                        .payerAccountId(payerAccountId))
                 .persist();
     }
 }

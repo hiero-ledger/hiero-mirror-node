@@ -6,10 +6,10 @@ import static org.hiero.mirror.web3.ApiEndpointName.PRESTATE;
 
 import jakarta.inject.Named;
 import lombok.RequiredArgsConstructor;
-import org.hiero.mirror.common.domain.entity.Entity;
 import org.hiero.mirror.rest.model.PrestateResponse;
 import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.controller.PrestateProperties;
+import org.hiero.mirror.web3.repository.projections.PrestateEntity;
 import org.hiero.mirror.web3.service.model.PrestateRequest;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
@@ -18,6 +18,8 @@ import org.jspecify.annotations.Nullable;
 @RequiredArgsConstructor
 @NullMarked
 final class PrestateServiceImpl implements PrestateService {
+
+    private static final long CONTRACT_INITIAL_NONCE = 1L;
 
     private final PrestateBytecodeLoader bytecodeLoader;
     private final PrestateProperties prestateProperties;
@@ -46,7 +48,7 @@ final class PrestateServiceImpl implements PrestateService {
         final var accounts = prestateContext.getAccounts();
         final var request = prestateContext.getPrestateRequest();
         final boolean diffMode = request.diffMode();
-        final var responseBuilder = new PrestateResponseBuilder(diffMode, accounts.size());
+        final var responseBuilder = new PrestateResponseBuilder(request.code(), diffMode, accounts.size());
         if (accounts.isEmpty()) {
             return responseBuilder.build();
         }
@@ -68,7 +70,7 @@ final class PrestateServiceImpl implements PrestateService {
                     responseBuilder.addCreated(
                             postEntity,
                             balance.post(),
-                            prestateContext.postNonce(accountId),
+                            prestateContext.postNonce(accountId, knownNonce(postEntity)),
                             postStorage.get(accountId));
                 }
                 continue;
@@ -76,21 +78,28 @@ final class PrestateServiceImpl implements PrestateService {
 
             final var preEntity = snapshot.preEntities().get(accountId);
             if (preEntity == null) {
+                // An account that does not exist before the transaction, such as the recipient of a lazy create, has
+                // no pre state. In diff mode it is reported as created when the transaction created it.
                 continue;
             }
 
-            // Without diff mode every account reports its pre state, and so does an account the transaction deleted
+            final long knownNonce = knownNonce(preEntity);
+            // Without diff mode every account reports its pre state, unless it was empty, and so does an account the
+            // transaction deleted
             if (!diffMode || deleted) {
                 responseBuilder.addPrestate(
-                        preEntity, balance.pre(), prestateContext.preNonce(accountId), preStorage.get(accountId));
+                        preEntity,
+                        balance.pre(),
+                        prestateContext.preNonce(accountId, knownNonce),
+                        preStorage.get(accountId));
                 continue;
             }
 
             responseBuilder.addModified(
                     preEntity,
                     balance,
-                    prestateContext.preNonce(accountId),
-                    prestateContext.postNonce(accountId),
+                    prestateContext.preNonce(accountId, knownNonce),
+                    prestateContext.postNonce(accountId, knownNonce),
                     preStorage.get(accountId),
                     postStorage.get(accountId));
         }
@@ -104,11 +113,19 @@ final class PrestateServiceImpl implements PrestateService {
     /**
      * Whether the entity state at the transaction's consensus timestamp is a deletion performed by the transaction.
      */
-    private static boolean isDeletedThisTransaction(final @Nullable Entity entity, final long consensusTimestamp) {
-        if (entity == null || !Boolean.TRUE.equals(entity.getDeleted())) {
-            return false;
-        }
-        final var deletedAt = entity.getTimestampLower();
-        return deletedAt != null && deletedAt == consensusTimestamp;
+    private static boolean isDeletedThisTransaction(
+            final @Nullable PrestateEntity entity, final long consensusTimestamp) {
+        return entity != null && entity.deleted() && entity.timestampLower() == consensusTimestamp;
+    }
+
+    /**
+     * The nonce to report for an account the records of the transaction say nothing about. A contract reports the
+     * nonce stored with its state, which is at least one since a contract starts with that nonce. The stored nonce is
+     * not versioned, so for a contract that has created other contracts since the transaction it is the later one. An
+     * account reports zero: its stored nonce moves with every Ethereum transaction it sends, so it says little about
+     * the nonce at the time of the transaction.
+     */
+    private static long knownNonce(final PrestateEntity entity) {
+        return entity.isContract() ? Math.max(CONTRACT_INITIAL_NONCE, entity.ethereumNonce()) : 0L;
     }
 }

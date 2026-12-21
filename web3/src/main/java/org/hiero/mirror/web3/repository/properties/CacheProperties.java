@@ -66,11 +66,13 @@ public class CacheProperties {
 
     /**
      * Cache specification for the prestate tracer's transaction, entity and balance lookups. Each entry is pinned to
-     * an immutable historical transaction but may hold up to the touched-account limit of rows, so the size is kept
-     * small.
+     * an immutable historical transaction but may hold up to the touched-account limit of rows, and the size applies
+     * to each of the caches separately. The initial capacity is pre-sized above the maximum size, for the number of
+     * concurrent misses the endpoint throttle allows rather than for the number of entries, so that misses on unrelated
+     * keys do not queue behind each other's queries.
      */
     @NotBlank
-    private String prestate = "expireAfterWrite=10m,maximumSize=10000,recordStats";
+    private String prestate = "expireAfterWrite=5m,initialCapacity=1000,maximumSize=100,recordStats";
 
     @NotBlank
     private String sharedWritableState = "expireAfterAccess=5m,maximumSize=100000,recordStats";

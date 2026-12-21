@@ -30,7 +30,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.apache.tuweni.bytes.Bytes;
-import org.hiero.mirror.common.domain.contract.ContractStateChange;
+import org.hiero.mirror.common.CommonProperties;
+import org.hiero.mirror.common.domain.SystemEntity;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.web3.common.TransactionHashParameter;
 import org.hiero.mirror.web3.controller.PrestateProperties;
@@ -38,9 +39,11 @@ import org.hiero.mirror.web3.repository.ContractActionRepository;
 import org.hiero.mirror.web3.repository.ContractResultRepository;
 import org.hiero.mirror.web3.repository.ContractStateChangeRepository;
 import org.hiero.mirror.web3.repository.EthereumTransactionRepository;
+import org.hiero.mirror.web3.repository.TransactionRepository;
 import org.hiero.mirror.web3.repository.projections.PrestateAction;
 import org.hiero.mirror.web3.repository.projections.PrestateContractResult;
 import org.hiero.mirror.web3.repository.projections.PrestateEthereumTransaction;
+import org.hiero.mirror.web3.repository.projections.PrestateStateChange;
 import org.hiero.mirror.web3.service.model.PrestateRequest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -49,6 +52,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
@@ -56,6 +60,8 @@ final class TouchedAccountCollectorTest {
 
     private static final long CONSENSUS_TIMESTAMP = 1_000_000L;
     private static final long CONTRACT_ID = 4001L;
+    private static final long NETWORK_ADMIN_FEE_ACCOUNT = 98L;
+    private static final long NODE_ACCOUNT = 3L;
     private static final EntityId CALLER = EntityId.of(1001L);
     private static final EntityId RECIPIENT_ACCOUNT = EntityId.of(1002L);
     private static final EntityId RECIPIENT_CONTRACT = EntityId.of(1003L);
@@ -81,6 +87,12 @@ final class TouchedAccountCollectorTest {
     @Mock
     private EthereumTransactionRepository ethereumTransactionRepository;
 
+    @Spy
+    private SystemEntity systemEntity = new SystemEntity(CommonProperties.getInstance());
+
+    @Mock
+    private TransactionRepository transactionRepository;
+
     @InjectMocks
     private TouchedAccountCollector collector;
 
@@ -89,7 +101,7 @@ final class TouchedAccountCollectorTest {
         stubNoNonceSources();
         stubActions(callAction(OP_CALL, 0));
 
-        final var context = context(true, false);
+        final var context = context(false, false);
         collector.collect(context);
 
         assertThat(context.getAccounts())
@@ -100,9 +112,9 @@ final class TouchedAccountCollectorTest {
     @Test
     void collectIgnoresEmptyActionParticipants() {
         stubNoNonceSources();
-        stubActions(new PrestateAction(EntityId.EMPTY, null, EntityId.EMPTY, OP_CALL.getNumber(), 0));
+        stubActions(new PrestateAction(0L, null, 0L, OP_CALL.getNumber(), 0));
 
-        final var context = context(true, false);
+        final var context = context(false, false);
         collector.collect(context);
 
         assertThat(context.getAccounts()).isEmpty();
@@ -111,14 +123,99 @@ final class TouchedAccountCollectorTest {
     @Test
     void collectStopsWhenAccountCapIsReached() {
         stubNoNonceSources();
-        stubActions(callAction(OP_CALL, 0), new PrestateAction(SENDER, PAYER, null, OP_CALL.getNumber(), 0));
+        stubActions(
+                callAction(OP_CALL, 0),
+                new PrestateAction(SENDER.getId(), PAYER.getId(), null, OP_CALL.getNumber(), 0));
+
+        final var properties = new PrestateProperties();
+        properties.setMaxTouchedAccounts(1);
+        final var context = context(properties, false, false, null);
+        collector.collect(context);
+
+        // The fee accounts go last, so they never take the place of a touched account
+        assertThat(context.getAccounts()).containsExactly(CALLER.getId());
+        verify(transactionRepository, never()).findFeeRecipients(anyLong(), anyLong(), any());
+    }
+
+    @Test
+    void collectInDiffModeAddsPayerBeforeTheAccountCapIsReached() {
+        stubNoNonceSources();
+        stubActions(callAction(OP_CALL, 0));
 
         final var properties = new PrestateProperties();
         properties.setMaxTouchedAccounts(1);
         final var context = context(properties, true, false, null);
         collector.collect(context);
 
-        assertThat(context.getAccounts()).containsExactly(CALLER.getId());
+        // The payer of a relayed Ethereum transaction may take part in no action, but it is charged the fees
+        assertThat(context.getAccounts()).containsExactly(PAYER.getId());
+    }
+
+    @Test
+    void collectInDiffModeAddsPayerWhenContractResultIsMissing() {
+        stubNoActions();
+        stubNoNonceSources();
+
+        final var context = context(true, false);
+        collector.collect(context);
+
+        assertThat(context.getAccounts()).containsExactly(PAYER.getId());
+    }
+
+    @Test
+    void collectWithoutDiffModeAddsPayerOnlyWhenTouched() {
+        stubNoNonceSources();
+        stubActions(callAction(OP_CALL, 0));
+
+        final var context = context(false, false);
+        collector.collect(context);
+
+        assertThat(context.getAccounts()).doesNotContain(PAYER.getId());
+    }
+
+    @Test
+    void collectAddsFeeAccountsThatTakePartInTheTransaction() {
+        stubNoActions();
+        stubNoNonceSources();
+        final var feeAccountIds = List.of(
+                systemEntity.networkAdminFeeAccount().getId(),
+                systemEntity.feeCollectionAccount().getId());
+        when(transactionRepository.findFeeRecipients(CONSENSUS_TIMESTAMP, PAYER.getId(), feeAccountIds))
+                .thenReturn(List.of(NODE_ACCOUNT, NETWORK_ADMIN_FEE_ACCOUNT));
+
+        final var context = context(false, false);
+        collector.collect(context);
+
+        assertThat(context.getAccounts()).containsExactlyInAnyOrder(NODE_ACCOUNT, NETWORK_ADMIN_FEE_ACCOUNT);
+    }
+
+    @Test
+    void collectLooksUpFeeAccountsOfConfiguredShardAndRealm() {
+        stubNoActions();
+        stubNoNonceSources();
+
+        collector.collect(context(false, false));
+
+        verify(transactionRepository)
+                .findFeeRecipients(
+                        CONSENSUS_TIMESTAMP,
+                        PAYER.getId(),
+                        List.of(
+                                systemEntity.networkAdminFeeAccount().getId(),
+                                systemEntity.feeCollectionAccount().getId()));
+    }
+
+    @Test
+    void collectLeavesOutFeeAccountsWithoutTransfers() {
+        stubNoActions();
+        stubNoNonceSources();
+        when(transactionRepository.findFeeRecipients(anyLong(), anyLong(), any()))
+                .thenReturn(List.of());
+
+        final var context = context(false, false);
+        collector.collect(context);
+
+        assertThat(context.getAccounts()).isEmpty();
     }
 
     @ParameterizedTest
@@ -161,7 +258,7 @@ final class TouchedAccountCollectorTest {
     @Test
     void collectDoesNotApplyCreateNonceDeltaWhenCallerIsEmpty() {
         stubNoNonceSources();
-        stubActions(new PrestateAction(EntityId.EMPTY, null, null, OP_CREATE2.getNumber(), 1));
+        stubActions(new PrestateAction(0L, null, null, OP_CREATE2.getNumber(), 1));
 
         final var context = context(false, false);
         collector.collect(context);
@@ -259,13 +356,9 @@ final class TouchedAccountCollectorTest {
         when(contractStateChangeRepository.findModifiedByConsensusTimestamp(CONSENSUS_TIMESTAMP, -1L, new byte[0], 1))
                 .thenReturn(List.of(firstPage));
         when(contractStateChangeRepository.findModifiedByConsensusTimestamp(
-                        CONSENSUS_TIMESTAMP, firstPage.getContractId(), firstPage.getSlot(), 1))
-                .thenReturn(List.of(ContractStateChange.builder()
-                        .contractId(CALLER.getId())
-                        .slot(new byte[] {0x02})
-                        .valueRead(VALUE_READ)
-                        .valueWritten(VALUE_WRITTEN)
-                        .build()));
+                        CONSENSUS_TIMESTAMP, firstPage.contractId(), firstPage.slot(), 1))
+                .thenReturn(
+                        List.of(new PrestateStateChange(CALLER.getId(), new byte[] {0x02}, VALUE_READ, VALUE_WRITTEN)));
 
         final var context = context(properties, true, true, null);
         collector.collect(context);
@@ -285,7 +378,7 @@ final class TouchedAccountCollectorTest {
                 .thenReturn(firstPage);
         final var last = firstPage.getLast();
         when(contractStateChangeRepository.findModifiedByConsensusTimestamp(
-                        CONSENSUS_TIMESTAMP, last.getContractId(), last.getSlot(), 2))
+                        CONSENSUS_TIMESTAMP, last.contractId(), last.slot(), 2))
                 .thenReturn(List.of(stateChange(VALUE_READ, VALUE_WRITTEN)));
 
         final var context = context(properties, true, true, null);
@@ -563,21 +656,21 @@ final class TouchedAccountCollectorTest {
     }
 
     private static PrestateAction callAction(final CallOperationType operationType, final int callDepth) {
-        return new PrestateAction(CALLER, RECIPIENT_ACCOUNT, RECIPIENT_CONTRACT, operationType.getNumber(), callDepth);
+        return new PrestateAction(
+                CALLER.getId(),
+                RECIPIENT_ACCOUNT.getId(),
+                RECIPIENT_CONTRACT.getId(),
+                operationType.getNumber(),
+                callDepth);
     }
 
-    private static ContractStateChange stateChange(final byte[] valueRead, final byte[] valueWritten) {
+    private static PrestateStateChange stateChange(final byte[] valueRead, final byte[] valueWritten) {
         return stateChange(STORAGE_SLOT, valueRead, valueWritten);
     }
 
-    private static ContractStateChange stateChange(
+    private static PrestateStateChange stateChange(
             final byte[] slot, final byte[] valueRead, final byte[] valueWritten) {
-        return ContractStateChange.builder()
-                .contractId(RECIPIENT_CONTRACT.getId())
-                .slot(slot)
-                .valueRead(valueRead)
-                .valueWritten(valueWritten)
-                .build();
+        return new PrestateStateChange(RECIPIENT_CONTRACT.getId(), slot, valueRead, valueWritten);
     }
 
     private static PrestateContractResult contractResult(

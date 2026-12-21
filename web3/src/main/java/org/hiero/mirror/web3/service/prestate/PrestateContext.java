@@ -3,13 +3,13 @@
 package org.hiero.mirror.web3.service.prestate;
 
 import static org.hiero.mirror.common.domain.transaction.TransactionType.ETHEREUMTRANSACTION;
-import static org.hiero.mirror.web3.utils.ByteUtils.wrapToWordSize;
 
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.entity.EntityId;
@@ -26,6 +26,8 @@ import org.jspecify.annotations.Nullable;
 @NullMarked
 final class PrestateContext {
 
+    private static final long NO_CONTRACT = -1L;
+
     private final PrestateProperties prestateProperties;
     private final Set<Long> accounts = new HashSet<>();
     private final Set<Long> createdIds = new HashSet<>();
@@ -40,6 +42,20 @@ final class PrestateContext {
     // Keyed by contract ID; the slot maps are sorted so the serialized storage is ordered by slot.
     private final Map<Long, Map<String, String>> preStorageByContract = new HashMap<>();
     private final Map<Long, Map<String, String>> postStorageByContract = new HashMap<>();
+
+    @Getter(AccessLevel.NONE)
+    private final HexEncoder hexEncoder = new HexEncoder();
+
+    // State changes arrive grouped by contract, so the storage of the last contract is kept at hand instead of being
+    // looked up, with a boxed contract ID, for every slot.
+    @Getter(AccessLevel.NONE)
+    private long storageContractId = NO_CONTRACT;
+
+    @Getter(AccessLevel.NONE)
+    private @Nullable Map<String, String> preStorage;
+
+    @Getter(AccessLevel.NONE)
+    private @Nullable Map<String, String> postStorage;
 
     /**
      * The transaction type when it is known, or null when the transaction was resolved by hash and its type is unknown.
@@ -65,7 +81,14 @@ final class PrestateContext {
     }
 
     public void addAccount(final long accountId) {
-        if (accountId == 0L) {
+        addAccount(Long.valueOf(accountId));
+    }
+
+    /**
+     * Adds an account by its already boxed ID, which is kept as is instead of being boxed again.
+     */
+    public void addAccount(@Nullable final Long accountId) {
+        if (accountId == null || accountId == 0L) {
             return;
         }
         if (isFull()) {
@@ -94,15 +117,32 @@ final class PrestateContext {
         postNonces.put(accountId, nonce);
     }
 
-    long postNonce(final long accountId) {
-        return postNonces.getOrDefault(accountId, 0L);
+    /**
+     * The nonce of the account right after the transaction as the records of the transaction report it, or zero when
+     * they say nothing about the account. Like the other lookups by account, it takes the boxed ID the caller already
+     * holds, so that the lookup does not box it again.
+     */
+    long postNonce(final Long accountId) {
+        return postNonce(accountId, 0L);
     }
 
-    // We have track only for the nonce values based on the transaction result related information in DB (e.g. contract
-    // result, ethereum transaction, authorization lists). These values are used as a starting point and we deduct the
-    // nonce backwards to the pre-transaction values based on the account actions during the transaction replay
-    long preNonce(final long accountId) {
-        return Math.max(0L, postNonce(accountId) - nonceDeltas.getOrDefault(accountId, 0L));
+    /**
+     * The nonce of the account right after the transaction: the one the records of the transaction report (contract
+     * result, Ethereum transaction, authorization list) or else the given nonce, which is what the caller otherwise
+     * knows of the account.
+     */
+    long postNonce(final Long accountId, final long knownNonce) {
+        final var nonce = postNonces.get(accountId);
+        return nonce != null ? nonce : knownNonce;
+    }
+
+    /**
+     * The nonce of the account right before the transaction. The mirror node keeps no history of nonces, so it is
+     * worked out backwards from the nonce after the transaction by taking off the increments that the actions of the
+     * transaction account for.
+     */
+    long preNonce(final Long accountId, final long knownNonce) {
+        return Math.max(0L, postNonce(accountId, knownNonce) - nonceDeltas.getOrDefault(accountId, 0L));
     }
 
     /**
@@ -122,20 +162,30 @@ final class PrestateContext {
             return;
         }
 
-        final var slotKey = wrapToWordSize(slot);
+        if (contractId != storageContractId) {
+            storageContractId = contractId;
+            preStorage = preStorageByContract.get(contractId);
+            postStorage = postStorageByContract.get(contractId);
+        }
+
+        final var slotKey = hexEncoder.word(slot);
         if (valueRead != null) {
-            putStorageSlot(preStorageByContract, contractId, slotKey, wrapToWordSize(valueRead));
+            var storage = preStorage;
+            if (storage == null) {
+                storage = new TreeMap<>();
+                preStorage = storage;
+                preStorageByContract.put(contractId, storage);
+            }
+            storage.put(slotKey, hexEncoder.word(valueRead));
         }
         if (postValue != null) {
-            putStorageSlot(postStorageByContract, contractId, slotKey, wrapToWordSize(postValue));
+            var storage = postStorage;
+            if (storage == null) {
+                storage = new TreeMap<>();
+                postStorage = storage;
+                postStorageByContract.put(contractId, storage);
+            }
+            storage.put(slotKey, hexEncoder.word(postValue));
         }
-    }
-
-    private static void putStorageSlot(
-            final Map<Long, Map<String, String>> storageByContract,
-            final long contractId,
-            final String slot,
-            final String value) {
-        storageByContract.computeIfAbsent(contractId, id -> new TreeMap<>()).put(slot, value);
     }
 }

@@ -13,6 +13,7 @@ import com.hedera.node.app.hapi.utils.sysfiles.domain.throttling.ThrottleGroup;
 import com.swirlds.config.api.ConfigData;
 import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.common.TransactionIdOrHashParameter;
+import org.hiero.mirror.web3.repository.projections.ContractBytecode;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
 import org.hiero.mirror.web3.viewmodel.ContractCallResponse;
@@ -70,7 +71,8 @@ final class RuntimeHintsConfiguration {
                     SimulateRequest.class.getName(),
                     StateOverride.class.getName(),
                     StorageEntry.class.getName(),
-                    TransactionIdOrHashParameter.class.getName());
+                    TransactionIdOrHashParameter.class.getName(),
+                    ContractBytecode.class.getName());
 
             registerResourcePatterns(
                     hints,

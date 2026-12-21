@@ -13,10 +13,54 @@ import org.springframework.web.client.HttpClientErrorException;
 @UtilityClass
 final class GzipEncoding {
 
+    static final String GZIP = "gzip";
     static final String MISSING_GZIP_HEADER_MESSAGE = "Accept-Encoding: gzip header is required";
 
-    private static final String GZIP = "gzip";
     private static final String QUALITY_PREFIX = "q=";
+    private static final String WILDCARD = "*";
+
+    /**
+     * Whether the header accepts the {@code gzip} coding: it lists it without a zero quality value such as
+     * {@code gzip;q=0}, which explicitly refuses it, or it does not list it at all but accepts any coding with
+     * {@code *}.
+     */
+    static boolean acceptsGzip(@Nullable final String acceptEncodingHeader) {
+        if (acceptEncodingHeader == null) {
+            return false;
+        }
+
+        boolean gzipListed = false;
+        boolean wildcard = false;
+        for (final var coding : acceptEncodingHeader.split(",")) {
+            // A negative limit keeps empty fields, so that a coding with only a delimiter, such as ";", still has a
+            // name to look at
+            final var parts = coding.split(";", -1);
+            final var name = parts[0].trim();
+            if (GZIP.equalsIgnoreCase(name)) {
+                if (hasPositiveQuality(parts)) {
+                    return true;
+                }
+                gzipListed = true;
+            } else if (WILDCARD.equals(name)) {
+                wildcard = hasPositiveQuality(parts);
+            }
+        }
+
+        // The wildcard only stands for the codings the header does not list
+        return wildcard && !gzipListed;
+    }
+
+    /**
+     * Whether the header names the {@code gzip} coding, with any quality value.
+     */
+    static boolean listsGzip(final String acceptEncodingHeader) {
+        for (final var coding : acceptEncodingHeader.split(",")) {
+            if (GZIP.equalsIgnoreCase(coding.split(";", -1)[0].trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     static void validate(@Nullable final String acceptEncodingHeader) {
         if (acceptsGzip(acceptEncodingHeader)) {
@@ -30,25 +74,6 @@ final class GzipEncoding {
                 null,
                 null,
                 null);
-    }
-
-    /**
-     * Whether the header lists the {@code gzip} coding as acceptable, i.e. without a zero quality value such as
-     * {@code gzip;q=0}, which explicitly refuses it.
-     */
-    private static boolean acceptsGzip(@Nullable final String acceptEncodingHeader) {
-        if (acceptEncodingHeader == null) {
-            return false;
-        }
-
-        for (final var coding : acceptEncodingHeader.split(",")) {
-            final var parts = coding.split(";");
-            if (GZIP.equalsIgnoreCase(parts[0].trim()) && hasPositiveQuality(parts)) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /**

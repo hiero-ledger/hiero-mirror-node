@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.entry;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.hiero.mirror.common.domain.transaction.TransactionType.CONTRACTCALL;
 import static org.hiero.mirror.common.domain.transaction.TransactionType.CRYPTOCREATEACCOUNT;
 import static org.hiero.mirror.common.util.DomainUtils.EMPTY_BYTE_ARRAY;
 import static org.hiero.mirror.common.util.DomainUtils.bytesToHex;
@@ -56,6 +57,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.cache.Cache;
 import org.springframework.cache.CacheManager;
@@ -420,6 +422,84 @@ final class PrestateServiceTest extends Web3IntegrationTest {
     }
 
     @Test
+    void callWithDiffEmitsFeeDebitOfRelayerOfEthereumTransaction() {
+        // The relayer pays the fees of an Ethereum transaction signed by another account and takes part in no action
+        final var relayerId = domainBuilder.entityId();
+        final var senderId = domainBuilder.entityId();
+        final var contractId = domainBuilder.entityId();
+        final var createdTimestamp = domainBuilder.timestamp();
+        final var consensusTimestamp = createdTimestamp + 100;
+        final var hash = domainBuilder.bytes(32);
+
+        persistBareEntity(relayerId, EntityType.ACCOUNT, 0L, createdTimestamp);
+        persistBareEntity(senderId, EntityType.ACCOUNT, 10L, createdTimestamp);
+        persistBareEntity(contractId, EntityType.CONTRACT, 1L, createdTimestamp);
+        persistTreasuryBalance(createdTimestamp);
+        persistAccountBalance(relayerId, createdTimestamp, 100L);
+        persistAccountBalance(senderId, createdTimestamp, 50L);
+        persistEthereumCall(hash, consensusTimestamp, relayerId, senderId, contractId, 9L, new byte[0], List.of());
+        persistCallAction(
+                consensusTimestamp,
+                relayerId,
+                senderId,
+                EntityType.ACCOUNT,
+                contractId,
+                0L,
+                CallOperationType.OP_CALL,
+                0);
+        persistCryptoTransfer(relayerId, consensusTimestamp, -7L, relayerId);
+
+        final var response = prestateService.processPrestateCall(createRequest(hash, true, false, false));
+
+        final var relayerAddress = toLongZeroAddress(relayerId);
+        assertThat(response.getPre())
+                .filteredOn(t -> relayerAddress.equals(t.getAddress()))
+                .singleElement()
+                .returns(100L, PrestateAccountTrace::getBalance);
+        assertThat(response.getPost())
+                .filteredOn(t -> relayerAddress.equals(t.getAddress()))
+                .singleElement()
+                .returns(93L, PrestateAccountTrace::getBalance);
+    }
+
+    @Test
+    void callWithDiffDiscoversChildCreatesWithoutActionsOrContractResult() {
+        final var payerId = domainBuilder.entityId();
+        final var contractId = domainBuilder.entityId();
+        final var accountId = domainBuilder.entityId();
+        final var createdTimestamp = domainBuilder.timestamp();
+        final var consensusTimestamp = createdTimestamp + 100;
+        final var accountCreateTimestamp = consensusTimestamp + 1L;
+        final var hash = domainBuilder.bytes(32);
+
+        persistBareEntity(payerId, EntityType.ACCOUNT, 0L, createdTimestamp);
+        persistBareEntity(accountId, EntityType.ACCOUNT, 0L, accountCreateTimestamp);
+        persistTreasuryBalance(createdTimestamp);
+        persistAccountBalance(payerId, createdTimestamp, 100L);
+        persistContractTransactionHash(hash, consensusTimestamp, payerId, contractId);
+        domainBuilder
+                .transaction()
+                .customize(t -> t.consensusTimestamp(accountCreateTimestamp)
+                        .parentConsensusTimestamp(consensusTimestamp)
+                        .entityId(accountId)
+                        .nonce(1)
+                        .payerAccountId(payerId)
+                        .type(CRYPTOCREATEACCOUNT.getProtoId())
+                        .result(ResponseCodeEnum.SUCCESS_VALUE))
+                .persist();
+        persistCryptoTransfer(payerId, consensusTimestamp, -7L, payerId);
+        persistCryptoTransfer(accountId, accountCreateTimestamp, 30L, payerId);
+
+        final var response = prestateService.processPrestateCall(createRequest(hash, true, false, false));
+
+        // Only the payer is touched before the child records are looked up, which is enough to look them up
+        assertThat(response.getPost())
+                .extracting(PrestateAccountTrace::getAddress, PrestateAccountTrace::getBalance)
+                .containsExactlyInAnyOrder(
+                        tuple(toLongZeroAddress(payerId), 93L), tuple(toLongZeroAddress(accountId), 30L));
+    }
+
+    @Test
     void callWithDiffEnabledDetectsOnlyNonceChange() {
         final var senderId = domainBuilder.entityId();
         final var contractId = domainBuilder.entityId();
@@ -569,7 +649,7 @@ final class PrestateServiceTest extends Web3IntegrationTest {
     }
 
     @Test
-    void callWithDiffEnabledDoesNotInferInnerCreateNonceFromEntity() {
+    void callWithDiffEnabledInfersInnerCreateNonceFromEntity() {
         final var callerId = domainBuilder.entityId();
         final var createdContractId = domainBuilder.entityId();
         final var payerId = domainBuilder.entityId();
@@ -593,8 +673,16 @@ final class PrestateServiceTest extends Web3IntegrationTest {
 
         final var response = prestateService.processPrestateCall(createRequest(hash, true, false, false));
 
-        assertThat(response.getPre()).isEmpty();
-        assertThat(response.getPost()).isEmpty();
+        // The records of the transaction hold no nonce of the creator, so its stored nonce is the one after the create
+        final var callerAddress = toLongZeroAddress(callerId);
+        assertThat(response.getPre())
+                .singleElement()
+                .returns(callerAddress, PrestateAccountTrace::getAddress)
+                .returns(7L, PrestateAccountTrace::getNonce);
+        assertThat(response.getPost())
+                .singleElement()
+                .returns(callerAddress, PrestateAccountTrace::getAddress)
+                .returns(8L, PrestateAccountTrace::getNonce);
     }
 
     @Test
@@ -1026,7 +1114,7 @@ final class PrestateServiceTest extends Web3IntegrationTest {
         assertThat(response.getPre()).hasSize(1);
         assertThat(response.getPre().getFirst().getAddress()).isEqualTo(toLongZeroAddress(fixture.contractId()));
         assertThat(response.getPre().getFirst().getBalance()).isEqualTo(50L);
-        assertThat(response.getPre().getFirst().getNonce()).isEqualTo(0L);
+        assertThat(response.getPre().getFirst().getNonce()).isEqualTo(3L);
         assertThat(response.getPre().getFirst().getCode()).isNull();
         assertThat(response.getPre().getFirst().getStorage()).isNullOrEmpty();
     }
@@ -1206,7 +1294,7 @@ final class PrestateServiceTest extends Web3IntegrationTest {
     }
 
     @Test
-    void callWithoutDiffDoesNotQueryChildRecords() {
+    void callWithoutDiffLeavesOutAccountCreatedByFollowingChild() {
         final var fixture = persistFollowingCreateFixture();
 
         final var response = prestateService.processPrestateCall(createRequest(fixture.hash(), false, false, false));
@@ -1215,8 +1303,280 @@ final class PrestateServiceTest extends Web3IntegrationTest {
         assertThat(response.getPre())
                 .extracting(PrestateAccountTrace::getAddress)
                 .doesNotContain(hollowAddress);
+        // The child records are looked up in both modes, for the accounts created by preceding child records
         assertThat(childCreatesCacheEntry(fixture.consensusTimestamp(), fixture.payerId()))
-                .isNull();
+                .isNotNull();
+    }
+
+    @Test
+    void callWithoutDiffLeavesOutAccountCreatedByPrecedingChild() {
+        final var fixture = persistPrecedingCreateFixture();
+
+        final var response = prestateService.processPrestateCall(createRequest(fixture.hash(), false, false, false));
+
+        // The hollow account already exists at the pre state timestamp, but the transaction created it
+        assertThat(response.getPre())
+                .extracting(PrestateAccountTrace::getAddress)
+                .contains(toLongZeroAddress(fixture.payerId()))
+                .doesNotContain(toLongZeroAddress(fixture.accountId()));
+    }
+
+    @Test
+    void callWithDiffEmitsAccountCreatedByPrecedingChildAsCreated() {
+        final var fixture = persistPrecedingCreateFixture();
+
+        final var response = prestateService.processPrestateCall(createRequest(fixture.hash(), true, false, false));
+
+        final var hollowAddress = toLongZeroAddress(fixture.accountId());
+        assertThat(response.getPre())
+                .extracting(PrestateAccountTrace::getAddress)
+                .doesNotContain(hollowAddress);
+        assertThat(response.getPost())
+                .filteredOn(t -> hollowAddress.equals(t.getAddress()))
+                .singleElement()
+                .returns(0L, PrestateAccountTrace::getNonce)
+                .returns(30L, PrestateAccountTrace::getBalance);
+    }
+
+    @Test
+    void callWithoutDiffLeavesOutAccountCreatedByTransaction() {
+        // As in Geth and Reth, a recipient that does not exist before the transaction has no pre state
+        final var payerId = domainBuilder.entityId();
+        final var contractId = domainBuilder.entityId();
+        final var hollowAccountId = domainBuilder.entityId();
+        final var hollowEvmAddress = domainBuilder.evmAddress();
+        final var createdTimestamp = domainBuilder.timestamp();
+        final var consensusTimestamp = createdTimestamp + 100;
+        final var accountCreateTimestamp = consensusTimestamp + 2L;
+        final var hash = domainBuilder.bytes(32);
+
+        persistBareEntity(payerId, EntityType.ACCOUNT, 0L, createdTimestamp);
+        persistBareEntity(contractId, EntityType.CONTRACT, 1L, createdTimestamp);
+        persistBareEntity(hollowAccountId, EntityType.ACCOUNT, 0L, accountCreateTimestamp, hollowEvmAddress);
+        persistTreasuryBalance(createdTimestamp);
+        persistContractTransactionHash(hash, consensusTimestamp, payerId, contractId);
+        domainBuilder
+                .contractAction()
+                .customize(a -> a.consensusTimestamp(consensusTimestamp)
+                        .payerAccountId(payerId)
+                        .caller(contractId)
+                        .callerType(EntityType.CONTRACT)
+                        .recipientAccount(hollowAccountId)
+                        .recipientContract(null)
+                        .value(30L)
+                        .index(0))
+                .persist();
+        persistCryptoTransfer(hollowAccountId, accountCreateTimestamp, 30L);
+
+        final var response = prestateService.processPrestateCall(createRequest(hash, false, true, true));
+
+        // The payer exists, but is empty before the transaction, so it is left out as well
+        assertThat(response.getPre())
+                .extracting(PrestateAccountTrace::getAddress)
+                .containsExactly(toLongZeroAddress(contractId));
+        assertThat(response.getPost()).isNullOrEmpty();
+    }
+
+    @Test
+    void callLeavesOutPreStateOfAccountThatWasEmptyBeforeTheTransaction() {
+        // Geth reports no pre state for an account with no balance, nonce or code, even though on Hiero it exists
+        final var payerId = domainBuilder.entityId();
+        final var contractId = domainBuilder.entityId();
+        final var emptyAccountId = domainBuilder.entityId();
+        final var fundedAccountId = domainBuilder.entityId();
+        final var createdTimestamp = domainBuilder.timestamp();
+        final var consensusTimestamp = createdTimestamp + 100;
+        final var hash = domainBuilder.bytes(32);
+
+        persistBareEntity(payerId, EntityType.ACCOUNT, 0L, createdTimestamp);
+        persistBareEntity(contractId, EntityType.CONTRACT, 1L, createdTimestamp);
+        persistBareEntity(emptyAccountId, EntityType.ACCOUNT, 0L, createdTimestamp);
+        persistBareEntity(fundedAccountId, EntityType.ACCOUNT, 0L, createdTimestamp);
+        persistTreasuryBalance(createdTimestamp);
+        persistAccountBalance(fundedAccountId, createdTimestamp, 10L);
+        persistContractTransactionHash(hash, consensusTimestamp, payerId, contractId);
+        persistValueTransferAction(consensusTimestamp, payerId, contractId, emptyAccountId, 30L, 0);
+        persistValueTransferAction(consensusTimestamp, payerId, contractId, fundedAccountId, 5L, 1);
+        persistCryptoTransfer(emptyAccountId, consensusTimestamp, 30L);
+        persistCryptoTransfer(fundedAccountId, consensusTimestamp, 5L);
+
+        final var response = prestateService.processPrestateCall(createRequest(hash, false, false, false));
+
+        assertThat(response.getPre())
+                .extracting(PrestateAccountTrace::getAddress)
+                .containsExactlyInAnyOrder(toLongZeroAddress(contractId), toLongZeroAddress(fundedAccountId));
+
+        // In diff mode the account that was empty only reports the post state it changed to
+        final var diffResponse = prestateService.processPrestateCall(createRequest(hash, true, false, false));
+
+        assertThat(diffResponse.getPre())
+                .extracting(PrestateAccountTrace::getAddress, PrestateAccountTrace::getBalance)
+                .containsExactly(tuple(toLongZeroAddress(fundedAccountId), 10L));
+        assertThat(diffResponse.getPost())
+                .extracting(PrestateAccountTrace::getAddress, PrestateAccountTrace::getBalance)
+                .containsExactlyInAnyOrder(
+                        tuple(toLongZeroAddress(emptyAccountId), 30L), tuple(toLongZeroAddress(fundedAccountId), 15L));
+    }
+
+    @Test
+    void callReportsStoredNonceOfContractsAndOneWhenNoneIsStored() {
+        // Every contract has a nonce of at least one, and that of a contract that created others is higher
+        final var payerId = domainBuilder.entityId();
+        final var factoryId = domainBuilder.entityId();
+        final var contractId = domainBuilder.entityId();
+        final var createdTimestamp = domainBuilder.timestamp();
+        final var consensusTimestamp = createdTimestamp + 100;
+        final var hash = domainBuilder.bytes(32);
+
+        persistBareEntity(payerId, EntityType.ACCOUNT, 9L, createdTimestamp);
+        persistBareEntity(factoryId, EntityType.CONTRACT, 2359L, createdTimestamp);
+        persistBareEntity(contractId, EntityType.CONTRACT, 0L, createdTimestamp);
+        persistTreasuryBalance(createdTimestamp);
+        // A balance, so that the payer is not an empty account, which would be left out of the pre state
+        persistAccountBalance(payerId, createdTimestamp, 100L);
+        persistContractTransactionHash(hash, consensusTimestamp, payerId, factoryId);
+        domainBuilder
+                .contractAction()
+                .customize(a -> a.consensusTimestamp(consensusTimestamp)
+                        .payerAccountId(payerId)
+                        .caller(factoryId)
+                        .callerType(EntityType.CONTRACT)
+                        .recipientAccount(payerId)
+                        .recipientContract(contractId)
+                        .value(0L)
+                        .index(0))
+                .persist();
+
+        final var response = prestateService.processPrestateCall(createRequest(hash, false, false, false));
+
+        // The stored nonce of an account is that of a later time, so it is only taken from the transaction itself
+        assertThat(response.getPre())
+                .extracting(PrestateAccountTrace::getAddress, PrestateAccountTrace::getNonce)
+                .containsExactlyInAnyOrder(
+                        tuple(toLongZeroAddress(payerId), 0L),
+                        tuple(toLongZeroAddress(factoryId), 2359L),
+                        tuple(toLongZeroAddress(contractId), 1L));
+
+        final var diffResponse = prestateService.processPrestateCall(createRequest(hash, true, false, false));
+
+        assertThat(diffResponse.getPre()).isEmpty();
+        assertThat(diffResponse.getPost()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void callLeavesOutCalledToken(final boolean diffMode) {
+        final var payerId = domainBuilder.entityId();
+        final var tokenId = domainBuilder.entityId();
+        final var createdTimestamp = domainBuilder.timestamp();
+        final var consensusTimestamp = createdTimestamp + 100;
+        final var hash = domainBuilder.bytes(32);
+
+        persistBareEntity(payerId, EntityType.ACCOUNT, 0L, createdTimestamp);
+        persistBareEntity(tokenId, EntityType.TOKEN, 0L, createdTimestamp);
+        persistTreasuryBalance(createdTimestamp);
+        persistContractTransactionHash(hash, consensusTimestamp, payerId, tokenId);
+        persistCallAction(
+                consensusTimestamp, payerId, payerId, EntityType.ACCOUNT, tokenId, 0L, CallOperationType.OP_CALL, 0);
+
+        final var response = prestateService.processPrestateCall(createRequest(hash, diffMode, true, true));
+
+        final var tokenAddress = toLongZeroAddress(tokenId);
+        assertThat(response.getPre())
+                .extracting(PrestateAccountTrace::getAddress)
+                .doesNotContain(tokenAddress);
+        assertThat(response.getPost())
+                .extracting(PrestateAccountTrace::getAddress)
+                .doesNotContain(tokenAddress);
+    }
+
+    @Test
+    void callIncludesFeeCollectionAccountWithTransfer() {
+        // The accounts that collect the fees of a transaction are what the coinbase is to a trace of Geth
+        final var fixture = persistContractFixture(null);
+        final var feeCollectorId = systemEntity.feeCollectionAccount();
+        persistBareEntity(feeCollectorId, EntityType.ACCOUNT, 0L, fixture.createdTimestamp());
+        persistTreasuryBalance(fixture.createdTimestamp());
+        persistAccountBalance(feeCollectorId, fixture.createdTimestamp(), 1_000L);
+        persistCryptoTransfer(feeCollectorId, fixture.consensusTimestamp(), 7L, fixture.payerId());
+
+        final var response = prestateService.processPrestateCall(createRequest(fixture.hash(), false, false, false));
+
+        final var feeCollectorAddress = toLongZeroAddress(feeCollectorId);
+        assertThat(response.getPre())
+                .filteredOn(t -> feeCollectorAddress.equals(t.getAddress()))
+                .singleElement()
+                .returns(1_000L, PrestateAccountTrace::getBalance)
+                .returns(0L, PrestateAccountTrace::getNonce);
+
+        final var diffResponse = prestateService.processPrestateCall(createRequest(fixture.hash(), true, false, false));
+
+        assertThat(diffResponse.getPre())
+                .singleElement()
+                .returns(feeCollectorAddress, PrestateAccountTrace::getAddress)
+                .returns(1_000L, PrestateAccountTrace::getBalance);
+        assertThat(diffResponse.getPost())
+                .singleElement()
+                .returns(feeCollectorAddress, PrestateAccountTrace::getAddress)
+                .returns(1_007L, PrestateAccountTrace::getBalance);
+    }
+
+    @Test
+    void callIncludesNodeAndNetworkAdminFeeAccountsWithTransfers() {
+        // Before HIP-1259 the fees went to the node account and 0.0.98 rather than to the fee collection account
+        final var fixture = persistContractFixture(null);
+        final var nodeAccountId = domainBuilder.entityId();
+        final var networkAdminFeeAccountId = systemEntity.networkAdminFeeAccount();
+        final var feeCollectorId = systemEntity.feeCollectionAccount();
+        persistBareEntity(nodeAccountId, EntityType.ACCOUNT, 0L, fixture.createdTimestamp());
+        persistBareEntity(networkAdminFeeAccountId, EntityType.ACCOUNT, 0L, fixture.createdTimestamp());
+        persistBareEntity(feeCollectorId, EntityType.ACCOUNT, 0L, fixture.createdTimestamp());
+        persistTreasuryBalance(fixture.createdTimestamp());
+        persistAccountBalance(nodeAccountId, fixture.createdTimestamp(), 300L);
+        persistAccountBalance(networkAdminFeeAccountId, fixture.createdTimestamp(), 9_800L);
+        domainBuilder
+                .transaction()
+                .customize(t -> t.consensusTimestamp(fixture.consensusTimestamp())
+                        .payerAccountId(fixture.payerId())
+                        .nodeAccountId(nodeAccountId))
+                .persist();
+        persistCryptoTransfer(nodeAccountId, fixture.consensusTimestamp(), 2L, fixture.payerId());
+        persistCryptoTransfer(networkAdminFeeAccountId, fixture.consensusTimestamp(), 5L, fixture.payerId());
+
+        final var response = prestateService.processPrestateCall(createRequest(fixture.hash(), false, false, false));
+
+        // The fee collection account exists, but the transaction transfers nothing to it
+        assertThat(response.getPre())
+                .extracting(PrestateAccountTrace::getAddress, PrestateAccountTrace::getBalance)
+                .containsExactlyInAnyOrder(
+                        tuple(toLongZeroAddress(fixture.contractId()), 0L),
+                        tuple(toLongZeroAddress(nodeAccountId), 300L),
+                        tuple(toLongZeroAddress(networkAdminFeeAccountId), 9_800L));
+
+        final var diffResponse = prestateService.processPrestateCall(createRequest(fixture.hash(), true, false, false));
+
+        assertThat(diffResponse.getPost())
+                .extracting(PrestateAccountTrace::getAddress, PrestateAccountTrace::getBalance)
+                .containsExactlyInAnyOrder(
+                        tuple(toLongZeroAddress(nodeAccountId), 302L),
+                        tuple(toLongZeroAddress(networkAdminFeeAccountId), 9_805L));
+    }
+
+    @Test
+    void callLeavesOutFeeAccountsWithoutTransfers() {
+        final var fixture = persistContractFixture(null);
+        persistBareEntity(systemEntity.feeCollectionAccount(), EntityType.ACCOUNT, 0L, fixture.createdTimestamp());
+        persistBareEntity(systemEntity.networkAdminFeeAccount(), EntityType.ACCOUNT, 0L, fixture.createdTimestamp());
+        persistTreasuryBalance(fixture.createdTimestamp());
+        // A transfer of another transaction at the same consensus timestamp, which is not the one traced
+        persistCryptoTransfer(
+                systemEntity.feeCollectionAccount(), fixture.consensusTimestamp(), 7L, domainBuilder.entityId());
+
+        final var response = prestateService.processPrestateCall(createRequest(fixture.hash(), false, false, false));
+
+        assertThat(response.getPre())
+                .extracting(PrestateAccountTrace::getAddress)
+                .containsExactly(toLongZeroAddress(fixture.contractId()));
     }
 
     @Test
@@ -1382,6 +1742,9 @@ final class PrestateServiceTest extends Web3IntegrationTest {
         persistBareEntity(caller2, EntityType.CONTRACT, 0L, createdTimestamp);
         persistBareEntity(recipientAccount2, EntityType.ACCOUNT, 0L, createdTimestamp);
         persistBareEntity(recipientContract2, EntityType.CONTRACT, 0L, createdTimestamp);
+        // Balances, so that the accounts are not empty, which would be left out of the pre state
+        persistAccountBalance(recipientAccount1, createdTimestamp, 1L);
+        persistAccountBalance(recipientAccount2, createdTimestamp, 1L);
 
         persistContractTransactionHash(hash, consensusTimestamp, payerId, contractId);
         domainBuilder
@@ -1589,10 +1952,57 @@ final class PrestateServiceTest extends Web3IntegrationTest {
         return new ChildCreateFixture(accountId, consensusTimestamp, hash, payerId);
     }
 
+    /**
+     * A hollow account auto-created by a preceding child record right before the transaction. The record shares the
+     * transaction ID of the transaction but, like a preceding record in the record stream, does not reference it.
+     */
+    private ChildCreateFixture persistPrecedingCreateFixture() {
+        final var payerId = domainBuilder.entityId();
+        final var contractId = domainBuilder.entityId();
+        final var accountId = domainBuilder.entityId();
+        final var createdTimestamp = domainBuilder.timestamp();
+        final var consensusTimestamp = createdTimestamp + 100;
+        final var accountCreateTimestamp = consensusTimestamp - 1L;
+        final var validStartNs = createdTimestamp + 50;
+        final var hash = domainBuilder.bytes(32);
+
+        persistBareEntity(payerId, EntityType.ACCOUNT, 0L, createdTimestamp);
+        persistBareEntity(contractId, EntityType.CONTRACT, 1L, createdTimestamp);
+        persistBareEntity(accountId, EntityType.ACCOUNT, 0L, accountCreateTimestamp);
+        persistTreasuryBalance(createdTimestamp);
+        persistAccountBalance(payerId, createdTimestamp, 100L);
+        persistContractTransactionHash(hash, consensusTimestamp, payerId, contractId);
+        persistCallAction(
+                consensusTimestamp, payerId, payerId, EntityType.ACCOUNT, contractId, 0L, CallOperationType.OP_CALL, 0);
+        persistValueTransferAction(consensusTimestamp, payerId, contractId, accountId, 0L, 1);
+        domainBuilder
+                .transaction()
+                .customize(t -> t.consensusTimestamp(consensusTimestamp)
+                        .parentConsensusTimestamp(null)
+                        .nonce(0)
+                        .payerAccountId(payerId)
+                        .type(CONTRACTCALL.getProtoId())
+                        .validStartNs(validStartNs))
+                .persist();
+        domainBuilder
+                .transaction()
+                .customize(t -> t.consensusTimestamp(accountCreateTimestamp)
+                        .parentConsensusTimestamp(null)
+                        .entityId(accountId)
+                        .nonce(1)
+                        .payerAccountId(payerId)
+                        .type(CRYPTOCREATEACCOUNT.getProtoId())
+                        .result(ResponseCodeEnum.SUCCESS_VALUE)
+                        .validStartNs(validStartNs))
+                .persist();
+        persistCryptoTransfer(accountId, accountCreateTimestamp, 30L);
+        return new ChildCreateFixture(accountId, consensusTimestamp, hash, payerId);
+    }
+
     private Cache.@Nullable ValueWrapper childCreatesCacheEntry(final long consensusTimestamp, final EntityId payerId) {
         return prestateCacheManager
                 .getCache(CACHE_NAME_CHILD_CREATES)
-                .get(new SimpleKey(consensusTimestamp, consensusTimestamp + 1L, consensusTimestamp + 50L, payerId));
+                .get(new SimpleKey(consensusTimestamp, consensusTimestamp - 3L, consensusTimestamp + 50L, payerId));
     }
 
     private void persistContractTransactionHash(
@@ -1660,6 +2070,17 @@ final class PrestateServiceTest extends Web3IntegrationTest {
                 .persist();
     }
 
+    private void persistCryptoTransfer(
+            final EntityId accountId, final long consensusTimestamp, final long amount, final EntityId payerId) {
+        domainBuilder
+                .cryptoTransfer()
+                .customize(c -> c.amount(amount)
+                        .entityId(accountId.getId())
+                        .consensusTimestamp(consensusTimestamp)
+                        .payerAccountId(payerId))
+                .persist();
+    }
+
     private void persistCallAction(
             final long consensusTimestamp,
             final EntityId payerAccountId,
@@ -1681,6 +2102,26 @@ final class PrestateServiceTest extends Web3IntegrationTest {
                         .recipientContract(recipientContract)
                         .value(value)
                         .index(0))
+                .persist();
+    }
+
+    private void persistValueTransferAction(
+            final long consensusTimestamp,
+            final EntityId payerAccountId,
+            final EntityId caller,
+            final EntityId recipientAccount,
+            final long value,
+            final int index) {
+        domainBuilder
+                .contractAction()
+                .customize(a -> a.consensusTimestamp(consensusTimestamp)
+                        .payerAccountId(payerAccountId)
+                        .caller(caller)
+                        .callerType(EntityType.CONTRACT)
+                        .recipientAccount(recipientAccount)
+                        .recipientContract(null)
+                        .value(value)
+                        .index(index))
                 .persist();
     }
 

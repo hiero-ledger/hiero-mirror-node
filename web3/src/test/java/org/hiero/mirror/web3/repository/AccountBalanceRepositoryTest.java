@@ -19,6 +19,8 @@ class AccountBalanceRepositoryTest extends Web3IntegrationTest {
 
     static final long TRANSFER_AMOUNT = 10L;
     static final long TRANSFER_INCREMENT = 1L;
+    private static final long MAX_FOLLOWING_CHILD_RECORDS = 50L;
+    private static final long PAYER_ACCOUNT_ID = 2002L;
     private final AccountBalanceRepository accountBalanceRepository;
 
     @Test
@@ -243,12 +245,58 @@ class AccountBalanceRepositoryTest extends Web3IntegrationTest {
 
         assertThat(firstPost).isEqualTo(firstPre + TRANSFER_AMOUNT);
         assertThat(accountBalanceRepository.findBalancesAroundTimestamp(
-                        new Long[] {firstId, secondId, 999_999L}, consensusTimestamp, treasuryAccountId))
+                        new Long[] {firstId, secondId, 999_999L},
+                        consensusTimestamp,
+                        consensusTimestamp + MAX_FOLLOWING_CHILD_RECORDS,
+                        PAYER_ACCOUNT_ID,
+                        treasuryAccountId))
                 .extracting(
                         row -> ((Number) row[0]).longValue(),
                         row -> ((Number) row[1]).longValue(),
                         row -> ((Number) row[2]).longValue())
                 .containsExactlyInAnyOrder(tuple(firstId, firstPre, firstPost), tuple(secondId, secondPre, secondPre));
+    }
+
+    @Test
+    void findBalancesAroundTimestampAppliesTransfersOfFollowingChildRecords() {
+        final var treasuryAccount = systemEntity.treasuryAccount();
+        final var treasuryBalance = domainBuilder
+                .accountBalance()
+                .customize(ab -> ab.id(new AccountBalance.Id(domainBuilder.timestamp(), treasuryAccount)))
+                .persist();
+        final long snapshotTimestamp = treasuryBalance.getId().getConsensusTimestamp();
+        final var contractBalance = domainBuilder
+                .accountBalance()
+                .customize(ab -> ab.id(new AccountBalance.Id(snapshotTimestamp, domainBuilder.entityId()))
+                        .balance(100L))
+                .persist();
+        final long contractId = contractBalance.getId().getAccountId().getId();
+        final long createdId = domainBuilder.entityId().getId();
+        final long consensusTimestamp = snapshotTimestamp + 10L;
+        final long childTimestamp = consensusTimestamp + 2L;
+        final long otherTimestamp = consensusTimestamp + 3L;
+        persistTransfer(consensusTimestamp, contractId, -10L);
+        // A following child record of the transaction, such as a lazy create, moves 30 from the existing contract to
+        // the account it creates
+        persistTransaction(childTimestamp, consensusTimestamp);
+        persistTransfer(childTimestamp, contractId, -30L);
+        persistTransfer(childTimestamp, createdId, 30L);
+        // Another transaction of the same payer within the window of following child records is left out
+        persistTransaction(otherTimestamp, null);
+        persistTransfer(otherTimestamp, contractId, -5L);
+        persistTransfer(otherTimestamp, createdId, 5L);
+
+        assertThat(accountBalanceRepository.findBalancesAroundTimestamp(
+                        new Long[] {contractId, createdId},
+                        consensusTimestamp,
+                        consensusTimestamp + MAX_FOLLOWING_CHILD_RECORDS,
+                        PAYER_ACCOUNT_ID,
+                        treasuryAccount.getId()))
+                .extracting(
+                        row -> ((Number) row[0]).longValue(),
+                        row -> ((Number) row[1]).longValue(),
+                        row -> ((Number) row[2]).longValue())
+                .containsExactlyInAnyOrder(tuple(contractId, 100L, 60L), tuple(createdId, 0L, 30L));
     }
 
     @Test
@@ -261,7 +309,11 @@ class AccountBalanceRepositoryTest extends Web3IntegrationTest {
         final long consensusTimestamp = treasuryBalance.getId().getConsensusTimestamp() + 10L;
 
         assertThat(accountBalanceRepository.findBalancesAroundTimestamp(
-                        new Long[0], consensusTimestamp, treasuryAccount.getId()))
+                        new Long[0],
+                        consensusTimestamp,
+                        consensusTimestamp + MAX_FOLLOWING_CHILD_RECORDS,
+                        PAYER_ACCOUNT_ID,
+                        treasuryAccount.getId()))
                 .isEmpty();
     }
 
@@ -303,7 +355,11 @@ class AccountBalanceRepositoryTest extends Web3IntegrationTest {
 
         assertThat(pre).isEqualTo(100L + 2 * TRANSFER_AMOUNT);
         assertThat(accountBalanceRepository.findBalancesAroundTimestamp(
-                        new Long[] {accountId, transferOnlyId}, consensusTimestamp, treasuryAccountId))
+                        new Long[] {accountId, transferOnlyId},
+                        consensusTimestamp,
+                        consensusTimestamp + MAX_FOLLOWING_CHILD_RECORDS,
+                        PAYER_ACCOUNT_ID,
+                        treasuryAccountId))
                 .extracting(
                         row -> ((Number) row[0]).longValue(),
                         row -> ((Number) row[1]).longValue(),
@@ -347,7 +403,11 @@ class AccountBalanceRepositoryTest extends Web3IntegrationTest {
 
         assertThat(pre).isEqualTo(100L + TRANSFER_AMOUNT);
         assertThat(accountBalanceRepository.findBalancesAroundTimestamp(
-                        new Long[] {accountId, otherId}, consensusTimestamp, treasuryAccountId))
+                        new Long[] {accountId, otherId},
+                        consensusTimestamp,
+                        consensusTimestamp + MAX_FOLLOWING_CHILD_RECORDS,
+                        PAYER_ACCOUNT_ID,
+                        treasuryAccountId))
                 .extracting(
                         row -> ((Number) row[0]).longValue(),
                         row -> ((Number) row[1]).longValue(),
@@ -379,7 +439,11 @@ class AccountBalanceRepositoryTest extends Web3IntegrationTest {
                         accountId, consensusTimestamp - 1, treasuryAccountId))
                 .contains(100L);
         assertThat(accountBalanceRepository.findBalancesAroundTimestamp(
-                        new Long[] {accountId}, consensusTimestamp, treasuryAccountId))
+                        new Long[] {accountId},
+                        consensusTimestamp,
+                        consensusTimestamp + MAX_FOLLOWING_CHILD_RECORDS,
+                        PAYER_ACCOUNT_ID,
+                        treasuryAccountId))
                 .extracting(
                         row -> ((Number) row[0]).longValue(),
                         row -> ((Number) row[1]).longValue(),
@@ -399,6 +463,25 @@ class AccountBalanceRepositoryTest extends Web3IntegrationTest {
             long timestamp = baseTimestamp + TRANSFER_INCREMENT * (i + 1L);
             persistCryptoTransfer(timestamp, accountBalance1);
         }
+    }
+
+    private void persistTransaction(final long consensusTimestamp, final Long parentConsensusTimestamp) {
+        domainBuilder
+                .transaction()
+                .customize(t -> t.consensusTimestamp(consensusTimestamp)
+                        .parentConsensusTimestamp(parentConsensusTimestamp)
+                        .payerAccountId(EntityId.of(PAYER_ACCOUNT_ID)))
+                .persist();
+    }
+
+    private void persistTransfer(final long consensusTimestamp, final long accountId, final long amount) {
+        domainBuilder
+                .cryptoTransfer()
+                .customize(ct -> ct.amount(amount)
+                        .consensusTimestamp(consensusTimestamp)
+                        .entityId(accountId)
+                        .payerAccountId(EntityId.of(PAYER_ACCOUNT_ID)))
+                .persist();
     }
 
     private void persistCryptoTransfer(long timestamp, AccountBalance accountBalance1) {

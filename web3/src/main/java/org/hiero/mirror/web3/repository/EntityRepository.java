@@ -4,7 +4,6 @@ package org.hiero.mirror.web3.repository;
 
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_ENTITY;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_HISTORICAL;
-import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_PRESTATE;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_SYSTEM_ACCOUNT;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_ALIAS;
@@ -220,26 +219,40 @@ public interface EntityRepository extends CrudRepository<Entity, Long> {
     /**
      * Retrieves the state of each requested entity by ID at a given consensus timestamp, consolidating the current
      * {@code entity} row and any matching {@code entity_history} rows. Unlike the active lookups, deleted states are
-     * returned too so callers can tell an entity deleted at the timestamp apart from one that did not exist. The
-     * result is pinned to the timestamp and cached; callers must pass an immutable collection since it is the key.
+     * returned too so callers can tell an entity deleted at the timestamp apart from one that did not exist.
+     *
+     * <p>Only the columns the prestate tracer needs are selected, as scalars: a transaction may touch up to the
+     * touched-account limit of entities, and loading each as a managed entity with its key, memo and remaining columns
+     * costs several times the memory. Each row is
+     * {@code [id, type, deleted, evm_address, alias, created_timestamp, lower(timestamp_range), ethereum_nonce]}, where
+     * {@code deleted}, {@code created_timestamp} and {@code ethereum_nonce} may be null.
      *
      * @param ids       the entity IDs to look up.
      * @param timestamp the consensus timestamp the returned states must contain.
-     * @return at most one state per requested ID; IDs with no state at the timestamp are omitted.
+     * @return at most one row per requested ID; IDs with no state at the timestamp are omitted.
      */
-    @Cacheable(cacheNames = CACHE_NAME_ENTITY, cacheManager = CACHE_MANAGER_PRESTATE, sync = true)
     @Query(value = """
-                    select distinct on (id) *
+                    select distinct on (id)
+                        id,
+                        cast(type as text),
+                        deleted,
+                        evm_address,
+                        alias,
+                        created_timestamp,
+                        lower(timestamp_range),
+                        ethereum_nonce
                     from (
                         (
-                            select *
+                            select id, type, deleted, evm_address, alias, created_timestamp, timestamp_range,
+                                ethereum_nonce
                             from entity
                             where id in (:ids)
                               and timestamp_range @> :timestamp
                         )
                         union all
                         (
-                            select *
+                            select id, type, deleted, evm_address, alias, created_timestamp, timestamp_range,
+                                ethereum_nonce
                             from entity_history
                             where id in (:ids)
                               and timestamp_range @> :timestamp
@@ -247,7 +260,7 @@ public interface EntityRepository extends CrudRepository<Entity, Long> {
                     ) as merged
                     order by id, lower(timestamp_range) desc
                     """, nativeQuery = true)
-    List<Entity> findByIdsAndTimestamp(Collection<Long> ids, long timestamp);
+    List<Object[]> findStatesByIdsAndTimestamp(Collection<Long> ids, long timestamp);
 
     @Query(value = """
                     select id

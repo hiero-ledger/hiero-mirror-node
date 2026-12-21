@@ -13,7 +13,11 @@ public interface ContractActionRepository extends CrudRepository<ContractAction,
 
     @Query("""
             select new org.hiero.mirror.web3.repository.projections.PrestateAction(
-                a.caller, a.recipientAccount, a.recipientContract, a.callOperationType, a.callDepth)
+                cast(a.caller as Long),
+                cast(a.recipientAccount as Long),
+                cast(a.recipientContract as Long),
+                a.callOperationType,
+                a.callDepth)
             from ContractAction a
             where a.consensusTimestamp = :consensusTimestamp and a.payerAccountId = :payerAccountId
             order by a.index asc

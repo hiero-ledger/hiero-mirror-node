@@ -10,6 +10,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.contract.ContractAction;
+import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.web3.Web3IntegrationTest;
 import org.hiero.mirror.web3.repository.projections.PrestateAction;
 import org.junit.jupiter.api.Test;
@@ -95,10 +96,14 @@ class ContractActionRepositoryTest extends Web3IntegrationTest {
 
     private static PrestateAction prestateAction(final ContractAction action) {
         return new PrestateAction(
-                action.getCaller(),
-                action.getRecipientAccount(),
-                action.getRecipientContract(),
+                id(action.getCaller()),
+                id(action.getRecipientAccount()),
+                id(action.getRecipientContract()),
                 action.getCallOperationType(),
                 action.getCallDepth());
+    }
+
+    private static Long id(final EntityId entityId) {
+        return entityId != null ? entityId.getId() : null;
     }
 }

@@ -7,6 +7,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.contract.ContractStateChange;
 import org.hiero.mirror.web3.Web3IntegrationTest;
+import org.hiero.mirror.web3.repository.projections.PrestateStateChange;
 import org.junit.jupiter.api.Test;
 
 @RequiredArgsConstructor
@@ -24,7 +25,8 @@ class ContractStateChangeRepositoryTest extends Web3IntegrationTest {
         persistStateChange(timestamp + 1, 1L, new byte[] {2}, domainBuilder.bytes(64), domainBuilder.bytes(64));
 
         assertThat(contractStateChangeRepository.findModifiedByConsensusTimestamp(timestamp, -1L, new byte[0], 10))
-                .containsExactly(modified);
+                .usingRecursiveFieldByFieldElementComparator()
+                .containsExactly(modified(modified));
     }
 
     @Test
@@ -35,7 +37,8 @@ class ContractStateChangeRepositoryTest extends Web3IntegrationTest {
         final var cleared = persistStateChange(timestamp, 1L, new byte[] {3}, domainBuilder.bytes(64), new byte[0]);
 
         assertThat(contractStateChangeRepository.findModifiedByConsensusTimestamp(timestamp, -1L, new byte[0], 10))
-                .containsExactly(cleared);
+                .usingRecursiveFieldByFieldElementComparator()
+                .containsExactly(modified(cleared));
     }
 
     @Test
@@ -48,11 +51,14 @@ class ContractStateChangeRepositoryTest extends Web3IntegrationTest {
         final var third =
                 persistStateChange(timestamp, 2L, new byte[] {1}, domainBuilder.bytes(64), domainBuilder.bytes(64));
 
+        // The written values are not loaded
         assertThat(contractStateChangeRepository.findByConsensusTimestamp(timestamp, -1L, new byte[0], 2))
-                .containsExactly(first, second);
+                .usingRecursiveFieldByFieldElementComparator()
+                .containsExactly(read(first), read(second));
         assertThat(contractStateChangeRepository.findByConsensusTimestamp(
                         timestamp, second.getContractId(), second.getSlot(), 2))
-                .containsExactly(third);
+                .usingRecursiveFieldByFieldElementComparator()
+                .containsExactly(read(third));
         assertThat(contractStateChangeRepository.findByConsensusTimestamp(
                         timestamp, third.getContractId(), third.getSlot(), 10))
                 .isEmpty();
@@ -69,13 +75,27 @@ class ContractStateChangeRepositoryTest extends Web3IntegrationTest {
                 persistStateChange(timestamp, 2L, new byte[] {1}, domainBuilder.bytes(64), domainBuilder.bytes(64));
 
         assertThat(contractStateChangeRepository.findModifiedByConsensusTimestamp(timestamp, -1L, new byte[0], 1))
-                .containsExactly(first);
+                .usingRecursiveFieldByFieldElementComparator()
+                .containsExactly(modified(first));
         assertThat(contractStateChangeRepository.findModifiedByConsensusTimestamp(
                         timestamp, first.getContractId(), first.getSlot(), 1))
-                .containsExactly(third);
+                .usingRecursiveFieldByFieldElementComparator()
+                .containsExactly(modified(third));
         assertThat(contractStateChangeRepository.findModifiedByConsensusTimestamp(
                         timestamp, third.getContractId(), third.getSlot(), 10))
                 .isEmpty();
+    }
+
+    private static PrestateStateChange modified(final ContractStateChange stateChange) {
+        return new PrestateStateChange(
+                stateChange.getContractId(),
+                stateChange.getSlot(),
+                stateChange.getValueRead(),
+                stateChange.getValueWritten());
+    }
+
+    private static PrestateStateChange read(final ContractStateChange stateChange) {
+        return new PrestateStateChange(stateChange.getContractId(), stateChange.getSlot(), stateChange.getValueRead());
     }
 
     private ContractStateChange persistStateChange(

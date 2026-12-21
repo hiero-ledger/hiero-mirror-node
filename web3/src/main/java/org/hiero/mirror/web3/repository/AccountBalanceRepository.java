@@ -3,7 +3,6 @@
 package org.hiero.mirror.web3.repository;
 
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_HISTORICAL;
-import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_PRESTATE;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_ACCOUNT_BALANCE;
 
 import java.util.List;
@@ -96,10 +95,16 @@ public interface AccountBalanceRepository extends CrudRepository<AccountBalance,
     /**
      * Batched balances of the given accounts right before and right after the transaction at
      * {@code consensusTimestamp}. Returns one {@code [accountId, preBalance, postBalance]} row per account that has a
-     * snapshot and/or transfers at or before {@code consensusTimestamp}; callers must treat missing IDs as balance
-     * {@code 0}. The pre balance is the balance up to {@code consensusTimestamp - 1}, as in
+     * snapshot and/or transfers at or before the transaction or its following child records; callers must treat
+     * missing IDs as balance {@code 0}. The pre balance is the balance up to {@code consensusTimestamp - 1}, as in
      * {@link #findHistoricalAccountBalanceUpToTimestamp(long, long, long)}, and the post balance additionally applies
-     * the transfers recorded at {@code consensusTimestamp}, which include value transfers and fees.
+     * the transfers recorded at {@code consensusTimestamp}, which include value transfers and fees, and those of the
+     * following child records of the transaction, such as the transfers of an EVM lazy create.
+     *
+     * <p>Following child records use the consensus timestamps right after the parent, up to
+     * {@code lastChildTimestamp}. Other transactions may use timestamps in that window, so the child records are
+     * identified by their {@code parent_consensus_timestamp}. They share the parent's {@code payer_account_id}, which is
+     * the Citus distribution column of {@code transaction}.
      *
      * <p>The latest snapshot is looked up per account with a lateral join. The transfers cannot be, since in v2
      * {@code crypto_transfer} is distributed by {@code payer_account_id} and Citus rejects a lateral join on
@@ -111,12 +116,17 @@ public interface AccountBalanceRepository extends CrudRepository<AccountBalance,
      * which the planner cannot use the index. The second one reads the two excluded accounts by timestamp, starting from
      * the older of their snapshots, without which the planner may scan the whole table.
      *
-     * <p>The result is pinned to an ingested transaction and cached; callers must pass a sorted array that is not
-     * modified afterwards since it is part of the key.
+     * <p>The result is pinned to an ingested transaction, so callers may cache it.
      */
-    @Cacheable(cacheNames = CACHE_NAME_ACCOUNT_BALANCE, cacheManager = CACHE_MANAGER_PRESTATE, sync = true)
     @Query(value = """
-                    with balance_timestamp as (
+                    with child_record as materialized (
+                        select consensus_timestamp
+                        from transaction
+                        where payer_account_id = :payerAccountId and
+                            consensus_timestamp > :consensusTimestamp and
+                            consensus_timestamp <= :lastChildTimestamp and
+                            parent_consensus_timestamp = :consensusTimestamp
+                    ), balance_timestamp as (
                         select consensus_timestamp
                         from account_balance
                         where account_id = :treasuryAccountId and
@@ -142,7 +152,9 @@ public interface AccountBalanceRepository extends CrudRepository<AccountBalance,
                         join crypto_transfer as ct on ct.entity_id = ta.account_id and
                             ct.consensus_timestamp > ta.consensus_timestamp
                         where ct.entity_id not in (98, 800) and
-                            ct.consensus_timestamp <= :consensusTimestamp and
+                            ct.consensus_timestamp <= :lastChildTimestamp and
+                            (ct.consensus_timestamp <= :consensusTimestamp or
+                                ct.consensus_timestamp in (select consensus_timestamp from child_record)) and
                             (ct.errata is null or ct.errata <> 'DELETE')
                         union all
                         select ct.entity_id as account_id, ct.amount, ct.consensus_timestamp
@@ -153,7 +165,9 @@ public interface AccountBalanceRepository extends CrudRepository<AccountBalance,
                             ct.consensus_timestamp > (
                                 select min(consensus_timestamp) from touched_account where account_id in (98, 800)
                             ) and
-                            ct.consensus_timestamp <= :consensusTimestamp and
+                            ct.consensus_timestamp <= :lastChildTimestamp and
+                            (ct.consensus_timestamp <= :consensusTimestamp or
+                                ct.consensus_timestamp in (select consensus_timestamp from child_record)) and
                             (ct.errata is null or ct.errata <> 'DELETE')
                     ), change as (
                         select account_id,
@@ -169,5 +183,10 @@ public interface AccountBalanceRepository extends CrudRepository<AccountBalance,
                     left join change as ch on ch.account_id = ta.account_id
                     where ta.balance is not null or ch.account_id is not null
                     """, nativeQuery = true)
-    List<Object[]> findBalancesAroundTimestamp(Long[] accountIds, long consensusTimestamp, long treasuryAccountId);
+    List<Object[]> findBalancesAroundTimestamp(
+            Long[] accountIds,
+            long consensusTimestamp,
+            long lastChildTimestamp,
+            long payerAccountId,
+            long treasuryAccountId);
 }

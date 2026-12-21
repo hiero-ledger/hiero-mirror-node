@@ -16,11 +16,13 @@ import java.util.ArrayList;
 import java.util.List;
 import lombok.CustomLog;
 import lombok.RequiredArgsConstructor;
+import org.hiero.mirror.common.domain.SystemEntity;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.web3.repository.ContractActionRepository;
 import org.hiero.mirror.web3.repository.ContractResultRepository;
 import org.hiero.mirror.web3.repository.ContractStateChangeRepository;
 import org.hiero.mirror.web3.repository.EthereumTransactionRepository;
+import org.hiero.mirror.web3.repository.TransactionRepository;
 import org.hiero.mirror.web3.repository.projections.PrestateAction;
 import org.hiero.mirror.web3.repository.projections.PrestateContractResult;
 import org.jspecify.annotations.NullMarked;
@@ -40,12 +42,24 @@ final class TouchedAccountCollector {
     private final ContractResultRepository contractResultRepository;
     private final ContractStateChangeRepository contractStateChangeRepository;
     private final EthereumTransactionRepository ethereumTransactionRepository;
+    private final SystemEntity systemEntity;
+    private final TransactionRepository transactionRepository;
 
     void collect(final PrestateContext prestateContext) {
         final long consensusTimestamp = prestateContext.getConsensusTimestamp();
+        // The payer is charged the fees of the transaction. For a relayed Ethereum transaction it is the relayer, which
+        // differs from the sender and may take part in no action, so in diff mode it is added first: before the limit
+        // on touched accounts is reached and whether or not the contract result is found, so that its fee debit is
+        // never left out of the diff
+        if (prestateContext.getPrestateRequest().diffMode()) {
+            prestateContext.addAccount(prestateContext.getPayerAccountId());
+        }
         collectFromActions(prestateContext, consensusTimestamp);
         collectFromStateChanges(prestateContext, consensusTimestamp);
         collectFromNonceSources(prestateContext, consensusTimestamp);
+        // The accounts that collect the fees go last, so that the limit on touched accounts never drops an account
+        // for them
+        collectFeeRecipients(prestateContext, consensusTimestamp);
     }
 
     private void collectFromActions(final PrestateContext prestateContext, final long consensusTimestamp) {
@@ -74,10 +88,10 @@ final class TouchedAccountCollector {
             return;
         }
         final var caller = action.caller();
-        if (EntityId.isEmpty(caller)) {
+        if (caller == null || caller == 0L) {
             return;
         }
-        prestateContext.addNonceDelta(caller.getId(), 1L);
+        prestateContext.addNonceDelta(caller, 1L);
     }
 
     private void collectFromStateChanges(final PrestateContext prestateContext, final long consensusTimestamp) {
@@ -101,21 +115,38 @@ final class TouchedAccountCollector {
                             consensusTimestamp, contractId, slot, pageSize);
 
             for (final var stateChange : stateChanges) {
-                final long stateChangeContractId = stateChange.getContractId();
-                prestateContext.addAccount(stateChangeContractId);
+                // The rows are ordered by contract, so a contract is only added when it differs from the previous one
+                if (stateChange.contractId() != contractId) {
+                    contractId = stateChange.contractId();
+                    prestateContext.addAccount(contractId);
+                }
                 prestateContext.addStorageSlot(
-                        stateChangeContractId,
-                        stateChange.getSlot(),
-                        stateChange.getValueRead(),
-                        stateChange.getValueWritten());
+                        contractId, stateChange.slot(), stateChange.valueRead(), stateChange.valueWritten());
             }
 
             if (stateChanges.size() < pageSize) {
                 return;
             }
-            final var last = stateChanges.getLast();
-            contractId = last.getContractId();
-            slot = last.getSlot();
+            slot = stateChanges.getLast().slot();
+        }
+    }
+
+    /**
+     * Adds the accounts that collect the fees of the transaction, which are to a trace what the coinbase is in Geth.
+     * Fees have gone to the node account and 0.0.98 and, since HIP-1259, to the fee collection account 0.0.802, so
+     * each of them is only added when the transaction transfers to or from it.
+     */
+    private void collectFeeRecipients(final PrestateContext prestateContext, final long consensusTimestamp) {
+        if (prestateContext.isFull()) {
+            return;
+        }
+
+        final var feeAccountIds = List.of(
+                systemEntity.networkAdminFeeAccount().getId(),
+                systemEntity.feeCollectionAccount().getId());
+        for (final var accountId : transactionRepository.findFeeRecipients(
+                consensusTimestamp, prestateContext.getPayerAccountId(), feeAccountIds)) {
+            prestateContext.addAccount(accountId);
         }
     }
 
