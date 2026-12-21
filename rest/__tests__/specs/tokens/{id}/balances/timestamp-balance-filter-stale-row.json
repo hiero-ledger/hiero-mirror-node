@@ -1,0 +1,60 @@
+{
+  "description": "Token balances api call with timestamp and account.balance evaluates the balance at the snapshot, not the latest row matching the filter",
+  "setup": {
+    "tokens": [
+      {
+        "token_id": "0.0.1",
+        "symbol": "TOKEN1",
+        "created_timestamp": "1234567890000000001",
+        "decimals": 1,
+        "type": "FUNGIBLE_COMMON"
+      }
+    ],
+    "balances": [
+      {"timestamp": 1566560001000000000, "id": 2, "balance": 180},
+      {"timestamp": 1566560003000000000, "id": 2, "balance": 200},
+      {
+        "timestamp": 1566560001000000000,
+        "id": 17,
+        "balance": 1000,
+        "tokens": [{"token_num": 1, "balance": 100}]
+      },
+      {
+        "timestamp": 1566560003000000000,
+        "id": 17,
+        "balance": 1000,
+        "tokens": [{"token_num": 1, "balance": 10}]
+      },
+      {
+        "timestamp": 1566560001000000000,
+        "id": 18,
+        "balance": 1000,
+        "tokens": [{"token_num": 1, "balance": 10}]
+      },
+      {
+        "timestamp": 1566560003000000000,
+        "id": 18,
+        "balance": 1000,
+        "tokens": [{"token_num": 1, "balance": 100}]
+      },
+      {
+        "timestamp": 1566560001000000000,
+        "id": 19,
+        "balance": 1000,
+        "tokens": [{"token_num": 1, "balance": 100}]
+      }
+    ],
+    "transactions": [],
+    "cryptotransfers": []
+  },
+  "url": "/api/v1/tokens/0.0.1/balances?account.balance=gt:45&timestamp=1566560003.000000000&order=asc",
+  "responseStatus": 200,
+  "responseJson": {
+    "timestamp": "1566560003.000000000",
+    "balances": [
+      {"account": "0.0.18", "balance": 100, "decimals": 1},
+      {"account": "0.0.19", "balance": 100, "decimals": 1}
+    ],
+    "links": {"next": null}
+  }
+}
