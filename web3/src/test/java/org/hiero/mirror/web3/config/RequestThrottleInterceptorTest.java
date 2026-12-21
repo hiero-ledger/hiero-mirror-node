@@ -214,13 +214,14 @@ final class RequestThrottleInterceptorTest {
     private void abortSlowWrite(final MockHttpServletRequest slowRequest) throws Exception {
         final var clock = new AtomicLong();
         final var deadlineFilter = new ResponseDeadlineFilter(web3Properties, clock::get);
-        deadlineFilter.doFilter(slowRequest, new MockHttpServletResponse(), (servletRequest, servletResponse) -> {
-            servletResponse.getOutputStream().write(1);
-            clock.set(Duration.ofSeconds(10).toNanos());
-            assertThatThrownBy(() -> servletResponse.getOutputStream().write(2))
-                    .isInstanceOf(IOException.class)
-                    .hasMessageContaining("Response time limit exceeded");
-        });
+        assertThatThrownBy(() -> deadlineFilter.doFilter(
+                        slowRequest, new MockHttpServletResponse(), (servletRequest, servletResponse) -> {
+                            servletResponse.getOutputStream().write(1);
+                            clock.set(Duration.ofSeconds(10).toNanos());
+                            servletResponse.getOutputStream().write(2);
+                        }))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("Response time limit exceeded");
         deadlineFilter.shutdown();
     }
 

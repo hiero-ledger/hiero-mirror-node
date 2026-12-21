@@ -22,18 +22,23 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
+import org.apache.catalina.connector.ResponseFacade;
+import org.apache.catalina.connector.TomcatConnections;
 import org.hiero.mirror.web3.ApiEndpointName;
 import org.hiero.mirror.web3.Web3Properties;
+import org.springframework.core.Ordered;
 import org.springframework.web.filter.OncePerRequestFilter;
+import org.springframework.web.util.WebUtils;
 
 /**
  * Aborts a response that is still being written when the endpoint response timeout has elapsed since its first write.
  * The deadline is also enforced while a write is blocked: when it passes, the response stream is closed, which fails
- * the blocked write. The failed write ends the request, which releases the in-flight permit and the trace memory
- * reservation.
+ * the blocked write. {@link LoggingFilter} catches exceptions from the rest of the chain, so this filter runs outside
+ * it, records the timeout, closes the Tomcat connection, and rethrows. The partial body is then not finished as a
+ * normal response. Ending the request releases the in-flight permit and the trace memory reservation.
  */
 @Named
-final class ResponseDeadlineFilter extends OncePerRequestFilter {
+final class ResponseDeadlineFilter extends OncePerRequestFilter implements Ordered {
 
     private static final String RESPONSE_TIME_LIMIT_EXCEEDED = "Response time limit exceeded";
 
@@ -60,6 +65,11 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter {
     }
 
     @Override
+    public int getOrder() {
+        return Ordered.HIGHEST_PRECEDENCE;
+    }
+
+    @Override
     protected void doFilterInternal(
             final HttpServletRequest request, final HttpServletResponse response, final FilterChain filterChain)
             throws IOException, ServletException {
@@ -75,8 +85,30 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter {
         try {
             filterChain.doFilter(request, deadlineResponse);
             deadlineResponse.flushWriter();
+        } catch (final IOException | ServletException | RuntimeException e) {
+            deadlineResponse.finish();
+            if (deadlineResponse.timedOut()) {
+                abort(response);
+                throw new IOException(RESPONSE_TIME_LIMIT_EXCEEDED, e);
+            }
+            throw e;
         } finally {
             deadlineResponse.finish();
+        }
+        if (deadlineResponse.timedOut()) {
+            abort(response);
+            throw new IOException(RESPONSE_TIME_LIMIT_EXCEEDED);
+        }
+    }
+
+    /**
+     * Stops Tomcat from finishing a committed response. Closing the servlet stream flushes the bytes already written
+     * and then ends the response normally, which would leave a truncated body looking like a complete success.
+     */
+    private static void abort(final HttpServletResponse response) {
+        final var facade = WebUtils.getNativeResponse(response, ResponseFacade.class);
+        if (facade != null) {
+            TomcatConnections.closeNow(facade);
         }
     }
 
@@ -161,6 +193,10 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter {
             }
         }
 
+        private boolean timedOut() {
+            return outputStream != null && outputStream.expired;
+        }
+
         private DeadlineServletOutputStream deadlineStream() throws IOException {
             if (outputStream == null) {
                 outputStream =
@@ -237,6 +273,7 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter {
             if (!started) {
                 start(now);
             } else if (expired || now - deadlineNanos >= 0) {
+                expired = true;
                 throw new IOException(RESPONSE_TIME_LIMIT_EXCEEDED);
             }
         }

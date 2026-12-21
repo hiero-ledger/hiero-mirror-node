@@ -9,6 +9,7 @@ import static org.hiero.mirror.web3.ApiEndpointName.OPCODES;
 import static org.hiero.mirror.web3.ApiEndpointName.PRESTATE;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.WriteListener;
@@ -21,6 +22,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import org.apache.catalina.connector.Response;
+import org.apache.catalina.connector.ResponseFacade;
+import org.apache.coyote.ActionCode;
 import org.hiero.mirror.web3.ApiEndpointName;
 import org.hiero.mirror.web3.ApiProperties;
 import org.hiero.mirror.web3.Web3Properties;
@@ -57,56 +61,56 @@ final class ResponseDeadlineFilterTest {
     void abortsAnOpcodeWriteWhenTheResponseTimeoutElapses() throws Exception {
         final var request = request("/api/v1/contracts/results/0.0.2-1/opcodes");
 
-        filter.doFilter(request, response, (servletRequest, servletResponse) -> {
-            servletResponse.getOutputStream().write(1);
-            clock.set(Duration.ofSeconds(10).toNanos());
-            assertThatThrownBy(() -> servletResponse.getOutputStream().write(2))
-                    .isInstanceOf(IOException.class)
-                    .hasMessageContaining("Response time limit exceeded");
-        });
+        assertThatThrownBy(() -> filter.doFilter(request, response, (servletRequest, servletResponse) -> {
+                    servletResponse.getOutputStream().write(1);
+                    clock.set(Duration.ofSeconds(10).toNanos());
+                    servletResponse.getOutputStream().write(2);
+                }))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("Response time limit exceeded");
     }
 
     @Test
     void abortsAPrestateFlushWhenTheResponseTimeoutElapses() throws Exception {
         final var request = request("/api/v1/contracts/results/0.0.2-1/prestate");
 
-        filter.doFilter(request, response, (servletRequest, servletResponse) -> {
-            servletResponse.getOutputStream().write(1);
-            clock.set(Duration.ofSeconds(4).toNanos());
-            assertThatThrownBy(() -> servletResponse.getOutputStream().flush())
-                    .isInstanceOf(IOException.class)
-                    .hasMessageContaining("Response time limit exceeded");
-        });
+        assertThatThrownBy(() -> filter.doFilter(request, response, (servletRequest, servletResponse) -> {
+                    servletResponse.getOutputStream().write(1);
+                    clock.set(Duration.ofSeconds(4).toNanos());
+                    servletResponse.getOutputStream().flush();
+                }))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("Response time limit exceeded");
     }
 
     @Test
     void abortsACallWriteWhenTheResponseTimeoutElapses() throws Exception {
         final var request = request("/api/v1/contracts/call");
 
-        filter.doFilter(request, response, (servletRequest, servletResponse) -> {
-            servletResponse.getOutputStream().write(1);
-            clock.set(Duration.ofSeconds(4).toNanos());
-            assertThatThrownBy(() -> servletResponse.getOutputStream().write(2))
-                    .isInstanceOf(IOException.class)
-                    .hasMessageContaining("Response time limit exceeded");
-        });
+        assertThatThrownBy(() -> filter.doFilter(request, response, (servletRequest, servletResponse) -> {
+                    servletResponse.getOutputStream().write(1);
+                    clock.set(Duration.ofSeconds(4).toNanos());
+                    servletResponse.getOutputStream().write(2);
+                }))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("Response time limit exceeded");
     }
 
     @Test
     void startsTheDeadlineAtTheFirstWrite() throws Exception {
         final var request = request("/api/v1/contracts/results/0.0.2-1/opcodes");
 
-        filter.doFilter(request, response, (servletRequest, servletResponse) -> {
-            clock.set(Duration.ofSeconds(9).toNanos());
-            servletResponse.getOutputStream().flush();
-            servletResponse.getOutputStream().write(1);
-            clock.set(Duration.ofSeconds(19).toNanos() - 1);
-            servletResponse.getOutputStream().write(2);
-            clock.set(Duration.ofSeconds(19).toNanos());
-            assertThatThrownBy(() -> servletResponse.getOutputStream().write(3))
-                    .isInstanceOf(IOException.class)
-                    .hasMessageContaining("Response time limit exceeded");
-        });
+        assertThatThrownBy(() -> filter.doFilter(request, response, (servletRequest, servletResponse) -> {
+                    clock.set(Duration.ofSeconds(9).toNanos());
+                    servletResponse.getOutputStream().flush();
+                    servletResponse.getOutputStream().write(1);
+                    clock.set(Duration.ofSeconds(19).toNanos() - 1);
+                    servletResponse.getOutputStream().write(2);
+                    clock.set(Duration.ofSeconds(19).toNanos());
+                    servletResponse.getOutputStream().write(3);
+                }))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("Response time limit exceeded");
         assertThat(response.getContentAsByteArray()).containsExactly(1, 2);
     }
 
@@ -127,15 +131,17 @@ final class ResponseDeadlineFilterTest {
     void abortsWritesThroughTheWriter() throws Exception {
         final var request = request("/api/v1/contracts/call");
 
-        filter.doFilter(request, response, (servletRequest, servletResponse) -> {
-            final var writer = servletResponse.getWriter();
-            writer.write("a");
-            writer.flush();
-            clock.set(Duration.ofSeconds(4).toNanos());
-            writer.write("b");
-            writer.flush();
-            assertThat(writer.checkError()).isTrue();
-        });
+        assertThatThrownBy(() -> filter.doFilter(request, response, (servletRequest, servletResponse) -> {
+                    final var writer = servletResponse.getWriter();
+                    writer.write("a");
+                    writer.flush();
+                    clock.set(Duration.ofSeconds(4).toNanos());
+                    writer.write("b");
+                    writer.flush();
+                    assertThat(writer.checkError()).isTrue();
+                }))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("Response time limit exceeded");
         assertThat(response.getContentAsString()).isEqualTo("a");
     }
 
@@ -201,13 +207,13 @@ final class ResponseDeadlineFilterTest {
         final var request = request("/api/v1/contracts/results/0.0.2-1/opcodes");
         request.setRequestURI(requestUri);
 
-        filter.doFilter(request, response, (servletRequest, servletResponse) -> {
-            servletResponse.getOutputStream().write(1);
-            clock.set(Duration.ofSeconds(10).toNanos());
-            assertThatThrownBy(() -> servletResponse.getOutputStream().write(2))
-                    .isInstanceOf(IOException.class)
-                    .hasMessageContaining("Response time limit exceeded");
-        });
+        assertThatThrownBy(() -> filter.doFilter(request, response, (servletRequest, servletResponse) -> {
+                    servletResponse.getOutputStream().write(1);
+                    clock.set(Duration.ofSeconds(10).toNanos());
+                    servletResponse.getOutputStream().write(2);
+                }))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("Response time limit exceeded");
     }
 
     @Test
@@ -276,6 +282,47 @@ final class ResponseDeadlineFilterTest {
 
         assertThat(closed).isFalse();
         assertThat(trackedResponse.getContentAsByteArray()).containsExactly(1);
+    }
+
+    @Test
+    void rethrowsTheDeadlineFailureAfterLoggingFilterSwallowsIt() throws Exception {
+        final var request = request("/api/v1/contracts/results/0.0.2-1/opcodes");
+        final var loggingFilter = new LoggingFilter(web3Properties);
+        response.setStatus(200);
+        response.setHeader("Cache-Control", "public, max-age=600");
+
+        assertThatThrownBy(() -> filter.doFilter(
+                        request,
+                        response,
+                        (servletRequest, servletResponse) -> loggingFilter.doFilter(
+                                servletRequest, servletResponse, (innerRequest, innerResponse) -> {
+                                    innerResponse.getOutputStream().write(1);
+                                    clock.set(Duration.ofSeconds(10).toNanos());
+                                    innerResponse.getOutputStream().write(2);
+                                })))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("Response time limit exceeded");
+        assertThat(response.getContentAsByteArray()).containsExactly(1);
+    }
+
+    @Test
+    void closesTheTomcatConnectionWhenTheDeadlinePasses() throws Exception {
+        final var catalinaResponse = mock(Response.class);
+        final var coyoteResponse = mock(org.apache.coyote.Response.class);
+        final var outputStream = mock(ServletOutputStream.class);
+        when(catalinaResponse.getOutputStream()).thenReturn(outputStream);
+        when(catalinaResponse.getCoyoteResponse()).thenReturn(coyoteResponse);
+        final var facade = new ResponseFacade(catalinaResponse);
+
+        assertThatThrownBy(() -> filter.doFilter(
+                        request("/api/v1/contracts/call"), facade, (servletRequest, servletResponse) -> {
+                            servletResponse.getOutputStream().write(1);
+                            clock.set(Duration.ofSeconds(4).toNanos());
+                            servletResponse.getOutputStream().write(2);
+                        }))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("Response time limit exceeded");
+        verify(coyoteResponse).action(ActionCode.CLOSE_NOW, null);
     }
 
     @Test
