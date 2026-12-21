@@ -23,6 +23,7 @@ import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.web3.ContextExtension;
 import org.hiero.mirror.web3.Web3IntegrationTest;
 import org.hiero.mirror.web3.common.ContractCallContext;
+import org.hiero.mirror.web3.repository.projections.PrestateEntity;
 import org.hiero.mirror.web3.repository.properties.CacheProperties;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -308,6 +309,7 @@ class EntityRepositoryTest extends Web3IntegrationTest {
 
         assertThat(entityRepository.findStatesByIdsAndTimestamp(
                         List.of(entity1.getId(), entity2.getId()), blockTimestamp))
+                .usingRecursiveFieldByFieldElementComparator()
                 .containsExactlyInAnyOrder(stateRow(entity1), stateRow(entity2));
     }
 
@@ -316,6 +318,7 @@ class EntityRepositoryTest extends Web3IntegrationTest {
         final var entity = persistEntity();
 
         assertThat(entityRepository.findStatesByIdsAndTimestamp(List.of(entity.getId()), entity.getTimestampLower()))
+                .usingRecursiveFieldByFieldElementComparator()
                 .containsExactly(stateRow(entity));
     }
 
@@ -334,7 +337,8 @@ class EntityRepositoryTest extends Web3IntegrationTest {
 
         assertThat(entityRepository.findStatesByIdsAndTimestamp(List.of(entity.getId()), entity.getTimestampLower()))
                 .singleElement()
-                .satisfies(row -> assertThat(row[2]).isEqualTo(true));
+                .extracting(PrestateEntity::deleted)
+                .isEqualTo(true);
     }
 
     @Test
@@ -343,6 +347,7 @@ class EntityRepositoryTest extends Web3IntegrationTest {
 
         assertThat(entityRepository.findStatesByIdsAndTimestamp(
                         List.of(entityHistory.getId()), entityHistory.getTimestampLower()))
+                .usingRecursiveFieldByFieldElementComparator()
                 .containsExactly(stateRow(entityHistory));
     }
 
@@ -362,7 +367,8 @@ class EntityRepositoryTest extends Web3IntegrationTest {
         assertThat(entityRepository.findStatesByIdsAndTimestamp(
                         List.of(entityHistory.getId()), entityHistory.getTimestampLower()))
                 .singleElement()
-                .satisfies(row -> assertThat(row[2]).isEqualTo(true));
+                .extracting(PrestateEntity::deleted)
+                .isEqualTo(true);
     }
 
     @Test
@@ -383,6 +389,7 @@ class EntityRepositoryTest extends Web3IntegrationTest {
                 .persist();
 
         assertThat(entityRepository.findStatesByIdsAndTimestamp(List.of(entityId.getId()), midTimestamp + 100))
+                .usingRecursiveFieldByFieldElementComparator()
                 .containsExactly(stateRow(current));
     }
 
@@ -428,14 +435,17 @@ class EntityRepositoryTest extends Web3IntegrationTest {
                 .persist();
 
         assertThat(entityRepository.findStatesByIdsAndTimestamp(List.of(id), aliveStart))
+                .usingRecursiveFieldByFieldElementComparator()
                 .containsExactly(stateRow(entityHistory));
 
         assertThat(entityRepository.findStatesByIdsAndTimestamp(List.of(id), deleteTimestamp))
                 .singleElement()
-                .satisfies(row -> assertThat(row[2]).isEqualTo(true));
+                .extracting(PrestateEntity::deleted)
+                .isEqualTo(true);
         assertThat(entityRepository.findStatesByIdsAndTimestamp(List.of(id), deleteTimestamp + 50L))
                 .singleElement()
-                .satisfies(row -> assertThat(row[2]).isEqualTo(true));
+                .extracting(PrestateEntity::deleted)
+                .isEqualTo(true);
     }
 
     @Test
@@ -1092,16 +1102,17 @@ class EntityRepositoryTest extends Web3IntegrationTest {
     }
 
     // The row findStatesByIdsAndTimestamp returns for the entity
-    private static Object[] stateRow(AbstractEntity entity) {
-        return new Object[] {
-            entity.getId(),
-            entity.getType().name(),
-            entity.getDeleted(),
-            entity.getEvmAddress(),
-            entity.getAlias(),
-            entity.getCreatedTimestamp(),
-            entity.getTimestampLower(),
-            entity.getEthereumNonce()
-        };
+    private static PrestateEntity stateRow(AbstractEntity entity) {
+        final var createdTimestamp = entity.getCreatedTimestamp();
+        final var ethereumNonce = entity.getEthereumNonce();
+        return new PrestateEntity(
+                entity.getId(),
+                entity.getType(),
+                Boolean.TRUE.equals(entity.getDeleted()),
+                entity.getEvmAddress(),
+                entity.getAlias(),
+                createdTimestamp != null ? createdTimestamp : 0L,
+                entity.getTimestampLower(),
+                ethereumNonce != null ? ethereumNonce : 0L);
     }
 }

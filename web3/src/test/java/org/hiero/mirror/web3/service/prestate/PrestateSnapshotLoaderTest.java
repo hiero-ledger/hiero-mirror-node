@@ -26,9 +26,11 @@ import org.hiero.mirror.common.domain.entity.EntityType;
 import org.hiero.mirror.web3.common.TransactionHashParameter;
 import org.hiero.mirror.web3.controller.PrestateProperties;
 import org.hiero.mirror.web3.repository.AccountBalanceRepository;
+import org.hiero.mirror.web3.repository.AccountBalanceRepository.BalanceAroundTimestamp;
 import org.hiero.mirror.web3.repository.EntityRepository;
 import org.hiero.mirror.web3.repository.TransactionRepository;
 import org.hiero.mirror.web3.repository.projections.ChildCryptoCreate;
+import org.hiero.mirror.web3.repository.projections.PrestateEntity;
 import org.hiero.mirror.web3.service.model.PrestateRequest;
 import org.hiero.mirror.web3.service.prestate.PrestateSnapshot.Balance;
 import org.junit.jupiter.api.Test;
@@ -81,7 +83,7 @@ final class PrestateSnapshotLoaderTest {
         // The post balances apply the transfers of the following child records, so the lazy create debits the
         // existing account as well as it credits the created one
         stubBalances(
-                List.<Object[]>of(balanceRow(ACCOUNT_1, 100L, 50L), balanceRow(lazyCreatedAccount, 0L, 50L)),
+                List.of(balanceRow(ACCOUNT_1, 100L, 50L), balanceRow(lazyCreatedAccount, 0L, 50L)),
                 ACCOUNT_1,
                 lazyCreatedAccount);
         stubEntities(
@@ -111,9 +113,7 @@ final class PrestateSnapshotLoaderTest {
         stubEntities(accountIds, CONSENSUS_TIMESTAMP - 1L, account(ACCOUNT_1));
         stubEntities(accountIds, CONSENSUS_TIMESTAMP, account(ACCOUNT_1));
         stubBalances(
-                List.<Object[]>of(balanceRow(ACCOUNT_1, 100L, 80L), balanceRow(CONTRACT_ID, 0L, 10L)),
-                ACCOUNT_1,
-                CONTRACT_ID);
+                List.of(balanceRow(ACCOUNT_1, 100L, 80L), balanceRow(CONTRACT_ID, 0L, 10L)), ACCOUNT_1, CONTRACT_ID);
         stubEntities(
                 Set.of(CONTRACT_ID),
                 LAST_CHILD_TIMESTAMP,
@@ -139,7 +139,7 @@ final class PrestateSnapshotLoaderTest {
                 CONSENSUS_TIMESTAMP,
                 account(ACCOUNT_1),
                 entity(ACCOUNT_2, ACCOUNT, CONSENSUS_TIMESTAMP - 100L, true));
-        stubBalances(List.<Object[]>of(balanceRow(ACCOUNT_2, 30L, 0L)), ACCOUNT_1, ACCOUNT_2);
+        stubBalances(List.of(balanceRow(ACCOUNT_2, 30L, 0L)), ACCOUNT_1, ACCOUNT_2);
 
         final var snapshot = loader().load(context);
 
@@ -181,7 +181,7 @@ final class PrestateSnapshotLoaderTest {
         stubEntities(accountIds, CONSENSUS_TIMESTAMP - 1L, account(ACCOUNT_1), hollowAccount);
         stubEntities(accountIds, CONSENSUS_TIMESTAMP, account(ACCOUNT_1), hollowAccount);
         stubBalances(
-                List.<Object[]>of(balanceRow(ACCOUNT_1, 100L, 90L), balanceRow(HOLLOW_ACCOUNT, 10L, 10L)),
+                List.of(balanceRow(ACCOUNT_1, 100L, 90L), balanceRow(HOLLOW_ACCOUNT, 10L, 10L)),
                 ACCOUNT_1,
                 HOLLOW_ACCOUNT);
 
@@ -202,7 +202,7 @@ final class PrestateSnapshotLoaderTest {
         stubChildCreates(LAST_CHILD_TIMESTAMP, new ChildCryptoCreate(EntityId.of(3002L), lazyCreateTimestamp));
         stubEntities(Set.of(ACCOUNT_1), CONSENSUS_TIMESTAMP - 1L, account(ACCOUNT_1));
         stubEntities(Set.of(ACCOUNT_1), CONSENSUS_TIMESTAMP, account(ACCOUNT_1));
-        stubBalances(List.<Object[]>of(balanceRow(ACCOUNT_1, 100L, 90L)), ACCOUNT_1);
+        stubBalances(List.of(balanceRow(ACCOUNT_1, 100L, 90L)), ACCOUNT_1);
 
         final var snapshot = loader().load(context);
 
@@ -218,7 +218,7 @@ final class PrestateSnapshotLoaderTest {
         final var accountIds = Set.of(ACCOUNT_1, ACCOUNT_2);
         stubEntities(accountIds, CONSENSUS_TIMESTAMP - 1L, account(ACCOUNT_1), account(ACCOUNT_2));
         stubEntities(accountIds, CONSENSUS_TIMESTAMP, account(ACCOUNT_1), account(ACCOUNT_2));
-        stubBalances(List.<Object[]>of(balanceRow(ACCOUNT_1, 100L, 90L)), ACCOUNT_1, ACCOUNT_2);
+        stubBalances(List.of(balanceRow(ACCOUNT_1, 100L, 90L)), ACCOUNT_1, ACCOUNT_2);
         final var loader = loader();
 
         final var first = loader.load(context(true, ACCOUNT_1, ACCOUNT_2));
@@ -308,7 +308,7 @@ final class PrestateSnapshotLoaderTest {
                 entity(topic, TOPIC, 1L, false));
         // The IDs are sorted, so that the same accounts always result in the same query
         stubBalances(
-                List.<Object[]>of(balanceRow(ACCOUNT_1, 100L, 90L), balanceRow(ACCOUNT_2, 20L, 20L)),
+                List.of(balanceRow(ACCOUNT_1, 100L, 90L), balanceRow(ACCOUNT_2, 20L, 20L)),
                 ACCOUNT_1,
                 ACCOUNT_2,
                 ACCOUNT_3,
@@ -329,30 +329,39 @@ final class PrestateSnapshotLoaderTest {
         verify(entityRepository, never()).findStatesByIdsAndTimestamp(anyCollection(), eq(CONSENSUS_TIMESTAMP));
     }
 
-    private static Object[] account(final long id) {
+    private static PrestateEntity account(final long id) {
         return entity(id, ACCOUNT, 1L, false);
     }
 
-    private static Object[] balanceRow(final long accountId, final long preBalance, final long postBalance) {
-        return new Object[] {accountId, preBalance, postBalance};
+    private static BalanceAroundTimestamp balanceRow(
+            final long accountId, final long preBalance, final long postBalance) {
+        return new BalanceAroundTimestamp(accountId, preBalance, postBalance);
     }
 
     /**
      * A row of {@link EntityRepository#findStatesByIdsAndTimestamp}.
      */
-    private static Object[] entity(
+    private static PrestateEntity entity(
             final long id, final EntityType type, final Long createdTimestamp, final boolean deleted) {
         return entity(id, type, createdTimestamp, deleted, 1L, null);
     }
 
-    private static Object[] entity(
+    private static PrestateEntity entity(
             final long id,
             final EntityType type,
             final Long createdTimestamp,
             final boolean deleted,
             final long timestampLower,
             final Long ethereumNonce) {
-        return new Object[] {id, type.name(), deleted, null, null, createdTimestamp, timestampLower, ethereumNonce};
+        return new PrestateEntity(
+                id,
+                type,
+                deleted,
+                null,
+                null,
+                createdTimestamp != null ? createdTimestamp : 0L,
+                timestampLower,
+                ethereumNonce != null ? ethereumNonce : 0L);
     }
 
     private PrestateContext context(final boolean diffMode, final long... accountIds) {
@@ -374,7 +383,7 @@ final class PrestateSnapshotLoaderTest {
                 accountBalanceRepository, entityRepository, prestateCacheManager, systemEntity, transactionRepository);
     }
 
-    private void stubBalances(final List<Object[]> rows, final Long... sortedAccountIds) {
+    private void stubBalances(final List<BalanceAroundTimestamp> rows, final Long... sortedAccountIds) {
         when(accountBalanceRepository.findBalancesAroundTimestamp(
                         AdditionalMatchers.aryEq(sortedAccountIds),
                         eq(CONSENSUS_TIMESTAMP),
@@ -390,7 +399,7 @@ final class PrestateSnapshotLoaderTest {
                 .thenReturn(List.of(childCreates));
     }
 
-    private void stubEntities(final Set<Long> accountIds, final long timestamp, final Object[]... entities) {
+    private void stubEntities(final Set<Long> accountIds, final long timestamp, final PrestateEntity... entities) {
         when(entityRepository.findStatesByIdsAndTimestamp(accountIds, timestamp))
                 .thenReturn(List.of(entities));
     }

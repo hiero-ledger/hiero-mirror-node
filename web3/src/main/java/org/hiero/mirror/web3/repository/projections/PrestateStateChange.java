@@ -4,6 +4,7 @@ package org.hiero.mirror.web3.repository.projections;
 
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
+import org.springframework.data.annotation.PersistenceCreator;
 
 /**
  * The contract state change columns the prestate tracer needs. Unlike the entity it is not tracked by the persistence
@@ -12,6 +13,9 @@ import org.jspecify.annotations.Nullable;
 @NullMarked
 public record PrestateStateChange(
         long contractId, byte[] slot, byte @Nullable [] valueRead, byte @Nullable [] valueWritten) {
+
+    @PersistenceCreator
+    public PrestateStateChange {}
 
     /**
      * A state change whose written value is not needed and therefore not loaded.

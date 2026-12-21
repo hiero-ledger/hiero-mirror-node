@@ -20,6 +20,7 @@ import org.bouncycastle.jcajce.provider.digest.Keccak;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.entity.EntityType;
 import org.hiero.mirror.common.domain.transaction.Authorization;
+import org.hiero.mirror.common.domain.transaction.AuthorizationListHolder;
 import org.hiero.mirror.common.util.SignatureUtils;
 import org.hiero.mirror.web3.Web3IntegrationTest;
 import org.hiero.mirror.web3.common.TransactionHashParameter;
@@ -242,7 +243,7 @@ final class AuthorizationExtractorTest extends Web3IntegrationTest {
 
     private static PrestateEthereumTransaction ethereumTransaction(
             final List<Authorization> authorizations, final byte[] chainId) {
-        return new PrestateEthereumTransaction(null, chainId, authorizations);
+        return new PrestateEthereumTransaction(null, chainId, AuthorizationListHolder.of(authorizations));
     }
 
     private void persistAccount(

@@ -15,10 +15,9 @@ import org.springframework.stereotype.Repository;
 public interface ContractResultRepository extends CrudRepository<ContractResult, Long> {
 
     @Query("""
-            select new org.hiero.mirror.web3.repository.projections.PrestateContractResult(
-                r.payerAccountId, r.senderId, r.createdContractIds, r.functionResult)
-            from ContractResult r
-            where r.consensusTimestamp = :consensusTimestamp and r.contractId = :contractId
+            select payer_account_id, sender_id, created_contract_ids, function_result
+            from contract_result
+            where consensus_timestamp = :consensusTimestamp and contract_id = :contractId
             """)
     @Nullable
     PrestateContractResult findPrestateResult(long consensusTimestamp, long contractId);

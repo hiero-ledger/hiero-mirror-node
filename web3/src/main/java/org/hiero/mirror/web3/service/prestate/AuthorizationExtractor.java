@@ -38,9 +38,13 @@ final class AuthorizationExtractor {
     private final EntityRepository entityRepository;
 
     void extractSigners(final PrestateContext prestateContext, final PrestateEthereumTransaction ethereumTransaction) {
-        final var authorizations = ethereumTransaction.authorizationList();
+        final var authorizationList = ethereumTransaction.authorizationList();
+        if (authorizationList == null || prestateContext.isFull()) {
+            return;
+        }
 
-        if (authorizations == null || authorizations.isEmpty() || prestateContext.isFull()) {
+        final var authorizations = authorizationList.items();
+        if (authorizations == null || authorizations.isEmpty()) {
             return;
         }
 

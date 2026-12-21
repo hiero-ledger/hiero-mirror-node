@@ -68,25 +68,25 @@ public interface TransactionRepository extends CrudRepository<Transaction, Long>
      */
     @Cacheable(cacheNames = CACHE_NAME_CHILD_CREATES, cacheManager = CACHE_MANAGER_PRESTATE, sync = true)
     @Query("""
-            select new org.hiero.mirror.web3.repository.projections.ChildCryptoCreate(t.entityId, t.consensusTimestamp)
-            from Transaction t
-            where t.payerAccountId = :payerAccountId
-              and t.consensusTimestamp >= :fromConsensusTimestamp
-              and t.consensusTimestamp <= :toConsensusTimestamp
+            select t.entity_id, t.consensus_timestamp
+            from transaction as t
+            where t.payer_account_id = :payerAccountId
+              and t.consensus_timestamp >= :fromConsensusTimestamp
+              and t.consensus_timestamp <= :toConsensusTimestamp
               and t.type = 11
               and t.result = 22
-              and t.entityId is not null
+              and t.entity_id is not null
               and (
-                    t.parentConsensusTimestamp = :parentConsensusTimestamp
+                    t.parent_consensus_timestamp = :parentConsensusTimestamp
                     or (
-                          t.parentConsensusTimestamp is null
-                          and t.consensusTimestamp < :parentConsensusTimestamp
+                          t.parent_consensus_timestamp is null
+                          and t.consensus_timestamp < :parentConsensusTimestamp
                           and t.nonce > 0
-                          and t.validStartNs = (
-                              select p.validStartNs
-                              from Transaction p
-                              where p.consensusTimestamp = :parentConsensusTimestamp
-                                and p.payerAccountId = :payerAccountId
+                          and t.valid_start_ns = (
+                              select p.valid_start_ns
+                              from transaction as p
+                              where p.consensus_timestamp = :parentConsensusTimestamp
+                                and p.payer_account_id = :payerAccountId
                           )
                     )
                   )
@@ -103,7 +103,7 @@ public interface TransactionRepository extends CrudRepository<Transaction, Long>
      * changed over time, so only the ones with a transfer in the record of the transaction are returned. The transfers
      * and the transaction share the payer, which is the Citus distribution column of both tables.
      */
-    @Query(value = """
+    @Query("""
             select distinct ct.entity_id
             from crypto_transfer as ct
             where ct.consensus_timestamp = :consensusTimestamp

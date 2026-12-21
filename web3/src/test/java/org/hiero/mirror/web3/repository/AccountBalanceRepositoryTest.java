@@ -10,6 +10,7 @@ import org.hiero.mirror.common.domain.balance.AccountBalance;
 import org.hiero.mirror.common.domain.entity.Entity;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.web3.Web3IntegrationTest;
+import org.hiero.mirror.web3.repository.AccountBalanceRepository.BalanceAroundTimestamp;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -251,9 +252,9 @@ class AccountBalanceRepositoryTest extends Web3IntegrationTest {
                         PAYER_ACCOUNT_ID,
                         treasuryAccountId))
                 .extracting(
-                        row -> ((Number) row[0]).longValue(),
-                        row -> ((Number) row[1]).longValue(),
-                        row -> ((Number) row[2]).longValue())
+                        BalanceAroundTimestamp::accountId,
+                        BalanceAroundTimestamp::preBalance,
+                        BalanceAroundTimestamp::postBalance)
                 .containsExactlyInAnyOrder(tuple(firstId, firstPre, firstPost), tuple(secondId, secondPre, secondPre));
     }
 
@@ -293,9 +294,9 @@ class AccountBalanceRepositoryTest extends Web3IntegrationTest {
                         PAYER_ACCOUNT_ID,
                         treasuryAccount.getId()))
                 .extracting(
-                        row -> ((Number) row[0]).longValue(),
-                        row -> ((Number) row[1]).longValue(),
-                        row -> ((Number) row[2]).longValue())
+                        BalanceAroundTimestamp::accountId,
+                        BalanceAroundTimestamp::preBalance,
+                        BalanceAroundTimestamp::postBalance)
                 .containsExactlyInAnyOrder(tuple(contractId, 100L, 60L), tuple(createdId, 0L, 30L));
     }
 
@@ -361,9 +362,9 @@ class AccountBalanceRepositoryTest extends Web3IntegrationTest {
                         PAYER_ACCOUNT_ID,
                         treasuryAccountId))
                 .extracting(
-                        row -> ((Number) row[0]).longValue(),
-                        row -> ((Number) row[1]).longValue(),
-                        row -> ((Number) row[2]).longValue())
+                        BalanceAroundTimestamp::accountId,
+                        BalanceAroundTimestamp::preBalance,
+                        BalanceAroundTimestamp::postBalance)
                 .containsExactlyInAnyOrder(
                         tuple(accountId, pre, pre + TRANSFER_AMOUNT),
                         tuple(transferOnlyId, TRANSFER_AMOUNT, TRANSFER_AMOUNT));
@@ -409,9 +410,9 @@ class AccountBalanceRepositoryTest extends Web3IntegrationTest {
                         PAYER_ACCOUNT_ID,
                         treasuryAccountId))
                 .extracting(
-                        row -> ((Number) row[0]).longValue(),
-                        row -> ((Number) row[1]).longValue(),
-                        row -> ((Number) row[2]).longValue())
+                        BalanceAroundTimestamp::accountId,
+                        BalanceAroundTimestamp::preBalance,
+                        BalanceAroundTimestamp::postBalance)
                 .containsExactlyInAnyOrder(
                         tuple(accountId, pre, pre + TRANSFER_AMOUNT),
                         tuple(otherId, 250L + TRANSFER_AMOUNT, 250L + TRANSFER_AMOUNT));
@@ -445,9 +446,9 @@ class AccountBalanceRepositoryTest extends Web3IntegrationTest {
                         PAYER_ACCOUNT_ID,
                         treasuryAccountId))
                 .extracting(
-                        row -> ((Number) row[0]).longValue(),
-                        row -> ((Number) row[1]).longValue(),
-                        row -> ((Number) row[2]).longValue())
+                        BalanceAroundTimestamp::accountId,
+                        BalanceAroundTimestamp::preBalance,
+                        BalanceAroundTimestamp::postBalance)
                 .containsExactly(tuple(accountId, 100L, 100L));
     }
 

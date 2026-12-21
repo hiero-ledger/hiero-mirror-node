@@ -22,10 +22,9 @@ public interface EthereumTransactionRepository extends CrudRepository<EthereumTr
             long consensusTimestamp, EntityId payerAccountId);
 
     @Query("""
-            select new org.hiero.mirror.web3.repository.projections.PrestateEthereumTransaction(
-                e.nonce, e.chainId, e.authorizationList)
-            from EthereumTransaction e
-            where e.consensusTimestamp = :consensusTimestamp and e.payerAccountId = :payerAccountId
+            select nonce, chain_id, authorization_list
+            from ethereum_transaction
+            where consensus_timestamp = :consensusTimestamp and payer_account_id = :payerAccountId
             """)
     @Nullable
     PrestateEthereumTransaction findPrestateTransaction(long consensusTimestamp, EntityId payerAccountId);

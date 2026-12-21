@@ -2,17 +2,17 @@
 
 package org.hiero.mirror.web3.repository.projections;
 
-import java.util.List;
-import org.hiero.mirror.common.domain.transaction.Authorization;
+import org.hiero.mirror.common.domain.transaction.AuthorizationListHolder;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
 /**
  * The Ethereum transaction columns the prestate tracer needs, avoiding the load of the call data, access list and
- * signature.
+ * signature. The authorization list is read through its {@link AuthorizationListHolder}, since Spring Data JDBC maps
+ * a bare list as a separate table.
  */
 @NullMarked
 public record PrestateEthereumTransaction(
         @Nullable Long nonce,
         byte @Nullable [] chainId,
-        @Nullable List<Authorization> authorizationList) {}
+        @Nullable AuthorizationListHolder authorizationList) {}

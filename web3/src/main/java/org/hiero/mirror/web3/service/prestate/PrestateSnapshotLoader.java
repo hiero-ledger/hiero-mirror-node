@@ -2,8 +2,6 @@
 
 package org.hiero.mirror.web3.service.prestate;
 
-import static org.hiero.mirror.common.domain.entity.EntityType.ACCOUNT;
-import static org.hiero.mirror.common.domain.entity.EntityType.CONTRACT;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_PRESTATE;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_ACCOUNT_BALANCE;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_ENTITY;
@@ -13,14 +11,12 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.SystemEntity;
 import org.hiero.mirror.common.domain.entity.EntityId;
-import org.hiero.mirror.common.domain.entity.EntityType;
 import org.hiero.mirror.web3.repository.AccountBalanceRepository;
 import org.hiero.mirror.web3.repository.EntityRepository;
 import org.hiero.mirror.web3.repository.TransactionRepository;
@@ -239,42 +235,25 @@ final class PrestateSnapshotLoader {
                 systemEntity.treasuryAccount().getId());
         final var balances = HashMap.<Long, Balance>newHashMap(rows.size());
         for (final var row : rows) {
-            balances.put(
-                    ((Number) row[0]).longValue(),
-                    new Balance(((Number) row[1]).longValue(), ((Number) row[2]).longValue()));
+            balances.put(row.accountId(), new Balance(row.preBalance(), row.postBalance()));
         }
         return Map.copyOf(balances);
     }
 
     private Map<Long, PrestateEntity> queryEntities(
             final Set<Long> accountIds, final long timestamp, final boolean excludeDeleted) {
-        final List<Object[]> rows = entityRepository.findStatesByIdsAndTimestamp(accountIds, timestamp);
-        final var entities = HashMap.<Long, PrestateEntity>newHashMap(rows.size());
-        for (final var row : rows) {
-            final var type = EntityType.valueOf((String) row[1]);
-            if (type != ACCOUNT && type != CONTRACT) {
+        final var states = entityRepository.findStatesByIdsAndTimestamp(accountIds, timestamp);
+        final var entities = HashMap.<Long, PrestateEntity>newHashMap(states.size());
+        for (final var entity : states) {
+            if (!entity.isAccount() && !entity.isContract()) {
                 continue;
             }
 
-            final boolean deleted = Boolean.TRUE.equals(row[2]);
-            if (excludeDeleted && deleted) {
+            if (excludeDeleted && entity.deleted()) {
                 continue;
             }
 
-            final var id = (Long) row[0];
-            final var createdTimestamp = (Long) row[5];
-            final var ethereumNonce = (Long) row[7];
-            entities.put(
-                    id,
-                    new PrestateEntity(
-                            id,
-                            type,
-                            deleted,
-                            (byte[]) row[3],
-                            (byte[]) row[4],
-                            createdTimestamp != null ? createdTimestamp : 0L,
-                            (Long) row[6],
-                            ethereumNonce != null ? ethereumNonce : 0L));
+            entities.put(entity.id(), entity);
         }
         return Map.copyOf(entities);
     }

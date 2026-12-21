@@ -32,9 +32,9 @@ public interface ContractRepository extends CrudRepository<Contract, Long> {
      * is immutable for a contract ID, so callers may share the results with the contract cache.
      */
     @Query("""
-            select new org.hiero.mirror.web3.repository.projections.ContractBytecode(c.id, c.runtimeBytecode)
-            from Contract c
-            where c.id in :contractIds and c.runtimeBytecode is not null
+            select id, runtime_bytecode
+            from contract
+            where id in (:contractIds) and runtime_bytecode is not null
             """)
     List<ContractBytecode> findRuntimeBytecodes(@Param("contractIds") Collection<Long> contractIds);
 }

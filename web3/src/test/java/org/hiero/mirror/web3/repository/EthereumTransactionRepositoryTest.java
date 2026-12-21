@@ -5,6 +5,7 @@ package org.hiero.mirror.web3.repository;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import lombok.RequiredArgsConstructor;
+import org.hiero.mirror.common.domain.transaction.AuthorizationListHolder;
 import org.hiero.mirror.web3.Web3IntegrationTest;
 import org.hiero.mirror.web3.repository.projections.PrestateEthereumTransaction;
 import org.junit.jupiter.api.Test;
@@ -38,7 +39,7 @@ class EthereumTransactionRepositoryTest extends Web3IntegrationTest {
                 .isEqualTo(new PrestateEthereumTransaction(
                         ethereumTransaction.getNonce(),
                         ethereumTransaction.getChainId(),
-                        ethereumTransaction.getAuthorizationList()));
+                        AuthorizationListHolder.of(ethereumTransaction.getAuthorizationList())));
         assertThat(ethereumTransactionRepository.findPrestateTransaction(
                         ethereumTransaction.getConsensusTimestamp() + 1, ethereumTransaction.getPayerAccountId()))
                 .isNull();

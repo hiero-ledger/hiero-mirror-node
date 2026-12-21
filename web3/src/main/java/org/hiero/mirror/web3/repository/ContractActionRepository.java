@@ -12,15 +12,10 @@ import org.springframework.data.repository.CrudRepository;
 public interface ContractActionRepository extends CrudRepository<ContractAction, Long> {
 
     @Query("""
-            select new org.hiero.mirror.web3.repository.projections.PrestateAction(
-                cast(a.caller as Long),
-                cast(a.recipientAccount as Long),
-                cast(a.recipientContract as Long),
-                a.callOperationType,
-                a.callDepth)
-            from ContractAction a
-            where a.consensusTimestamp = :consensusTimestamp and a.payerAccountId = :payerAccountId
-            order by a.index asc
+            select caller, recipient_account, recipient_contract, call_operation_type, call_depth
+            from contract_action
+            where consensus_timestamp = :consensusTimestamp and payer_account_id = :payerAccountId
+            order by index asc
             """)
     List<PrestateAction> findPrestateActions(long consensusTimestamp, EntityId payerAccountId);
 

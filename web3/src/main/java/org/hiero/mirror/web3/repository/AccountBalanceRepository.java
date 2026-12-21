@@ -14,7 +14,7 @@ import org.springframework.data.repository.CrudRepository;
 
 public interface AccountBalanceRepository extends CrudRepository<AccountBalance, AccountBalance.Id> {
 
-    record AccountBalanceAmount(long accountId, long balance) {}
+    record BalanceAroundTimestamp(long accountId, long preBalance, long postBalance) {}
 
     /**
      * Retrieves the account balance of a specific account at the last consensus timestamp
@@ -96,7 +96,7 @@ public interface AccountBalanceRepository extends CrudRepository<AccountBalance,
 
     /**
      * Batched balances of the given accounts right before and right after the transaction at
-     * {@code consensusTimestamp}. Returns one {@code [accountId, preBalance, postBalance]} row per account that has a
+     * {@code consensusTimestamp}. Returns one {@link BalanceAroundTimestamp} per account that has a
      * snapshot and/or transfers at or before the transaction or its following child records; callers must treat
      * missing IDs as balance {@code 0}. The pre balance is the balance up to {@code consensusTimestamp - 1}, as in
      * {@link #findHistoricalAccountBalanceUpToTimestamp(long, long, long)}, and the post balance additionally applies
@@ -179,13 +179,13 @@ public interface AccountBalanceRepository extends CrudRepository<AccountBalance,
                         group by account_id
                     )
                     select ta.account_id,
-                           coalesce(ta.balance, 0) + coalesce(ch.pre_amount, 0),
-                           coalesce(ta.balance, 0) + coalesce(ch.post_amount, 0)
+                           coalesce(ta.balance, 0) + coalesce(ch.pre_amount, 0) as pre_balance,
+                           coalesce(ta.balance, 0) + coalesce(ch.post_amount, 0) as post_balance
                     from touched_account as ta
                     left join change as ch on ch.account_id = ta.account_id
                     where ta.balance is not null or ch.account_id is not null
                     """)
-    List<Object[]> findBalancesAroundTimestamp(
+    List<BalanceAroundTimestamp> findBalancesAroundTimestamp(
             Long[] accountIds,
             long consensusTimestamp,
             long lastChildTimestamp,

@@ -16,12 +16,11 @@ public interface ContractStateChangeRepository extends CrudRepository<ContractSt
      * last row of the previous page.
      */
     @Query("""
-            select new org.hiero.mirror.web3.repository.projections.PrestateStateChange(
-                c.contractId, c.slot, c.valueRead)
-            from ContractStateChange c
-            where c.consensusTimestamp = :consensusTimestamp
-              and (c.contractId > :contractId or (c.contractId = :contractId and c.slot > :slot))
-            order by c.contractId, c.slot
+            select contract_id, slot, value_read, cast(null as bytea) as value_written
+            from contract_state_change
+            where consensus_timestamp = :consensusTimestamp
+              and (contract_id > :contractId or (contract_id = :contractId and slot > :slot))
+            order by contract_id, slot
             limit :limit
             """)
     List<PrestateStateChange> findByConsensusTimestamp(
@@ -34,14 +33,13 @@ public interface ContractStateChangeRepository extends CrudRepository<ContractSt
      * pass a key strictly before the first row to start, then the last row of the previous page.
      */
     @Query("""
-            select new org.hiero.mirror.web3.repository.projections.PrestateStateChange(
-                c.contractId, c.slot, c.valueRead, c.valueWritten)
-            from ContractStateChange c
-            where c.consensusTimestamp = :consensusTimestamp
-              and c.valueWritten is not null
-              and c.valueWritten is distinct from c.valueRead
-              and (c.contractId > :contractId or (c.contractId = :contractId and c.slot > :slot))
-            order by c.contractId, c.slot
+            select contract_id, slot, value_read, value_written
+            from contract_state_change
+            where consensus_timestamp = :consensusTimestamp
+              and value_written is not null
+              and value_written is distinct from value_read
+              and (contract_id > :contractId or (contract_id = :contractId and slot > :slot))
+            order by contract_id, slot
             limit :limit
             """)
     List<PrestateStateChange> findModifiedByConsensusTimestamp(

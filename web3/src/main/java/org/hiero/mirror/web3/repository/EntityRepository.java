@@ -14,6 +14,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.hiero.mirror.common.domain.entity.Entity;
+import org.hiero.mirror.web3.repository.projections.PrestateEntity;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.annotation.Caching;
 import org.springframework.data.jdbc.repository.query.Query;
@@ -224,11 +225,10 @@ public interface EntityRepository extends CrudRepository<Entity, Long> {
      * {@code entity} row and any matching {@code entity_history} rows. Unlike the active lookups, deleted states are
      * returned too so callers can tell an entity deleted at the timestamp apart from one that did not exist.
      *
-     * <p>Only the columns the prestate tracer needs are selected, as scalars: a transaction may touch up to the
-     * touched-account limit of entities, and loading each as a managed entity with its key, memo and remaining columns
-     * costs several times the memory. Each row is
-     * {@code [id, type, deleted, evm_address, alias, created_timestamp, lower(timestamp_range), ethereum_nonce]}, where
-     * {@code deleted}, {@code created_timestamp} and {@code ethereum_nonce} may be null.
+     * <p>Only the columns the prestate tracer needs are selected: a transaction may touch up to the touched-account
+     * limit of entities, and loading each as a full entity with its key, memo and remaining columns costs several times
+     * the memory. A null {@code deleted} is read as {@code false}, and a null {@code created_timestamp} or
+     * {@code ethereum_nonce} as zero.
      *
      * @param ids       the entity IDs to look up.
      * @param timestamp the consensus timestamp the returned states must contain.
@@ -237,13 +237,13 @@ public interface EntityRepository extends CrudRepository<Entity, Long> {
     @Query("""
                     select distinct on (id)
                         id,
-                        cast(type as text),
-                        deleted,
+                        cast(type as text) as type,
+                        coalesce(deleted, false) as deleted,
                         evm_address,
                         alias,
-                        created_timestamp,
-                        lower(timestamp_range),
-                        ethereum_nonce
+                        coalesce(created_timestamp, 0) as created_timestamp,
+                        lower(timestamp_range) as timestamp_lower,
+                        coalesce(ethereum_nonce, 0) as ethereum_nonce
                     from (
                         (
                             select id, type, deleted, evm_address, alias, created_timestamp, timestamp_range,
@@ -263,7 +263,7 @@ public interface EntityRepository extends CrudRepository<Entity, Long> {
                     ) as merged
                     order by id, lower(timestamp_range) desc
                     """)
-    List<Object[]> findStatesByIdsAndTimestamp(Collection<Long> ids, long timestamp);
+    List<PrestateEntity> findStatesByIdsAndTimestamp(Collection<Long> ids, long timestamp);
 
     @Query("""
                     select id
