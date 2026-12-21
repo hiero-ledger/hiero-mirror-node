@@ -17,20 +17,17 @@ import java.io.PrintWriter;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.function.LongSupplier;
-import org.apache.catalina.connector.ResponseFacade;
-import org.apache.catalina.connector.TomcatConnections;
 import org.apache.coyote.CloseNowException;
 import org.hiero.mirror.web3.ApiEndpointName;
 import org.hiero.mirror.web3.Web3Properties;
 import org.springframework.core.Ordered;
 import org.springframework.web.filter.OncePerRequestFilter;
-import org.springframework.web.util.WebUtils;
 
 /**
  * Aborts a response that is still being written when the endpoint response timeout has elapsed since its first write.
  * The deadline is checked on every write and flush. {@link LoggingFilter} catches exceptions from the rest of the chain,
- * so this filter runs outside it, closes the Tomcat connection, and rethrows. The partial body is then not finished as
- * a normal response. Ending the request releases the in-flight permit and the trace memory reservation.
+ * so this filter runs outside it and rethrows, letting Tomcat close a committed response instead of finishing the
+ * partial body as a normal one. Ending the request releases the in-flight permit and the trace memory reservation.
  */
 @Named
 final class ResponseDeadlineFilter extends OncePerRequestFilter implements Ordered {
@@ -77,19 +74,7 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter implements Order
             }
         }
         if (deadlineResponse.timedOut()) {
-            abort(response);
             throw new CloseNowException(RESPONSE_TIME_LIMIT_EXCEEDED);
-        }
-    }
-
-    /**
-     * Stops Tomcat from finishing a committed response. Closing the servlet stream flushes the bytes already written
-     * and then ends the response normally, which would leave a truncated body looking like a complete success.
-     */
-    private static void abort(final HttpServletResponse response) {
-        final var facade = WebUtils.getNativeResponse(response, ResponseFacade.class);
-        if (facade != null) {
-            TomcatConnections.closeNow(facade);
         }
     }
 

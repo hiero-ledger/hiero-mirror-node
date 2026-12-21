@@ -9,16 +9,12 @@ import static org.hiero.mirror.web3.ApiEndpointName.OPCODES;
 import static org.hiero.mirror.web3.ApiEndpointName.PRESTATE;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
 
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpServletResponseWrapper;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicLong;
-import org.apache.catalina.connector.Response;
-import org.apache.catalina.connector.ResponseFacade;
-import org.apache.coyote.ActionCode;
 import org.apache.coyote.CloseNowException;
 import org.hiero.mirror.web3.ApiEndpointName;
 import org.hiero.mirror.web3.ApiProperties;
@@ -224,26 +220,6 @@ final class ResponseDeadlineFilterTest {
                 .isInstanceOf(CloseNowException.class)
                 .hasMessageContaining("Response time limit exceeded");
         assertThat(response.getContentAsByteArray()).containsExactly(1);
-    }
-
-    @Test
-    void closesTheTomcatConnectionWhenTheDeadlinePasses() throws Exception {
-        final var catalinaResponse = mock(Response.class);
-        final var coyoteResponse = mock(org.apache.coyote.Response.class);
-        final var outputStream = mock(ServletOutputStream.class);
-        when(catalinaResponse.getOutputStream()).thenReturn(outputStream);
-        when(catalinaResponse.getCoyoteResponse()).thenReturn(coyoteResponse);
-        final var facade = new ResponseFacade(catalinaResponse);
-
-        assertThatThrownBy(() -> filter.doFilter(
-                        request("/api/v1/contracts/call"), facade, (servletRequest, servletResponse) -> {
-                            servletResponse.getOutputStream().write(1);
-                            clock.set(Duration.ofSeconds(4).toNanos());
-                            servletResponse.getOutputStream().write(2);
-                        }))
-                .isInstanceOf(CloseNowException.class)
-                .hasMessageContaining("Response time limit exceeded");
-        verify(coyoteResponse).action(ActionCode.CLOSE_NOW, null);
     }
 
     @Test
