@@ -76,17 +76,19 @@ spec:
           size: 65Gi
         resources:
           cpu: 2200m
-          memory: 12Gi
           requests:
             containers:
               patroni:
                 cpu: 2200m
       worker:
+        config:
+          max_connections: "800"
+          shared_buffers: "7GB"
         persistentVolume:
           size: 90Gi
         resources:
           cpu: 4500m
-          memory: 12Gi
+          memory: 17Gi  # Excludes the huge pages pool for the 7GB shared_buffers
           requests:
             containers:
               patroni:
