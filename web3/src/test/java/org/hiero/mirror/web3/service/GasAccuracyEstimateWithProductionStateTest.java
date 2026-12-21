@@ -6,8 +6,10 @@ import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
 import static org.hiero.mirror.common.domain.transaction.TransactionType.FILECREATE;
 import static org.hiero.mirror.common.util.DomainUtils.NANOS_PER_SECOND;
 import static org.hiero.mirror.web3.convert.BytesDecoder.hexToBytes;
+import static org.hiero.mirror.web3.service.model.CallServiceParameters.CallType.ETH_CALL;
 import static org.hiero.mirror.web3.service.model.CallServiceParameters.CallType.ETH_ESTIMATE_GAS;
 import static org.hiero.mirror.web3.utils.ContractCallTestUtil.ESTIMATE_GAS_ERROR_MESSAGE;
+import static org.hiero.mirror.web3.utils.ContractCallTestUtil.TRANSACTION_GAS_LIMIT;
 import static org.hiero.mirror.web3.utils.ContractCallTestUtil.isWithinExpectedGasRange;
 import static org.hiero.mirror.web3.utils.ContractCallTestUtil.longValueOf;
 
@@ -26,18 +28,31 @@ import java.util.ArrayList;
 import org.apache.tuweni.bytes.Bytes32;
 import org.hiero.hapi.support.fees.FeeSchedule;
 import org.hiero.mirror.common.domain.balance.AccountBalance;
+import org.hiero.mirror.common.domain.entity.Entity;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.entity.EntityType;
+import org.hiero.mirror.web3.common.ContractCallContext;
+import org.hiero.mirror.web3.service.model.CallServiceParameters.CallType;
 import org.hiero.mirror.web3.service.model.ContractExecutionParameters;
+import org.hiero.mirror.web3.service.model.ContractExecutionResult;
 import org.hiero.mirror.web3.viewmodel.BlockType;
+import org.hiero.mirror.web3.web3j.generated.InternalCaller;
 import org.hyperledger.besu.datatypes.Address;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.web3j.protocol.core.RemoteFunctionCall;
+import org.web3j.tx.Contract;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-class GasAccuracyEstimateWithProductionStateTest extends AbstractContractCallServiceTest {
+class GasAccuracyEstimateWithProductionStateTest extends AbstractContractCallServiceHistoricalTest {
 
+    private static final long BLOCK_NUMBER = 1_000L;
+    // Charged by the EVM in addition to the value transfer when the recipient has no balance, nonce and code
+    private static final long NEW_ACCOUNT_GAS = 25_000L;
     private static final JsonMapper JSON_MAPPER = JsonMapper.shared();
     private static final JsonNode DYNAMIC_TRANSFER_TO_STAKING_REWARDS_ACCOUNT =
             loadFixture("transfer-to-staking-reward-account-previewnet-state.json");
@@ -48,6 +63,15 @@ class GasAccuracyEstimateWithProductionStateTest extends AbstractContractCallSer
 
     @Resource
     private JdbcTemplate jdbcTemplate;
+
+    @Resource
+    private TransactionExecutorFactory transactionExecutorFactory;
+
+    @BeforeEach
+    void initializeExecutor() {
+        // Initialize the executor outside of the timed contract calls
+        ContractCallContext.run(_ -> transactionExecutorFactory.get());
+    }
 
     @Test
     void estimateGasForDynamicBytesEventWithHbarTransfer() {
@@ -90,6 +114,76 @@ class GasAccuracyEstimateWithProductionStateTest extends AbstractContractCallSer
         assertThat(isWithinExpectedGasRange(estimated, gasUsed))
                 .withFailMessage(ESTIMATE_GAS_ERROR_MESSAGE, estimated, gasUsed)
                 .isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void estimateGasIncludesNewAccountGasForTransferToEmptyAccount(final boolean historical) {
+        // Given a block that is long enough to contain the creation of the contract
+        final long timestamp = domainBuilder.timestamp();
+        final var recordFile = domainBuilder
+                .recordFile()
+                .customize(f -> f.consensusStart(timestamp)
+                        .consensusEnd(timestamp + NANOS_PER_SECOND)
+                        .index(BLOCK_NUMBER))
+                .persist();
+        final var block = historical ? BlockType.of(String.valueOf(BLOCK_NUMBER)) : BlockType.LATEST;
+        if (historical) {
+            setupHistoricalStateInService(BLOCK_NUMBER, recordFile);
+        }
+        final var contract = testWeb3jService.deploy(InternalCaller::deploy);
+        persistAccountBalance(treasuryEntity.toEntityId(), treasuryEntity.getBalance(), timestamp);
+        persistAccountBalance(getEntityId(contract.getContractAddress()), 10L, timestamp);
+        final var emptyAccount = persistAccountWithBalance(0L, timestamp);
+        final var fundedAccount = persistAccountWithBalance(1L, timestamp);
+        final var transferToEmpty = contract.send_transferTo(getAddressFromEntity(emptyAccount));
+        final var transferToFunded = contract.send_transferTo(getAddressFromEntity(fundedAccount));
+
+        // When
+        final long gasUsedEmpty =
+                execute(transferToEmpty, contract, ETH_CALL, block).gasUsed();
+        final long gasUsedFunded =
+                execute(transferToFunded, contract, ETH_CALL, block).gasUsed();
+        final long estimate = estimateGas(transferToEmpty, contract, block);
+
+        // Then
+        assertThat(gasUsedEmpty - gasUsedFunded).isEqualTo(NEW_ACCOUNT_GAS);
+        assertThat(isWithinExpectedGasRange(estimate, gasUsedEmpty))
+                .withFailMessage(ESTIMATE_GAS_ERROR_MESSAGE, estimate, gasUsedEmpty)
+                .isTrue();
+    }
+
+    private long estimateGas(final RemoteFunctionCall<?> function, final Contract contract, final BlockType block) {
+        return longValueOf.applyAsLong(
+                execute(function, contract, ETH_ESTIMATE_GAS, block).result());
+    }
+
+    private ContractExecutionResult execute(
+            final RemoteFunctionCall<?> function,
+            final Contract contract,
+            final CallType callType,
+            final BlockType block) {
+        testWeb3jService.setBlockType(block);
+        final var parameters = getContractExecutionParameters(
+                function.encodeFunctionCall(),
+                Address.fromHexString(contract.getContractAddress()),
+                Address.ZERO,
+                0L,
+                callType,
+                TRANSACTION_GAS_LIMIT);
+        return contractExecutionService.processCall(parameters, _ -> {});
+    }
+
+    private Entity persistAccountWithBalance(final long balance, final long timestamp) {
+        final var account = accountEntityPersistCustomizable(e -> e.alias(null)
+                .balance(balance)
+                .createdTimestamp(timestamp)
+                .delegationAddress(null)
+                .ethereumNonce(0L)
+                .evmAddress(null)
+                .timestampRange(Range.atLeast(timestamp)));
+        persistAccountBalance(account.toEntityId(), balance, timestamp);
+        return account;
     }
 
     private ContractExecutionParameters estimateParameters(
