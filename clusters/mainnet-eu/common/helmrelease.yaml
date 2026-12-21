@@ -36,11 +36,15 @@ spec:
           ruler:
             external_url: https://mirrornode.grafana.net
       singleBinary:
+        persistence:
+          storageClass: hyperdisk-balanced
         resources:
           limits:
             memory: 1Gi
     minio:
       enabled: true
+      persistence:
+        storageClass: hyperdisk-balanced
     prometheus:
       alertmanager:
         enabled: false
@@ -80,6 +84,7 @@ spec:
                 resources:
                   requests:
                     storage: 250Gi
+                storageClassName: hyperdisk-balanced
     psc:
       enabled: true
       natSubnets:
@@ -90,4 +95,19 @@ spec:
           cloud.google.com/neg: '{ "exposed_ports":{ "443":{"name": "mirrornode-mainnet-eu"} } }'
     zfs:
       init:
+        disk:
+          coordinator:
+            provisionedIops: 6000
+            provisionedThroughput: 140
+          nodes:
+            worker-europe-west4-c-0:
+              provisionedIops: 20000
+              provisionedThroughput: 230
+            worker-europe-west4-c-1:
+              provisionedIops: 7000
+              provisionedThroughput: 140
+            worker-europe-west4-c-2:
+              provisionedIops: 9000
+              provisionedThroughput: 180
+          type: hyperdisk-balanced
         diskPrefix: mainnet-eu
