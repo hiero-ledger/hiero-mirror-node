@@ -3,6 +3,7 @@
 package org.hiero.mirror.restjava.jooq;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hiero.mirror.restjava.jooq.domain.Tables.CLPR_MESSAGE;
 import static org.hiero.mirror.restjava.jooq.domain.Tables.NFT_ALLOWANCE;
 import static org.hiero.mirror.restjava.jooq.domain.Tables.RECORD_FILE;
 import static org.hiero.mirror.restjava.jooq.domain.Tables.TOKEN;
@@ -10,6 +11,7 @@ import static org.hiero.mirror.restjava.jooq.domain.Tables.TRANSACTION;
 
 import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.hiero.mirror.common.domain.clpr.ClprMessage;
 import org.hiero.mirror.common.domain.entity.NftAllowance;
 import org.hiero.mirror.common.domain.token.Token;
 import org.hiero.mirror.common.domain.token.TokenTypeEnum;
@@ -23,6 +25,16 @@ import org.junit.jupiter.api.Test;
 class DomainRecordMapperTest extends RestJavaIntegrationTest {
 
     private final DSLContext dslContext;
+
+    @Test
+    void clprMessage() {
+        // the control message is a jsonb column mapped to an object, not a collection
+        final var expected = List.of(
+                domainBuilder.clprMessage().persist(),
+                domainBuilder.clprControlMessage().persist());
+        final var actual = dslContext.selectFrom(CLPR_MESSAGE).fetchInto(ClprMessage.class);
+        assertThat(actual).containsExactlyInAnyOrderElementsOf(expected);
+    }
 
     @Test
     void nftAllowance() {

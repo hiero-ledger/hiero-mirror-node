@@ -3,6 +3,7 @@
 package org.hiero.mirror.restjava.repository;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hiero.mirror.restjava.jooq.domain.Tables.CLPR_MESSAGE;
 
 import com.google.common.collect.Range;
 import com.hederahashgraph.api.proto.java.ClprMessagePayload.PayloadCase;
@@ -18,6 +19,7 @@ import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.clpr.ClprMessage;
 import org.hiero.mirror.common.domain.clpr.ClprMessageLookup;
 import org.hiero.mirror.restjava.RestJavaIntegrationTest;
+import org.jooq.DSLContext;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.Sort.Direction;
@@ -25,6 +27,7 @@ import org.springframework.data.domain.Sort.Direction;
 @RequiredArgsConstructor
 final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
 
+    private final DSLContext dslContext;
     private final ClprMessageRepository repository;
 
     @Test
@@ -152,6 +155,64 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
     }
 
     @Test
+    void findTimestampRanges() {
+        // given: three partitions of three messages, the connector has a message in each
+        final var channelId = domainBuilder.bytes(32);
+        final var connectorId = domainBuilder.bytes(32);
+        final var other = domainBuilder.bytes(32);
+        persistPartition(channelId, 100L, owners(1L, 3L, connectorId, 1L, other));
+        persistPartition(channelId, 1_000L, owners(4L, 6L, connectorId, 4L, other));
+        persistPartition(channelId, 10_000L, owners(7L, 9L, connectorId, 7L, other));
+        final var none = ClprMessageLookup.NO_CONNECTOR_ID;
+        final long max = Long.MAX_VALUE;
+
+        // when / then: the first row's count is ignored, so the second row is always included
+        assertThat(repository.findTimestampRanges(channelId, none, 0L, max, false, 1))
+                .containsExactlyInAnyOrder(
+                        new ClprMessageRepository.TimestampRange(10_007L, 10_010L),
+                        new ClprMessageRepository.TimestampRange(1_004L, 1_007L));
+        assertThat(repository.findTimestampRanges(channelId, none, 0L, max, true, 1))
+                .containsExactlyInAnyOrder(
+                        new ClprMessageRepository.TimestampRange(101L, 104L),
+                        new ClprMessageRepository.TimestampRange(1_004L, 1_007L));
+
+        // a limit above the first row's count needs the third row
+        assertThat(repository.findTimestampRanges(channelId, none, 0L, max, true, 4))
+                .hasSize(3);
+
+        // a connector's rows, and the id range restricting the rows
+        assertThat(repository.findTimestampRanges(channelId, connectorId, 0L, max, true, 100))
+                .hasSize(3);
+        assertThat(repository.findTimestampRanges(channelId, none, 4L, 6L, true, 100))
+                .containsExactly(new ClprMessageRepository.TimestampRange(1_004L, 1_007L));
+
+        // nothing overlaps
+        assertThat(repository.findTimestampRanges(channelId, none, 100L, max, true, 10))
+                .isEmpty();
+    }
+
+    @Test
+    void findByChannelIdAndMessageIdBetweenAfterRetention() {
+        // given: three partitions of three messages, then retention deletes most of the oldest partition's messages
+        // but the importer leaves its lookup row with the original count
+        final var channelId = domainBuilder.bytes(32);
+        final var none = ClprMessageLookup.NO_CONNECTOR_ID;
+        persistPartition(channelId, 100L, Map.of(1L, none, 2L, none, 3L, none));
+        persistPartition(channelId, 1_000L, Map.of(4L, none, 5L, none, 6L, none));
+        persistPartition(channelId, 10_000L, Map.of(7L, none, 8L, none, 9L, none));
+        dslContext
+                .deleteFrom(CLPR_MESSAGE)
+                .where(CLPR_MESSAGE.CHANNEL_ID.eq(channelId))
+                .and(CLPR_MESSAGE.MESSAGE_ID.le(2L))
+                .execute();
+
+        // when / then: the stale count of the oldest row is ignored, so the page is still full
+        assertThat(repository.findByChannelIdAndMessageIdBetween(channelId, 0L, Long.MAX_VALUE, Direction.ASC, 5))
+                .extracting(ClprMessage::getMessageId)
+                .containsExactly(3L, 4L, 5L, 6L, 7L);
+    }
+
+    @Test
     void findByChannelIdAndConnectorIdAndMessageIdBetweenAcrossPartitions() {
         // given: a connector with one message in each of three partitions, among another connector's messages
         final var channelId = domainBuilder.bytes(32);
@@ -238,7 +299,8 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
         persist(channelId, 400L, 3L, PayloadCase.MESSAGE.getNumber(), domainBuilder.bytes(32)); // another connector
 
         // when
-        final var actual = repository.findByChannelIdAndConnectorIdAsc(channelId, connectorId, 2L, Long.MAX_VALUE, 10);
+        final var actual = repository.findByChannelIdAndConnectorIdAndMessageIdBetween(
+                channelId, connectorId, 2L, Long.MAX_VALUE, Direction.ASC, 10);
 
         // then
         assertThat(actual).extracting(ClprMessage::getMessageId).containsExactly(match.getMessageId());
@@ -254,7 +316,8 @@ final class ClprMessageRepositoryTest extends RestJavaIntegrationTest {
         persist(channelId, 300L, 3L, PayloadCase.MESSAGE_REPLY.getNumber(), null); // no connector
 
         // when
-        final var actual = repository.findByChannelIdAndConnectorIdAsc(channelId, connectorId, 0L, Long.MAX_VALUE, 10);
+        final var actual = repository.findByChannelIdAndConnectorIdAndMessageIdBetween(
+                channelId, connectorId, 0L, Long.MAX_VALUE, Direction.ASC, 10);
 
         // then
         assertThat(actual).extracting(ClprMessage::getMessageId).containsExactly(match.getMessageId());

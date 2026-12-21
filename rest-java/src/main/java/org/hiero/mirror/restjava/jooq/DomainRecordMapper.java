@@ -105,6 +105,8 @@ class DomainRecordMapper<R extends Record, E> implements RecordMapper<R, E> {
             return EntityId.of(id);
         } else if (collectionType != null && source instanceof JSONB jsonb) {
             return OBJECT_MAPPER.readValue(jsonb.data(), collectionType);
+        } else if (source instanceof JSONB jsonb && targetType != JSONB.class) {
+            return OBJECT_MAPPER.readValue(jsonb.data(), targetType);
         } else if (sourceType != targetType
                 && source instanceof Number number
                 && Number.class.isAssignableFrom(targetType)) {

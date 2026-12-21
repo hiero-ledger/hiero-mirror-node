@@ -4,6 +4,7 @@ package org.hiero.mirror.restjava.repository;
 
 import java.util.List;
 import org.hiero.mirror.common.domain.clpr.ClprMessage;
+import org.hiero.mirror.common.domain.clpr.ClprMessageLookup;
 import org.springframework.data.domain.Sort.Direction;
 import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.Repository;
@@ -11,108 +12,52 @@ import org.springframework.data.repository.Repository;
 /**
  * Every query is filtered by {@code channel_id}, the distribution column in {@code v2}, so it's routed to a single
  * shard, and by a message id range, which is inclusive and computed by the service. Message ids are unique within a
- * channel, so the queries order by {@code message_id} alone. The order and limit are part of the queries.
+ * channel, so the queries order by {@code message_id} alone.
  * <p>
  * A message id has no partition key, so reading a page needs to know which partitions of {@code clpr_message} hold it.
- * Each query is a single statement of three steps:
+ * It takes two steps:
  * <ol>
- *   <li>{@code lookups}: the rows of {@code clpr_message_lookup}, one per partition the channel, or the connector, has
- *       messages in, that overlap the message id range. The rows of the whole channel have an empty connector id. Each
- *       row gets a {@code before_count}, the count of the rows before it in the order of the page.
- *   <li>{@code span}: the rows whose {@code before_count} is below the limit are the ones needed to fill the page, and
- *       the earliest start and the latest end of their consensus timestamp ranges are the span to read.
- *   <li>The messages within the message id range and the span. {@code clpr_message} is partitioned by consensus
- *       timestamp, so only the partitions in the span are read, and the index order and the limit stop the read early.
+ *   <li>{@link #findTimestampRanges} reads the rows of {@code clpr_message_lookup}, one per partition the channel, or
+ *       the connector, has messages in, that overlap the message id range, and keeps the rows needed to fill the page.
+ *   <li>{@link ClprMessageRepositoryCustom#findByTimestampRanges} reads the messages with the consensus timestamp
+ *       ranges of those rows written into the query as literals, so the partitions that aren't needed are pruned when
+ *       the query is planned, before any lock is taken on them.
  * </ol>
- * The count of a channel's row is its message ids inside the range, as the message ids of a channel are consecutive.
- * The count of a connector's row is {@code message_count}, as its message ids are sparse within its channel's, and a row
- * the range cuts into isn't counted, as its count can include messages outside the range.
- * <p>
- * The importer is relied on to keep a row for every partition with an accurate count. A partition without a row isn't
- * read, and an overstated count can make a page shorter than the limit, which has no next link.
- * <p>
- * The queries differ in the direction of the page, which is part of the SQL so the index order is used, and in whether
- * they're for a connector. A connector query reads the connector's lookup rows and filters the messages by the
- * connector, which uses the partial index on {@code connector_id}. A channel query has no filter on the connector, so
- * the messages without one are included.
+ * The importer is relied on to keep a row for every partition. A partition without a row isn't read.
  */
-public interface ClprMessageRepository extends Repository<ClprMessage, ClprMessage.Id> {
+public interface ClprMessageRepository extends Repository<ClprMessage, ClprMessage.Id>, ClprMessageRepositoryCustom {
 
     /**
-     * The start of the CTE selecting the partitions, followed by the direction of the page. A row's {@code before_count}
-     * is the count of the rows before it. The count of a channel's row, which has an empty connector id, is its message
-     * ids inside the range, as they are consecutive. The count of a connector's row is {@code message_count} if the row is
-     * entirely inside the range, as a row the range cuts into can count messages outside it.
+     * The timestamp ranges of the lookup rows needed to fill a page, in the order of the page. A row is needed if the
+     * rows before it hold fewer than the limit of messages. The count of the first row in the order of the page is
+     * ignored, as the message id range can cut it and retention can leave it stale. The connector id is empty for the
+     * whole channel. The upper bound of a range is exclusive.
      */
-    String SELECT_SPAN_START = """
-            with lookups as (
-              select
-                lower(timestamp_range) as timestamp_lower,
-                upper(timestamp_range) as timestamp_upper,
-                coalesce(sum(
-                  case
-                    when connector_id = cast('' as bytea)
-                      then least(last_message_id, :messageIdUpper) - greatest(first_message_id, :messageIdLower) + 1
-                    when first_message_id >= :messageIdLower and last_message_id <= :messageIdUpper
-                      then message_count
-                    else 0
-                  end) over (order by first_message_id\s""";
-
-    /** The rest of the CTE, followed by the connector id of the rows, empty for the whole channel. */
-    String SELECT_SPAN_MIDDLE = """
-            rows between unbounded preceding and 1 preceding), 0) as before_count
+    String SELECT_TIMESTAMP_RANGES = """
+            select lower(timestamp_range) as timestamp_lower, upper(timestamp_range) as timestamp_upper
+            from (
+              select timestamp_range,
+                     sum(message_count) over w - first_value(message_count) over w as before_count
               from clpr_message_lookup
               where channel_id = :channelId
-              and first_message_id <= :messageIdUpper
-              and last_message_id >= :messageIdLower
-              and connector_id =\s""";
-
-    /** The span's upper bound is exclusive. It's followed by the connector filter, if any, and the order. */
-    String SELECT_SPAN_END = """
-
-            ), span as (
-              select min(timestamp_lower) as timestamp_lower, max(timestamp_upper) as timestamp_upper
-              from lookups
-              where before_count < :limit
-            )
-            select m.*
-            from clpr_message m
-            where m.channel_id = :channelId
-            and m.message_id >= :messageIdLower
-            and m.message_id <= :messageIdUpper
-            and m.consensus_timestamp >= (select timestamp_lower from span)
-            and m.consensus_timestamp < (select timestamp_upper from span)
+                and connector_id = :connectorId -- empty for the whole channel
+                and first_message_id <= :messageIdUpper
+                and last_message_id >= :messageIdLower
+              window w as (
+                order by case when :ascending then first_message_id else -first_message_id end
+                rows between unbounded preceding and 1 preceding)
+            ) as t
+            where before_count is null or before_count < :limit
             """;
 
-    /** The channel's messages, oldest first, from the lookup rows of the whole channel. */
-    String SELECT_BY_CHANNEL_ASC = SELECT_SPAN_START + "asc " + SELECT_SPAN_MIDDLE + "cast('' as bytea)"
-            + SELECT_SPAN_END + "order by m.message_id asc limit :limit";
-
-    /** The channel's messages, newest first, from the lookup rows of the whole channel. */
-    String SELECT_BY_CHANNEL_DESC = SELECT_SPAN_START + "desc " + SELECT_SPAN_MIDDLE + "cast('' as bytea)"
-            + SELECT_SPAN_END + "order by m.message_id desc limit :limit";
-
-    /** The messages dispatched for the connector, oldest first, from the connector's lookup rows. */
-    String SELECT_BY_CONNECTOR_ASC = SELECT_SPAN_START + "asc " + SELECT_SPAN_MIDDLE + ":connectorId" + SELECT_SPAN_END
-            + "and m.connector_id = :connectorId order by m.message_id asc limit :limit";
-
-    /** The messages dispatched for the connector, newest first, from the connector's lookup rows. */
-    String SELECT_BY_CONNECTOR_DESC = SELECT_SPAN_START + "desc " + SELECT_SPAN_MIDDLE + ":connectorId"
-            + SELECT_SPAN_END + "and m.connector_id = :connectorId order by m.message_id desc limit :limit";
-
-    @Query(SELECT_BY_CONNECTOR_ASC)
-    List<ClprMessage> findByChannelIdAndConnectorIdAsc(
-            byte[] channelId, byte[] connectorId, long messageIdLower, long messageIdUpper, int limit);
-
-    @Query(SELECT_BY_CONNECTOR_DESC)
-    List<ClprMessage> findByChannelIdAndConnectorIdDesc(
-            byte[] channelId, byte[] connectorId, long messageIdLower, long messageIdUpper, int limit);
-
-    @Query(SELECT_BY_CHANNEL_ASC)
-    List<ClprMessage> findByChannelIdAsc(byte[] channelId, long messageIdLower, long messageIdUpper, int limit);
-
-    @Query(SELECT_BY_CHANNEL_DESC)
-    List<ClprMessage> findByChannelIdDesc(byte[] channelId, long messageIdLower, long messageIdUpper, int limit);
+    @Query(SELECT_TIMESTAMP_RANGES)
+    List<TimestampRange> findTimestampRanges(
+            byte[] channelId,
+            byte[] connectorId,
+            long messageIdLower,
+            long messageIdUpper,
+            boolean ascending,
+            int limit);
 
     /** Returns a page of the channel's messages dispatched for the connector within the message id bounds, in the given order. */
     default List<ClprMessage> findByChannelIdAndConnectorIdAndMessageIdBetween(
@@ -122,16 +67,28 @@ public interface ClprMessageRepository extends Repository<ClprMessage, ClprMessa
             long messageIdUpper,
             Direction order,
             int limit) {
-        return order.isAscending()
-                ? findByChannelIdAndConnectorIdAsc(channelId, connectorId, messageIdLower, messageIdUpper, limit)
-                : findByChannelIdAndConnectorIdDesc(channelId, connectorId, messageIdLower, messageIdUpper, limit);
+        final var ranges =
+                findTimestampRanges(channelId, connectorId, messageIdLower, messageIdUpper, order.isAscending(), limit);
+        return ranges.isEmpty()
+                ? List.of()
+                : findByTimestampRanges(channelId, connectorId, messageIdLower, messageIdUpper, ranges, order, limit);
     }
 
     /** Returns a page of the channel's messages within the message id bounds, in the given order. */
     default List<ClprMessage> findByChannelIdAndMessageIdBetween(
             byte[] channelId, long messageIdLower, long messageIdUpper, Direction order, int limit) {
-        return order.isAscending()
-                ? findByChannelIdAsc(channelId, messageIdLower, messageIdUpper, limit)
-                : findByChannelIdDesc(channelId, messageIdLower, messageIdUpper, limit);
+        final var ranges = findTimestampRanges(
+                channelId,
+                ClprMessageLookup.NO_CONNECTOR_ID,
+                messageIdLower,
+                messageIdUpper,
+                order.isAscending(),
+                limit);
+        return ranges.isEmpty()
+                ? List.of()
+                : findByTimestampRanges(channelId, null, messageIdLower, messageIdUpper, ranges, order, limit);
     }
+
+    /** The consensus timestamp range of a lookup row, the upper bound is exclusive. */
+    record TimestampRange(long timestampLower, long timestampUpper) {}
 }
