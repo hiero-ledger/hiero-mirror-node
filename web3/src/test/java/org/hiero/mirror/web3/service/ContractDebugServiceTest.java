@@ -908,6 +908,37 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
+    void processTraceCallFailsOnAServerFailureThatReturnsAResult(final boolean recordsAction) {
+        // A failure with a contract result is returned by the executor rather than thrown.
+        final var statuses = new ArrayDeque<>(List.of(SUCCESS, FAIL_INVALID));
+        doAnswer(invocation -> {
+                    final var status = statuses.remove();
+                    if (status == SUCCESS || recordsAction) {
+                        ContractCallContext.get().getActionContext().addAction(action("0x01", TypeEnum.CALL), 0);
+                    }
+                    final long gasLimit = invocation.getArgument(1);
+                    return transactionResult(status, gasLimit / 3);
+                })
+                .when(transactionExecutionService)
+                .execute(any(), anyLong());
+        final var failed = transaction();
+        failed.setGas(TRANSACTION_GAS_LIMIT / 2);
+        final var skipped = transaction();
+        skipped.setGas(TRANSACTION_GAS_LIMIT / 4);
+
+        // The unused two thirds of the transaction that ran, and the whole gas limit of the other two.
+        final long refundableGas =
+                TRANSACTION_GAS_LIMIT * 2 / 3 + TRANSACTION_GAS_LIMIT / 2 + TRANSACTION_GAS_LIMIT / 4;
+        final var thrown = traceFailure(
+                traceRequest(transaction(), failed, skipped), MirrorEvmTransactionException.class, refundableGas);
+
+        assertThat(thrown.isServerError()).isTrue();
+        assertThat(thrown.getResponseCode()).isEqualTo(FAIL_INVALID);
+        verify(transactionExecutionService, times(2)).execute(any(), anyLong());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
     void processTraceCallReportsAFailureThatRecordedNoAction(final boolean recordsAction) {
         // A failed pre-check, such as a sender that cannot pay for the gas, never reaches the EVM.
         final var reverted = action("0x01", TypeEnum.CALL);

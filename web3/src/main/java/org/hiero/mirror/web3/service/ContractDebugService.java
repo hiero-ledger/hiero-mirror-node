@@ -3,6 +3,7 @@
 package org.hiero.mirror.web3.service;
 
 import static org.hiero.mirror.web3.ApiEndpointName.ACTIONS;
+import static org.hiero.mirror.web3.exception.MirrorEvmTransactionException.SERVER_RESPONSE_CODES;
 import static org.hiero.mirror.web3.service.model.CallServiceParameters.CallType.ETH_DEBUG_TRACE_CALL;
 import static org.hiero.mirror.web3.validation.HexValidator.HEX_PREFIX;
 
@@ -13,6 +14,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.function.LongConsumer;
 import lombok.CustomLog;
+import org.apache.commons.lang3.StringUtils;
 import org.apache.tuweni.bytes.Bytes;
 import org.hiero.mirror.common.domain.SystemEntity;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
@@ -103,8 +105,13 @@ public class ContractDebugService extends ContractMultiCallService {
 
     @Override
     protected void validateResult(final EvmTransactionResult txnResult, final CallServiceParameters params) {
-        // A trace returns failed transactions in its 200 response, so they are expected and not worth a warning.
         if (ContractCallContext.get().getActionContext() != null) {
+            final var status = txnResult.responseCodeEnum();
+            // A server failure fails the whole trace, even when the transaction returned a result.
+            if (SERVER_RESPONSE_CODES.contains(status)) {
+                throw new MirrorEvmTransactionException(status, StringUtils.EMPTY, StringUtils.EMPTY);
+            }
+            // A trace returns failed transactions in its 200 response, so they are expected and not worth a warning.
             return;
         }
         try {
