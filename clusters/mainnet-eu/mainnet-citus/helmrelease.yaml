@@ -70,6 +70,14 @@ spec:
         HIERO_MIRROR_MONITOR_NETWORK: "MAINNET"
         HIERO_MIRROR_MONITOR_PUBLISH_SCENARIOS_PINGER_PROPERTIES_TOPICID: "0.0.368908"
         HIERO_MIRROR_MONITOR_SUBSCRIBE_GRPC_HCS_TOPICID: "0.0.368908"
+    redis:
+      replica:
+        persistence:
+          storageClass: hyperdisk-balanced
+      sentinel:
+        persistence:
+          size: 4Gi     # The minimal allowed hyperdisk size
+          storageClass: hyperdisk-balanced
     rest:
       env:
         HIERO_MIRROR_REST_CHAINID: "0x127"
@@ -100,6 +108,12 @@ spec:
         config:
           citus.max_client_connections: "700" # Override stackgres overly restrictive default from the fomular max_connections * 0.9 / (1 + workers) = 180
         enableMetricsExporter: true
+        resources:
+          cpu: 6200m
+          requests:
+            containers:
+              patroni:
+                cpu: 6200m
       worker:
         config:
           shared_buffers: "20GB"
@@ -112,7 +126,7 @@ spec:
           - index: 1
             pods:
               persistentVolume:
-                size: 12Ti
+                size: 12964Gi
           - index: 2
             pods:
               persistentVolume:
@@ -123,12 +137,7 @@ spec:
               max_user_client_connections: 1800
               max_user_connections: 275
         resources:
-          cpu: 15750m
           memory: 62Gi # Excludes the huge pages pool for the 20GB shared_buffers
-          requests:
-            containers:
-              patroni:
-                cpu: 15750m
     test:
       config:
         hiero:
