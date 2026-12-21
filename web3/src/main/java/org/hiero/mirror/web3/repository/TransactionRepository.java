@@ -13,7 +13,6 @@ import org.hiero.mirror.common.domain.transaction.Transaction;
 import org.hiero.mirror.web3.repository.projections.ChildCryptoCreate;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.jdbc.repository.query.Query;
-import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
@@ -119,7 +118,7 @@ public interface TransactionRepository extends CrudRepository<Transaction, Long>
                           and t.payer_account_id = :payerAccountId
                     )
                   )
-            """, nativeQuery = true)
+            """)
     List<Long> findFeeRecipients(
             @Param("consensusTimestamp") long consensusTimestamp,
             @Param("payerAccountId") long payerAccountId,
