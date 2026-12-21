@@ -12,6 +12,7 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.ParameterizedType;
 import java.util.ArrayList;
@@ -34,9 +35,12 @@ import org.jooq.RecordMapper;
 import org.jooq.RecordType;
 import org.jooq.postgres.extensions.types.LongRange;
 import org.jspecify.annotations.Nullable;
+import org.springframework.data.relational.core.mapping.Column;
 
 class DomainRecordMapper<R extends Record, E> implements RecordMapper<R, E> {
 
+    private static final Converter<String, String> COLUMN_CONVERTER =
+            CaseFormat.LOWER_UNDERSCORE.converterTo(CaseFormat.LOWER_CAMEL);
     private static final Converter<String, String> FORMAT_CONVERTER =
             CaseFormat.LOWER_CAMEL.converterTo(CaseFormat.LOWER_UNDERSCORE);
     private static final MethodHandles.Lookup LOOKUP = MethodHandles.lookup();
@@ -114,6 +118,14 @@ class DomainRecordMapper<R extends Record, E> implements RecordMapper<R, E> {
         return source;
     }
 
+    private static @Nullable Method findGetter(Class<?> type, String property) {
+        try {
+            return type.getMethod(String.format("get%s", StringUtils.capitalize(property)));
+        } catch (NoSuchMethodException e) {
+            return null;
+        }
+    }
+
     private static List<Field> getInstanceMembers(Class<?> type) {
         var result = new ArrayList<Field>();
 
@@ -135,16 +147,24 @@ class DomainRecordMapper<R extends Record, E> implements RecordMapper<R, E> {
             throws ReflectiveOperationException {
         var setters = new HashMap<String, Setter>();
         for (var member : getInstanceMembers(type)) {
-            var name = member.getName();
-            var key = FORMAT_CONVERTER.convert(name);
+            var column = member.getAnnotation(Column.class);
+            var key = column != null ? column.value() : FORMAT_CONVERTER.convert(member.getName());
             if (!fieldNames.contains(key)) {
                 continue;
             }
 
+            // A field mapped to a differently named column is exposed either through property accessors named after
+            // the column (e.g. a JSONB holder), in which case the setter and its type are resolved from the getter of
+            // that property, or through the accessors of the field itself (e.g. previousHash mapped to prev_hash)
+            final var columnProperty = column != null ? COLUMN_CONVERTER.convert(key) : member.getName();
+            final var getter = columnProperty.equals(member.getName()) ? null : findGetter(type, columnProperty);
+            final var name = getter != null ? columnProperty : member.getName();
+            final var memberType = getter != null ? getter.getReturnType() : member.getType();
+            final var genericType = getter != null ? getter.getGenericReturnType() : member.getGenericType();
+
             CollectionType collectionType = null;
-            var memberType = member.getType();
             if (Collection.class.isAssignableFrom(memberType)) {
-                var parameterizedType = (ParameterizedType) member.getGenericType();
+                var parameterizedType = (ParameterizedType) genericType;
                 var typeFactory = OBJECT_MAPPER.getTypeFactory();
                 var parameterType = typeFactory.constructType(parameterizedType.getActualTypeArguments()[0]);
                 collectionType =
@@ -152,8 +172,7 @@ class DomainRecordMapper<R extends Record, E> implements RecordMapper<R, E> {
             }
 
             var methodName = String.format("set%s", StringUtils.capitalize(name));
-            var methodHandle =
-                    LOOKUP.findVirtual(type, methodName, MethodType.methodType(void.class, member.getType()));
+            var methodHandle = LOOKUP.findVirtual(type, methodName, MethodType.methodType(void.class, memberType));
 
             setters.put(key, new Setter(collectionType, methodHandle));
         }

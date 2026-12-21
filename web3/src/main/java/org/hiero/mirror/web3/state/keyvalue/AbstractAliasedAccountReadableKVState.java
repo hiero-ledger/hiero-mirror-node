@@ -5,6 +5,7 @@ package org.hiero.mirror.web3.state.keyvalue;
 import static com.hedera.services.utils.EntityIdUtils.toAccountId;
 import static com.hedera.services.utils.EntityIdUtils.toTokenId;
 import static org.hiero.mirror.common.domain.entity.EntityType.CONTRACT;
+import static org.hiero.mirror.common.util.DomainUtils.toEvmAddress;
 import static org.hiero.mirror.web3.state.Utils.DEFAULT_AUTO_RENEW_PERIOD;
 import static org.hiero.mirror.web3.state.Utils.EMPTY_KEY_LIST;
 import static org.hiero.mirror.web3.state.Utils.ZERO_ADDRESS;
@@ -41,6 +42,7 @@ import org.hiero.mirror.web3.repository.TokenAccountRepository;
 import org.hiero.mirror.web3.repository.TokenAllowanceRepository;
 import org.hiero.mirror.web3.repository.projections.TokenAccountAssociationsCount;
 import org.hiero.mirror.web3.utils.Suppliers;
+import org.hyperledger.besu.datatypes.Address;
 import org.jspecify.annotations.NonNull;
 
 public abstract class AbstractAliasedAccountReadableKVState<K, V> extends AbstractReadableKVState<K, V> {
@@ -185,6 +187,11 @@ public abstract class AbstractAliasedAccountReadableKVState<K, V> extends Abstra
                 }));
     }
 
+    /**
+     * Defaults the balance of the payer to the minimum one, so it can afford the simulated call. Any other account keeps
+     * its actual balance, as the EVM charges additional gas for a value transfer to an empty account. A simulate request
+     * defaults the balance of all accounts, as any of them can be the payer of a later call.
+     */
     private Long getBalanceOrDefaultToMinimum(final Entity entity, final Long balance) {
         final ContractCallContext context = ContractCallContext.get();
 
@@ -197,14 +204,33 @@ public abstract class AbstractAliasedAccountReadableKVState<K, V> extends Abstra
 
         try {
             // Return DB balance for balance calls or contract entities (e.g., address(this).balance)
-            if (!isBalanceCall && entity.getType() != CONTRACT && (balance == null || balance < minimumBalance)) {
+            if (!isBalanceCall
+                    && entity.getType() != CONTRACT
+                    && (balance == null || balance < minimumBalance)
+                    && (context.getSimulateContext() != null || isPayer(entity, context))) {
                 return minimumBalance;
             }
-            return balance;
+            return Objects.requireNonNullElse(balance, 0L);
         } finally {
             // Always reset the balanceCall flag
             context.setBalanceCall(false);
         }
+    }
+
+    /**
+     * The payer is either the sender or, if it's missing or a contract, the treasury account.
+     */
+    private boolean isPayer(final Entity entity, final ContractCallContext context) {
+        return entity.getId() == systemEntity.treasuryAccount().getId()
+                || isSender(toEvmAddress(entity.getNum()), context)
+                || isSender(entity.getEvmAddress(), context)
+                || isSender(entity.getAlias(), context);
+    }
+
+    private boolean isSender(final byte[] address, final ContractCallContext context) {
+        return address != null
+                && address.length == Address.SIZE
+                && context.isSender(Address.wrap(org.apache.tuweni.bytes.Bytes.wrap(address)));
     }
 
     private Supplier<List<AccountCryptoAllowance>> getCryptoAllowances(
@@ -243,7 +269,7 @@ public abstract class AbstractAliasedAccountReadableKVState<K, V> extends Abstra
         int positive = 0;
 
         for (final var count : counts) {
-            if (count.getIsPositiveBalance()) {
+            if (count.isPositiveBalance()) {
                 positive = count.getTokenCount();
             }
             all += count.getTokenCount();

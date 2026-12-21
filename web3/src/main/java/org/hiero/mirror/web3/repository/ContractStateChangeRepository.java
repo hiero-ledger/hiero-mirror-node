@@ -5,6 +5,7 @@ package org.hiero.mirror.web3.repository;
 import java.util.List;
 import org.hiero.mirror.common.domain.contract.ContractStateChange;
 import org.hiero.mirror.web3.repository.projections.PrestateStateChange;
+import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.CrudRepository;
 

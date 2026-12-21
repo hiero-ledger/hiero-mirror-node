@@ -20,6 +20,7 @@ import org.hiero.mirror.importer.ImporterIntegrationTest;
 import org.hiero.mirror.importer.repository.ContractRepository;
 import org.hiero.mirror.importer.repository.ContractResultRepository;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.BeanUtils;
 import org.springframework.transaction.annotation.Transactional;
 
 @RequiredArgsConstructor
@@ -64,9 +65,24 @@ class CompositeBatchPersisterTest extends ImporterIntegrationTest {
     }
 
     @Test
+    @Transactional
+    void persistSubclass() {
+        final var contractResult = domainBuilder.contractResult().get();
+        final var subclass = new ContractResultSubclass();
+        BeanUtils.copyProperties(contractResult, subclass);
+
+        compositeBatchInserter.persist(List.of(subclass));
+
+        assertThat(contractResultRepository.findAll()).containsExactly(contractResult);
+    }
+
+    @Test
     void persistUnknown() {
         List<Object> toPersist = List.of(new Object());
         assertThatThrownBy(() -> compositeBatchInserter.persist(toPersist))
                 .isInstanceOf(UnsupportedOperationException.class);
     }
+
+    // Inherits @Table, but its rows belong to the table of ContractResult, which declares it
+    static class ContractResultSubclass extends ContractResult {}
 }

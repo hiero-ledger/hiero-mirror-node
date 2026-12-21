@@ -5,10 +5,12 @@ package org.hiero.mirror.web3.repository;
 import java.util.List;
 import org.hiero.mirror.common.domain.entity.AbstractCryptoAllowance;
 import org.hiero.mirror.common.domain.entity.CryptoAllowance;
-import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
 
 public interface CryptoAllowanceRepository extends CrudRepository<CryptoAllowance, AbstractCryptoAllowance.Id> {
+
+    @Query("select * from crypto_allowance where owner = :owner")
     List<CryptoAllowance> findByOwner(long owner);
 
     /**
@@ -25,7 +27,7 @@ public interface CryptoAllowanceRepository extends CrudRepository<CryptoAllowanc
      * @return a list containing the crypto allowances' states for the specified owner at the specified timestamp.
      *         If there is no record found for the given criteria, an empty list is returned.
      */
-    @Query(value = """
+    @Query("""
                     with crypto_allowances as (
                         select *
                         from
@@ -66,6 +68,8 @@ public interface CryptoAllowanceRepository extends CrudRepository<CryptoAllowanc
                             left join hts_contract_results cr
                             on cr.consensus_timestamp = ct.consensus_timestamp
                         where ct.is_approval is true
+                            and ct.entity_id = :owner
+                            and ct.consensus_timestamp > (select min(lower(timestamp_range)) from crypto_allowances)
                             and ca.spender = coalesce(cr.sender_id, ct.payer_account_id)
                             and ct.consensus_timestamp <= :blockTimestamp
                             and ct.consensus_timestamp > lower(ca.timestamp_range)
@@ -77,6 +81,6 @@ public interface CryptoAllowanceRepository extends CrudRepository<CryptoAllowanc
                         from crypto_allowances ca
                     ) result
                     where amount > 0
-                    """, nativeQuery = true)
+                    """)
     List<CryptoAllowance> findByOwnerAndTimestamp(long owner, long blockTimestamp, long htsContractId);
 }

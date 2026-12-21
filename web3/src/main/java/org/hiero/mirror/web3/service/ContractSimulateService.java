@@ -9,6 +9,7 @@ import static org.hiero.mirror.web3.service.model.CallServiceParameters.CallType
 import static org.hiero.mirror.web3.validation.HexValidator.HEX_PREFIX;
 
 import com.google.common.base.Suppliers;
+import com.google.common.primitives.Longs;
 import com.hedera.node.config.data.BlockStreamConfig;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.inject.Named;
@@ -19,7 +20,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 import org.apache.commons.lang3.StringUtils;
-import org.apache.tuweni.bytes.Bytes;
+import org.hiero.mirror.common.util.SignatureUtils;
 import org.hiero.mirror.rest.model.SimulateCallError;
 import org.hiero.mirror.rest.model.SimulateCallResult;
 import org.hiero.mirror.rest.model.SimulateLog;
@@ -33,9 +34,9 @@ import org.hiero.mirror.web3.exception.MirrorEvmTransactionException;
 import org.hiero.mirror.web3.service.model.ContractExecutionParameters;
 import org.hiero.mirror.web3.state.BlockStateOverrides;
 import org.hiero.mirror.web3.throttle.ThrottleProperties;
+import org.hiero.mirror.web3.utils.ByteUtils;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.SimulateRequest;
-import org.hyperledger.besu.crypto.Hash;
 import org.hyperledger.besu.datatypes.Log;
 import org.jspecify.annotations.NullMarked;
 
@@ -200,15 +201,15 @@ public class ContractSimulateService extends ContractCallService {
     // Derived from the call's inputs and its position, so it differs between calls.
     private String syntheticTransactionHash(
             final ContractExecutionParameters params, final long blockNumber, final long transactionIndex) {
-        final var seed = Bytes.concatenate(
-                params.getSender().getBytes(),
-                params.getReceiver().getBytes(),
-                Bytes.ofUnsignedLong(params.getValue()),
-                Bytes.ofUnsignedLong(params.getGas()),
-                Bytes.wrap(params.getCallData()),
-                Bytes.ofUnsignedLong(blockNumber),
-                Bytes.ofUnsignedLong(transactionIndex));
-        return Hash.keccak256(seed).toHexString();
+        final var seed = SignatureUtils.keccak256(
+                params.getSender().getBytes().toArrayUnsafe(),
+                params.getReceiver().getBytes().toArrayUnsafe(),
+                Longs.toByteArray(params.getValue()),
+                Longs.toByteArray(params.getGas()),
+                params.getCallData(),
+                Longs.toByteArray(blockNumber),
+                Longs.toByteArray(transactionIndex));
+        return ByteUtils.wrapToWordSize(seed);
     }
 
     private SimulateCallError toCallError(final MirrorEvmTransactionException e, final String returnData) {

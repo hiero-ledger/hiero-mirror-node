@@ -122,7 +122,7 @@ final class ErrataMigration extends RepeatableMigration implements BalanceStream
             if (shouldApplyFixedTimeOffset(consensusTimestamp)) {
                 accountBalanceFile.setTimeOffset(ACCOUNT_BALANCE_FILE_FIXED_TIME_OFFSET);
             }
-            accountBalanceFileRepositoryProvider.getObject().save(accountBalanceFile);
+            accountBalanceFileRepositoryProvider.getObject().update(accountBalanceFile);
         }
     }
 
@@ -292,7 +292,7 @@ final class ErrataMigration extends RepeatableMigration implements BalanceStream
                     tokenTransfer.setId(id);
                     tokenTransfer.setIsApproval(false);
                     tokenTransfer.setPayerAccountId(recordItem.getPayerAccountId());
-                    tokenTransferRepositoryProvider.getObject().save(tokenTransfer);
+                    tokenTransferRepositoryProvider.getObject().insert(tokenTransfer);
                     count.incrementAndGet();
                 }
             });

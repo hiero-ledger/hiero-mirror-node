@@ -9,10 +9,12 @@ import java.util.List;
 import java.util.Optional;
 import org.hiero.mirror.common.domain.balance.AccountBalance;
 import org.springframework.cache.annotation.Cacheable;
-import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
 
 public interface AccountBalanceRepository extends CrudRepository<AccountBalance, AccountBalance.Id> {
+
+    record AccountBalanceAmount(long accountId, long balance) {}
 
     /**
      * Retrieves the account balance of a specific account at the last consensus timestamp
@@ -24,14 +26,14 @@ public interface AccountBalanceRepository extends CrudRepository<AccountBalance,
      * @return an Optional containing the balance if found, or an empty Optional if no matching balance
      *         entry is found before the given block timestamp.
      */
-    @Query(value = """
+    @Query("""
                  select * from account_balance
                  where
                      account_id = :accountId and
                      consensus_timestamp <= :blockTimestamp
                  order by consensus_timestamp desc
                  limit 1
-                 """, nativeQuery = true)
+                 """)
     Optional<AccountBalance> findByIdAndTimestampLessThan(long accountId, long blockTimestamp);
 
     /**
@@ -62,7 +64,7 @@ public interface AccountBalanceRepository extends CrudRepository<AccountBalance,
      *         the method will return the balance present at consensus_timestamp.
      */
     @Cacheable(cacheNames = CACHE_NAME_ACCOUNT_BALANCE, cacheManager = CACHE_MANAGER_HISTORICAL, sync = true)
-    @Query(value = """
+    @Query("""
                     with balance_timestamp as (
                         select consensus_timestamp
                         from account_balance
@@ -88,7 +90,7 @@ public interface AccountBalanceRepository extends CrudRepository<AccountBalance,
                         (ct.errata is null or ct.errata <> 'DELETE')
                     )
                     select coalesce((select balance from balance_snapshot), 0) + coalesce((select amount from change), 0)
-                    """, nativeQuery = true)
+                    """)
     Optional<Long> findHistoricalAccountBalanceUpToTimestamp(
             long accountId, long blockTimestamp, long treasuryAccountId);
 
@@ -118,7 +120,7 @@ public interface AccountBalanceRepository extends CrudRepository<AccountBalance,
      *
      * <p>The result is pinned to an ingested transaction, so callers may cache it.
      */
-    @Query(value = """
+    @Query("""
                     with child_record as materialized (
                         select consensus_timestamp
                         from transaction
@@ -182,7 +184,7 @@ public interface AccountBalanceRepository extends CrudRepository<AccountBalance,
                     from touched_account as ta
                     left join change as ch on ch.account_id = ta.account_id
                     where ta.balance is not null or ch.account_id is not null
-                    """, nativeQuery = true)
+                    """)
     List<Object[]> findBalancesAroundTimestamp(
             Long[] accountIds,
             long consensusTimestamp,

@@ -5,7 +5,7 @@ package org.hiero.mirror.restjava.repository;
 import java.util.List;
 import org.hiero.mirror.common.domain.clpr.ClprMessage;
 import org.springframework.data.domain.Sort.Direction;
-import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.Repository;
 
 /**
@@ -34,18 +34,18 @@ public interface ClprMessageRepository extends Repository<ClprMessage, ClprMessa
             and m.message_id <= :messageIdUpper
             """;
 
-    @Query(value = SELECT_BY_CONNECTOR + "order by m.message_id asc limit :limit", nativeQuery = true)
+    @Query(SELECT_BY_CONNECTOR + "order by m.message_id asc limit :limit")
     List<ClprMessage> findByChannelIdAndConnectorIdAsc(
             byte[] channelId, byte[] connectorId, long messageIdLower, long messageIdUpper, int limit);
 
-    @Query(value = SELECT_BY_CONNECTOR + "order by m.message_id desc limit :limit", nativeQuery = true)
+    @Query(SELECT_BY_CONNECTOR + "order by m.message_id desc limit :limit")
     List<ClprMessage> findByChannelIdAndConnectorIdDesc(
             byte[] channelId, byte[] connectorId, long messageIdLower, long messageIdUpper, int limit);
 
-    @Query(value = SELECT_BY_CHANNEL + "order by m.message_id asc limit :limit", nativeQuery = true)
+    @Query(SELECT_BY_CHANNEL + "order by m.message_id asc limit :limit")
     List<ClprMessage> findByChannelIdAsc(byte[] channelId, long messageIdLower, long messageIdUpper, int limit);
 
-    @Query(value = SELECT_BY_CHANNEL + "order by m.message_id desc limit :limit", nativeQuery = true)
+    @Query(SELECT_BY_CHANNEL + "order by m.message_id desc limit :limit")
     List<ClprMessage> findByChannelIdDesc(byte[] channelId, long messageIdLower, long messageIdUpper, int limit);
 
     /** Returns the channel's messages dispatched for the connector within the message id bounds, in the given order. */

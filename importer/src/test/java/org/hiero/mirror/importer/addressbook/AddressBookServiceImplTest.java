@@ -593,7 +593,7 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
         assertAddressBookData(addressBookBytes, consensusTimeStamp);
         softly.assertThat(addressBookService.getCurrent())
                 .isNotNull()
-                .extracting(AddressBook::getEntries, InstanceOfAssertFactories.list(AddressBookEntry.class))
+                .extracting(AddressBook::getEntries, InstanceOfAssertFactories.collection(AddressBookEntry.class))
                 .hasSize(nodeAddressBook.getNodeAddressCount())
                 .first()
                 .returns("", AddressBookEntry::getDescription)
@@ -638,7 +638,7 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
         assertAddressBookData(addressBookBytes, consensusTimeStamp);
         softly.assertThat(addressBookService.getCurrent())
                 .isNotNull()
-                .extracting(AddressBook::getEntries, InstanceOfAssertFactories.list(AddressBookEntry.class))
+                .extracting(AddressBook::getEntries, InstanceOfAssertFactories.collection(AddressBookEntry.class))
                 .hasSize(nodeAddressBook.getNodeAddressCount())
                 .first()
                 .returns(nodeAccountId, AddressBookEntry::getNodeAccountId)
@@ -865,7 +865,7 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
         importerProperties.setInitialAddressBook(path);
 
         assertThat(addressBookService.migrate())
-                .extracting(AddressBook::getEntries, InstanceOfAssertFactories.list(AddressBookEntry.class))
+                .extracting(AddressBook::getEntries, InstanceOfAssertFactories.collection(AddressBookEntry.class))
                 .hasSize(1)
                 .first()
                 .extracting(
@@ -877,6 +877,32 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
                 .returns(BASE_PORT, AddressBookServiceEndpoint::getPort)
                 .returns(domainName, AddressBookServiceEndpoint::getDomainName);
         assertThat(addressBookRepository.count()).isOne();
+    }
+
+    // Early address books set every node id to 0, so each entry's node id is derived from its account
+    @SneakyThrows
+    @Test
+    void verifyEarlyAddressBookEndpointsUseEntryNodeId() {
+        final var nodeAddressBook = NodeAddressBook.newBuilder()
+                .addNodeAddress(earlyNodeAddress(3, "127.0.0.3"))
+                .addNodeAddress(earlyNodeAddress(4, "127.0.0.4"))
+                .build();
+        final var path = dataPath.resolve("addressbook.bin");
+        Files.write(path, nodeAddressBook.toByteArray());
+        importerProperties.setInitialAddressBook(path);
+
+        addressBookService.migrate();
+        cacheManager.getCache(CACHE_NAME).clear();
+
+        assertThat(jdbcOperations.queryForList(
+                        "select node_id from address_book_service_endpoint order by ip_address_v4", Long.class))
+                .containsExactly(0L, 1L);
+        assertThat(addressBookService.getCurrent().getEntries())
+                .hasSize(2)
+                .allSatisfy(entry -> assertThat(entry.getServiceEndpoints())
+                        .singleElement()
+                        .returns(entry.getNodeId(), AddressBookServiceEndpoint::getNodeId)
+                        .returns("127.0.0." + (entry.getNodeId() + 3), AddressBookServiceEndpoint::getIpAddressV4));
     }
 
     @Test
@@ -1205,6 +1231,26 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
     }
 
     @Test
+    void getNodesWithNodePublicKey() {
+        // Every node has its own public key, so the configured key must replace all but one of them
+        final var entries = addressBookService.getCurrent().getEntries();
+        assertThat(entries).extracting(AddressBookEntry::getPublicKey).doesNotHaveDuplicates();
+        final var publicKey = entries.iterator().next().getPublicKey();
+        final var expected =
+                AddressBookEntry.builder().publicKey(publicKey).build().getPublicKeyObject();
+        importerProperties.setNodePublicKey(publicKey);
+
+        try {
+            assertThat(addressBookService.getNodes())
+                    .hasSize(TEST_INITIAL_ADDRESS_BOOK_NODE_COUNT)
+                    .extracting(ConsensusNode::getPublicKey)
+                    .containsOnly(expected);
+        } finally {
+            importerProperties.setNodePublicKey(null);
+        }
+    }
+
+    @Test
     void refresh() {
         long timestamp = domainBuilder.timestamp();
         domainBuilder
@@ -1363,6 +1409,15 @@ class AddressBookServiceImplTest extends ImporterIntegrationTest {
     }
 
     @SuppressWarnings("deprecation")
+    private NodeAddress earlyNodeAddress(int accountNum, String ip) {
+        return NodeAddress.newBuilder()
+                .setIpAddress(ByteString.copyFromUtf8(ip))
+                .setNodeAccountId(domainBuilder.entityNum(accountNum).toAccountID())
+                .setNodeId(0L)
+                .setPortno(BASE_PORT)
+                .build();
+    }
+
     private NodeAddress getNodeAddress(
             int accountNum, String deprecatedMemo, String deprecatedIp, List<String> serviceEndpoints)
             throws UnknownHostException {

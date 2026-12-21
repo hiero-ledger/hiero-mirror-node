@@ -171,7 +171,7 @@ class HistoricalBalanceService {
                         .name(filename)
                         .synthetic(true)
                         .build();
-                accountBalanceFileRepository.save(accountBalanceFile);
+                accountBalanceFileRepository.insert(accountBalanceFile);
 
                 log.info(
                         "Generated {} historical account balance file {} with {} account balances and {} token balances in {}",
@@ -240,7 +240,7 @@ class HistoricalBalanceService {
             try {
                 if (!entityRepository.existsById(treasuryAccountEntityId.getId())) {
                     final var savedTreasuryAccount =
-                            entityRepository.save(treasuryAccountEntityId.toEntity().toBuilder()
+                            entityRepository.insert(treasuryAccountEntityId.toEntity().toBuilder()
                                     .balance(0L)
                                     .createdTimestamp(0L)
                                     .declineReward(true)

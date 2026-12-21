@@ -8,10 +8,10 @@ dependencies {
     // Temporary until all plugins upgrade
     constraints {
         add("implementation", "com.fasterxml.jackson.core:jackson-databind") {
-            version { require("2.23.0") }
+            version { require("2.23.1") }
         }
         add("implementation", "tools.jackson.core:jackson-databind") {
-            version { require("3.3.0") }
+            version { require("3.3.1") }
         }
         add("implementation", "org.apache.ant:ant") {
             version { require("1.10.18") }
@@ -41,15 +41,15 @@ dependencies {
     implementation("org.apache.commons:commons-compress:1.28.0")
     implementation("org.cyclonedx:cyclonedx-gradle-plugin:3.6.1")
     // Also update version in db.go & globalSetup.js
-    implementation("org.flywaydb:flyway-database-postgresql:13.13.0")
+    implementation("org.flywaydb:flyway-database-postgresql:13.15.0")
     implementation("org.graalvm.buildtools:native-gradle-plugin:1.1.21")
     implementation("org.gradle:test-retry-gradle-plugin:1.6.6")
     implementation("org.jooq:jooq-codegen-gradle:$jooqVersion")
     implementation("org.jooq:jooq-meta:$jooqVersion")
     implementation("org.jooq:jooq-postgres-extensions:${jooqVersion}")
     implementation("org.openapitools:openapi-generator-gradle-plugin:7.28.0")
-    implementation("org.owasp:dependency-check-gradle:13.0.0")
-    implementation("org.springframework.boot:spring-boot-gradle-plugin:4.2.0")
+    implementation("org.owasp:dependency-check-gradle:13.1.0")
+    implementation("org.springframework.boot:spring-boot-gradle-plugin:4.2.1")
     implementation("org.testcontainers:testcontainers-postgresql:2.0.5")
     implementation("org.web3j:web3j-gradle-plugin:6.1.0")
 }

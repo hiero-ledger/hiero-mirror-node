@@ -47,11 +47,8 @@ final class ContractBytecodeReadableKVState extends AbstractContractReadableKVSt
             return null;
         }
 
-        return contractRepository
-                .findRuntimeBytecode(entityId.getId())
-                .map(Bytes::wrap)
-                .map(Bytecode::new)
-                .orElse(null);
+        final var runtimeBytecode = contractRepository.findRuntimeBytecode(entityId.getId());
+        return runtimeBytecode == null ? null : new Bytecode(Bytes.wrap(runtimeBytecode.getRuntimeBytecode()));
     }
 
     private Bytecode applyStateOverride(@NonNull ContractID contractID) {
