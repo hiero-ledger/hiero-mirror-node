@@ -189,8 +189,8 @@ final class RequestThrottleInterceptorTest {
 
         final var first = opcodeRequestForThrottle();
         final var second = opcodeRequestForThrottle();
-        first.setRequestURI("/api/v1/contracts/results/0.0.2-1/opcodes");
-        second.setRequestURI("/api/v1/contracts/results/0.0.2-2/opcodes");
+        first.setServletPath("/api/v1/contracts/results/0.0.2-1/opcodes");
+        second.setServletPath("/api/v1/contracts/results/0.0.2-2/opcodes");
 
         retainTrace(budget, properties, first);
         retainTrace(budget, properties, second);

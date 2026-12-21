@@ -34,7 +34,8 @@ public class ApiProperties {
     public static class RequestProperties {
 
         /**
-         * Maximum requests per second for this endpoint. A value of zero disables endpoint-specific throttling.
+         * Maximum requests per second for this endpoint, and the maximum number of its responses in flight. A value of
+         * zero disables endpoint-specific throttling.
          */
         @Min(0)
         private long throttle;

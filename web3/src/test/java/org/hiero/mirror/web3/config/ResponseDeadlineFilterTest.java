@@ -7,8 +7,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hiero.mirror.web3.ApiEndpointName.CALL;
 import static org.hiero.mirror.web3.ApiEndpointName.OPCODES;
 import static org.hiero.mirror.web3.ApiEndpointName.PRESTATE;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
+import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpServletResponseWrapper;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.concurrent.atomic.AtomicLong;
@@ -17,6 +21,8 @@ import org.hiero.mirror.web3.ApiProperties;
 import org.hiero.mirror.web3.Web3Properties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
@@ -123,6 +129,44 @@ final class ResponseDeadlineFilterTest {
     }
 
     @Test
+    void flushesUnflushedWriterOutputWhenTheRequestCompletes() throws Exception {
+        filter.doFilter(
+                request("/api/v1/contracts/call"),
+                response,
+                (servletRequest, servletResponse) -> servletResponse.getWriter().write("ok"));
+
+        assertThat(response.getContentAsString()).isEqualTo("ok");
+    }
+
+    @Test
+    void flushBufferFlushesTheWriter() throws Exception {
+        filter.doFilter(request("/api/v1/contracts/call"), response, (servletRequest, servletResponse) -> {
+            servletResponse.getWriter().write("ok");
+            servletResponse.flushBuffer();
+            assertThat(response.getContentAsString()).isEqualTo("ok");
+            assertThat(response.isCommitted()).isTrue();
+        });
+    }
+
+    @Test
+    void closeClosesTheUnderlyingStream() throws Exception {
+        final var outputStream = mock(ServletOutputStream.class);
+        final var underlying = new HttpServletResponseWrapper(response) {
+            @Override
+            public ServletOutputStream getOutputStream() {
+                return outputStream;
+            }
+        };
+
+        filter.doFilter(
+                request("/api/v1/contracts/call"),
+                underlying,
+                (servletRequest, servletResponse) -> servletResponse.getOutputStream().close());
+
+        verify(outputStream).close();
+    }
+
+    @Test
     void rejectsMixingTheOutputStreamAndTheWriter() throws Exception {
         filter.doFilter(request("/api/v1/contracts/call"), response, (servletRequest, servletResponse) -> {
             servletResponse.getOutputStream();
@@ -133,6 +177,25 @@ final class ResponseDeadlineFilterTest {
                     servletResponse.getWriter();
                     assertThatThrownBy(servletResponse::getOutputStream).isInstanceOf(IllegalStateException.class);
                 });
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "/api/v1/contracts/results/0.0.2-1/opcodes;a=b",
+                "/api/v1/contracts/results/0.0.2-1/%6Fpcodes",
+            })
+    void abortsWritesForRequestUrisThatRouteToAnEndpoint(final String requestUri) throws Exception {
+        final var request = request("/api/v1/contracts/results/0.0.2-1/opcodes");
+        request.setRequestURI(requestUri);
+
+        filter.doFilter(request, response, (servletRequest, servletResponse) -> {
+            servletResponse.getOutputStream().write(1);
+            clock.set(Duration.ofSeconds(10).toNanos());
+            assertThatThrownBy(() -> servletResponse.getOutputStream().write(2))
+                    .isInstanceOf(IOException.class)
+                    .hasMessageContaining("Response time limit exceeded");
+        });
     }
 
     @Test
@@ -152,9 +215,10 @@ final class ResponseDeadlineFilterTest {
         web3Properties.getApi().put(endpoint, apiProperties);
     }
 
-    private static MockHttpServletRequest request(final String uri) {
+    private static MockHttpServletRequest request(final String path) {
         final var request = new MockHttpServletRequest();
-        request.setRequestURI(uri);
+        request.setRequestURI(path);
+        request.setServletPath(path);
         return request;
     }
 }

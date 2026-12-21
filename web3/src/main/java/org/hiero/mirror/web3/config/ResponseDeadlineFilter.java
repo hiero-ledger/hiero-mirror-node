@@ -48,7 +48,7 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter {
     protected void doFilterInternal(
             final HttpServletRequest request, final HttpServletResponse response, final FilterChain filterChain)
             throws IOException, ServletException {
-        final var endpoint = ApiEndpointName.fromUri(request.getRequestURI());
+        final var endpoint = ApiEndpointName.fromUri(path(request));
         if (endpoint == null) {
             filterChain.doFilter(request, response);
             return;
@@ -56,7 +56,18 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter {
 
         final long timeoutNanos =
                 web3Properties.getApi(endpoint).getResponse().getTimeout().toNanos();
-        filterChain.doFilter(request, new DeadlineResponse(response, timeoutNanos, nanoTime));
+        final var deadlineResponse = new DeadlineResponse(response, timeoutNanos, nanoTime);
+        filterChain.doFilter(request, deadlineResponse);
+        deadlineResponse.flushWriter();
+    }
+
+    /**
+     * The decoded path with path parameters removed, as Spring matches it. The raw request URI could carry
+     * {@code ;param} or percent-encoded characters that still route to an endpoint but would not match it here.
+     */
+    private static String path(final HttpServletRequest request) {
+        final var pathInfo = request.getPathInfo();
+        return pathInfo == null ? request.getServletPath() : request.getServletPath() + pathInfo;
     }
 
     private static final class DeadlineResponse extends HttpServletResponseWrapper {
@@ -92,6 +103,19 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter {
                 writer = new PrintWriter(new OutputStreamWriter(deadlineStream(), charset), false);
             }
             return writer;
+        }
+
+        @Override
+        public void flushBuffer() throws IOException {
+            flushWriter();
+            super.flushBuffer();
+        }
+
+        /** The container flushes only its own writer, so text still buffered in this one would otherwise be lost. */
+        private void flushWriter() {
+            if (writer != null) {
+                writer.flush();
+            }
         }
 
         private DeadlineServletOutputStream deadlineStream() throws IOException {
@@ -139,6 +163,11 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter {
                 checkDeadline();
             }
             delegate.flush();
+        }
+
+        @Override
+        public void close() throws IOException {
+            delegate.close();
         }
 
         @Override
