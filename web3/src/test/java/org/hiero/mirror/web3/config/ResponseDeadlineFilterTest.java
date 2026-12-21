@@ -12,23 +12,17 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import jakarta.servlet.ServletOutputStream;
-import jakarta.servlet.WriteListener;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpServletResponseWrapper;
-import java.io.IOException;
 import java.time.Duration;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 import org.apache.catalina.connector.Response;
 import org.apache.catalina.connector.ResponseFacade;
 import org.apache.coyote.ActionCode;
+import org.apache.coyote.CloseNowException;
 import org.hiero.mirror.web3.ApiEndpointName;
 import org.hiero.mirror.web3.ApiProperties;
 import org.hiero.mirror.web3.Web3Properties;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -52,11 +46,6 @@ final class ResponseDeadlineFilterTest {
         filter = new ResponseDeadlineFilter(web3Properties, clock::get);
     }
 
-    @AfterEach
-    void tearDown() {
-        filter.shutdown();
-    }
-
     @Test
     void abortsAnOpcodeWriteWhenTheResponseTimeoutElapses() throws Exception {
         final var request = request("/api/v1/contracts/results/0.0.2-1/opcodes");
@@ -66,7 +55,7 @@ final class ResponseDeadlineFilterTest {
                     clock.set(Duration.ofSeconds(10).toNanos());
                     servletResponse.getOutputStream().write(2);
                 }))
-                .isInstanceOf(IOException.class)
+                .isInstanceOf(CloseNowException.class)
                 .hasMessageContaining("Response time limit exceeded");
     }
 
@@ -79,7 +68,7 @@ final class ResponseDeadlineFilterTest {
                     clock.set(Duration.ofSeconds(4).toNanos());
                     servletResponse.getOutputStream().flush();
                 }))
-                .isInstanceOf(IOException.class)
+                .isInstanceOf(CloseNowException.class)
                 .hasMessageContaining("Response time limit exceeded");
     }
 
@@ -92,7 +81,7 @@ final class ResponseDeadlineFilterTest {
                     clock.set(Duration.ofSeconds(4).toNanos());
                     servletResponse.getOutputStream().write(2);
                 }))
-                .isInstanceOf(IOException.class)
+                .isInstanceOf(CloseNowException.class)
                 .hasMessageContaining("Response time limit exceeded");
     }
 
@@ -109,7 +98,7 @@ final class ResponseDeadlineFilterTest {
                     clock.set(Duration.ofSeconds(19).toNanos());
                     servletResponse.getOutputStream().write(3);
                 }))
-                .isInstanceOf(IOException.class)
+                .isInstanceOf(CloseNowException.class)
                 .hasMessageContaining("Response time limit exceeded");
         assertThat(response.getContentAsByteArray()).containsExactly(1, 2);
     }
@@ -140,7 +129,7 @@ final class ResponseDeadlineFilterTest {
                     writer.flush();
                     assertThat(writer.checkError()).isTrue();
                 }))
-                .isInstanceOf(IOException.class)
+                .isInstanceOf(CloseNowException.class)
                 .hasMessageContaining("Response time limit exceeded");
         assertThat(response.getContentAsString()).isEqualTo("a");
     }
@@ -212,76 +201,8 @@ final class ResponseDeadlineFilterTest {
                     clock.set(Duration.ofSeconds(10).toNanos());
                     servletResponse.getOutputStream().write(2);
                 }))
-                .isInstanceOf(IOException.class)
+                .isInstanceOf(CloseNowException.class)
                 .hasMessageContaining("Response time limit exceeded");
-    }
-
-    @Test
-    void closesTheResponseStreamWhenAWriteStaysBlockedPastTheDeadline() throws Exception {
-        setTimeout(CALL, Duration.ofMillis(200));
-        final var blockedResponse = new BlockingResponse();
-        final var failure = new AtomicReference<Throwable>();
-
-        final var requestThread = new Thread(() -> {
-            try {
-                filter.doFilter(
-                        request("/api/v1/contracts/call"),
-                        blockedResponse,
-                        (servletRequest, servletResponse) ->
-                                servletResponse.getOutputStream().write(1));
-            } catch (final Throwable t) {
-                failure.set(t);
-            }
-        });
-        requestThread.start();
-        assertThat(blockedResponse.writeStarted.await(5, TimeUnit.SECONDS)).isTrue();
-        requestThread.join(TimeUnit.SECONDS.toMillis(5));
-
-        assertThat(requestThread.isAlive()).isFalse();
-        assertThat(blockedResponse.closed).isTrue();
-        assertThat(failure.get()).isInstanceOf(IOException.class);
-    }
-
-    @Test
-    void doesNotCloseTheResponseStreamAfterTheRequestFinishes() throws Exception {
-        setTimeout(CALL, Duration.ofMillis(200));
-        final var closed = new AtomicBoolean();
-        final var trackedResponse = new MockHttpServletResponse() {
-            @Override
-            public ServletOutputStream getOutputStream() {
-                final var delegate = super.getOutputStream();
-                return new ServletOutputStream() {
-                    @Override
-                    public void write(final int b) throws IOException {
-                        delegate.write(b);
-                    }
-
-                    @Override
-                    public void close() throws IOException {
-                        closed.set(true);
-                        delegate.close();
-                    }
-
-                    @Override
-                    public boolean isReady() {
-                        return true;
-                    }
-
-                    @Override
-                    public void setWriteListener(final WriteListener writeListener) {
-                        // Blocking writes only.
-                    }
-                };
-            }
-        };
-
-        filter.doFilter(request("/api/v1/contracts/call"), trackedResponse, (servletRequest, servletResponse) -> {
-            servletResponse.getOutputStream().write(1);
-        });
-        Thread.sleep(400);
-
-        assertThat(closed).isFalse();
-        assertThat(trackedResponse.getContentAsByteArray()).containsExactly(1);
     }
 
     @Test
@@ -300,7 +221,7 @@ final class ResponseDeadlineFilterTest {
                                     clock.set(Duration.ofSeconds(10).toNanos());
                                     innerResponse.getOutputStream().write(2);
                                 })))
-                .isInstanceOf(IOException.class)
+                .isInstanceOf(CloseNowException.class)
                 .hasMessageContaining("Response time limit exceeded");
         assertThat(response.getContentAsByteArray()).containsExactly(1);
     }
@@ -320,7 +241,7 @@ final class ResponseDeadlineFilterTest {
                             clock.set(Duration.ofSeconds(4).toNanos());
                             servletResponse.getOutputStream().write(2);
                         }))
-                .isInstanceOf(IOException.class)
+                .isInstanceOf(CloseNowException.class)
                 .hasMessageContaining("Response time limit exceeded");
         verify(coyoteResponse).action(ActionCode.CLOSE_NOW, null);
     }
@@ -340,48 +261,6 @@ final class ResponseDeadlineFilterTest {
         final var apiProperties = new ApiProperties();
         apiProperties.getResponse().setTimeout(timeout);
         web3Properties.getApi().put(endpoint, apiProperties);
-    }
-
-    /** A response whose writes block until the stream is closed, like a client that stops reading. */
-    private static final class BlockingResponse extends MockHttpServletResponse {
-
-        private final CountDownLatch writeStarted = new CountDownLatch(1);
-        private final CountDownLatch closedLatch = new CountDownLatch(1);
-        private volatile boolean closed;
-
-        @Override
-        public ServletOutputStream getOutputStream() {
-            return new ServletOutputStream() {
-                @Override
-                public void write(final int b) throws IOException {
-                    writeStarted.countDown();
-                    try {
-                        if (!closedLatch.await(10, TimeUnit.SECONDS)) {
-                            throw new IOException("Write stayed blocked");
-                        }
-                    } catch (final InterruptedException e) {
-                        throw new IOException(e);
-                    }
-                    throw new IOException("Stream closed");
-                }
-
-                @Override
-                public void close() {
-                    closed = true;
-                    closedLatch.countDown();
-                }
-
-                @Override
-                public boolean isReady() {
-                    return true;
-                }
-
-                @Override
-                public void setWriteListener(final WriteListener writeListener) {
-                    // Blocking writes only.
-                }
-            };
-        }
     }
 
     private static MockHttpServletRequest request(final String path) {

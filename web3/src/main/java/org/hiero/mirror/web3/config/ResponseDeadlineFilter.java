@@ -2,7 +2,6 @@
 
 package org.hiero.mirror.web3.config;
 
-import jakarta.annotation.PreDestroy;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
 import jakarta.servlet.FilterChain;
@@ -17,13 +16,10 @@ import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 import org.apache.catalina.connector.ResponseFacade;
 import org.apache.catalina.connector.TomcatConnections;
+import org.apache.coyote.CloseNowException;
 import org.hiero.mirror.web3.ApiEndpointName;
 import org.hiero.mirror.web3.Web3Properties;
 import org.springframework.core.Ordered;
@@ -32,10 +28,9 @@ import org.springframework.web.util.WebUtils;
 
 /**
  * Aborts a response that is still being written when the endpoint response timeout has elapsed since its first write.
- * The deadline is also enforced while a write is blocked: when it passes, the response stream is closed, which fails
- * the blocked write. {@link LoggingFilter} catches exceptions from the rest of the chain, so this filter runs outside
- * it, records the timeout, closes the Tomcat connection, and rethrows. The partial body is then not finished as a
- * normal response. Ending the request releases the in-flight permit and the trace memory reservation.
+ * The deadline is checked on every write and flush. {@link LoggingFilter} catches exceptions from the rest of the chain,
+ * so this filter runs outside it, closes the Tomcat connection, and rethrows. The partial body is then not finished as
+ * a normal response. Ending the request releases the in-flight permit and the trace memory reservation.
  */
 @Named
 final class ResponseDeadlineFilter extends OncePerRequestFilter implements Ordered {
@@ -43,25 +38,16 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter implements Order
     private static final String RESPONSE_TIME_LIMIT_EXCEEDED = "Response time limit exceeded";
 
     private final LongSupplier nanoTime;
-    private final ScheduledExecutorService scheduler;
     private final Web3Properties web3Properties;
 
     @Inject
     ResponseDeadlineFilter(final Web3Properties web3Properties) {
-        this(web3Properties, System::nanoTime, newScheduler());
+        this(web3Properties, System::nanoTime);
     }
 
     ResponseDeadlineFilter(final Web3Properties web3Properties, final LongSupplier nanoTime) {
-        this(web3Properties, nanoTime, newScheduler());
-    }
-
-    ResponseDeadlineFilter(
-            final Web3Properties web3Properties,
-            final LongSupplier nanoTime,
-            final ScheduledExecutorService scheduler) {
         this.web3Properties = web3Properties;
         this.nanoTime = nanoTime;
-        this.scheduler = scheduler;
     }
 
     @Override
@@ -81,23 +67,18 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter implements Order
 
         final long timeoutNanos =
                 web3Properties.getApi(endpoint).getResponse().getTimeout().toNanos();
-        final var deadlineResponse = new DeadlineResponse(response, timeoutNanos, nanoTime, scheduler);
+        final var deadlineResponse = new DeadlineResponse(response, timeoutNanos, nanoTime);
         try {
             filterChain.doFilter(request, deadlineResponse);
             deadlineResponse.flushWriter();
         } catch (final IOException | ServletException | RuntimeException e) {
-            deadlineResponse.finish();
-            if (deadlineResponse.timedOut()) {
-                abort(response);
-                throw new IOException(RESPONSE_TIME_LIMIT_EXCEEDED, e);
+            if (!deadlineResponse.timedOut()) {
+                throw e;
             }
-            throw e;
-        } finally {
-            deadlineResponse.finish();
         }
         if (deadlineResponse.timedOut()) {
             abort(response);
-            throw new IOException(RESPONSE_TIME_LIMIT_EXCEEDED);
+            throw new CloseNowException(RESPONSE_TIME_LIMIT_EXCEEDED);
         }
     }
 
@@ -110,19 +91,6 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter implements Order
         if (facade != null) {
             TomcatConnections.closeNow(facade);
         }
-    }
-
-    @PreDestroy
-    void shutdown() {
-        scheduler.shutdownNow();
-    }
-
-    private static ScheduledExecutorService newScheduler() {
-        return Executors.newSingleThreadScheduledExecutor(runnable -> {
-            final var thread = new Thread(runnable, "response-deadline");
-            thread.setDaemon(true);
-            return thread;
-        });
     }
 
     /**
@@ -138,19 +106,14 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter implements Order
 
         private final long timeoutNanos;
         private final LongSupplier nanoTime;
-        private final ScheduledExecutorService scheduler;
         private DeadlineServletOutputStream outputStream;
         private PrintWriter writer;
 
         private DeadlineResponse(
-                final HttpServletResponse response,
-                final long timeoutNanos,
-                final LongSupplier nanoTime,
-                final ScheduledExecutorService scheduler) {
+                final HttpServletResponse response, final long timeoutNanos, final LongSupplier nanoTime) {
             super(response);
             this.timeoutNanos = timeoutNanos;
             this.nanoTime = nanoTime;
-            this.scheduler = scheduler;
         }
 
         @Override
@@ -187,20 +150,13 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter implements Order
             }
         }
 
-        private void finish() {
-            if (outputStream != null) {
-                outputStream.finish();
-            }
-        }
-
         private boolean timedOut() {
             return outputStream != null && outputStream.expired;
         }
 
         private DeadlineServletOutputStream deadlineStream() throws IOException {
             if (outputStream == null) {
-                outputStream =
-                        new DeadlineServletOutputStream(super.getOutputStream(), timeoutNanos, nanoTime, scheduler);
+                outputStream = new DeadlineServletOutputStream(super.getOutputStream(), timeoutNanos, nanoTime);
             }
             return outputStream;
         }
@@ -215,22 +171,15 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter implements Order
         private final ServletOutputStream delegate;
         private final long timeoutNanos;
         private final LongSupplier nanoTime;
-        private final ScheduledExecutorService scheduler;
         private boolean started;
         private long deadlineNanos;
-        private ScheduledFuture<?> expiry;
-        private volatile boolean expired;
-        private boolean finished;
+        private boolean expired;
 
         private DeadlineServletOutputStream(
-                final ServletOutputStream delegate,
-                final long timeoutNanos,
-                final LongSupplier nanoTime,
-                final ScheduledExecutorService scheduler) {
+                final ServletOutputStream delegate, final long timeoutNanos, final LongSupplier nanoTime) {
             this.delegate = delegate;
             this.timeoutNanos = timeoutNanos;
             this.nanoTime = nanoTime;
-            this.scheduler = scheduler;
         }
 
         @Override
@@ -271,45 +220,11 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter implements Order
         private void checkDeadline() throws IOException {
             final long now = nanoTime.getAsLong();
             if (!started) {
-                start(now);
+                started = true;
+                deadlineNanos = now + timeoutNanos;
             } else if (expired || now - deadlineNanos >= 0) {
                 expired = true;
                 throw new IOException(RESPONSE_TIME_LIMIT_EXCEEDED);
-            }
-        }
-
-        private synchronized void start(final long now) {
-            if (started) {
-                return;
-            }
-            started = true;
-            deadlineNanos = now + timeoutNanos;
-            if (!finished) {
-                expiry = scheduler.schedule(this::expire, timeoutNanos, TimeUnit.NANOSECONDS);
-            }
-        }
-
-        /**
-         * Closes the response stream so a write that is still blocked fails now, rather than when the container's own
-         * write timeout eventually ends it. Does nothing once the request has finished, because the container may
-         * already have reused the response.
-         */
-        private synchronized void expire() {
-            if (finished) {
-                return;
-            }
-            expired = true;
-            try {
-                delegate.close();
-            } catch (final IOException _) {
-                // The blocked write fails on its own once the stream is closed.
-            }
-        }
-
-        private synchronized void finish() {
-            finished = true;
-            if (expiry != null) {
-                expiry.cancel(false);
             }
         }
     }

@@ -222,7 +222,6 @@ final class RequestThrottleInterceptorTest {
                         }))
                 .isInstanceOf(IOException.class)
                 .hasMessageContaining("Response time limit exceeded");
-        deadlineFilter.shutdown();
     }
 
     private void retainTrace(
