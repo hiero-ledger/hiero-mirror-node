@@ -221,6 +221,17 @@ public class ActionContext {
         return totalActionCount >= MAX_ACTIONS || !fits(MIN_ACTION_CHARS);
     }
 
+    /**
+     * Replaces the gas used of the current action at {@code depth}, which was already finalized. Its output, error and
+     * the character budget stay as they are.
+     */
+    public void refreshGasUsed(final int depth, final long gasUsed) {
+        final var action = getCurrentAction(depth);
+        if (action != null) {
+            action.gasUsed(gasUsed);
+        }
+    }
+
     /** {@code true} every {@link #DEADLINE_CHECK_INTERVAL} opcodes so the tracer can halt a tight loop. */
     public boolean shouldCheckDeadline() {
         return (++executedOpcodes & (DEADLINE_CHECK_INTERVAL - 1)) == 0;

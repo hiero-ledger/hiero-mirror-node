@@ -404,6 +404,31 @@ class ActionContextTest {
     }
 
     @Test
+    void refreshGasUsedKeepsTheResultAndTheByteBudget() {
+        final var output = "0x" + "ab".repeat(10);
+        final var root = new ActionResponse().type(TypeEnum.CALL);
+        // A sibling that leaves room for the creation, its output and exactly one more copy of that output.
+        final var sibling = new ActionResponse()
+                .type(TypeEnum.CALL)
+                .input("a".repeat(ActionContext.MAX_RETAINED_BYTES - 2 - 2 * output.length()));
+        final var creation = new ActionResponse().type(TypeEnum.CREATE2).input("0x");
+        context.addAction(root, 0);
+        context.addAction(sibling, 1);
+        context.addAction(creation, 1);
+        context.finalizeAction(1, null, 5L, output, null);
+
+        context.refreshGasUsed(1, 9L);
+        context.refreshGasUsed(2, 7L);
+
+        assertThat(creation.getGasUsed()).isEqualTo(9L);
+        assertThat(creation.getOutput()).isEqualTo(output);
+        assertThat(creation.getError()).isNull();
+        assertThat(root.getGasUsed()).isNull();
+        assertThat(context.hexWithinBudget(Bytes.fromHexString(output))).isEqualTo(output);
+        assertThat(context.isTruncated()).isFalse();
+    }
+
+    @Test
     void currentGasIsTheGasOfTheCurrentAction() {
         context.addAction(new ActionResponse().type(TypeEnum.CALL).gas(900L), 0);
         context.addAction(new ActionResponse().type(TypeEnum.CALL), 1);

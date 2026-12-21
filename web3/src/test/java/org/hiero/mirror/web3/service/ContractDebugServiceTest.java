@@ -93,6 +93,7 @@ import org.hiero.mirror.web3.viewmodel.StateOverride;
 import org.hiero.mirror.web3.web3j.generated.EthCall;
 import org.hiero.mirror.web3.web3j.generated.EvmCodes;
 import org.hiero.mirror.web3.web3j.generated.InternalCaller;
+import org.hiero.mirror.web3.web3j.generated.TestContract;
 import org.hyperledger.besu.datatypes.Address;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -112,12 +113,15 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.web3j.abi.FunctionEncoder;
+import org.web3j.abi.datatypes.Utf8String;
 import org.web3j.protocol.core.RemoteFunctionCall;
 
 @AutoConfigureMockMvc
 class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTest {
 
     private static final String ACTIONS_URI = "/api/v1/contracts/call/actions";
+    private static final long CODE_DEPOSIT_GAS_PER_BYTE = 200L;
     private static final int NUM_DEPTHS = 4;
     private static final int ACTIONS_PER_DEPTH = 2;
 
@@ -544,6 +548,24 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         assertThat(decodedUint256(result.get(1).getOutput())).isEqualTo(BigInteger.valueOf(200L));
     }
 
+    /** A top-level creation records its initcode: the deployment bytecode followed by the constructor arguments. */
+    @Test
+    void processTraceCallRecordsTheInitcodeOfATopLevelCreation() {
+        final var initcode =
+                "0x" + TestContract.BINARY + FunctionEncoder.encodeConstructor(List.of(new Utf8String("traced")));
+        final var transaction = transaction();
+        transaction.setData(initcode);
+        publishFixtureBlock();
+
+        final var result = trace(traceRequest(transaction));
+
+        assertSuccessful(result, 1);
+        final var creation = result.getFirst();
+        assertThat(creation.getType()).isEqualTo(TypeEnum.CREATE);
+        assertThat(creation.getInput()).isEqualToIgnoringCase(initcode);
+        assertThat(creation.getOutput()).hasSizeGreaterThan(2);
+    }
+
     @Test
     void processTraceCallRecordsANestedCreate2WithTheNewContractAddress() {
         final var contract = testWeb3jService.deploy(EthCall::deploy);
@@ -563,6 +585,28 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         // The call returns the address of the contract it created, and the creation returns its runtime bytecode.
         assertThat(root.getOutput()).endsWithIgnoringCase(creation.getTo().substring(2));
         assertThat(creation.getOutput()).hasSizeGreaterThan(2);
+        // The creation frame runs its initcode, which embeds the runtime bytecode it deploys.
+        assertThat(creation.getInput())
+                .containsIgnoringCase(creation.getOutput().substring(2));
+    }
+
+    /** The code deposit is charged after the init code returns, and a nested creation reports it in its gas used. */
+    @Test
+    void processTraceCallChargesTheCodeDepositToANestedCreation() {
+        final var contract = testWeb3jService.deploy(EthCall::deploy);
+        final var transaction = getContractCallRequest(contract.call_deployViaCreate2(), contract);
+        publishFixtureBlock();
+
+        final var result = trace(traceRequest(transaction));
+
+        assertSuccessful(result, 1);
+        final var creation = result.getFirst().getCalls().getFirst();
+        assertThat(creation.getType()).isEqualTo(TypeEnum.CREATE2);
+        final long runtimeCodeSize = Bytes.fromHexString(creation.getOutput()).size();
+        assertThat(runtimeCodeSize).isPositive();
+        assertThat(creation.getGasUsed())
+                .isGreaterThan(CODE_DEPOSIT_GAS_PER_BYTE * runtimeCodeSize)
+                .isLessThanOrEqualTo(creation.getGas());
     }
 
     @Test

@@ -3,6 +3,7 @@
 package org.hiero.mirror.web3.evm.contracts.execution.traceability;
 
 import static com.hedera.node.app.service.contract.impl.utils.OpcodeUtils.OP_CODE_CALL;
+import static com.hedera.node.app.service.contract.impl.utils.OpcodeUtils.OP_CODE_CREATE;
 import static com.hedera.node.app.service.contract.impl.utils.OpcodeUtils.OP_CODE_CREATE2;
 import static com.hedera.node.app.service.contract.impl.utils.OpcodeUtils.OP_CODE_DELEGATECALL;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -17,12 +18,15 @@ import static org.hyperledger.besu.evm.frame.MessageFrame.Type.MESSAGE_CALL;
 import static org.junit.jupiter.api.Named.named;
 import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import com.hedera.hapi.streams.ContractActionType;
@@ -38,6 +42,7 @@ import org.hiero.mirror.web3.common.ContractCallContext;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.ActionTracer.TimeoutHaltReason;
 import org.hyperledger.besu.datatypes.Address;
 import org.hyperledger.besu.datatypes.Wei;
+import org.hyperledger.besu.evm.Code;
 import org.hyperledger.besu.evm.EVM;
 import org.hyperledger.besu.evm.frame.ExceptionalHaltReason;
 import org.hyperledger.besu.evm.frame.MessageFrame;
@@ -62,9 +67,13 @@ import org.mockito.junit.jupiter.MockitoExtension;
 @ExtendWith(MockitoExtension.class)
 class ActionTracerTest {
 
+    private static final int BALANCE_OPCODE = 0x31;
+    private static final long CODE_DEPOSIT_FEE = 200L;
     private static final long INITIAL_GAS = 1000L;
+    private static final Bytes INITCODE = Bytes.of("initcode".getBytes());
     private static final Bytes INPUT = Bytes.of("inputData".getBytes());
     private static final long NESTED_GAS = 500L;
+    private static final Bytes NESTED_INITCODE = Bytes.of("nestedInitcode".getBytes());
     private static final Bytes NESTED_INPUT = Bytes.of("nestedInput".getBytes());
     private static final Bytes NESTED_OUTPUT = Bytes.of("nestedOutput".getBytes());
     private static final Address NESTED_RECIPIENT = Address.fromHexString("0x5");
@@ -73,6 +82,7 @@ class ActionTracerTest {
     private static final Bytes OUTPUT = Bytes.of("outputData".getBytes());
     private static final Address RECIPIENT = Address.fromHexString("0x3");
     private static final long REMAINING_GAS = 900L;
+    private static final int SELFBALANCE_OPCODE = 0x47;
     private static final Address SENDER = Address.fromHexString("0x4");
 
     private static MockedStatic<ContractCallContext> contextMockedStatic;
@@ -125,15 +135,18 @@ class ActionTracerTest {
     @ParameterizedTest
     @MethodSource("originFrames")
     void traceOriginActionRecordsTopLevelAction(
-            final MessageFrame.Type frameType, final Wei value, final TypeEnum type, final long tinybars) {
-        givenOriginFrameData();
-        given(messageFrame.getType()).willReturn(frameType);
+            final MessageFrame.Type frameType,
+            final Bytes payload,
+            final Wei value,
+            final TypeEnum type,
+            final long tinybars) {
+        givenOriginFrameData(frameType, payload);
         given(messageFrame.getValue()).willReturn(value);
 
         actionTracer.traceOriginAction(messageFrame);
 
         assertThat(actionContext.getActions()).hasSize(1);
-        assertAction(actionContext.getActions().getFirst(), type, SENDER, RECIPIENT, INPUT, INITIAL_GAS, tinybars);
+        assertAction(actionContext.getActions().getFirst(), type, SENDER, RECIPIENT, payload, INITIAL_GAS, tinybars);
     }
 
     @Test
@@ -174,8 +187,8 @@ class ActionTracerTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"0xF0,CREATE", "0xF1,CALL", "0xF2,CALLCODE", "0xF5,CREATE2", "0xFA,STATICCALL", "0x60,UNKNOWN"})
-    void recordsNestedCallFromParentOpcode(final int opcode, final TypeEnum type) {
+    @MethodSource("nestedCallOpcodes")
+    void recordsNestedCallFromParentOpcode(final int opcode, final TypeEnum type, final Bytes input) {
         traceOrigin();
 
         traceNestedCall(opcode);
@@ -183,7 +196,7 @@ class ActionTracerTest {
         assertThat(actionContext.getActions()).hasSize(1);
         final var calls = actionContext.getActions().getFirst().getCalls();
         assertThat(calls).hasSize(1);
-        assertAction(calls.getFirst(), type, NESTED_SENDER, NESTED_RECIPIENT, NESTED_INPUT, NESTED_GAS, 0L);
+        assertAction(calls.getFirst(), type, NESTED_SENDER, NESTED_RECIPIENT, input, NESTED_GAS, 0L);
         // The frame's recipient is the caller's own address, which is not where the code is.
         verify(nestedFrame, never()).getRecipientAddress();
     }
@@ -365,8 +378,7 @@ class ActionTracerTest {
         actionContext.addAction(new ActionResponse().input("a".repeat(ActionContext.MAX_RETAINED_BYTES - 4)), 0);
         final var previous = actionContext.getActions().getFirst();
         actionContext.beginCall();
-        givenOriginFrameData();
-        given(messageFrame.getInputData()).willReturn(Bytes.of((byte) 1));
+        givenOriginFrameData(MESSAGE_CALL, Bytes.of((byte) 1));
         actionTracer.traceOriginAction(messageFrame);
         givenCompletedFrameData(messageFrame, REMAINING_GAS, Bytes.of((byte) 2));
 
@@ -504,6 +516,111 @@ class ActionTracerTest {
     }
 
     @Test
+    void setsTheBalanceCallFlagBeforeABalanceOpcode() {
+        given(messageFrame.getCurrentOperation()).willReturn(operation(BALANCE_OPCODE));
+
+        actionTracer.tracePreExecution(messageFrame);
+
+        verify(contractCallContext).setBalanceCall(true);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {SELFBALANCE_OPCODE, OP_CODE_CALL})
+    void leavesTheBalanceCallFlagForAnotherOpcode(final int opcode) {
+        given(messageFrame.getCurrentOperation()).willReturn(operation(opcode));
+        given(messageFrame.getState()).willReturn(CODE_EXECUTING);
+
+        actionTracer.tracePreExecution(messageFrame);
+        actionTracer.tracePostExecution(messageFrame, operationResult);
+
+        verify(contractCallContext, never()).setBalanceCall(anyBoolean());
+    }
+
+    @Test
+    void leavesTheBalanceCallFlagWithoutACurrentOperation() {
+        given(messageFrame.getState()).willReturn(CODE_EXECUTING);
+
+        actionTracer.tracePreExecution(messageFrame);
+        actionTracer.tracePostExecution(messageFrame, operationResult);
+
+        verify(contractCallContext, never()).setBalanceCall(anyBoolean());
+    }
+
+    /**
+     * A BALANCE read of an account already loaded in the call is served from the cache, so nothing else clears the
+     * flag. It is cleared whichever way the opcode ends, also when the tracer returns early for the frame.
+     */
+    @ParameterizedTest
+    @CsvSource({"CODE_EXECUTING, false, 0", "EXCEPTIONAL_HALT, true, 1", "EXCEPTIONAL_HALT, false, 0"})
+    void clearsTheBalanceCallFlagAfterABalanceOpcode(
+            final MessageFrame.State state, final boolean onlyTopCall, final int depth) {
+        actionContext.setOnlyTopCall(onlyTopCall);
+        given(messageFrame.getCurrentOperation()).willReturn(operation(BALANCE_OPCODE));
+        given(messageFrame.getState()).willReturn(state);
+        lenient().when(messageFrame.getDepth()).thenReturn(depth);
+
+        actionTracer.tracePreExecution(messageFrame);
+        actionTracer.tracePostExecution(messageFrame, operationResult);
+
+        final var flag = inOrder(contractCallContext);
+        flag.verify(contractCallContext).setBalanceCall(true);
+        flag.verify(contractCallContext).setBalanceCall(false);
+    }
+
+    @Test
+    void clearsTheBalanceCallFlagWhenTheDeadlineHaltsTheBalanceOpcode() {
+        traceUntil(0L);
+        given(messageFrame.getCurrentOperation()).willReturn(operation(BALANCE_OPCODE));
+        given(messageFrame.getState()).willReturn(CODE_EXECUTING);
+
+        for (int i = 0; i < ActionContext.DEADLINE_CHECK_INTERVAL; i++) {
+            actionTracer.tracePostExecution(messageFrame, operationResult);
+        }
+
+        assertThat(actionContext.isTimedOut()).isTrue();
+        verify(contractCallContext, times(ActionContext.DEADLINE_CHECK_INTERVAL))
+                .setBalanceCall(false);
+    }
+
+    @Test
+    void reportsExtendedTracingSoBesuReportsASuccessfulCreation() {
+        assertThat(actionTracer.isExtendedTracing()).isTrue();
+    }
+
+    @Test
+    void refreshesTheGasOfASuccessfulNestedCreationAfterTheCodeDeposit() {
+        traceOrigin();
+        traceNestedCall(OP_CODE_CREATE2);
+        givenCompletedFrameData(nestedFrame, NESTED_REMAINING_GAS, NESTED_OUTPUT);
+        actionTracer.tracePostExecution(nestedFrame, operationResult);
+        // The code deposit is charged after the last opcode of the init code.
+        given(nestedFrame.getRemainingGas()).willReturn(NESTED_REMAINING_GAS - CODE_DEPOSIT_FEE);
+
+        actionTracer.traceAccountCreationResult(nestedFrame, Optional.empty());
+
+        final var topLevel = actionContext.getActions().getFirst();
+        final var creation = topLevel.getCalls().getFirst();
+        assertThat(creation.getType()).isEqualTo(TypeEnum.CREATE2);
+        assertFinalized(creation, NESTED_OUTPUT, NESTED_GAS - NESTED_REMAINING_GAS + CODE_DEPOSIT_FEE);
+        assertThat(topLevel.getGasUsed()).isNull();
+        // The output is encoded only once, so it is not charged to the byte budget again.
+        verify(nestedFrame).getOutputData();
+    }
+
+    @Test
+    void doesNotRefreshTheRootForANestedCreationWhenOnlyTopCallEnabled() {
+        actionContext.setOnlyTopCall(true);
+        traceOrigin();
+        given(nestedFrame.getDepth()).willReturn(1);
+
+        actionTracer.traceAccountCreationResult(nestedFrame, Optional.empty());
+
+        final var topLevel = actionContext.getActions().getFirst();
+        assertThat(topLevel.getGasUsed()).isNull();
+        assertThat(topLevel.getCalls()).isNullOrEmpty();
+    }
+
+    @Test
     void timeoutKeepsGasConsumedBeforeTheDeadline() {
         traceOrigin();
         actionContext.setTimedOut(true);
@@ -550,19 +667,35 @@ class ActionTracerTest {
         given(frame.getOutputData()).willReturn(output);
     }
 
-    private void givenOriginFrameData() {
+    /**
+     * Gives {@code frame} the type and the payload the consensus node builds it with. A creation frame runs
+     * {@code payload} as its initcode and has no input data. A message call has {@code payload} as its input data.
+     */
+    private static void givenFramePayload(final MessageFrame frame, final MessageFrame.Type type, final Bytes payload) {
+        // Every frame has a type, whether or not the test reads it.
+        lenient().when(frame.getType()).thenReturn(type);
+        if (type != CONTRACT_CREATION) {
+            given(frame.getInputData()).willReturn(payload);
+            return;
+        }
+        given(frame.getCode()).willReturn(new Code(payload));
+        // Never read for a creation, but stubbed as it is so a read records an empty input.
+        lenient().when(frame.getInputData()).thenReturn(Bytes.EMPTY);
+    }
+
+    private void givenOriginFrameData(final MessageFrame.Type type, final Bytes payload) {
         given(messageFrame.getRemainingGas()).willReturn(INITIAL_GAS);
         given(messageFrame.getDepth()).willReturn(0);
-        given(messageFrame.getType()).willReturn(MESSAGE_CALL);
         given(messageFrame.getSenderAddress()).willReturn(SENDER);
         given(messageFrame.getContractAddress()).willReturn(RECIPIENT);
-        given(messageFrame.getInputData()).willReturn(INPUT);
         given(messageFrame.getValue()).willReturn(Wei.ZERO);
+        givenFramePayload(messageFrame, type, payload);
     }
 
     /**
      * Suspends {@code parent} on {@code opcode}, which enters {@code child} at {@code depth} to run the code at
-     * {@code contract}. The sender of {@code child} is left to the caller, because a DELEGATECALL never reads it.
+     * {@code contract}. A CREATE or CREATE2 child runs {@link #NESTED_INITCODE}, and any other child gets
+     * {@link #NESTED_INPUT}. The sender of {@code child} is left to the caller, because a DELEGATECALL never reads it.
      */
     private static void givenSuspended(
             final MessageFrame parent,
@@ -578,8 +711,21 @@ class ActionTracerTest {
         given(child.getDepth()).willReturn(depth);
         given(child.getContractAddress()).willReturn(contract);
         given(child.getRemainingGas()).willReturn(NESTED_GAS);
-        given(child.getInputData()).willReturn(NESTED_INPUT);
         given(child.getValue()).willReturn(Wei.ZERO);
+        final boolean creation = opcode == OP_CODE_CREATE || opcode == OP_CODE_CREATE2;
+        givenFramePayload(
+                child, creation ? CONTRACT_CREATION : MESSAGE_CALL, creation ? NESTED_INITCODE : NESTED_INPUT);
+    }
+
+    /** A creation records the initcode its frame runs, and a message call its input data. */
+    private static Stream<Arguments> nestedCallOpcodes() {
+        return Stream.of(
+                arguments(OP_CODE_CREATE, TypeEnum.CREATE, NESTED_INITCODE),
+                arguments(OP_CODE_CALL, TypeEnum.CALL, NESTED_INPUT),
+                arguments(0xF2, TypeEnum.CALLCODE, NESTED_INPUT),
+                arguments(OP_CODE_CREATE2, TypeEnum.CREATE2, NESTED_INITCODE),
+                arguments(0xFA, TypeEnum.STATICCALL, NESTED_INPUT),
+                arguments(0x60, TypeEnum.UNKNOWN, NESTED_INPUT));
     }
 
     /** A nested frame halts either without running code or as a contract creation that never ran. */
@@ -603,12 +749,12 @@ class ActionTracerTest {
 
     private static Stream<Arguments> originFrames() {
         return Stream.of(
-                arguments(MESSAGE_CALL, Wei.ZERO, TypeEnum.CALL, 0L),
-                // A top-level creation is always CREATE, whatever the current opcode is.
-                arguments(CONTRACT_CREATION, Wei.ZERO, TypeEnum.CREATE, 0L),
-                arguments(MESSAGE_CALL, Wei.of(255), TypeEnum.CALL, 255L),
+                arguments(MESSAGE_CALL, INPUT, Wei.ZERO, TypeEnum.CALL, 0L),
+                // A top-level creation is always CREATE, whatever the current opcode is. Its input is its initcode.
+                arguments(CONTRACT_CREATION, INITCODE, Wei.ZERO, TypeEnum.CREATE, 0L),
+                arguments(MESSAGE_CALL, INPUT, Wei.of(255), TypeEnum.CALL, 255L),
                 // A value above the long range is capped.
-                arguments(MESSAGE_CALL, Wei.MAX_WEI, TypeEnum.CALL, Long.MAX_VALUE));
+                arguments(MESSAGE_CALL, INPUT, Wei.MAX_WEI, TypeEnum.CALL, Long.MAX_VALUE));
     }
 
     /** No deadline, and a deadline that is still a minute away. */
@@ -638,7 +784,7 @@ class ActionTracerTest {
 
     /** Records the top-level action of {@code messageFrame}. */
     private void traceOrigin() {
-        givenOriginFrameData();
+        givenOriginFrameData(MESSAGE_CALL, INPUT);
         actionTracer.traceOriginAction(messageFrame);
     }
 

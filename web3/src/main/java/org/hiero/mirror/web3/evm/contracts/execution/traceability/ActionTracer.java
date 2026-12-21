@@ -38,11 +38,18 @@ import org.jspecify.annotations.Nullable;
 @NullMarked
 public class ActionTracer implements ActionSidecarContentTracer {
 
+    private static final int BALANCE_OPCODE = 0x31;
     private static final String EXECUTION_REVERTED = "execution reverted";
 
     @Override
     public List<ContractAction> contractActions() {
         return List.of();
+    }
+
+    /** Besu reports a successful contract creation to {@link #traceAccountCreationResult} only for extended tracing. */
+    @Override
+    public boolean isExtendedTracing() {
+        return true;
     }
 
     @Override
@@ -52,13 +59,17 @@ public class ActionTracer implements ActionSidecarContentTracer {
 
     /**
      * A contract creation that halts outside its init code, such as an address collision or a failed code deposit, is
-     * reported only here. Without a halt reason the frame was already finalized after its last opcode.
+     * reported only here. A successful creation was finalized after its last opcode, before the code deposit was
+     * charged, so only its gas used is refreshed.
      */
     @Override
     public void traceAccountCreationResult(final MessageFrame frame, final Optional<ExceptionalHaltReason> haltReason) {
         if (haltReason.isPresent()) {
             finalizeHaltedAction(frame);
+            return;
         }
+        final var actionContext = actionContext();
+        actionContext.refreshGasUsed(frame.getDepth(), gasUsed(actionContext, frame));
     }
 
     @Override
@@ -94,6 +105,10 @@ public class ActionTracer implements ActionSidecarContentTracer {
 
     @Override
     public void tracePostExecution(final MessageFrame frame, final OperationResult operationResult) {
+        // A BALANCE read of an account already loaded in this call never reaches the state that clears the flag.
+        if (isBalanceOperation(frame)) {
+            ContractCallContext.get().setBalanceCall(false);
+        }
         final var actionContext = actionContext();
         final var state = frame.getState();
         if (state == CODE_EXECUTING) {
@@ -110,6 +125,17 @@ public class ActionTracer implements ActionSidecarContentTracer {
             return;
         }
         finalizeCurrentAction(actionContext, frame);
+    }
+
+    /**
+     * A BALANCE opcode reads the actual balance of an account. Without the flag the state replaces it, with the minimum
+     * balance for a payer below it or with a placeholder for a system account, which changes what the contract sees.
+     */
+    @Override
+    public void tracePreExecution(final MessageFrame frame) {
+        if (isBalanceOperation(frame)) {
+            ContractCallContext.get().setBalanceCall(true);
+        }
     }
 
     @Override
@@ -146,7 +172,7 @@ public class ActionTracer implements ActionSidecarContentTracer {
         final var action = new ActionResponse()
                 .from(from.toHexString())
                 .gas(frame.getRemainingGas())
-                .input(actionContext.hexWithinBudget(frame.getInputData()))
+                .input(actionContext.hexWithinBudget(input(frame)))
                 .to(frame.getContractAddress().toHexString())
                 .type(type)
                 .value(tinybars(frame.getValue()));
@@ -222,6 +248,20 @@ public class ActionTracer implements ActionSidecarContentTracer {
                 action.gasUsed(gasUsed(actionContext, frame));
             }
         }
+    }
+
+    /**
+     * The input of the action. A contract creation frame has no input data and runs its initcode, which holds the
+     * deployment bytecode followed by the constructor arguments.
+     */
+    private static Bytes input(final MessageFrame frame) {
+        return frame.getType() == CONTRACT_CREATION ? frame.getCode().getBytes() : frame.getInputData();
+    }
+
+    /** Runs twice for every executed opcode, so the opcode is compared instead of the operation name. */
+    private static boolean isBalanceOperation(final MessageFrame frame) {
+        final var operation = frame.getCurrentOperation();
+        return operation != null && operation.getOpcode() == BALANCE_OPCODE;
     }
 
     private void recordNestedCall(final ActionContext actionContext, final MessageFrame frame) {
