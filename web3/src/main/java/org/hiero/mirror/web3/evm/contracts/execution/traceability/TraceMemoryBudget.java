@@ -45,9 +45,13 @@ public class TraceMemoryBudget {
     /**
      * Parks {@code opcodeContext} on the current request when that request is marked to release the reservation on
      * completion. Otherwise releases immediately, so a trace captured outside that request lifecycle cannot hold the
-     * budget after the caller returns.
+     * budget after the caller returns. The world updater and preloaded actions are dropped first: they are needed only
+     * while the trace is built, and they are not part of the response.
      */
     public void retainForResponse(final OpcodeContext opcodeContext) {
+        opcodeContext.setRootProxyWorldUpdater(null);
+        opcodeContext.getActionsByDepth().clear();
+        opcodeContext.getPrecompileCallCountByDepth().clear();
         final var attributes = RequestContextHolder.getRequestAttributes();
         if (!(attributes instanceof ServletRequestAttributes servletAttributes)
                 || servletAttributes.getRequest().getAttribute(RELEASE_ON_COMPLETION_ATTRIBUTE) == null) {
