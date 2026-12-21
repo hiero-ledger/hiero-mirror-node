@@ -113,7 +113,7 @@ separate ingestion path for CLPR:
      `ENDPOINT_MANIFEST_RECONCILIATION`) and carrying no other body — its state changes are authoritative. A single
      firing can touch the ledger-configuration singleton, the endpoint-manifest singleton, or both, depending on
      which actually changed (`ClprMaintenanceTransactions.perform` only includes a singleton if its value changed),
-     so each must be checked independently rather than assuming a fixed shape. A partial singleton update is merged against the last known full value (`ClprLedgerConfigurationService`/`ClprEndpointManifestService`).
+     so the mirror-node handler for it must check for each independently rather than assume a fixed shape. A partial singleton update is merged against the last known full value (`ClprLedgerConfigurationService`/`ClprEndpointManifestService`).
 
 This covers the CLPR transaction types in point 1, plus `ClprSubmitBundle` and `ClprUpdateLedgerConfiguration` (point 5 above), plus `sendMessage` (point 5 above).
 
@@ -150,13 +150,11 @@ mutated), so it too is modeled as a single table, not a current/history pair.
 
 Table and column definitions are identical between the `v1` and `v2` (Citus) migrations.
 
-`status`, message type, reply status and maintenance reason are stored as `smallint` proto wire numbers; the REST
-layer maps an unrecognized value to `UNKNOWN`.
+`status`, message type, reply status and maintenance reason are stored as `smallint` proto wire numbers.
 
 ### 1. Channel Tables
 
 ```sql
--- V1.132.0 / V1.133.2 (v1), V2.37.0 / V2.38.2 (v2)
 create table if not exists clpr_channel
 (
     acked_message_id                  bigint                not null default 0,
@@ -257,7 +255,6 @@ call create_distributed_table_if_not_exists('clpr_connector_history', 'channel_i
 ### 3. Ledger Configuration, Endpoint Manifest and Maintenance
 
 ```sql
--- V1.132.0 / V1.133.2 (v1), V2.37.0 / V2.38.2 (v2)
 create table if not exists clpr_ledger_configuration
 (
     configuration_timestamp     bigint      not null,
@@ -402,7 +399,7 @@ $$ language plpgsql;
 call partition_clpr_message();
 ```
 
-`partition_clpr_message()` only creates the initial batch of partitions, and is dropped once the migration runs. For ongoing partitions, add `call create_time_partition_for_table('clpr_message', 6000000);` to `create_mirror_node_time_partitions()` in
+`partition_clpr_message()` only creates the initial batch of partitions. For ongoing partitions, add `call create_time_partition_for_table('clpr_message', 6000000);` to `create_mirror_node_time_partitions()` in
 `R__time_partition_maintenance.sql`.
 
 #### `v2`
@@ -473,7 +470,8 @@ timestamp, so that lookup would scan every partition.
 
 **`connector_id` is not available for every message type.** Data rows carry it directly and Control rows have none.
 `ClprMessageReply` has no `connector_id` on the wire, and the inbound Data it answers is never persisted to state, so
-there is nothing to copy it from. It stays `null` for Response rows, like Control rows.
+there is nothing to copy it from. This design assumes the consensus-node team's confirmed plan to make it derivable
+from state; until then it stays `null` for Response rows, like Control rows.
 
 The `(channel_id, connector_id, message_id)` index serves the `connector.id`-filtered lookup in
 [Messages per Channel](#2-messages-per-channel-api), using the same `message_id` key as every other read there.
@@ -723,7 +721,7 @@ public class ClprMaintenance implements Persistable<Long> {
     @jakarta.persistence.Id
     private long consensusTimestamp;
 
-    private int reason; // raw ClprMaintenanceReason wire number
+    private int reason;
 
     @Override
     public Long getId() {
