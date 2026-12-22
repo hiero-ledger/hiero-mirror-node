@@ -8,6 +8,7 @@ import java.util.List;
 import org.apache.commons.lang3.StringUtils;
 import org.bouncycastle.util.encoders.Hex;
 import org.hiero.mirror.common.config.CommonIntegrationTest;
+import org.hiero.mirror.common.domain.clpr.ClprMessage;
 import org.hiero.mirror.common.domain.hook.HookStorage;
 import org.hiero.mirror.common.domain.hook.HookStorageChange;
 import org.hiero.mirror.restjava.parameter.EntityIdRangeParameter;
@@ -43,5 +44,14 @@ public abstract class RestJavaIntegrationTest extends CommonIntegrationTest {
         }
 
         return consecutiveKeys;
+    }
+
+    /** The importer keeps the lookup rows of the channel and of the connector of every message, which readers use. */
+    protected ClprMessage withLookups(ClprMessage message) {
+        domainBuilder.clprMessageLookup(message).persist();
+        if (message.getConnectorId() != null) {
+            domainBuilder.clprConnectorMessageLookup(message).persist();
+        }
+        return message;
     }
 }

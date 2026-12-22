@@ -484,6 +484,18 @@ public class DomainBuilder {
         return new DomainWrapperImpl<>(builder, builder::build);
     }
 
+    /** The lookup of the whole channel for the message, as the importer writes it. */
+    public DomainWrapper<ClprMessageLookup, ClprMessageLookup.ClprMessageLookupBuilder> clprMessageLookup(
+            final ClprMessage message) {
+        return clprMessageLookup(ClprMessageLookup.forChannel(partition(), message));
+    }
+
+    /** The lookup of the message's connector, as the importer writes it. The message must have a connector. */
+    public DomainWrapper<ClprMessageLookup, ClprMessageLookup.ClprMessageLookupBuilder> clprConnectorMessageLookup(
+            final ClprMessage message) {
+        return clprMessageLookup(ClprMessageLookup.forConnector(partition(), message));
+    }
+
     public DomainWrapper<ClprMessageLookup, ClprMessageLookup.ClprMessageLookupBuilder> clprMessageLookup() {
         final long messageId = number();
         final long timestamp = timestamp();
@@ -496,6 +508,16 @@ public class DomainBuilder {
                 .partition(String.format("clpr_message_%d", number()))
                 .timestampRange(Range.closedOpen(timestamp, timestamp + 10));
         return new DomainWrapperImpl<>(builder, builder::build);
+    }
+
+    private DomainWrapper<ClprMessageLookup, ClprMessageLookup.ClprMessageLookupBuilder> clprMessageLookup(
+            final ClprMessageLookup lookup) {
+        final var builder = lookup.toBuilder();
+        return new DomainWrapperImpl<>(builder, builder::build);
+    }
+
+    private String partition() {
+        return String.format("clpr_message_%d", number());
     }
 
     // Shape mirrors ClprStateChangeHandler#toMessage's MESSAGE_REPLY case: replyToMessageId/replyStatus/messageData
