@@ -743,7 +743,7 @@ class ContractService extends BaseService {
     const contractIdsQuery = involvedContractIds?.length
       ? `${ContractStateChange.CONTRACT_ID} in (${involvedContractIds.join(',')})`
       : true;
-    if (contractId) {
+    if (contractId != null) {
       params.push(contractId);
       conditions.push(
         `(${ContractStateChange.CONTRACT_ID} = $${params.length} or (${contractIdsQuery} and migration is false))`

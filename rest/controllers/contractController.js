@@ -422,7 +422,7 @@ class ContractController extends BaseController {
     let order = orderFilterValues.DESC;
     const conditions = [];
     const params = [];
-    if (contractId) {
+    if (contractId != null) {
       conditions.push(`${ContractResult.getFullName(ContractResult.CONTRACT_ID)} = $1`);
       params.push(contractId);
     }
@@ -603,7 +603,7 @@ class ContractController extends BaseController {
     let order = orderFilterValues.DESC;
     let transactionHash;
 
-    if (contractId) {
+    if (contractId != null) {
       conditions.push(`${ContractLog.getFullName(ContractLog.CONTRACT_ID)} = $1`);
       params.push(contractId);
     }
@@ -805,7 +805,7 @@ class ContractController extends BaseController {
 
     // workaround for conflict with /contracts/:contractId/results/:consensusTimestamp API
     res.locals[requestPathLabel] = `${req.baseUrl}${req.route.path}`;
-    if (!contractId) {
+    if (contractId == null) {
       res.locals[responseDataLabel] = {
         logs: [],
         links: {

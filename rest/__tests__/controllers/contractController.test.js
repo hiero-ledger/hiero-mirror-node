@@ -349,6 +349,14 @@ describe('extractContractResultsByIdQuery', () => {
       expected: defaultExpected,
     },
     {
+      name: 'contractId 0',
+      input: {filter: [], contractId: 0},
+      expected: {
+        ...defaultExpected,
+        params: [0],
+      },
+    },
+    {
       name: 'limit',
       input: {
         filter: [
@@ -759,6 +767,14 @@ describe('extractContractLogsMultiUnionQuery - positive', () => {
       input: {filter: [], contractId: defaultContractId},
       expected: {
         ...defaultExpected,
+      },
+    },
+    {
+      name: 'contractId 0',
+      input: {filter: [], contractId: 0},
+      expected: {
+        ...defaultExpected,
+        params: [0],
       },
     },
     {
