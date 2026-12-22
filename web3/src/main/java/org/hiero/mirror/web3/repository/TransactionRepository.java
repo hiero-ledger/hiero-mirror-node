@@ -5,7 +5,6 @@ package org.hiero.mirror.web3.repository;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_PRESTATE;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_CHILD_CREATES;
 
-import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.hiero.mirror.common.domain.entity.EntityId;
@@ -96,31 +95,4 @@ public interface TransactionRepository extends CrudRepository<Transaction, Long>
             @Param("fromConsensusTimestamp") long fromConsensusTimestamp,
             @Param("toConsensusTimestamp") long toConsensusTimestamp,
             @Param("payerAccountId") EntityId payerAccountId);
-
-    /**
-     * The fee accounts that take part in the transfers of the transaction at {@code consensusTimestamp}: those of
-     * {@code feeAccountIds} and the node account the transaction was submitted to. Which accounts collect the fees has
-     * changed over time, so only the ones with a transfer in the record of the transaction are returned. The transfers
-     * and the transaction share the payer, which is the Citus distribution column of both tables.
-     */
-    @Query("""
-            select distinct ct.entity_id
-            from crypto_transfer as ct
-            where ct.consensus_timestamp = :consensusTimestamp
-              and ct.payer_account_id = :payerAccountId
-              and (ct.errata is null or ct.errata <> 'DELETE')
-              and (
-                    ct.entity_id in (:feeAccountIds)
-                    or ct.entity_id = (
-                        select t.node_account_id
-                        from transaction as t
-                        where t.consensus_timestamp = :consensusTimestamp
-                          and t.payer_account_id = :payerAccountId
-                    )
-                  )
-            """)
-    List<Long> findFeeRecipients(
-            @Param("consensusTimestamp") long consensusTimestamp,
-            @Param("payerAccountId") long payerAccountId,
-            @Param("feeAccountIds") Collection<Long> feeAccountIds);
 }

@@ -5,6 +5,7 @@ package org.hiero.mirror.web3.repository;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_HISTORICAL;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_ACCOUNT_BALANCE;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.hiero.mirror.common.domain.balance.AccountBalance;
@@ -14,7 +15,9 @@ import org.springframework.data.repository.CrudRepository;
 
 public interface AccountBalanceRepository extends CrudRepository<AccountBalance, AccountBalance.Id> {
 
-    record BalanceAroundTimestamp(long accountId, long preBalance, long postBalance) {}
+    record AccountBalanceAmount(long accountId, long balance) {}
+
+    record BalanceChange(long accountId, long amount) {}
 
     /**
      * Retrieves the account balance of a specific account at the last consensus timestamp
@@ -95,100 +98,77 @@ public interface AccountBalanceRepository extends CrudRepository<AccountBalance,
             long accountId, long blockTimestamp, long treasuryAccountId);
 
     /**
-     * Batched balances of the given accounts right before and right after the transaction at
-     * {@code consensusTimestamp}. Returns one {@link BalanceAroundTimestamp} per account that has a
-     * snapshot and/or transfers at or before the transaction or its following child records; callers must treat
-     * missing IDs as balance {@code 0}. The pre balance is the balance up to {@code consensusTimestamp - 1}, as in
-     * {@link #findHistoricalAccountBalanceUpToTimestamp(long, long, long)}, and the post balance additionally applies
-     * the transfers recorded at {@code consensusTimestamp}, which include value transfers and fees, and those of the
-     * following child records of the transaction, such as the transfers of an EVM lazy create.
+     * Batched variant of {@link #findHistoricalAccountBalanceUpToTimestamp(long, long, long)}. Returns one
+     * {@link AccountBalanceAmount} per account that has a snapshot and/or transfers at or before
+     * {@code blockTimestamp}. Callers must treat missing IDs as balance {@code 0}.
+     */
+    @Query("""
+                    with balance_timestamp as (
+                        select consensus_timestamp
+                        from account_balance
+                        where account_id = :treasuryAccountId and
+                            consensus_timestamp > :blockTimestamp - 2678400000000000 and
+                            consensus_timestamp <= :blockTimestamp
+                        order by consensus_timestamp desc
+                        limit 1
+                    ), balance_snapshot as (
+                        select distinct on (ab.account_id)
+                            ab.account_id,
+                            ab.balance,
+                            ab.consensus_timestamp
+                        from account_balance as ab
+                        inner join balance_timestamp as bt on true
+                        where ab.account_id in (:accountIds) and
+                            ab.consensus_timestamp > bt.consensus_timestamp - 2678400000000000 and
+                            ab.consensus_timestamp <= bt.consensus_timestamp
+                        order by ab.account_id, ab.consensus_timestamp desc
+                    ), change as (
+                        select ct.entity_id as account_id, sum(ct.amount) as amount
+                        from crypto_transfer as ct
+                        left join balance_snapshot as bs on bs.account_id = ct.entity_id
+                        where ct.entity_id in (:accountIds) and
+                            ct.consensus_timestamp > coalesce(bs.consensus_timestamp, 0) and
+                            ct.consensus_timestamp <= :blockTimestamp and
+                            (ct.errata is null or ct.errata <> 'DELETE')
+                        group by ct.entity_id
+                    )
+                    select coalesce(bs.account_id, ch.account_id) as account_id,
+                           coalesce(bs.balance, 0) + coalesce(ch.amount, 0) as balance
+                    from balance_snapshot as bs
+                    full outer join change as ch on ch.account_id = bs.account_id
+                    """)
+    List<AccountBalanceAmount> findHistoricalAccountBalancesUpToTimestamp(
+            Collection<Long> accountIds, long blockTimestamp, long treasuryAccountId);
+
+    /**
+     * The balance changes made by the transaction at {@code consensusTimestamp}, which include value transfers and fees,
+     * and by its following child records, such as the transfers of an EVM lazy create. Returns one
+     * {@link BalanceChange} per account with transfers.
      *
      * <p>Following child records use the consensus timestamps right after the parent, up to
      * {@code lastChildTimestamp}. Other transactions may use timestamps in that window, so the child records are
-     * identified by their {@code parent_consensus_timestamp}. They share the parent's {@code payer_account_id}, which is
-     * the Citus distribution column of {@code transaction}.
-     *
-     * <p>The latest snapshot is looked up per account with a lateral join. The transfers cannot be, since in v2
-     * {@code crypto_transfer} is distributed by {@code payer_account_id} and Citus rejects a lateral join on
-     * {@code entity_id}. They are joined to the accounts and their snapshot timestamps instead, so that the transfers of
-     * an account are only scanned from its own snapshot onwards and never over its whole history.
-     *
-     * <p>The index on {@code crypto_transfer (entity_id, consensus_timestamp)} is partial and leaves out the accounts 98
-     * (v1 and v2) and 800 (v2), so the transfers are read in two branches. The first one repeats that exclusion, without
-     * which the planner cannot use the index. The second one reads the two excluded accounts by timestamp, starting from
-     * the older of their snapshots, without which the planner may scan the whole table.
+     * identified by their {@code parent_consensus_timestamp}. The transfers and the child records share the payer of the
+     * transaction, which is the Citus distribution column of both tables.
      *
      * <p>The result is pinned to an ingested transaction, so callers may cache it.
      */
     @Query("""
-                    with child_record as materialized (
-                        select consensus_timestamp
-                        from transaction
-                        where payer_account_id = :payerAccountId and
-                            consensus_timestamp > :consensusTimestamp and
-                            consensus_timestamp <= :lastChildTimestamp and
-                            parent_consensus_timestamp = :consensusTimestamp
-                    ), balance_timestamp as (
-                        select consensus_timestamp
-                        from account_balance
-                        where account_id = :treasuryAccountId and
-                            consensus_timestamp >= :consensusTimestamp - 2678400000000000 and
-                            consensus_timestamp < :consensusTimestamp
-                        order by consensus_timestamp desc
-                        limit 1
-                    ), touched_account as materialized (
-                        select ta.account_id, s.balance, coalesce(s.consensus_timestamp, 0) as consensus_timestamp
-                        from unnest(cast(:accountIds as bigint[])) as ta(account_id)
-                        left join lateral (
-                            select ab.balance, ab.consensus_timestamp
-                            from account_balance as ab
-                            where ab.account_id = ta.account_id and
-                                ab.consensus_timestamp > (select consensus_timestamp from balance_timestamp) - 2678400000000000 and
-                                ab.consensus_timestamp <= (select consensus_timestamp from balance_timestamp)
-                            order by ab.consensus_timestamp desc
-                            limit 1
-                        ) as s on true
-                    ), transfer as (
-                        select ct.entity_id as account_id, ct.amount, ct.consensus_timestamp
-                        from touched_account as ta
-                        join crypto_transfer as ct on ct.entity_id = ta.account_id and
-                            ct.consensus_timestamp > ta.consensus_timestamp
-                        where ct.entity_id not in (98, 800) and
-                            ct.consensus_timestamp <= :lastChildTimestamp and
-                            (ct.consensus_timestamp <= :consensusTimestamp or
-                                ct.consensus_timestamp in (select consensus_timestamp from child_record)) and
-                            (ct.errata is null or ct.errata <> 'DELETE')
-                        union all
-                        select ct.entity_id as account_id, ct.amount, ct.consensus_timestamp
-                        from touched_account as ta
-                        join crypto_transfer as ct on ct.entity_id = ta.account_id and
-                            ct.consensus_timestamp > ta.consensus_timestamp
-                        where ct.entity_id in (98, 800) and
-                            ct.consensus_timestamp > (
-                                select min(consensus_timestamp) from touched_account where account_id in (98, 800)
-                            ) and
-                            ct.consensus_timestamp <= :lastChildTimestamp and
-                            (ct.consensus_timestamp <= :consensusTimestamp or
-                                ct.consensus_timestamp in (select consensus_timestamp from child_record)) and
-                            (ct.errata is null or ct.errata <> 'DELETE')
-                    ), change as (
-                        select account_id,
-                            sum(amount) filter (where consensus_timestamp < :consensusTimestamp) as pre_amount,
-                            sum(amount) as post_amount
-                        from transfer
-                        group by account_id
-                    )
-                    select ta.account_id,
-                           coalesce(ta.balance, 0) + coalesce(ch.pre_amount, 0) as pre_balance,
-                           coalesce(ta.balance, 0) + coalesce(ch.post_amount, 0) as post_balance
-                    from touched_account as ta
-                    left join change as ch on ch.account_id = ta.account_id
-                    where ta.balance is not null or ch.account_id is not null
+                    select ct.entity_id as account_id, sum(ct.amount) as amount
+                    from crypto_transfer as ct
+                    where ct.payer_account_id = :payerAccountId and
+                        ct.consensus_timestamp >= :consensusTimestamp and
+                        ct.consensus_timestamp <= :lastChildTimestamp and
+                        (ct.consensus_timestamp = :consensusTimestamp or
+                            ct.consensus_timestamp in (
+                                select t.consensus_timestamp
+                                from transaction as t
+                                where t.payer_account_id = :payerAccountId and
+                                    t.consensus_timestamp > :consensusTimestamp and
+                                    t.consensus_timestamp <= :lastChildTimestamp and
+                                    t.parent_consensus_timestamp = :consensusTimestamp
+                            )) and
+                        (ct.errata is null or ct.errata <> 'DELETE')
+                    group by ct.entity_id
                     """)
-    List<BalanceAroundTimestamp> findBalancesAroundTimestamp(
-            Long[] accountIds,
-            long consensusTimestamp,
-            long lastChildTimestamp,
-            long payerAccountId,
-            long treasuryAccountId);
+    List<BalanceChange> findBalanceChanges(long consensusTimestamp, long lastChildTimestamp, long payerAccountId);
 }

@@ -308,7 +308,7 @@ class EntityRepositoryTest extends Web3IntegrationTest {
         final long blockTimestamp = Math.max(entity1.getTimestampLower(), entity2.getTimestampLower()) + 1;
 
         assertThat(entityRepository.findStatesByIdsAndTimestamp(
-                        List.of(entity1.getId(), entity2.getId()), blockTimestamp))
+                        new Long[] {entity1.getId(), entity2.getId()}, blockTimestamp))
                 .usingRecursiveFieldByFieldElementComparator()
                 .containsExactlyInAnyOrder(stateRow(entity1), stateRow(entity2));
     }
@@ -317,7 +317,8 @@ class EntityRepositoryTest extends Web3IntegrationTest {
     void findStatesByIdsAndTimestampRangeEqualToBlockTimestampAndDeletedIsFalseCall() {
         final var entity = persistEntity();
 
-        assertThat(entityRepository.findStatesByIdsAndTimestamp(List.of(entity.getId()), entity.getTimestampLower()))
+        assertThat(entityRepository.findStatesByIdsAndTimestamp(
+                        new Long[] {entity.getId()}, entity.getTimestampLower()))
                 .usingRecursiveFieldByFieldElementComparator()
                 .containsExactly(stateRow(entity));
     }
@@ -327,7 +328,7 @@ class EntityRepositoryTest extends Web3IntegrationTest {
         final var entity = persistEntity();
 
         assertThat(entityRepository.findStatesByIdsAndTimestamp(
-                        List.of(entity.getId()), entity.getTimestampLower() - 1))
+                        new Long[] {entity.getId()}, entity.getTimestampLower() - 1))
                 .isEmpty();
     }
 
@@ -335,7 +336,8 @@ class EntityRepositoryTest extends Web3IntegrationTest {
     void findStatesByIdsAndTimestampRangeAndDeletedTrueReturnsDeletedState() {
         final var entity = persistEntityDeleted();
 
-        assertThat(entityRepository.findStatesByIdsAndTimestamp(List.of(entity.getId()), entity.getTimestampLower()))
+        assertThat(entityRepository.findStatesByIdsAndTimestamp(
+                        new Long[] {entity.getId()}, entity.getTimestampLower()))
                 .singleElement()
                 .extracting(PrestateEntity::deleted)
                 .isEqualTo(true);
@@ -344,9 +346,10 @@ class EntityRepositoryTest extends Web3IntegrationTest {
     @Test
     void findHistoricalEntitiesByIdsAndTimestampRangeEqualToBlockTimestampAndDeletedIsFalseCall() {
         final var entityHistory = persistEntityHistory();
+        persistCurrentStateAfter(entityHistory);
 
         assertThat(entityRepository.findStatesByIdsAndTimestamp(
-                        List.of(entityHistory.getId()), entityHistory.getTimestampLower()))
+                        new Long[] {entityHistory.getId()}, entityHistory.getTimestampLower()))
                 .usingRecursiveFieldByFieldElementComparator()
                 .containsExactly(stateRow(entityHistory));
     }
@@ -354,18 +357,20 @@ class EntityRepositoryTest extends Web3IntegrationTest {
     @Test
     void findHistoricalEntitiesByIdsAndTimestampRangeGreaterThanBlockTimestampAndDeletedIsFalseCall() {
         final var entityHistory = persistEntityHistory();
+        persistCurrentStateAfter(entityHistory);
 
         assertThat(entityRepository.findStatesByIdsAndTimestamp(
-                        List.of(entityHistory.getId()), entityHistory.getTimestampLower() - 1))
+                        new Long[] {entityHistory.getId()}, entityHistory.getTimestampLower() - 1))
                 .isEmpty();
     }
 
     @Test
     void findHistoricalEntitiesByIdsAndTimestampRangeAndDeletedTrueReturnsDeletedState() {
         final var entityHistory = persistEntityHistoryWithDeleted();
+        persistCurrentStateAfter(entityHistory);
 
         assertThat(entityRepository.findStatesByIdsAndTimestamp(
-                        List.of(entityHistory.getId()), entityHistory.getTimestampLower()))
+                        new Long[] {entityHistory.getId()}, entityHistory.getTimestampLower()))
                 .singleElement()
                 .extracting(PrestateEntity::deleted)
                 .isEqualTo(true);
@@ -388,7 +393,7 @@ class EntityRepositoryTest extends Web3IntegrationTest {
                 .customize(e -> e.deleted(false).timestampRange(Range.atLeast(midTimestamp)))
                 .persist();
 
-        assertThat(entityRepository.findStatesByIdsAndTimestamp(List.of(entityId.getId()), midTimestamp + 100))
+        assertThat(entityRepository.findStatesByIdsAndTimestamp(new Long[] {entityId.getId()}, midTimestamp + 100))
                 .usingRecursiveFieldByFieldElementComparator()
                 .containsExactly(stateRow(current));
     }
@@ -415,8 +420,49 @@ class EntityRepositoryTest extends Web3IntegrationTest {
                 .customize(e -> e.deleted(false).timestampRange(Range.atLeast(midTimestamp2)))
                 .persist();
 
-        assertThat(entityRepository.findStatesByIdsAndTimestamp(List.of(entityId.getId()), midTimestamp2 + 10))
+        assertThat(entityRepository.findStatesByIdsAndTimestamp(new Long[] {entityId.getId()}, midTimestamp2 + 10))
                 .hasSize(1);
+    }
+
+    @Test
+    void findStatesByIdsAndTimestampReturnsHistoryStateContainingTimestampForEachId() {
+        // The state of each ID comes from the latest history row that starts at or before the timestamp, or from the
+        // current row, and an ID created after the timestamp has no state
+        final var historicalId = domainBuilder.entityId();
+        final var currentId = domainBuilder.entityId();
+        final var laterId = domainBuilder.entityId();
+        final long start = domainBuilder.timestamp();
+        final long timestamp = start + 30;
+
+        domainBuilder
+                .entityHistory(historicalId, start)
+                .customize(e -> e.deleted(false).timestampRange(Range.closedOpen(start, start + 20)))
+                .persist();
+        final var middle = domainBuilder
+                .entityHistory(historicalId, start)
+                .customize(e -> e.deleted(false).timestampRange(Range.closedOpen(start + 20, start + 40)))
+                .persist();
+        domainBuilder
+                .entityHistory(historicalId, start)
+                .customize(e -> e.deleted(false).timestampRange(Range.closedOpen(start + 40, start + 60)))
+                .persist();
+        domainBuilder
+                .entity(historicalId, start)
+                .customize(e -> e.deleted(false).timestampRange(Range.atLeast(start + 60)))
+                .persist();
+        final var current = domainBuilder
+                .entity(currentId, start)
+                .customize(e -> e.deleted(false).timestampRange(Range.atLeast(start + 10)))
+                .persist();
+        domainBuilder
+                .entity(laterId, start + 50)
+                .customize(e -> e.deleted(false).timestampRange(Range.atLeast(start + 50)))
+                .persist();
+
+        assertThat(entityRepository.findStatesByIdsAndTimestamp(
+                        new Long[] {historicalId.getId(), currentId.getId(), laterId.getId()}, timestamp))
+                .usingRecursiveFieldByFieldElementComparator()
+                .containsExactlyInAnyOrder(stateRow(middle), stateRow(current));
     }
 
     @Test
@@ -434,15 +480,15 @@ class EntityRepositoryTest extends Web3IntegrationTest {
                 .customize(e -> e.id(id).deleted(true).timestampRange(Range.atLeast(deleteTimestamp)))
                 .persist();
 
-        assertThat(entityRepository.findStatesByIdsAndTimestamp(List.of(id), aliveStart))
+        assertThat(entityRepository.findStatesByIdsAndTimestamp(new Long[] {id}, aliveStart))
                 .usingRecursiveFieldByFieldElementComparator()
                 .containsExactly(stateRow(entityHistory));
 
-        assertThat(entityRepository.findStatesByIdsAndTimestamp(List.of(id), deleteTimestamp))
+        assertThat(entityRepository.findStatesByIdsAndTimestamp(new Long[] {id}, deleteTimestamp))
                 .singleElement()
                 .extracting(PrestateEntity::deleted)
                 .isEqualTo(true);
-        assertThat(entityRepository.findStatesByIdsAndTimestamp(List.of(id), deleteTimestamp + 50L))
+        assertThat(entityRepository.findStatesByIdsAndTimestamp(new Long[] {id}, deleteTimestamp + 50L))
                 .singleElement()
                 .extracting(PrestateEntity::deleted)
                 .isEqualTo(true);
@@ -1053,6 +1099,14 @@ class EntityRepositoryTest extends Web3IntegrationTest {
     // Method that provides the test data
     private static Stream<Arguments> shardAndRealmData() {
         return Stream.of(Arguments.of(0L, 0L), Arguments.of(1L, 2L));
+    }
+
+    // The current row that follows a history row, which every entity with a history has
+    private void persistCurrentStateAfter(EntityHistory entityHistory) {
+        domainBuilder
+                .entity(EntityId.of(entityHistory.getId()), entityHistory.getTimestampUpper())
+                .customize(e -> e.timestampRange(Range.atLeast(entityHistory.getTimestampUpper())))
+                .persist();
     }
 
     private Entity persistEntityDeleted() {

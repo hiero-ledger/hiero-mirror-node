@@ -28,6 +28,11 @@ final class PrestateContext {
 
     private static final long NO_CONTRACT = -1L;
 
+    // The accounts 0.0.98 and 0.0.800, which the index on crypto_transfer (entity_id, consensus_timestamp) leaves out,
+    // so that their balances cannot be loaded efficiently
+    private static final long UNINDEXED_ACCOUNT_98 = 98L;
+    private static final long UNINDEXED_ACCOUNT_800 = 800L;
+
     private final PrestateProperties prestateProperties;
     private final Set<Long> accounts = new HashSet<>();
     private final Set<Long> createdIds = new HashSet<>();
@@ -89,6 +94,9 @@ final class PrestateContext {
      */
     public void addAccount(@Nullable final Long accountId) {
         if (accountId == null || accountId == 0L) {
+            return;
+        }
+        if (accountId == UNINDEXED_ACCOUNT_98 || accountId == UNINDEXED_ACCOUNT_800) {
             return;
         }
         if (isFull()) {

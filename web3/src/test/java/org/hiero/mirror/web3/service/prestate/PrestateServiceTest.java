@@ -353,7 +353,7 @@ final class PrestateServiceTest extends Web3IntegrationTest {
                         .value(50L)
                         .index(0))
                 .persist();
-        persistCryptoTransfer(changedAccount, consensusTimestamp, 50L);
+        persistCryptoTransfer(changedAccount, consensusTimestamp, 50L, payerId);
         domainBuilder
                 .contractAction()
                 .customize(a -> a.consensusTimestamp(consensusTimestamp)
@@ -409,7 +409,7 @@ final class PrestateServiceTest extends Web3IntegrationTest {
                         .value(50L)
                         .index(1))
                 .persist();
-        persistCryptoTransfer(changedAccount, consensusTimestamp, 50L);
+        persistCryptoTransfer(changedAccount, consensusTimestamp, 50L, payerId);
 
         final var response = prestateService.processPrestateCall(createRequest(hash, true, false, false));
 
@@ -1277,7 +1277,7 @@ final class PrestateServiceTest extends Web3IntegrationTest {
                 0L,
                 CallOperationType.OP_CREATE,
                 1);
-        persistCryptoTransfer(createdContractId, consensusTimestamp, 7L);
+        persistCryptoTransfer(createdContractId, consensusTimestamp, 7L, payerId);
 
         final var response = prestateService.processPrestateCall(createRequest(hash, true, true, false));
 
@@ -1366,7 +1366,7 @@ final class PrestateServiceTest extends Web3IntegrationTest {
                         .value(30L)
                         .index(0))
                 .persist();
-        persistCryptoTransfer(hollowAccountId, accountCreateTimestamp, 30L);
+        persistCryptoTransfer(hollowAccountId, accountCreateTimestamp, 30L, payerId);
 
         final var response = prestateService.processPrestateCall(createRequest(hash, false, true, true));
 
@@ -1397,8 +1397,8 @@ final class PrestateServiceTest extends Web3IntegrationTest {
         persistContractTransactionHash(hash, consensusTimestamp, payerId, contractId);
         persistValueTransferAction(consensusTimestamp, payerId, contractId, emptyAccountId, 30L, 0);
         persistValueTransferAction(consensusTimestamp, payerId, contractId, fundedAccountId, 5L, 1);
-        persistCryptoTransfer(emptyAccountId, consensusTimestamp, 30L);
-        persistCryptoTransfer(fundedAccountId, consensusTimestamp, 5L);
+        persistCryptoTransfer(emptyAccountId, consensusTimestamp, 30L, payerId);
+        persistCryptoTransfer(fundedAccountId, consensusTimestamp, 5L, payerId);
 
         final var response = prestateService.processPrestateCall(createRequest(hash, false, false, false));
 
@@ -1491,39 +1491,9 @@ final class PrestateServiceTest extends Web3IntegrationTest {
     }
 
     @Test
-    void callIncludesFeeCollectionAccountWithTransfer() {
-        // The accounts that collect the fees of a transaction are what the coinbase is to a trace of Geth
-        final var fixture = persistContractFixture(null);
-        final var feeCollectorId = systemEntity.feeCollectionAccount();
-        persistBareEntity(feeCollectorId, EntityType.ACCOUNT, 0L, fixture.createdTimestamp());
-        persistTreasuryBalance(fixture.createdTimestamp());
-        persistAccountBalance(feeCollectorId, fixture.createdTimestamp(), 1_000L);
-        persistCryptoTransfer(feeCollectorId, fixture.consensusTimestamp(), 7L, fixture.payerId());
-
-        final var response = prestateService.processPrestateCall(createRequest(fixture.hash(), false, false, false));
-
-        final var feeCollectorAddress = toLongZeroAddress(feeCollectorId);
-        assertThat(response.getPre())
-                .filteredOn(t -> feeCollectorAddress.equals(t.getAddress()))
-                .singleElement()
-                .returns(1_000L, PrestateAccountTrace::getBalance)
-                .returns(0L, PrestateAccountTrace::getNonce);
-
-        final var diffResponse = prestateService.processPrestateCall(createRequest(fixture.hash(), true, false, false));
-
-        assertThat(diffResponse.getPre())
-                .singleElement()
-                .returns(feeCollectorAddress, PrestateAccountTrace::getAddress)
-                .returns(1_000L, PrestateAccountTrace::getBalance);
-        assertThat(diffResponse.getPost())
-                .singleElement()
-                .returns(feeCollectorAddress, PrestateAccountTrace::getAddress)
-                .returns(1_007L, PrestateAccountTrace::getBalance);
-    }
-
-    @Test
-    void callIncludesNodeAndNetworkAdminFeeAccountsWithTransfers() {
-        // Before HIP-1259 the fees went to the node account and 0.0.98 rather than to the fee collection account
+    void callLeavesOutFeeAccountsWithTransfers() {
+        // The node account and the fee accounts are only touched by the fees of the transaction, so they are not
+        // reported
         final var fixture = persistContractFixture(null);
         final var nodeAccountId = domainBuilder.entityId();
         final var networkAdminFeeAccountId = systemEntity.networkAdminFeeAccount();
@@ -1532,8 +1502,6 @@ final class PrestateServiceTest extends Web3IntegrationTest {
         persistBareEntity(networkAdminFeeAccountId, EntityType.ACCOUNT, 0L, fixture.createdTimestamp());
         persistBareEntity(feeCollectorId, EntityType.ACCOUNT, 0L, fixture.createdTimestamp());
         persistTreasuryBalance(fixture.createdTimestamp());
-        persistAccountBalance(nodeAccountId, fixture.createdTimestamp(), 300L);
-        persistAccountBalance(networkAdminFeeAccountId, fixture.createdTimestamp(), 9_800L);
         domainBuilder
                 .transaction()
                 .customize(t -> t.consensusTimestamp(fixture.consensusTimestamp())
@@ -1542,35 +1510,7 @@ final class PrestateServiceTest extends Web3IntegrationTest {
                 .persist();
         persistCryptoTransfer(nodeAccountId, fixture.consensusTimestamp(), 2L, fixture.payerId());
         persistCryptoTransfer(networkAdminFeeAccountId, fixture.consensusTimestamp(), 5L, fixture.payerId());
-
-        final var response = prestateService.processPrestateCall(createRequest(fixture.hash(), false, false, false));
-
-        // The fee collection account exists, but the transaction transfers nothing to it
-        assertThat(response.getPre())
-                .extracting(PrestateAccountTrace::getAddress, PrestateAccountTrace::getBalance)
-                .containsExactlyInAnyOrder(
-                        tuple(toLongZeroAddress(fixture.contractId()), 0L),
-                        tuple(toLongZeroAddress(nodeAccountId), 300L),
-                        tuple(toLongZeroAddress(networkAdminFeeAccountId), 9_800L));
-
-        final var diffResponse = prestateService.processPrestateCall(createRequest(fixture.hash(), true, false, false));
-
-        assertThat(diffResponse.getPost())
-                .extracting(PrestateAccountTrace::getAddress, PrestateAccountTrace::getBalance)
-                .containsExactlyInAnyOrder(
-                        tuple(toLongZeroAddress(nodeAccountId), 302L),
-                        tuple(toLongZeroAddress(networkAdminFeeAccountId), 9_805L));
-    }
-
-    @Test
-    void callLeavesOutFeeAccountsWithoutTransfers() {
-        final var fixture = persistContractFixture(null);
-        persistBareEntity(systemEntity.feeCollectionAccount(), EntityType.ACCOUNT, 0L, fixture.createdTimestamp());
-        persistBareEntity(systemEntity.networkAdminFeeAccount(), EntityType.ACCOUNT, 0L, fixture.createdTimestamp());
-        persistTreasuryBalance(fixture.createdTimestamp());
-        // A transfer of another transaction at the same consensus timestamp, which is not the one traced
-        persistCryptoTransfer(
-                systemEntity.feeCollectionAccount(), fixture.consensusTimestamp(), 7L, domainBuilder.entityId());
+        persistCryptoTransfer(feeCollectorId, fixture.consensusTimestamp(), 7L, fixture.payerId());
 
         final var response = prestateService.processPrestateCall(createRequest(fixture.hash(), false, false, false));
 
@@ -1596,7 +1536,7 @@ final class PrestateServiceTest extends Web3IntegrationTest {
         persistContractTransactionHash(hash, consensusTimestamp, payerId, contractId);
         persistCallAction(
                 consensusTimestamp, payerId, payerId, EntityType.ACCOUNT, contractId, 0L, CallOperationType.OP_CALL, 0);
-        persistCryptoTransfer(payerId, consensusTimestamp, -120L);
+        persistCryptoTransfer(payerId, consensusTimestamp, -120L, payerId);
 
         final var response = prestateService.processPrestateCall(createRequest(hash, true, false, false));
 
@@ -1853,7 +1793,7 @@ final class PrestateServiceTest extends Web3IntegrationTest {
                         .value(transferValue)
                         .index(0))
                 .persist();
-        persistCryptoTransfer(accountId, consensusTimestamp, transferValue);
+        persistCryptoTransfer(accountId, consensusTimestamp, transferValue, payerId);
 
         return new Fixture(hash, createdTimestamp, consensusTimestamp, payerId, contractId, accountId);
     }
@@ -1913,7 +1853,7 @@ final class PrestateServiceTest extends Web3IntegrationTest {
                         .value(transferValue)
                         .index(0))
                 .persist();
-        persistCryptoTransfer(contractId, consensusTimestamp, transferValue);
+        persistCryptoTransfer(contractId, consensusTimestamp, transferValue, payerId);
 
         return new Fixture(hash, createdTimestamp, consensusTimestamp, payerId, contractId, null);
     }
@@ -1948,7 +1888,7 @@ final class PrestateServiceTest extends Web3IntegrationTest {
                         .type(CRYPTOCREATEACCOUNT.getProtoId())
                         .result(ResponseCodeEnum.SUCCESS_VALUE))
                 .persist();
-        persistCryptoTransfer(accountId, accountCreateTimestamp, 30L);
+        persistCryptoTransfer(accountId, accountCreateTimestamp, 30L, payerId);
         return new ChildCreateFixture(accountId, consensusTimestamp, hash, payerId);
     }
 
@@ -1995,7 +1935,7 @@ final class PrestateServiceTest extends Web3IntegrationTest {
                         .result(ResponseCodeEnum.SUCCESS_VALUE)
                         .validStartNs(validStartNs))
                 .persist();
-        persistCryptoTransfer(accountId, accountCreateTimestamp, 30L);
+        persistCryptoTransfer(accountId, accountCreateTimestamp, 30L, payerId);
         return new ChildCreateFixture(accountId, consensusTimestamp, hash, payerId);
     }
 
@@ -2060,18 +2000,11 @@ final class PrestateServiceTest extends Web3IntegrationTest {
                 .persist();
     }
 
-    private void persistCryptoTransfer(final EntityId accountId, final long consensusTimestamp, final long amount) {
+    private void persistCryptoTransfer(
+            final EntityId accountId, final long consensusTimestamp, final long amount, final EntityId payerId) {
         if (amount == 0L) {
             return;
         }
-        domainBuilder
-                .cryptoTransfer()
-                .customize(c -> c.amount(amount).entityId(accountId.getId()).consensusTimestamp(consensusTimestamp))
-                .persist();
-    }
-
-    private void persistCryptoTransfer(
-            final EntityId accountId, final long consensusTimestamp, final long amount, final EntityId payerId) {
         domainBuilder
                 .cryptoTransfer()
                 .customize(c -> c.amount(amount)

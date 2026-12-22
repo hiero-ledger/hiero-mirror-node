@@ -30,8 +30,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import org.apache.tuweni.bytes.Bytes;
-import org.hiero.mirror.common.CommonProperties;
-import org.hiero.mirror.common.domain.SystemEntity;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.web3.common.TransactionHashParameter;
 import org.hiero.mirror.web3.controller.PrestateProperties;
@@ -39,7 +37,6 @@ import org.hiero.mirror.web3.repository.ContractActionRepository;
 import org.hiero.mirror.web3.repository.ContractResultRepository;
 import org.hiero.mirror.web3.repository.ContractStateChangeRepository;
 import org.hiero.mirror.web3.repository.EthereumTransactionRepository;
-import org.hiero.mirror.web3.repository.TransactionRepository;
 import org.hiero.mirror.web3.repository.projections.PrestateAction;
 import org.hiero.mirror.web3.repository.projections.PrestateContractResult;
 import org.hiero.mirror.web3.repository.projections.PrestateEthereumTransaction;
@@ -52,7 +49,6 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
-import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
@@ -60,8 +56,6 @@ final class TouchedAccountCollectorTest {
 
     private static final long CONSENSUS_TIMESTAMP = 1_000_000L;
     private static final long CONTRACT_ID = 4001L;
-    private static final long NETWORK_ADMIN_FEE_ACCOUNT = 98L;
-    private static final long NODE_ACCOUNT = 3L;
     private static final EntityId CALLER = EntityId.of(1001L);
     private static final EntityId RECIPIENT_ACCOUNT = EntityId.of(1002L);
     private static final EntityId RECIPIENT_CONTRACT = EntityId.of(1003L);
@@ -86,12 +80,6 @@ final class TouchedAccountCollectorTest {
 
     @Mock
     private EthereumTransactionRepository ethereumTransactionRepository;
-
-    @Spy
-    private SystemEntity systemEntity = new SystemEntity(CommonProperties.getInstance());
-
-    @Mock
-    private TransactionRepository transactionRepository;
 
     @InjectMocks
     private TouchedAccountCollector collector;
@@ -132,9 +120,7 @@ final class TouchedAccountCollectorTest {
         final var context = context(properties, false, false, null);
         collector.collect(context);
 
-        // The fee accounts go last, so they never take the place of a touched account
         assertThat(context.getAccounts()).containsExactly(CALLER.getId());
-        verify(transactionRepository, never()).findFeeRecipients(anyLong(), anyLong(), any());
     }
 
     @Test
@@ -174,48 +160,15 @@ final class TouchedAccountCollectorTest {
     }
 
     @Test
-    void collectAddsFeeAccountsThatTakePartInTheTransaction() {
-        stubNoActions();
+    void collectLeavesOutAccountsExcludedFromTransferIndex() {
         stubNoNonceSources();
-        final var feeAccountIds = List.of(
-                systemEntity.networkAdminFeeAccount().getId(),
-                systemEntity.feeCollectionAccount().getId());
-        when(transactionRepository.findFeeRecipients(CONSENSUS_TIMESTAMP, PAYER.getId(), feeAccountIds))
-                .thenReturn(List.of(NODE_ACCOUNT, NETWORK_ADMIN_FEE_ACCOUNT));
+        stubActions(new PrestateAction(CALLER.getId(), 98L, 800L, OP_CALL.getNumber(), 0));
 
         final var context = context(false, false);
         collector.collect(context);
 
-        assertThat(context.getAccounts()).containsExactlyInAnyOrder(NODE_ACCOUNT, NETWORK_ADMIN_FEE_ACCOUNT);
-    }
-
-    @Test
-    void collectLooksUpFeeAccountsOfConfiguredShardAndRealm() {
-        stubNoActions();
-        stubNoNonceSources();
-
-        collector.collect(context(false, false));
-
-        verify(transactionRepository)
-                .findFeeRecipients(
-                        CONSENSUS_TIMESTAMP,
-                        PAYER.getId(),
-                        List.of(
-                                systemEntity.networkAdminFeeAccount().getId(),
-                                systemEntity.feeCollectionAccount().getId()));
-    }
-
-    @Test
-    void collectLeavesOutFeeAccountsWithoutTransfers() {
-        stubNoActions();
-        stubNoNonceSources();
-        when(transactionRepository.findFeeRecipients(anyLong(), anyLong(), any()))
-                .thenReturn(List.of());
-
-        final var context = context(false, false);
-        collector.collect(context);
-
-        assertThat(context.getAccounts()).isEmpty();
+        // The balances of 0.0.98 and 0.0.800 cannot be loaded efficiently, so they are never reported
+        assertThat(context.getAccounts()).containsExactly(CALLER.getId());
     }
 
     @ParameterizedTest

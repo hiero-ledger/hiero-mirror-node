@@ -425,7 +425,8 @@ final class PrestateControllerTest extends Web3IntegrationTest {
                 .cryptoTransfer()
                 .customize(transfer -> transfer.amount(-20L)
                         .consensusTimestamp(consensusTimestamp)
-                        .entityId(payerAccountId.getId()))
+                        .entityId(payerAccountId.getId())
+                        .payerAccountId(payerAccountId))
                 .persist();
         domainBuilder
                 .transaction()
