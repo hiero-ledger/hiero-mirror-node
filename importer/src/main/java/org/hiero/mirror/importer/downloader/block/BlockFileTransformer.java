@@ -2,6 +2,7 @@
 
 package org.hiero.mirror.importer.downloader.block;
 
+import com.google.protobuf.UInt64Value;
 import jakarta.inject.Named;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -47,7 +48,7 @@ public final class BlockFileTransformer implements StreamFileTransformer<RecordF
                 .hapiVersionPatch(patch)
                 .hash(blockFile.getHash())
                 .index(blockFile.getIndex())
-                .items(getRecordItems(blockFile.getItems(), hapiVersion))
+                .items(getRecordItems(blockFile.getItems(), hapiVersion, blockFile.getIndex()))
                 .loadEnd(blockFile.getLoadEnd())
                 .loadStart(blockFile.getLoadStart())
                 .name(blockFile.getName())
@@ -63,7 +64,8 @@ public final class BlockFileTransformer implements StreamFileTransformer<RecordF
                 .build();
     }
 
-    private List<RecordItem> getRecordItems(final List<BlockTransaction> blockTransactions, final Version hapiVersion) {
+    private List<RecordItem> getRecordItems(
+            final List<BlockTransaction> blockTransactions, final Version hapiVersion, final long blockNumber) {
         if (blockTransactions.isEmpty()) {
             return Collections.emptyList();
         }
@@ -84,6 +86,7 @@ public final class BlockFileTransformer implements StreamFileTransformer<RecordF
         //   transaction reaching consensus later should always get a larger topic id, when processing child consensus
         //   create topic transactions in reverse order, the topic created by such a transaction is always the largest
         //   unclaimed one
+        final var blockNumberValue = UInt64Value.of(blockNumber);
         final var builders = new ArrayList<RecordItem.RecordItemBuilder>(blockTransactions.size());
         for (int index = blockTransactions.size() - 1; index >= 0; index--) {
             var blockTransaction = blockTransactions.get(index);
@@ -95,6 +98,7 @@ public final class BlockFileTransformer implements StreamFileTransformer<RecordF
                     .transactionBody(blockTransaction.getTransactionBody())
                     .transactionIndex(index);
             blockTransactionTransformerFactory.transform(blockTransaction, builder);
+            builder.transactionRecordBuilder().getReceiptBuilder().setBlockNumber(blockNumberValue);
             builders.add(builder);
         }
 

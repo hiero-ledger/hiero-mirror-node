@@ -23,7 +23,10 @@ public class BlockFileBuilder {
     private final DomainBuilder domainBuilder;
 
     public BlockFile.BlockFileBuilder items(List<BlockTransaction> blockTransactions) {
-        long blockNumber = domainBuilder.number();
+        return items(blockTransactions, domainBuilder.number());
+    }
+
+    public BlockFile.BlockFileBuilder items(List<BlockTransaction> blockTransactions, long blockNumber) {
         byte[] bytes = domainBuilder.bytes(256);
         String filename = StringUtils.leftPad(Long.toString(blockNumber), 36, "0") + ".blk.gz";
         var blockTimestamp = blockTransactions.isEmpty()
