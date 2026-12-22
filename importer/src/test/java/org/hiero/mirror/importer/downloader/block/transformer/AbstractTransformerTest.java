@@ -4,6 +4,7 @@ package org.hiero.mirror.importer.downloader.block.transformer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.google.protobuf.UInt64Value;
 import com.hedera.services.stream.proto.TransactionSidecarRecord;
 import com.hederahashgraph.api.proto.java.ClprChannel;
 import com.hederahashgraph.api.proto.java.ClprEndpointManifest;
@@ -18,6 +19,7 @@ import org.apache.commons.lang3.StringUtils;
 import org.assertj.core.api.recursive.comparison.RecursiveComparisonConfiguration;
 import org.hiero.mirror.common.domain.RecordItemBuilder;
 import org.hiero.mirror.common.domain.transaction.BlockFile;
+import org.hiero.mirror.common.domain.transaction.BlockTransaction;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
 import org.hiero.mirror.common.domain.transaction.RecordItem;
 import org.hiero.mirror.common.domain.transaction.StateChangeContext;
@@ -25,6 +27,7 @@ import org.hiero.mirror.importer.ImporterIntegrationTest;
 import org.hiero.mirror.importer.downloader.block.BlockFileTransformer;
 import org.hiero.mirror.importer.parser.domain.BlockFileBuilder;
 import org.hiero.mirror.importer.parser.domain.BlockTransactionBuilder;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.data.util.Version;
 
 abstract class AbstractTransformerTest extends ImporterIntegrationTest {
@@ -44,8 +47,9 @@ abstract class AbstractTransformerTest extends ImporterIntegrationTest {
                     .withEqualsForType(Object::equals, StateChangeContext.ClprMessageEntry.class)
                     .build();
 
-    @Resource
     protected BlockFileBuilder blockFileBuilder;
+
+    private long blockNumber;
 
     @Resource
     protected BlockTransactionBuilder blockTransactionBuilder;
@@ -54,6 +58,17 @@ abstract class AbstractTransformerTest extends ImporterIntegrationTest {
     protected BlockFileTransformer blockFileTransformer;
 
     protected static final RecordItemBuilder recordItemBuilder = new RecordItemBuilder();
+
+    @BeforeEach
+    void setUpBlockFileBuilder() {
+        blockNumber = domainBuilder.number();
+        blockFileBuilder = new BlockFileBuilder(domainBuilder) {
+            @Override
+            public BlockFile.BlockFileBuilder items(final List<BlockTransaction> blockTransactions) {
+                return items(blockTransactions, blockNumber);
+            }
+        };
+    }
 
     protected void assertRecordFile(RecordFile actual, BlockFile blockFile, Consumer<List<RecordItem>> itemsAssert) {
         var hapiProtoVersion = blockFile.getBlockHeader().getHapiProtoVersion();
@@ -106,6 +121,7 @@ abstract class AbstractTransformerTest extends ImporterIntegrationTest {
                 .recordItem(r -> r.congestionPricingMultiplier(
                                 recordItemBuilder.accountId().getAccountNum())
                         .blockstream(true)
-                        .hapiVersion(HAPI_VERSION));
+                        .hapiVersion(HAPI_VERSION))
+                .receipt(r -> r.setBlockNumber(UInt64Value.of(blockNumber)));
     }
 }
