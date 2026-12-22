@@ -7,46 +7,66 @@ import static org.springframework.web.servlet.HandlerMapping.BEST_MATCHING_PATTE
 import io.github.bucket4j.Bandwidth;
 import io.github.bucket4j.Bucket;
 import io.github.bucket4j.TimeMeter;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import org.hiero.mirror.web3.ApiEndpointName;
 import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.TraceMemoryBudget;
 import org.hiero.mirror.web3.exception.ThrottleException;
+import org.jspecify.annotations.Nullable;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 /**
  * Applies each endpoint's requests-per-second limit. A consumed token returns only through the bucket's per-second
- * refill. Responses are also limited to that many in flight, independent of how slowly a client reads, and
- * {@link #afterCompletion} releases the in-flight permit and an opcode trace's memory reservation.
+ * refill. Responses are also limited to {@code maxInflight}, or to the throttle when that is unset, independent of how
+ * slowly a client reads, and {@link #afterCompletion} releases the in-flight permit and an opcode trace's memory
+ * reservation.
  */
 @Named
 final class RequestThrottleInterceptor implements HandlerInterceptor {
 
+    static final String REQUEST_FILTER_METRIC = "hiero.mirror.web3.request.filter";
+
     private static final String IN_FLIGHT_ATTRIBUTE = RequestThrottleInterceptor.class.getName() + ".inFlight";
+    private static final String REASON = "reason";
+    private static final String CONCURRENT_REQUEST_LIMIT_EXCEEDED = "Concurrent request limit exceeded";
     private static final String REQUEST_PER_SECOND_LIMIT_EXCEEDED = "Requests per second rate limit exceeded";
 
     private final Map<ApiEndpointName, EndpointThrottle> throttles = new ConcurrentHashMap<>();
+    private final Counter inFlightRejections;
+    private final Counter throttleRejections;
     private final TraceMemoryBudget traceMemoryBudget;
     private final Web3Properties web3Properties;
     private final TimeMeter timeMeter;
 
     @Inject
-    RequestThrottleInterceptor(final TraceMemoryBudget traceMemoryBudget, final Web3Properties web3Properties) {
-        this(traceMemoryBudget, web3Properties, TimeMeter.SYSTEM_NANOTIME);
+    RequestThrottleInterceptor(
+            final TraceMemoryBudget traceMemoryBudget,
+            final Web3Properties web3Properties,
+            final MeterRegistry meterRegistry) {
+        this(traceMemoryBudget, web3Properties, TimeMeter.SYSTEM_NANOTIME, meterRegistry);
     }
 
     RequestThrottleInterceptor(
-            final TraceMemoryBudget traceMemoryBudget, final Web3Properties web3Properties, final TimeMeter timeMeter) {
+            final TraceMemoryBudget traceMemoryBudget,
+            final Web3Properties web3Properties,
+            final TimeMeter timeMeter,
+            final MeterRegistry meterRegistry) {
         this.traceMemoryBudget = traceMemoryBudget;
         this.web3Properties = web3Properties;
         this.timeMeter = timeMeter;
+        this.inFlightRejections = rejectionCounter(meterRegistry, "IN_FLIGHT");
+        this.throttleRejections = rejectionCounter(meterRegistry, "THROTTLE");
     }
 
     @Override
@@ -62,7 +82,10 @@ final class RequestThrottleInterceptor implements HandlerInterceptor {
     @Override
     public boolean preHandle(
             final HttpServletRequest request, final HttpServletResponse response, final Object handler) {
-        request.setAttribute(TraceMemoryBudget.RELEASE_ON_COMPLETION_ATTRIBUTE, Boolean.TRUE);
+        if (request.getDispatcherType() != DispatcherType.REQUEST) {
+            // An async re-dispatch re-enters this method. The initial request already holds the permit.
+            return true;
+        }
         if (!(request.getAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE) instanceof String requestMapping)) {
             return true;
         }
@@ -72,48 +95,66 @@ final class RequestThrottleInterceptor implements HandlerInterceptor {
             return true;
         }
 
-        final long rateLimit = web3Properties.getApi(endpoint).getRequest().getThrottle();
+        if (endpoint == ApiEndpointName.OPCODES) {
+            // Only an opcode trace parks a reservation, and only until this request completes.
+            request.setAttribute(TraceMemoryBudget.RELEASE_ON_COMPLETION_ATTRIBUTE, Boolean.TRUE);
+        }
+
+        final var requestProperties = web3Properties.getApi(endpoint).getRequest();
+        final long rateLimit = requestProperties.getThrottle();
         if (rateLimit == 0) {
             return true;
         }
 
-        final var throttle = throttles.computeIfAbsent(endpoint, ignored -> new EndpointThrottle(rateLimit, timeMeter));
-        if (!acquireInFlight(request, throttle.inFlight(), rateLimit)) {
-            throw new ThrottleException(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
+        final int inFlightLimit = requestProperties.inFlightLimit();
+        final var throttle = throttles.computeIfAbsent(
+                endpoint, ignored -> new EndpointThrottle(rateLimit, inFlightLimit, timeMeter));
+        final var semaphore = throttle.inFlight();
+        if (semaphore != null && !acquireInFlight(request, semaphore)) {
+            inFlightRejections.increment();
+            throw new ThrottleException(CONCURRENT_REQUEST_LIMIT_EXCEEDED);
         }
 
         if (!throttle.bucket().tryConsume(1)) {
             releaseInFlight(request);
+            throttleRejections.increment();
             throw new ThrottleException(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
         }
         return true;
     }
 
-    private boolean acquireInFlight(final HttpServletRequest request, final AtomicLong counter, final long rateLimit) {
-        while (true) {
-            final long current = counter.get();
-            if (current >= rateLimit) {
+    private static Counter rejectionCounter(final MeterRegistry meterRegistry, final String reason) {
+        return Counter.builder(REQUEST_FILTER_METRIC)
+                .description("Requests rejected by the endpoint admission limit")
+                .tag(REASON, reason)
+                .register(meterRegistry);
+    }
+
+    private boolean acquireInFlight(final HttpServletRequest request, final Semaphore semaphore) {
+        try {
+            if (!semaphore.tryAcquire(1, TimeUnit.SECONDS)) {
                 return false;
             }
-            if (counter.compareAndSet(current, current + 1)) {
-                request.setAttribute(IN_FLIGHT_ATTRIBUTE, counter);
-                return true;
-            }
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         }
+        request.setAttribute(IN_FLIGHT_ATTRIBUTE, semaphore);
+        return true;
     }
 
     private void releaseInFlight(final HttpServletRequest request) {
-        if (request.getAttribute(IN_FLIGHT_ATTRIBUTE) instanceof AtomicLong counter) {
+        if (request.getAttribute(IN_FLIGHT_ATTRIBUTE) instanceof Semaphore semaphore) {
             request.removeAttribute(IN_FLIGHT_ATTRIBUTE);
-            counter.decrementAndGet();
+            semaphore.release();
         }
     }
 
-    /** The rate bucket and the in-flight counter for one endpoint, created together on the first request. */
-    private record EndpointThrottle(Bucket bucket, AtomicLong inFlight) {
+    /** The rate bucket and the in-flight permits for one endpoint, created together on the first request. */
+    private record EndpointThrottle(Bucket bucket, @Nullable Semaphore inFlight) {
 
-        private EndpointThrottle(final long rateLimit, final TimeMeter timeMeter) {
-            this(createBucket(rateLimit, timeMeter), new AtomicLong());
+        private EndpointThrottle(final long rateLimit, final int inFlightLimit, final TimeMeter timeMeter) {
+            this(createBucket(rateLimit, timeMeter), inFlightLimit > 0 ? new Semaphore(inFlightLimit) : null);
         }
 
         private static Bucket createBucket(final long rateLimit, final TimeMeter timeMeter) {

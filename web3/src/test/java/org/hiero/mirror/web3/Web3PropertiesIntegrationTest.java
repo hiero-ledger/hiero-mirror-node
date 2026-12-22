@@ -33,6 +33,8 @@ class Web3PropertiesIntegrationTest extends Web3IntegrationTest {
         assertThat(properties.getApi(OPCODES).getRequest().getThrottle()).isEqualTo(10L);
         assertThat(properties.getApi(PRESTATE).getRequest().getThrottle()).isEqualTo(10L);
         assertThat(properties.getApi(SIMULATE).getRequest().getThrottle()).isEqualTo(32L);
+        assertThat(properties.getApi(OPCODES).getRequest().getMaxInflight()).isNull();
+        assertThat(properties.getApi(OPCODES).getRequest().inFlightLimit()).isEqualTo(10);
         assertThat(opcodesProperties.getMaxConcurrentTraceBytes()).isEqualTo(1_000_000_000);
     }
 }

@@ -34,11 +34,25 @@ public class ApiProperties {
     public static class RequestProperties {
 
         /**
-         * Maximum requests per second for this endpoint, and the maximum number of its responses in flight. A value of
-         * zero disables endpoint-specific throttling.
+         * Maximum number of this endpoint's responses in flight. When unset, the limit is {@link #throttle}. A value of
+         * zero leaves the number of in-flight responses unbounded.
+         */
+        @Min(0)
+        private Integer maxInflight;
+
+        /**
+         * Maximum requests per second for this endpoint. A value of zero disables endpoint-specific throttling.
          */
         @Min(0)
         private long throttle;
+
+        /** The in-flight cap: {@link #maxInflight} when set, otherwise {@link #throttle}. */
+        public int inFlightLimit() {
+            if (maxInflight != null) {
+                return maxInflight;
+            }
+            return (int) Math.min(throttle, Integer.MAX_VALUE);
+        }
     }
 
     @Data

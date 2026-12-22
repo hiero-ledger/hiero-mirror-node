@@ -7,9 +7,12 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hiero.mirror.web3.ApiEndpointName.CALL;
 import static org.hiero.mirror.web3.ApiEndpointName.OPCODES;
 import static org.hiero.mirror.web3.ApiEndpointName.PRESTATE;
+import static org.hiero.mirror.web3.config.RequestThrottleInterceptor.REQUEST_FILTER_METRIC;
 import static org.springframework.web.servlet.HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE;
 
 import io.github.bucket4j.TimeMeter;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import jakarta.servlet.DispatcherType;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
@@ -37,6 +40,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 final class RequestThrottleInterceptorTest {
 
     private RequestThrottleInterceptor interceptor;
+    private SimpleMeterRegistry meterRegistry;
     private MockHttpServletRequest request;
     private MockHttpServletResponse response;
     private Web3Properties web3Properties;
@@ -46,7 +50,9 @@ final class RequestThrottleInterceptorTest {
         request = new MockHttpServletRequest();
         response = new MockHttpServletResponse();
         web3Properties = new Web3Properties();
-        interceptor = new RequestThrottleInterceptor(new TraceMemoryBudget(new OpcodesProperties()), web3Properties);
+        meterRegistry = new SimpleMeterRegistry();
+        interceptor = new RequestThrottleInterceptor(
+                new TraceMemoryBudget(new OpcodesProperties()), web3Properties, meterRegistry);
     }
 
     @Test
@@ -64,6 +70,28 @@ final class RequestThrottleInterceptorTest {
 
         assertThat(interceptor.preHandle(request, response, new Object())).isTrue();
         assertThat(interceptor.preHandle(request, response, new Object())).isTrue();
+        assertThat(request.getAttribute(TraceMemoryBudget.RELEASE_ON_COMPLETION_ATTRIBUTE))
+                .isEqualTo(Boolean.TRUE);
+    }
+
+    @Test
+    void marksOnlyOpcodeRequestsToHoldTheTraceBudget() {
+        final var call = new MockHttpServletRequest();
+        call.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, CALL.getPath());
+        final var prestate = new MockHttpServletRequest();
+        prestate.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, PRESTATE.getPath());
+        request.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, OPCODES.getPath());
+
+        assertThat(interceptor.preHandle(call, response, new Object())).isTrue();
+        assertThat(interceptor.preHandle(prestate, response, new Object())).isTrue();
+        assertThat(interceptor.preHandle(request, response, new Object())).isTrue();
+
+        assertThat(call.getAttribute(TraceMemoryBudget.RELEASE_ON_COMPLETION_ATTRIBUTE))
+                .isNull();
+        assertThat(prestate.getAttribute(TraceMemoryBudget.RELEASE_ON_COMPLETION_ATTRIBUTE))
+                .isNull();
+        assertThat(request.getAttribute(TraceMemoryBudget.RELEASE_ON_COMPLETION_ATTRIBUTE))
+                .isEqualTo(Boolean.TRUE);
     }
 
     @Test
@@ -101,8 +129,8 @@ final class RequestThrottleInterceptorTest {
     @Test
     void limitsInFlightResponsesAfterTheArrivalRateRefills() {
         final var clock = new ManualTimeMeter();
-        interceptor =
-                new RequestThrottleInterceptor(new TraceMemoryBudget(new OpcodesProperties()), web3Properties, clock);
+        interceptor = new RequestThrottleInterceptor(
+                new TraceMemoryBudget(new OpcodesProperties()), web3Properties, clock, meterRegistry);
         setEndpointThrottle(CALL, 2);
         setEndpointThrottle(OPCODES, 2);
         setEndpointThrottle(PRESTATE, 2);
@@ -121,7 +149,7 @@ final class RequestThrottleInterceptorTest {
 
         assertThatThrownBy(() -> interceptor.preHandle(third, response, new Object()))
                 .isInstanceOf(ThrottleException.class)
-                .hasMessageContaining("Requests per second rate limit exceeded");
+                .hasMessageContaining("Concurrent request limit exceeded");
         assertThat(interceptor.preHandle(call, response, new Object())).isTrue();
         assertThat(interceptor.preHandle(prestate, response, new Object())).isTrue();
 
@@ -130,10 +158,35 @@ final class RequestThrottleInterceptorTest {
     }
 
     @Test
+    void limitsInFlightSeparatelyFromTheArrivalRate() {
+        final var clock = new ManualTimeMeter();
+        interceptor = new RequestThrottleInterceptor(
+                new TraceMemoryBudget(new OpcodesProperties()), web3Properties, clock, meterRegistry);
+        setEndpointThrottle(OPCODES, 1);
+        web3Properties.getApi().get(OPCODES).getRequest().setMaxInflight(2);
+
+        final var first = opcodeRequestForThrottle();
+        final var second = opcodeRequestForThrottle();
+        final var third = opcodeRequestForThrottle();
+
+        assertThat(interceptor.preHandle(first, response, new Object())).isTrue();
+        clock.advance(Duration.ofSeconds(1));
+        assertThat(interceptor.preHandle(second, response, new Object())).isTrue();
+        clock.advance(Duration.ofSeconds(1));
+
+        assertThatThrownBy(() -> interceptor.preHandle(third, response, new Object()))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining("Concurrent request limit exceeded");
+
+        interceptor.afterCompletion(first, response, new Object(), null);
+        assertThat(interceptor.preHandle(third, response, new Object())).isTrue();
+    }
+
+    @Test
     void holdsThePermitUntilThePerSecondRefill() {
         final var clock = new ManualTimeMeter();
-        interceptor =
-                new RequestThrottleInterceptor(new TraceMemoryBudget(new OpcodesProperties()), web3Properties, clock);
+        interceptor = new RequestThrottleInterceptor(
+                new TraceMemoryBudget(new OpcodesProperties()), web3Properties, clock, meterRegistry);
         setEndpointThrottle(OPCODES, 1);
         request.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, OPCODES.getPath());
 
@@ -151,6 +204,53 @@ final class RequestThrottleInterceptorTest {
 
         clock.advance(Duration.ofMillis(500));
         assertThat(interceptor.preHandle(second, response, new Object())).isTrue();
+    }
+
+    @Test
+    void recordsWhyARequestWasRejected() {
+        final var clock = new ManualTimeMeter();
+        interceptor = new RequestThrottleInterceptor(
+                new TraceMemoryBudget(new OpcodesProperties()), web3Properties, clock, meterRegistry);
+        setEndpointThrottle(OPCODES, 1);
+        request.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, OPCODES.getPath());
+
+        assertThat(interceptor.preHandle(request, response, new Object())).isTrue();
+
+        final var whileInFlight = opcodeRequestForThrottle();
+        assertThatThrownBy(() -> interceptor.preHandle(whileInFlight, response, new Object()))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining("Concurrent request limit exceeded");
+        assertThat(rejectionCount("IN_FLIGHT")).isEqualTo(1.0);
+        assertThat(rejectionCount("THROTTLE")).isZero();
+
+        interceptor.afterCompletion(request, response, new Object(), null);
+        assertThatThrownBy(() -> interceptor.preHandle(whileInFlight, response, new Object()))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining("Requests per second rate limit exceeded");
+        assertThat(rejectionCount("IN_FLIGHT")).isEqualTo(1.0);
+        assertThat(rejectionCount("THROTTLE")).isEqualTo(1.0);
+    }
+
+    @Test
+    void asyncRedispatchKeepsThePermitHeldUntilTheRequestCompletes() {
+        final var clock = new ManualTimeMeter();
+        interceptor = new RequestThrottleInterceptor(
+                new TraceMemoryBudget(new OpcodesProperties()), web3Properties, clock, meterRegistry);
+        setEndpointThrottle(OPCODES, 1);
+        request.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, OPCODES.getPath());
+
+        assertThat(interceptor.preHandle(request, response, new Object())).isTrue();
+        request.setDispatcherType(DispatcherType.ASYNC);
+        assertThat(interceptor.preHandle(request, response, new Object())).isTrue();
+
+        final var next = opcodeRequestForThrottle();
+        assertThatThrownBy(() -> interceptor.preHandle(next, response, new Object()))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining("Concurrent request limit exceeded");
+
+        interceptor.afterCompletion(request, response, new Object(), null);
+        clock.advance(Duration.ofSeconds(1));
+        assertThat(interceptor.preHandle(next, response, new Object())).isTrue();
     }
 
     @Test
@@ -184,7 +284,7 @@ final class RequestThrottleInterceptorTest {
         final var properties = new OpcodesProperties();
         properties.setMaxConcurrentTraceBytes(234);
         final var budget = new TraceMemoryBudget(properties);
-        interceptor = new RequestThrottleInterceptor(budget, web3Properties);
+        interceptor = new RequestThrottleInterceptor(budget, web3Properties, meterRegistry);
         setEndpointThrottle(OPCODES, 2);
         web3Properties.getApi().get(OPCODES).getResponse().setTimeout(Duration.ofSeconds(10));
 
@@ -222,7 +322,7 @@ final class RequestThrottleInterceptorTest {
         final var properties = new OpcodesProperties();
         properties.setMaxConcurrentTraceBytes(budgetBytes);
         final var budget = new TraceMemoryBudget(properties);
-        interceptor = new RequestThrottleInterceptor(budget, web3Properties);
+        interceptor = new RequestThrottleInterceptor(budget, web3Properties, meterRegistry);
         setEndpointThrottle(OPCODES, slowReaders);
 
         final var heldRequests = new ArrayList<MockHttpServletRequest>();
@@ -238,7 +338,7 @@ final class RequestThrottleInterceptorTest {
         for (int i = 0; i < 15; i++) {
             assertThatThrownBy(() -> interceptor.preHandle(opcodeRequestForThrottle(), response, new Object()))
                     .isInstanceOf(ThrottleException.class)
-                    .hasMessageContaining("Requests per second rate limit exceeded");
+                    .hasMessageContaining("Concurrent request limit exceeded");
         }
 
         long retainedBytes = 0;
@@ -308,6 +408,14 @@ final class RequestThrottleInterceptorTest {
 
     private static OpcodeRequest opcodeRequest() {
         return new OpcodeRequest(new TransactionIdParameter(EntityId.EMPTY, Instant.EPOCH), false, true, false);
+    }
+
+    private double rejectionCount(final String reason) {
+        return meterRegistry
+                .get(REQUEST_FILTER_METRIC)
+                .tag("reason", reason)
+                .counter()
+                .count();
     }
 
     private void setEndpointThrottle(final ApiEndpointName endpoint, final long rateLimit) {
