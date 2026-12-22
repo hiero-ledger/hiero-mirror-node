@@ -13,6 +13,7 @@ import io.github.bucket4j.TimeMeter;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 import org.hiero.mirror.common.domain.entity.EntityId;
@@ -211,6 +212,55 @@ final class RequestThrottleInterceptorTest {
         assertThat(afterAbort.isTruncated()).isFalse();
     }
 
+    @Test
+    void manySlowReadersCannotGrowRetainedTraceBytesBeyondTheConfiguredBudget() {
+        // The shipped opcodes throttle admits this many responses at once. Each held trace tries to capture more
+        // than the whole budget, and the clients are still reading, so none of the reservations have been released.
+        final int slowReaders = 10;
+        final int bytesPerMemoryWord = 117;
+        final int budgetBytes = bytesPerMemoryWord * 4;
+        final var properties = new OpcodesProperties();
+        properties.setMaxConcurrentTraceBytes(budgetBytes);
+        final var budget = new TraceMemoryBudget(properties);
+        interceptor = new RequestThrottleInterceptor(budget, web3Properties);
+        setEndpointThrottle(OPCODES, slowReaders);
+
+        final var heldRequests = new ArrayList<MockHttpServletRequest>();
+        final var heldTraces = new ArrayList<OpcodeContext>();
+        for (int i = 0; i < slowReaders; i++) {
+            final var slowRequest = opcodeRequestForThrottle();
+            assertThat(interceptor.preHandle(slowRequest, response, new Object()))
+                    .isTrue();
+            heldRequests.add(slowRequest);
+            heldTraces.add(retainTraceCapturing(budget, properties, slowRequest, 8));
+        }
+
+        for (int i = 0; i < 15; i++) {
+            assertThatThrownBy(() -> interceptor.preHandle(opcodeRequestForThrottle(), response, new Object()))
+                    .isInstanceOf(ThrottleException.class)
+                    .hasMessageContaining("Requests per second rate limit exceeded");
+        }
+
+        long retainedBytes = 0;
+        for (final var trace : heldTraces) {
+            retainedBytes += trace.getCapturedMemoryWords() * bytesPerMemoryWord;
+            assertThat(trace.isTruncated()).isTrue();
+        }
+        assertThat(retainedBytes).isLessThanOrEqualTo(budgetBytes);
+
+        final var whileReadersAreStalled = new OpcodeContext(opcodeRequest(), 0, properties, budget);
+        whileReadersAreStalled.addOpcodes(new Opcode().memory(List.of("0x00")));
+        assertThat(whileReadersAreStalled.isTruncated()).isTrue();
+
+        for (final var slowRequest : heldRequests) {
+            interceptor.afterCompletion(slowRequest, response, new Object(), null);
+        }
+
+        final var afterTheSlowReadersFinish = new OpcodeContext(opcodeRequest(), 0, properties, budget);
+        afterTheSlowReadersFinish.addOpcodes(new Opcode().memory(List.of("0x00")));
+        assertThat(afterTheSlowReadersFinish.isTruncated()).isFalse();
+    }
+
     private void abortSlowWrite(final MockHttpServletRequest slowRequest) throws Exception {
         final var clock = new AtomicLong();
         final var deadlineFilter = new ResponseDeadlineFilter(web3Properties, clock::get);
@@ -228,8 +278,18 @@ final class RequestThrottleInterceptorTest {
             final TraceMemoryBudget budget,
             final OpcodesProperties properties,
             final MockHttpServletRequest servletRequest) {
+        retainTraceCapturing(budget, properties, servletRequest, 1);
+    }
+
+    private OpcodeContext retainTraceCapturing(
+            final TraceMemoryBudget budget,
+            final OpcodesProperties properties,
+            final MockHttpServletRequest servletRequest,
+            final int memoryWords) {
         final var context = new OpcodeContext(opcodeRequest(), 0, properties, budget);
-        context.addOpcodes(new Opcode().memory(List.of("0x00")));
+        for (int i = 0; i < memoryWords; i++) {
+            context.addOpcodes(new Opcode().memory(List.of("0x00")));
+        }
         servletRequest.setAttribute(TraceMemoryBudget.RELEASE_ON_COMPLETION_ATTRIBUTE, Boolean.TRUE);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(servletRequest));
         try {
@@ -237,6 +297,7 @@ final class RequestThrottleInterceptorTest {
         } finally {
             RequestContextHolder.resetRequestAttributes();
         }
+        return context;
     }
 
     private static MockHttpServletRequest opcodeRequestForThrottle() {

@@ -32,8 +32,7 @@ final class RequestThrottleInterceptor implements HandlerInterceptor {
     private static final String IN_FLIGHT_ATTRIBUTE = RequestThrottleInterceptor.class.getName() + ".inFlight";
     private static final String REQUEST_PER_SECOND_LIMIT_EXCEEDED = "Requests per second rate limit exceeded";
 
-    private final Map<ApiEndpointName, Bucket> buckets = new ConcurrentHashMap<>();
-    private final Map<ApiEndpointName, AtomicLong> inFlight = new ConcurrentHashMap<>();
+    private final Map<ApiEndpointName, EndpointThrottle> throttles = new ConcurrentHashMap<>();
     private final TraceMemoryBudget traceMemoryBudget;
     private final Web3Properties web3Properties;
     private final TimeMeter timeMeter;
@@ -78,21 +77,19 @@ final class RequestThrottleInterceptor implements HandlerInterceptor {
             return true;
         }
 
-        if (!acquireInFlight(request, endpoint, rateLimit)) {
+        final var throttle = throttles.computeIfAbsent(endpoint, ignored -> new EndpointThrottle(rateLimit, timeMeter));
+        if (!acquireInFlight(request, throttle.inFlight(), rateLimit)) {
             throw new ThrottleException(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
         }
 
-        final var bucket = buckets.computeIfAbsent(endpoint, ignored -> createBucket(rateLimit));
-        if (!bucket.tryConsume(1)) {
+        if (!throttle.bucket().tryConsume(1)) {
             releaseInFlight(request);
             throw new ThrottleException(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
         }
         return true;
     }
 
-    private boolean acquireInFlight(
-            final HttpServletRequest request, final ApiEndpointName endpoint, final long rateLimit) {
-        final var counter = inFlight.computeIfAbsent(endpoint, ignored -> new AtomicLong());
+    private boolean acquireInFlight(final HttpServletRequest request, final AtomicLong counter, final long rateLimit) {
         while (true) {
             final long current = counter.get();
             if (current >= rateLimit) {
@@ -112,14 +109,22 @@ final class RequestThrottleInterceptor implements HandlerInterceptor {
         }
     }
 
-    private Bucket createBucket(final long rateLimit) {
-        final var limit = Bandwidth.builder()
-                .capacity(rateLimit)
-                .refillGreedy(rateLimit, Duration.ofSeconds(1))
-                .build();
-        return Bucket.builder()
-                .addLimit(limit)
-                .withCustomTimePrecision(timeMeter)
-                .build();
+    /** The rate bucket and the in-flight counter for one endpoint, created together on the first request. */
+    private record EndpointThrottle(Bucket bucket, AtomicLong inFlight) {
+
+        private EndpointThrottle(final long rateLimit, final TimeMeter timeMeter) {
+            this(createBucket(rateLimit, timeMeter), new AtomicLong());
+        }
+
+        private static Bucket createBucket(final long rateLimit, final TimeMeter timeMeter) {
+            final var limit = Bandwidth.builder()
+                    .capacity(rateLimit)
+                    .refillGreedy(rateLimit, Duration.ofSeconds(1))
+                    .build();
+            return Bucket.builder()
+                    .addLimit(limit)
+                    .withCustomTimePrecision(timeMeter)
+                    .build();
+        }
     }
 }
