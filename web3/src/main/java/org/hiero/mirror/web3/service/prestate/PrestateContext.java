@@ -3,13 +3,13 @@
 package org.hiero.mirror.web3.service.prestate;
 
 import static org.hiero.mirror.common.domain.transaction.TransactionType.ETHEREUMTRANSACTION;
+import static org.hiero.mirror.web3.utils.ByteUtils.wrapToWordSize;
 
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
-import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.entity.EntityId;
@@ -25,8 +25,6 @@ import org.jspecify.annotations.Nullable;
 @Getter
 @NullMarked
 final class PrestateContext {
-
-    private static final long NO_CONTRACT = -1L;
 
     // The accounts 0.0.98 and 0.0.800, which the index on crypto_transfer (entity_id, consensus_timestamp) leaves out,
     // so that their balances cannot be loaded efficiently
@@ -47,20 +45,6 @@ final class PrestateContext {
     // Keyed by contract ID; the slot maps are sorted so the serialized storage is ordered by slot.
     private final Map<Long, Map<String, String>> preStorageByContract = new HashMap<>();
     private final Map<Long, Map<String, String>> postStorageByContract = new HashMap<>();
-
-    @Getter(AccessLevel.NONE)
-    private final HexEncoder hexEncoder = new HexEncoder();
-
-    // State changes arrive grouped by contract, so the storage of the last contract is kept at hand instead of being
-    // looked up, with a boxed contract ID, for every slot.
-    @Getter(AccessLevel.NONE)
-    private long storageContractId = NO_CONTRACT;
-
-    @Getter(AccessLevel.NONE)
-    private @Nullable Map<String, String> preStorage;
-
-    @Getter(AccessLevel.NONE)
-    private @Nullable Map<String, String> postStorage;
 
     /**
      * The transaction type when it is known, or null when the transaction was resolved by hash and its type is unknown.
@@ -154,8 +138,8 @@ final class PrestateContext {
     }
 
     /**
-     * Records a touched storage slot. The slot is hex encoded once and shared by the pre and post maps; the written
-     * value is only tracked in diff mode, the only mode that reports post storage.
+     * Records a touched storage slot. The written value is only tracked in diff mode, the only mode that reports post
+     * storage.
      *
      * <p>Zero values are kept so that a touched slot that held (or now holds) zero is distinguishable from an untouched
      * one. A null value means there is nothing to report (e.g. value_written of a slot that was only read).
@@ -165,35 +149,22 @@ final class PrestateContext {
             final byte[] slot,
             final byte @Nullable [] valueRead,
             final byte @Nullable [] valueWritten) {
-        final var postValue = prestateRequest.diffMode() ? valueWritten : null;
-        if (valueRead == null && postValue == null) {
+        addStorageSlot(preStorageByContract, contractId, slot, valueRead);
+        if (prestateRequest.diffMode()) {
+            addStorageSlot(postStorageByContract, contractId, slot, valueWritten);
+        }
+    }
+
+    private static void addStorageSlot(
+            final Map<Long, Map<String, String>> storageByContract,
+            final long contractId,
+            final byte[] slot,
+            final byte @Nullable [] value) {
+        if (value == null) {
             return;
         }
-
-        if (contractId != storageContractId) {
-            storageContractId = contractId;
-            preStorage = preStorageByContract.get(contractId);
-            postStorage = postStorageByContract.get(contractId);
-        }
-
-        final var slotKey = hexEncoder.word(slot);
-        if (valueRead != null) {
-            var storage = preStorage;
-            if (storage == null) {
-                storage = new TreeMap<>();
-                preStorage = storage;
-                preStorageByContract.put(contractId, storage);
-            }
-            storage.put(slotKey, hexEncoder.word(valueRead));
-        }
-        if (postValue != null) {
-            var storage = postStorage;
-            if (storage == null) {
-                storage = new TreeMap<>();
-                postStorage = storage;
-                postStorageByContract.put(contractId, storage);
-            }
-            storage.put(slotKey, hexEncoder.word(postValue));
-        }
+        storageByContract
+                .computeIfAbsent(contractId, id -> new TreeMap<>())
+                .put(wrapToWordSize(slot), wrapToWordSize(value));
     }
 }

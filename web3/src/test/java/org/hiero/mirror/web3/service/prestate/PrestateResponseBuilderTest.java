@@ -46,7 +46,7 @@ final class PrestateResponseBuilderTest {
 
         assertThat(response.getPre()).isEmpty();
         assertThat(response.getPost())
-                .containsExactly(contractTrace(CONTRACT_LONG_ZERO_ADDRESS, 50L, 1L, Map.of(SLOT_1, VALUE_1)));
+                .containsExactly(trace(CONTRACT_LONG_ZERO_ADDRESS, 50L, 1L, Map.of(SLOT_1, VALUE_1)));
         assertThat(builder.contractIds()).containsExactly(CONTRACT_ID);
     }
 
@@ -104,7 +104,7 @@ final class PrestateResponseBuilderTest {
         builder.addModified(contract(CONTRACT_ID), new Balance(100L, 100L), 1L, 2L, null, null);
         final var response = builder.build();
 
-        assertThat(response.getPre()).containsExactly(contractTrace(CONTRACT_LONG_ZERO_ADDRESS, 100L, 1L, Map.of()));
+        assertThat(response.getPre()).containsExactly(trace(CONTRACT_LONG_ZERO_ADDRESS, 100L, 1L, Map.of()));
         assertThat(response.getPost()).containsExactly(trace(CONTRACT_LONG_ZERO_ADDRESS, null, 2L, Map.of()));
         assertThat(builder.contractIds()).containsExactly(CONTRACT_ID);
     }
@@ -190,7 +190,7 @@ final class PrestateResponseBuilderTest {
         assertThat(response.getPre())
                 .containsExactly(
                         trace(ACCOUNT_LONG_ZERO_ADDRESS, 10L, 0L, Map.of()),
-                        contractTrace(CONTRACT_LONG_ZERO_ADDRESS, 20L, 1L, Map.of()));
+                        trace(CONTRACT_LONG_ZERO_ADDRESS, 20L, 1L, Map.of()));
         assertThat(builder.contractIds()).containsExactly(CONTRACT_ID);
     }
 
@@ -292,30 +292,12 @@ final class PrestateResponseBuilderTest {
         return entity(id, CONTRACT, null);
     }
 
-    private static PrestateAccountTrace contractTrace(
-            final String address, final Long balance, final Long nonce, final Map<String, String> storage) {
-        return fill(new ContractAccountTrace(), address, balance, nonce, storage);
-    }
-
     private static PrestateEntity entity(final long id, final EntityType type, final byte[] evmAddress) {
         return new PrestateEntity(id, type, false, evmAddress, null, 0L, 0L, 0L);
     }
 
     private static PrestateEntity evmAddressAccount(final long id, final byte addressByte) {
         return entity(id, ACCOUNT, filled(20, addressByte));
-    }
-
-    private static PrestateAccountTrace fill(
-            final PrestateAccountTrace trace,
-            final String address,
-            final Long balance,
-            final Long nonce,
-            final Map<String, String> storage) {
-        trace.setAddress(address);
-        trace.setBalance(balance);
-        trace.setNonce(nonce);
-        trace.setStorage(storage);
-        return trace;
     }
 
     private static byte[] filled(final int length, final byte value) {
@@ -326,6 +308,11 @@ final class PrestateResponseBuilderTest {
 
     private static PrestateAccountTrace trace(
             final String address, final Long balance, final Long nonce, final Map<String, String> storage) {
-        return fill(new PrestateAccountTrace(), address, balance, nonce, storage);
+        final var trace = new PrestateAccountTrace();
+        trace.setAddress(address);
+        trace.setBalance(balance);
+        trace.setNonce(nonce);
+        trace.setStorage(storage);
+        return trace;
     }
 }

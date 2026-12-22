@@ -3,8 +3,10 @@
 package org.hiero.mirror.web3.service.prestate;
 
 import static org.hiero.mirror.common.util.DomainUtils.EVM_ADDRESS_LENGTH;
+import static org.hiero.mirror.common.util.DomainUtils.bytesToHex;
 import static org.hiero.mirror.common.util.DomainUtils.toEvmAddress;
 import static org.hiero.mirror.web3.utils.ByteUtils.ZERO_WORD;
+import static org.hiero.mirror.web3.validation.HexValidator.HEX_PREFIX;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -41,10 +43,9 @@ final class PrestateResponseBuilder {
      * The full trace of every contract in the response by contract ID, which gets its bytecode in {@link #setCode}.
      * Only tracked when the bytecode is requested.
      */
-    private final Map<Long, ContractAccountTrace> contractTraces = new HashMap<>();
+    private final Map<Long, PrestateAccountTrace> contractTraces = new HashMap<>();
 
     private final boolean diffMode;
-    private final HexEncoder hexEncoder = new HexEncoder();
     private final List<PrestateAccountTrace> postAccountTraces;
     private final List<PrestateAccountTrace> preAccountTraces;
 
@@ -133,7 +134,7 @@ final class PrestateResponseBuilder {
         for (final var contractTrace : contractTraces.entrySet()) {
             final var bytecode = bytecodes.get(contractTrace.getKey());
             if (bytecode != null && bytecode.length > 0) {
-                contractTrace.getValue().setBytecode(bytecode);
+                contractTrace.getValue().setCode(HEX_PREFIX + bytesToHex(bytecode));
             }
         }
     }
@@ -143,21 +144,20 @@ final class PrestateResponseBuilder {
             final PrestateEntity entity,
             final PrestateAccountTrace trace) {
         accountTraces.add(trace);
-        if (entity.isContract() && trace instanceof ContractAccountTrace contractTrace) {
-            contractTraces.put(entity.id(), contractTrace);
+        if (code && entity.isContract()) {
+            contractTraces.put(entity.id(), trace);
         }
     }
 
     /**
-     * Builds a full account trace. A contract whose bytecode is requested gets a trace that can take the bytecode as
-     * bytes, which is set once it is loaded.
+     * Builds a full account trace. The bytecode of a contract is set once it is loaded.
      */
-    private PrestateAccountTrace fullTrace(
+    private static PrestateAccountTrace fullTrace(
             final PrestateEntity entity,
             final long balance,
             final long nonce,
             final @Nullable Map<String, String> storage) {
-        final var accountTrace = code && entity.isContract() ? new ContractAccountTrace() : new PrestateAccountTrace();
+        final var accountTrace = new PrestateAccountTrace();
         accountTrace.setAddress(resolveAddress(entity));
         accountTrace.setBalance(balance);
         accountTrace.setNonce(nonce);
@@ -197,16 +197,16 @@ final class PrestateResponseBuilder {
         return !entity.isContract() && balance == 0L && nonce == 0L;
     }
 
-    private String resolveAddress(final PrestateEntity entity) {
+    private static String resolveAddress(final PrestateEntity entity) {
         final var evmAddress = entity.evmAddress();
         if (evmAddress != null && evmAddress.length == EVM_ADDRESS_LENGTH) {
-            return hexEncoder.encode(evmAddress);
+            return HEX_PREFIX + bytesToHex(evmAddress);
         }
         final var alias = entity.alias();
         if (alias != null && alias.length == EVM_ADDRESS_LENGTH) {
-            return hexEncoder.encode(alias);
+            return HEX_PREFIX + bytesToHex(alias);
         }
-        return hexEncoder.encode(toEvmAddress(EntityId.of(entity.id())));
+        return HEX_PREFIX + bytesToHex(toEvmAddress(EntityId.of(entity.id())));
     }
 
     /**
