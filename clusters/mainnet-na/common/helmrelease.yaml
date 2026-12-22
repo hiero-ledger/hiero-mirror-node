@@ -101,11 +101,11 @@ spec:
               provisionedIops: 20000
               provisionedThroughput: 230
             worker-us-central1-b-1:
-              provisionedIops: 7000
-              provisionedThroughput: 140
+              provisionedIops: 20000
+              provisionedThroughput: 230
             worker-us-central1-b-2:
-              provisionedIops: 9000
-              provisionedThroughput: 180
+              provisionedIops: 20000
+              provisionedThroughput: 230
           type: hyperdisk-balanced
         diskPrefix: mainnet-na
 
