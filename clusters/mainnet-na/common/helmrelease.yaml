@@ -38,9 +38,13 @@ spec:
       singleBinary:
         persistence:
           size: 400Gi
+          storageClass: hyperdisk-balanced
         resources:
           limits:
             memory: 1Gi
+    minio:
+      persistence:
+        storageClass: hyperdisk-balanced
     prometheus:
       alertmanager:
         enabled: false
@@ -74,6 +78,10 @@ spec:
           resources:
             limits:
               memory: 6Gi
+          storageSpec:
+            volumeClaimTemplate:
+              spec:
+                storageClassName: hyperdisk-balanced
     psc:
       enabled: true
       natSubnets:
@@ -84,5 +92,20 @@ spec:
           cloud.google.com/neg: '{ "exposed_ports":{ "443":{"name": "mirrornode-mainnet-na"} } }'
     zfs:
       init:
+        disk:
+          coordinator:
+            provisionedIops: 6000
+            provisionedThroughput: 140
+          nodes:
+            worker-us-central1-b-0:
+              provisionedIops: 20000
+              provisionedThroughput: 230
+            worker-us-central1-b-1:
+              provisionedIops: 7000
+              provisionedThroughput: 140
+            worker-us-central1-b-2:
+              provisionedIops: 9000
+              provisionedThroughput: 180
+          type: hyperdisk-balanced
         diskPrefix: mainnet-na
 
