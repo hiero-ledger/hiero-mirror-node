@@ -17,6 +17,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import org.hiero.mirror.common.CommonProperties;
 import org.hiero.mirror.common.domain.entity.Entity;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.web3.exception.ThrottleException;
@@ -41,7 +42,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 final class ThrottleManagerImplTest {
 
     private static final String ALIAS = "0x67d8d32e9bf1a9968a5ff53b87d777aa8ebbee69";
-    private static final long ENTITY_ID = 1252L;
+    private static final long ENTITY_NUM = 1252L;
     private static final long GAS_PER_SECOND = 100_000L;
     private static final String LONG_ZERO = "0x00000000000000000000000000000000000004e4";
 
@@ -450,11 +451,11 @@ final class ThrottleManagerImplTest {
     private void stubSameEntity() {
         final var entity = mock(Entity.class);
         final var aliasBytes = Address.fromHexString(ALIAS).getBytes().toArrayUnsafe();
-        when(entity.getId()).thenReturn(ENTITY_ID);
+        final var commonProperties = CommonProperties.getInstance();
+        final var entityId = EntityId.of(commonProperties.getShard(), commonProperties.getRealm(), ENTITY_NUM);
+        when(entity.getId()).thenReturn(entityId.getId());
         lenient().when(entity.getEvmAddress()).thenReturn(aliasBytes);
-        lenient()
-                .when(commonEntityAccessor.get(EntityId.of(ENTITY_ID), Optional.empty()))
-                .thenReturn(Optional.of(entity));
+        lenient().when(commonEntityAccessor.get(entityId, Optional.empty())).thenReturn(Optional.of(entity));
         lenient()
                 .when(commonEntityAccessor.get(Bytes.wrap(aliasBytes), Optional.empty()))
                 .thenReturn(Optional.of(entity));

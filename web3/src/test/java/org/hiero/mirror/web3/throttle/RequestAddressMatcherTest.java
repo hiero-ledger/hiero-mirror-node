@@ -7,6 +7,7 @@ import static org.mockito.Mockito.when;
 
 import com.hedera.pbj.runtime.io.buffer.Bytes;
 import java.util.Optional;
+import org.hiero.mirror.common.CommonProperties;
 import org.hiero.mirror.common.domain.entity.Entity;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.web3.state.CommonEntityAccessor;
@@ -28,7 +29,10 @@ final class RequestAddressMatcherTest {
     private static final String ALIAS = "0x67d8d32e9bf1a9968a5ff53b87d777aa8ebbee69";
     private static final byte[] ALIAS_BYTES =
             Address.fromHexString(ALIAS).getBytes().toArrayUnsafe();
-    private static final long ENTITY_ID = 1252L;
+    private static final EntityId ENTITY_ID = EntityId.of(
+            CommonProperties.getInstance().getShard(),
+            CommonProperties.getInstance().getRealm(),
+            1252L);
     private static final String LONG_ZERO = "0x00000000000000000000000000000000000004e4";
     private static final String OTHER_ALIAS = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -93,7 +97,7 @@ final class RequestAddressMatcherTest {
 
     @Test
     void unresolvedAddressesDoNotMatch() {
-        when(commonEntityAccessor.get(EntityId.of(ENTITY_ID), Optional.empty())).thenReturn(Optional.empty());
+        when(commonEntityAccessor.get(ENTITY_ID, Optional.empty())).thenReturn(Optional.empty());
 
         assertThat(matcher.matches(
                         filter(FilterField.FROM, FilterType.EQUALS, LONG_ZERO), request(FilterField.FROM, ALIAS)))
@@ -119,9 +123,9 @@ final class RequestAddressMatcherTest {
     }
 
     private void stubSameEntity() {
-        when(entity.getId()).thenReturn(ENTITY_ID);
+        when(entity.getId()).thenReturn(ENTITY_ID.getId());
         when(entity.getEvmAddress()).thenReturn(ALIAS_BYTES);
-        when(commonEntityAccessor.get(EntityId.of(ENTITY_ID), Optional.empty())).thenReturn(Optional.of(entity));
+        when(commonEntityAccessor.get(ENTITY_ID, Optional.empty())).thenReturn(Optional.of(entity));
     }
 
     private void stubAliasLookup() {
