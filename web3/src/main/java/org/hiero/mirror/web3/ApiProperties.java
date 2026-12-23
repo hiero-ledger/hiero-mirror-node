@@ -47,7 +47,7 @@ public class ApiProperties {
         private long throttle;
 
         /** The in-flight cap: {@link #maxInflight} when set, otherwise {@link #throttle}. */
-        public int inFlightLimit() {
+        public Integer getMaxInflight() {
             if (maxInflight != null) {
                 return maxInflight;
             }
@@ -67,7 +67,7 @@ public class ApiProperties {
 
         /**
          * Per-endpoint response timeout. A response still being written this long after its first byte is aborted and
-         * its memory is released.
+         * its memory is released. Ignored when the endpoint throttle is zero.
          */
         @NotNull
         @DurationMin(seconds = 1L)

@@ -1477,12 +1477,134 @@
       "type": "timeseries"
     },
     {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prometheus}"
+      },
+      "description": "The number of requests rejected per second by the endpoint admission limit",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisGridShow": false,
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 10,
+            "gradientMode": "hue",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "smooth",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "never",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "links": [],
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 77
+      },
+      "id": 102,
+      "options": {
+        "legend": {
+          "calcs": [
+            "min",
+            "max",
+            "mean"
+          ],
+          "displayMode": "table",
+          "placement": "right",
+          "showLegend": true,
+          "sortBy": "Mean",
+          "sortDesc": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.4.0-20160616057",
+      "targets": [
+        {
+          "datasource": {
+            "uid": "${prometheus}"
+          },
+          "editorMode": "code",
+          "exemplar": true,
+          "expr": "sum(rate(hiero_mirror_web3_request_filter_total{application=\"$application\",cluster=~\"$cluster\",namespace=~\"$namespace\",pod=~\"$pod\"}[$__rate_interval])) by (reason) > 0",
+          "interval": "1m",
+          "legendFormat": "{{ reason }}",
+          "range": true,
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "uid": "${prometheus}"
+          },
+          "editorMode": "code",
+          "exemplar": true,
+          "expr": "sum(rate(hiero_mirror_web3_request_filter_total{application=\"$application\",cluster=~\"$cluster\",namespace=~\"$namespace\",pod=~\"$pod\"}[$__rate_interval])) > 0",
+          "interval": "1m",
+          "legendFormat": "Total",
+          "range": true,
+          "refId": "B"
+        }
+      ],
+      "title": "Admission Rejections",
+      "type": "timeseries"
+    },
+    {
       "collapsed": false,
       "gridPos": {
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 77
+        "y": 85
       },
       "id": 25,
       "panels": [],
@@ -1558,7 +1680,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 78
+        "y": 86
       },
       "id": 2,
       "options": {
@@ -1682,7 +1804,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 87
+        "y": 95
       },
       "id": 3,
       "options": {
@@ -1851,7 +1973,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 96
+        "y": 104
       },
       "id": 7,
       "options": {
@@ -2013,7 +2135,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 104
+        "y": 112
       },
       "id": 59,
       "options": {
@@ -2138,7 +2260,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 112
+        "y": 120
       },
       "id": 15,
       "interval": "1m",
@@ -2290,7 +2412,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 120
+        "y": 128
       },
       "id": 72,
       "interval": "1m",
@@ -2423,7 +2545,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 128
+        "y": 136
       },
       "id": 83,
       "options": {
@@ -2531,7 +2653,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 137
+        "y": 145
       },
       "id": 101,
       "options": {
@@ -2639,7 +2761,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 146
+        "y": 154
       },
       "id": 98,
       "options": {
@@ -2747,7 +2869,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 155
+        "y": 163
       },
       "id": 84,
       "options": {
@@ -2856,7 +2978,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 163
+        "y": 171
       },
       "id": 100,
       "options": {
@@ -2900,7 +3022,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 171
+        "y": 179
       },
       "id": 88,
       "panels": [],
@@ -2981,7 +3103,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 172
+        "y": 180
       },
       "id": 89,
       "options": {
@@ -3090,7 +3212,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 172
+        "y": 180
       },
       "id": 90,
       "options": {
@@ -3199,7 +3321,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 180
+        "y": 188
       },
       "id": 91,
       "options": {
@@ -3308,7 +3430,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 180
+        "y": 188
       },
       "id": 92,
       "options": {
@@ -3349,7 +3471,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 188
+        "y": 196
       },
       "id": 35,
       "panels": [],
@@ -3517,7 +3639,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 189
+        "y": 197
       },
       "id": 5,
       "options": {
@@ -3563,7 +3685,7 @@
         "h": 10,
         "w": 24,
         "x": 0,
-        "y": 197
+        "y": 205
       },
       "id": 54,
       "options": {

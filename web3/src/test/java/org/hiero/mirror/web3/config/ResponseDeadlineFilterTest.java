@@ -10,6 +10,7 @@ import static org.hiero.mirror.web3.ApiEndpointName.PRESTATE;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpServletResponseWrapper;
@@ -30,6 +31,7 @@ final class ResponseDeadlineFilterTest {
 
     private final AtomicLong clock = new AtomicLong();
     private final MockHttpServletResponse response = new MockHttpServletResponse();
+    private SimpleMeterRegistry meterRegistry;
     private Web3Properties web3Properties;
     private ResponseDeadlineFilter filter;
 
@@ -39,7 +41,8 @@ final class ResponseDeadlineFilterTest {
         setTimeout(CALL, Duration.ofSeconds(4));
         setTimeout(OPCODES, Duration.ofSeconds(10));
         setTimeout(PRESTATE, Duration.ofSeconds(4));
-        filter = new ResponseDeadlineFilter(web3Properties, clock::get);
+        meterRegistry = new SimpleMeterRegistry();
+        filter = new ResponseDeadlineFilter(web3Properties, clock::get, meterRegistry);
     }
 
     @Test
@@ -53,6 +56,12 @@ final class ResponseDeadlineFilterTest {
                 }))
                 .isInstanceOf(CloseNowException.class)
                 .hasMessageContaining("Response time limit exceeded");
+        assertThat(meterRegistry
+                        .get(RequestThrottleInterceptor.REQUEST_FILTER_METRIC)
+                        .tag("reason", "DEADLINE")
+                        .counter()
+                        .count())
+                .isEqualTo(1.0);
     }
 
     @Test
@@ -233,8 +242,22 @@ final class ResponseDeadlineFilterTest {
         });
     }
 
+    @Test
+    void leavesAnEndpointWithZeroThrottleUnbounded() throws Exception {
+        web3Properties.getApi().get(CALL).getRequest().setThrottle(0);
+        final var request = request("/api/v1/contracts/call");
+
+        filter.doFilter(request, response, (servletRequest, servletResponse) -> {
+            servletResponse.getOutputStream().write(1);
+            clock.set(Duration.ofSeconds(4).toNanos());
+            servletResponse.getOutputStream().write(2);
+            assertThat(response.getContentAsByteArray()).containsExactly(1, 2);
+        });
+    }
+
     private void setTimeout(final ApiEndpointName endpoint, final Duration timeout) {
         final var apiProperties = new ApiProperties();
+        apiProperties.getRequest().setThrottle(1);
         apiProperties.getResponse().setTimeout(timeout);
         web3Properties.getApi().put(endpoint, apiProperties);
     }

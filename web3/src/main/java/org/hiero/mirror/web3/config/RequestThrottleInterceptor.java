@@ -106,9 +106,9 @@ final class RequestThrottleInterceptor implements HandlerInterceptor {
             return true;
         }
 
-        final int inFlightLimit = requestProperties.inFlightLimit();
-        final var throttle = throttles.computeIfAbsent(
-                endpoint, ignored -> new EndpointThrottle(rateLimit, inFlightLimit, timeMeter));
+        final int maxInflight = requestProperties.getMaxInflight();
+        final var throttle =
+                throttles.computeIfAbsent(endpoint, ignored -> new EndpointThrottle(rateLimit, maxInflight, timeMeter));
         final var semaphore = throttle.inFlight();
         if (semaphore != null && !acquireInFlight(request, semaphore)) {
             inFlightRejections.increment();

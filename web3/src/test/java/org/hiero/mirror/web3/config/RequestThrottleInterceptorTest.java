@@ -183,6 +183,22 @@ final class RequestThrottleInterceptorTest {
     }
 
     @Test
+    void zeroMaxInflightBypassesTheSemaphore() {
+        final var clock = new ManualTimeMeter();
+        interceptor = new RequestThrottleInterceptor(
+                new TraceMemoryBudget(new OpcodesProperties()), web3Properties, clock, meterRegistry);
+        setEndpointThrottle(OPCODES, 1);
+        web3Properties.getApi().get(OPCODES).getRequest().setMaxInflight(0);
+
+        final var first = opcodeRequestForThrottle();
+        final var second = opcodeRequestForThrottle();
+
+        assertThat(interceptor.preHandle(first, response, new Object())).isTrue();
+        clock.advance(Duration.ofSeconds(1));
+        assertThat(interceptor.preHandle(second, response, new Object())).isTrue();
+    }
+
+    @Test
     void holdsThePermitUntilThePerSecondRefill() {
         final var clock = new ManualTimeMeter();
         interceptor = new RequestThrottleInterceptor(
@@ -363,7 +379,7 @@ final class RequestThrottleInterceptorTest {
 
     private void abortSlowWrite(final MockHttpServletRequest slowRequest) throws Exception {
         final var clock = new AtomicLong();
-        final var deadlineFilter = new ResponseDeadlineFilter(web3Properties, clock::get);
+        final var deadlineFilter = new ResponseDeadlineFilter(web3Properties, clock::get, meterRegistry);
         assertThatThrownBy(() -> deadlineFilter.doFilter(
                         slowRequest, new MockHttpServletResponse(), (servletRequest, servletResponse) -> {
                             servletResponse.getOutputStream().write(1);

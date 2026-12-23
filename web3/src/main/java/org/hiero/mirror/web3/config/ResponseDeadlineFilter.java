@@ -2,6 +2,8 @@
 
 package org.hiero.mirror.web3.config;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.inject.Inject;
 import jakarta.inject.Named;
 import jakarta.servlet.FilterChain;
@@ -25,7 +27,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * Aborts a response that is still being written when the endpoint response timeout has elapsed since its first write.
- * The deadline is checked on every write and flush. {@link LoggingFilter} catches exceptions from the rest of the chain,
+ * An endpoint whose throttle is zero is left unbounded, matching the interceptor. The deadline is checked on every
+ * write and flush. {@link LoggingFilter} catches exceptions from the rest of the chain,
  * so this filter runs outside it and rethrows, letting Tomcat close a committed response instead of finishing the
  * partial body as a normal one. Ending the request releases the in-flight permit and the trace memory reservation.
  */
@@ -34,17 +37,23 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter implements Order
 
     private static final String RESPONSE_TIME_LIMIT_EXCEEDED = "Response time limit exceeded";
 
+    private final Counter deadlineAborts;
     private final LongSupplier nanoTime;
     private final Web3Properties web3Properties;
 
     @Inject
-    ResponseDeadlineFilter(final Web3Properties web3Properties) {
-        this(web3Properties, System::nanoTime);
+    ResponseDeadlineFilter(final Web3Properties web3Properties, final MeterRegistry meterRegistry) {
+        this(web3Properties, System::nanoTime, meterRegistry);
     }
 
-    ResponseDeadlineFilter(final Web3Properties web3Properties, final LongSupplier nanoTime) {
+    ResponseDeadlineFilter(
+            final Web3Properties web3Properties, final LongSupplier nanoTime, final MeterRegistry meterRegistry) {
         this.web3Properties = web3Properties;
         this.nanoTime = nanoTime;
+        this.deadlineAborts = Counter.builder(RequestThrottleInterceptor.REQUEST_FILTER_METRIC)
+                .description("Requests rejected by the endpoint admission limit")
+                .tag("reason", "DEADLINE")
+                .register(meterRegistry);
     }
 
     @Override
@@ -57,7 +66,7 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter implements Order
             final HttpServletRequest request, final HttpServletResponse response, final FilterChain filterChain)
             throws IOException, ServletException {
         final var endpoint = ApiEndpointName.fromUri(path(request));
-        if (endpoint == null) {
+        if (endpoint == null || web3Properties.getApi(endpoint).getRequest().getThrottle() == 0) {
             filterChain.doFilter(request, response);
             return;
         }
@@ -74,6 +83,7 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter implements Order
             }
         }
         if (deadlineResponse.timedOut()) {
+            deadlineAborts.increment();
             throw new CloseNowException(RESPONSE_TIME_LIMIT_EXCEEDED);
         }
     }
