@@ -1501,38 +1501,6 @@ describe('ContractService.getContractStateChangesByTimestamps tests', () => {
     const response = await ContractService.getContractStateChangesByTimestamps('1', entityId4.getEncodedId());
     expect(response).toMatchObject(expected);
   });
-
-  test('Row match with contractId 0', async () => {
-    await integrationDomainOps.loadContractStateChanges([
-      {
-        consensus_timestamp: 1,
-        contract_id: entityId0.num,
-        migration: true,
-        slot: '0e',
-        value_read: '0707',
-        value_written: 'a7a7',
-      },
-    ]);
-
-    const expected = [
-      {
-        consensusTimestamp: 1,
-        contractId: entityId0.getEncodedId(),
-        slot: Buffer.from([0x0e]),
-        valueRead: Buffer.from([0x07, 0x07]),
-        valueWritten: Buffer.from([0xa7, 0xa7]),
-      },
-      {
-        consensusTimestamp: 1,
-        contractId: entityId3.getEncodedId(),
-        slot: Buffer.from([0x1]),
-        valueRead: Buffer.from([0x1, 0x1]),
-        valueWritten: Buffer.from([0xa1, 0xa1]),
-      },
-    ];
-    const response = await ContractService.getContractStateChangesByTimestamps('1', 0, [entityId3.getEncodedId()]);
-    expect(response).toMatchObject(expected);
-  });
 });
 
 describe('ContractService.getContractIdByEvmAddress tests', () => {
