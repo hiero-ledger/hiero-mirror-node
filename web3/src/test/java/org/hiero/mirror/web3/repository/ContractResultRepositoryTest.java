@@ -8,6 +8,7 @@ import com.hederahashgraph.api.proto.java.ResponseCodeEnum;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.web3.Web3IntegrationTest;
+import org.hiero.mirror.web3.repository.projections.PrestateContractResult;
 import org.junit.jupiter.api.Test;
 
 @RequiredArgsConstructor
@@ -16,15 +17,23 @@ class ContractResultRepositoryTest extends Web3IntegrationTest {
     private final ContractResultRepository contractResultRepository;
 
     @Test
-    void findByConsensusTimestampAndContractIdReturnsMatchingRow() {
-        final var contractResult = domainBuilder.contractResult().persist();
+    void findPrestateResultReturnsMatchingRow() {
+        final var contractResult = domainBuilder
+                .contractResult()
+                .customize(c -> c.createdContractIds(List.of(domainBuilder.id())))
+                .persist();
 
-        assertThat(contractResultRepository.findByConsensusTimestampAndContractId(
+        assertThat(contractResultRepository.findPrestateResult(
                         contractResult.getConsensusTimestamp(), contractResult.getContractId()))
-                .contains(contractResult);
-        assertThat(contractResultRepository.findByConsensusTimestampAndContractId(
+                .usingRecursiveComparison()
+                .isEqualTo(new PrestateContractResult(
+                        contractResult.getPayerAccountId(),
+                        contractResult.getSenderId(),
+                        contractResult.getCreatedContractIds(),
+                        contractResult.getFunctionResult()));
+        assertThat(contractResultRepository.findPrestateResult(
                         contractResult.getConsensusTimestamp(), contractResult.getContractId() + 1))
-                .isEmpty();
+                .isNull();
     }
 
     @Test

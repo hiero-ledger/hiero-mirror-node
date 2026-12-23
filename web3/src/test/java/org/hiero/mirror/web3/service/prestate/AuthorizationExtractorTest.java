@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package org.hiero.mirror.web3.service;
+package org.hiero.mirror.web3.service.prestate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hiero.mirror.common.util.DomainUtils.EMPTY_BYTE_ARRAY;
@@ -20,11 +20,12 @@ import org.bouncycastle.jcajce.provider.digest.Keccak;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.entity.EntityType;
 import org.hiero.mirror.common.domain.transaction.Authorization;
-import org.hiero.mirror.common.domain.transaction.EthereumTransaction;
+import org.hiero.mirror.common.domain.transaction.AuthorizationListHolder;
 import org.hiero.mirror.common.util.SignatureUtils;
 import org.hiero.mirror.web3.Web3IntegrationTest;
 import org.hiero.mirror.web3.common.TransactionHashParameter;
 import org.hiero.mirror.web3.controller.PrestateProperties;
+import org.hiero.mirror.web3.repository.projections.PrestateEthereumTransaction;
 import org.hiero.mirror.web3.service.model.PrestateRequest;
 import org.hyperledger.besu.crypto.KeyPair;
 import org.hyperledger.besu.crypto.SECP256K1;
@@ -232,19 +233,17 @@ final class AuthorizationExtractorTest extends Web3IntegrationTest {
                 consensusTimestamp,
                 0L,
                 0L,
-                new PrestateRequest(new TransactionHashParameter(Bytes.repeat((byte) 1, 32)), true, false, false));
+                new PrestateRequest(new TransactionHashParameter(Bytes.repeat((byte) 1, 32)), true, false, false),
+                null);
     }
 
-    private static EthereumTransaction ethereumTransaction(final List<Authorization> authorizations) {
+    private static PrestateEthereumTransaction ethereumTransaction(final List<Authorization> authorizations) {
         return ethereumTransaction(authorizations, null);
     }
 
-    private static EthereumTransaction ethereumTransaction(
+    private static PrestateEthereumTransaction ethereumTransaction(
             final List<Authorization> authorizations, final byte[] chainId) {
-        return EthereumTransaction.builder()
-                .authorizationList(authorizations)
-                .chainId(chainId)
-                .build();
+        return new PrestateEthereumTransaction(null, chainId, AuthorizationListHolder.of(authorizations));
     }
 
     private void persistAccount(

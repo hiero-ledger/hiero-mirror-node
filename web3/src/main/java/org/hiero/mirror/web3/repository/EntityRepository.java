@@ -14,6 +14,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.hiero.mirror.common.domain.entity.Entity;
+import org.hiero.mirror.web3.repository.projections.PrestateEntity;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.annotation.Caching;
 import org.springframework.data.jdbc.repository.query.Query;
@@ -220,36 +221,67 @@ public interface EntityRepository extends CrudRepository<Entity, Long> {
     Optional<Entity> findActiveByIdAndTimestamp(long id, long blockTimestamp);
 
     /**
-     * Retrieves the most recent state of each requested entity by ID up to a given block timestamp.
-     * Returns at most one row per ID (the newest non-deleted version whose {@code timestamp_range} contains the
-     * block timestamp), consolidating the current {@code entity} row and any matching {@code entity_history} rows.
+     * Retrieves the state of each requested entity by ID at a given consensus timestamp, consolidating the current
+     * {@code entity} row and any matching {@code entity_history} rows. Unlike the active lookups, deleted states are
+     * returned too so callers can tell an entity deleted at the timestamp apart from one that did not exist.
      *
-     * @param ids            the entity IDs to look up.
-     * @param blockTimestamp the block timestamp used to filter results.
-     * @return the list of active entities (at most one per requested ID); IDs with no active version are omitted.
+     * <p>Only the columns the prestate tracer needs are selected: a transaction may touch up to the touched-account
+     * limit of entities, and loading each as a full entity with its key, memo and remaining columns costs several times
+     * the memory. A null {@code deleted} is read as {@code false}, and a null {@code created_timestamp} or
+     * {@code ethereum_nonce} as zero.
+     *
+     * <p>The current row of an entity holds its state from {@code lower(timestamp_range)} onwards, so the history is
+     * only read for the entities whose current row starts after the timestamp. It is read per entity with a lateral
+     * join through the index on {@code entity_history (id, lower(timestamp_range))}, taking the latest state that
+     * starts at or before the timestamp, so that only one index entry is read per entity however long its history.
+     * Filtering the history by {@code timestamp_range @> :timestamp} instead makes the planner combine the index on
+     * the IDs with the GiST index on {@code timestamp_range}, which covers the states of all the entities at the
+     * timestamp and is too slow to read when it is not cached.
+     *
+     * <p>The lateral join is driven by the {@code entity} rows rather than by the requested IDs, since Citus does not
+     * support a {@code LIMIT} in a lateral subquery that references a table function such as {@code unnest}. Both
+     * tables are distributed by {@code id} and colocated, so the join is pushed down to the shards. Every entity has a
+     * current row, so no state of its history is missed.
+     *
+     * @param ids       the entity IDs to look up.
+     * @param timestamp the consensus timestamp the returned states must contain.
+     * @return at most one row per requested ID; IDs with no state at the timestamp are omitted.
      */
     @Query("""
-                    select distinct on (id) *
+                    select
+                        id,
+                        cast(type as text) as type,
+                        coalesce(deleted, false) as deleted,
+                        evm_address,
+                        alias,
+                        coalesce(created_timestamp, 0) as created_timestamp,
+                        lower(timestamp_range) as timestamp_lower,
+                        coalesce(ethereum_nonce, 0) as ethereum_nonce
                     from (
-                        (
-                            select *
-                            from entity
-                            where id in (:ids)
-                              and timestamp_range @> :blockTimestamp
-                              and deleted is not true
-                        )
+                        select id, type, deleted, evm_address, alias, created_timestamp, timestamp_range,
+                            ethereum_nonce
+                        from entity
+                        where id = any(cast(:ids as bigint[]))
+                          and timestamp_range @> :timestamp
                         union all
-                        (
-                            select *
+                        select h.id, h.type, h.deleted, h.evm_address, h.alias, h.created_timestamp, h.timestamp_range,
+                            h.ethereum_nonce
+                        from entity as e
+                        join lateral (
+                            select id, type, deleted, evm_address, alias, created_timestamp, timestamp_range,
+                                ethereum_nonce
                             from entity_history
-                            where id in (:ids)
-                              and timestamp_range @> :blockTimestamp
-                              and deleted is not true
-                        )
-                    ) as merged
-                    order by id, lower(timestamp_range) desc
+                            where id = e.id
+                              and lower(timestamp_range) <= :timestamp
+                            order by lower(timestamp_range) desc
+                            limit 1
+                        ) as h on true
+                        where e.id = any(cast(:ids as bigint[]))
+                          and lower(e.timestamp_range) > :timestamp
+                          and h.timestamp_range @> :timestamp
+                    ) as state
                     """)
-    List<Entity> findActiveByIdsAndTimestamp(Collection<Long> ids, long blockTimestamp);
+    List<PrestateEntity> findStatesByIdsAndTimestamp(Long[] ids, long timestamp);
 
     @Query("""
                     select id

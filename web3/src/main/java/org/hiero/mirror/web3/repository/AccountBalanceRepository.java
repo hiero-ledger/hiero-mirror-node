@@ -17,6 +17,8 @@ public interface AccountBalanceRepository extends CrudRepository<AccountBalance,
 
     record AccountBalanceAmount(long accountId, long balance) {}
 
+    record BalanceChange(long accountId, long amount) {}
+
     /**
      * Retrieves the account balance of a specific account at the last consensus timestamp
      * before оr equal to the provided block timestamp.
@@ -137,4 +139,36 @@ public interface AccountBalanceRepository extends CrudRepository<AccountBalance,
                     """)
     List<AccountBalanceAmount> findHistoricalAccountBalancesUpToTimestamp(
             Collection<Long> accountIds, long blockTimestamp, long treasuryAccountId);
+
+    /**
+     * The balance changes made by the transaction at {@code consensusTimestamp}, which include value transfers and fees,
+     * and by its following child records, such as the transfers of an EVM lazy create. Returns one
+     * {@link BalanceChange} per account with transfers.
+     *
+     * <p>Following child records use the consensus timestamps right after the parent, up to
+     * {@code lastChildTimestamp}. Other transactions may use timestamps in that window, so the child records are
+     * identified by their {@code parent_consensus_timestamp}. The transfers and the child records share the payer of the
+     * transaction, which is the Citus distribution column of both tables.
+     *
+     * <p>The result is pinned to an ingested transaction, so callers may cache it.
+     */
+    @Query("""
+                    select ct.entity_id as account_id, sum(ct.amount) as amount
+                    from crypto_transfer as ct
+                    where ct.payer_account_id = :payerAccountId and
+                        ct.consensus_timestamp >= :consensusTimestamp and
+                        ct.consensus_timestamp <= :lastChildTimestamp and
+                        (ct.consensus_timestamp = :consensusTimestamp or
+                            ct.consensus_timestamp in (
+                                select t.consensus_timestamp
+                                from transaction as t
+                                where t.payer_account_id = :payerAccountId and
+                                    t.consensus_timestamp > :consensusTimestamp and
+                                    t.consensus_timestamp <= :lastChildTimestamp and
+                                    t.parent_consensus_timestamp = :consensusTimestamp
+                            )) and
+                        (ct.errata is null or ct.errata <> 'DELETE')
+                    group by ct.entity_id
+                    """)
+    List<BalanceChange> findBalanceChanges(long consensusTimestamp, long lastChildTimestamp, long payerAccountId);
 }

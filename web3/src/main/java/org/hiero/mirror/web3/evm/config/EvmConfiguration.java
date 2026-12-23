@@ -32,6 +32,7 @@ public class EvmConfiguration {
     public static final String CACHE_MANAGER_HISTORICAL = "historical";
     public static final String CACHE_MANAGER_HISTORICAL_CONTRACT_STATE = "historicalContractState";
     public static final String CACHE_MANAGER_HISTORICAL_TOKEN = "historicalToken";
+    public static final String CACHE_MANAGER_PRESTATE = "prestate";
     public static final String CACHE_MANAGER_RECORD_FILE_LATEST = "recordFileLatest";
     public static final String CACHE_MANAGER_RECORD_FILE_EARLIEST = "recordFileEarliest";
     public static final String CACHE_MANAGER_RECORD_FILE_HASH = "recordFileHash";
@@ -44,6 +45,7 @@ public class EvmConfiguration {
     public static final String CACHE_MANAGER_TOKEN_TYPE = "tokenType";
     public static final String CACHE_NAME = "default";
     public static final String CACHE_NAME_ACCOUNT_BALANCE = "accountBalance";
+    public static final String CACHE_NAME_CHILD_CREATES = "childCreates";
     public static final String CACHE_NAME_CONTRACT = "contract";
     public static final String CACHE_NAME_ENTITY = "entity";
     public static final String CACHE_NAME_EVM_ADDRESS = "evmAddress";
@@ -57,6 +59,7 @@ public class EvmConfiguration {
     public static final String CACHE_NAME_TOKEN_ALLOWANCE = "tokenAllowance";
     public static final String CACHE_NAME_TOKEN_AIRDROP = "tokenAirdrop";
     public static final String CACHE_NAME_TOKEN_BALANCE = "tokenBalance";
+    public static final String CACHE_NAME_TRANSACTION = "transaction";
     public static final SemanticVersion EVM_VERSION_0_30 = new SemanticVersion(0, 30, 0, "", "");
     public static final SemanticVersion EVM_VERSION_0_34 = new SemanticVersion(0, 34, 0, "", "");
     public static final SemanticVersion EVM_VERSION_0_38 = new SemanticVersion(0, 38, 0, "", "");
@@ -142,6 +145,19 @@ public class EvmConfiguration {
         final var caffeineCacheManager = new CaffeineCacheManager();
         caffeineCacheManager.setCacheNames(Set.of(CACHE_NAME));
         caffeineCacheManager.setCacheSpecification(cacheProperties.getHistoricalToken());
+        return caffeineCacheManager;
+    }
+
+    /**
+     * Caches the lookups of the prestate tracer. They are pinned to the consensus timestamp of an already ingested
+     * transaction, so their results never change, while each entry may hold up to the touched-account limit of rows.
+     */
+    @Bean(CACHE_MANAGER_PRESTATE)
+    CacheManager cacheManagerPrestate() {
+        final var caffeineCacheManager = new CaffeineCacheManager();
+        caffeineCacheManager.setCacheNames(Set.of(
+                CACHE_NAME_ACCOUNT_BALANCE, CACHE_NAME_CHILD_CREATES, CACHE_NAME_ENTITY, CACHE_NAME_TRANSACTION));
+        caffeineCacheManager.setCacheSpecification(cacheProperties.getPrestate());
         return caffeineCacheManager;
     }
 

@@ -27,7 +27,7 @@ hiero:
         prestate:
           enabled: false
           request:
-            throttle: 10
+            throttle: 200
           response:
             timeout: 4s
             headers:

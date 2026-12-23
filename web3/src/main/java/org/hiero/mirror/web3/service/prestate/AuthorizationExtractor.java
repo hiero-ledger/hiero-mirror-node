@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-package org.hiero.mirror.web3.service;
+package org.hiero.mirror.web3.service.prestate;
 
 import static org.hiero.mirror.common.util.DomainUtils.EVM_ADDRESS_LENGTH;
 import static org.hiero.mirror.common.util.DomainUtils.fromHexQuantity;
@@ -21,9 +21,9 @@ import lombok.RequiredArgsConstructor;
 import org.apache.tuweni.bytes.Bytes;
 import org.hiero.mirror.common.domain.entity.Entity;
 import org.hiero.mirror.common.domain.transaction.Authorization;
-import org.hiero.mirror.common.domain.transaction.EthereumTransaction;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.web3.repository.EntityRepository;
+import org.hiero.mirror.web3.repository.projections.PrestateEthereumTransaction;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
@@ -37,10 +37,14 @@ final class AuthorizationExtractor {
 
     private final EntityRepository entityRepository;
 
-    void extractSigners(final PrestateContext prestateContext, final EthereumTransaction ethereumTransaction) {
-        final var authorizations = ethereumTransaction.getAuthorizationList();
+    void extractSigners(final PrestateContext prestateContext, final PrestateEthereumTransaction ethereumTransaction) {
+        final var authorizationList = ethereumTransaction.authorizationList();
+        if (authorizationList == null || prestateContext.isFull()) {
+            return;
+        }
 
-        if (authorizations == null || authorizations.isEmpty() || prestateContext.isFull()) {
+        final var authorizations = authorizationList.items();
+        if (authorizations == null || authorizations.isEmpty()) {
             return;
         }
 
@@ -61,7 +65,7 @@ final class AuthorizationExtractor {
         }
 
         final var entityByAddress = toEntityByAddress(entities);
-        final var transactionChainId = ethereumTransaction.getChainId();
+        final var transactionChainId = ethereumTransaction.chainId();
         for (final var recoveredAuthorization : recoveredAuthorizations) {
             if (prestateContext.isFull()) {
                 break;

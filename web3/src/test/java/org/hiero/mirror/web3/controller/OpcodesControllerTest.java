@@ -524,7 +524,7 @@ class OpcodesControllerTest extends Web3IntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"deflate", "identity", "br", ""})
+    @ValueSource(strings = {"deflate", "identity", "br", "", ";"})
     void rejectsWhenAcceptEncodingIsNotGzip(final String acceptEncoding) throws Exception {
         final TransactionIdOrHashParameter transactionIdOrHash =
                 persistTransaction(TransactionProviderEnum.CONTRACT_CALL);

@@ -6,13 +6,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_HISTORICAL;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_HISTORICAL_CONTRACT_STATE;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_HISTORICAL_TOKEN;
+import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_PRESTATE;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_ACCOUNT_BALANCE;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_ALIAS;
+import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_CHILD_CREATES;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_ENTITY;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_EVM_ADDRESS;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_TOKEN_ACCOUNT;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_TOKEN_BALANCE;
+import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_TRANSACTION;
 
 import java.time.Duration;
 import java.util.Objects;
@@ -38,8 +41,9 @@ final class EvmConfigurationTest {
 
     /**
      * {@code @Cacheable(sync = true)} loads hold the lock of the key's hash bin for the whole query. A freshly created
-     * historical cache must already have enough bins that concurrent misses on unrelated keys run in parallel instead of
-     * queueing behind each other. A rare collision costs one extra load, so allow up to two load times.
+     * historical or prestate cache must already have enough bins that concurrent misses on unrelated keys run in
+     * parallel instead of queueing behind each other. A rare collision costs one extra load, so allow up to two load
+     * times.
      */
     @ParameterizedTest
     @CsvSource({
@@ -50,11 +54,15 @@ final class EvmConfigurationTest {
         CACHE_MANAGER_HISTORICAL + ", " + CACHE_NAME_TOKEN_ACCOUNT,
         CACHE_MANAGER_HISTORICAL + ", " + CACHE_NAME_TOKEN_BALANCE,
         CACHE_MANAGER_HISTORICAL_CONTRACT_STATE + ", " + CACHE_NAME,
-        CACHE_MANAGER_HISTORICAL_TOKEN + ", " + CACHE_NAME
+        CACHE_MANAGER_HISTORICAL_TOKEN + ", " + CACHE_NAME,
+        CACHE_MANAGER_PRESTATE + ", " + CACHE_NAME_ACCOUNT_BALANCE,
+        CACHE_MANAGER_PRESTATE + ", " + CACHE_NAME_CHILD_CREATES,
+        CACHE_MANAGER_PRESTATE + ", " + CACHE_NAME_ENTITY,
+        CACHE_MANAGER_PRESTATE + ", " + CACHE_NAME_TRANSACTION
     })
-    void historicalCacheLoadsDistinctKeysConcurrently(final String cacheManagerName, final String cacheName)
+    void cacheLoadsDistinctKeysConcurrently(final String cacheManagerName, final String cacheName)
             throws InterruptedException {
-        final var cache = historicalCache(cacheManagerName, cacheName);
+        final var cache = configuredCache(cacheManagerName, cacheName);
 
         assertThat(loadConcurrently(cache)).isLessThan(LOAD_TIME.multipliedBy(3));
     }
@@ -68,10 +76,14 @@ final class EvmConfigurationTest {
         CACHE_MANAGER_HISTORICAL + ", " + CACHE_NAME_TOKEN_ACCOUNT + ", 5000",
         CACHE_MANAGER_HISTORICAL + ", " + CACHE_NAME_TOKEN_BALANCE + ", 5000",
         CACHE_MANAGER_HISTORICAL_CONTRACT_STATE + ", " + CACHE_NAME + ", 50000",
-        CACHE_MANAGER_HISTORICAL_TOKEN + ", " + CACHE_NAME + ", 1000"
+        CACHE_MANAGER_HISTORICAL_TOKEN + ", " + CACHE_NAME + ", 1000",
+        CACHE_MANAGER_PRESTATE + ", " + CACHE_NAME_ACCOUNT_BALANCE + ", 100",
+        CACHE_MANAGER_PRESTATE + ", " + CACHE_NAME_CHILD_CREATES + ", 100",
+        CACHE_MANAGER_PRESTATE + ", " + CACHE_NAME_ENTITY + ", 100",
+        CACHE_MANAGER_PRESTATE + ", " + CACHE_NAME_TRANSACTION + ", 100"
     })
-    void historicalCacheMaximumSize(final String cacheManagerName, final String cacheName, final long maximumSize) {
-        final var cache = (CaffeineCache) historicalCache(cacheManagerName, cacheName);
+    void cacheMaximumSize(final String cacheManagerName, final String cacheName, final long maximumSize) {
+        final var cache = (CaffeineCache) configuredCache(cacheManagerName, cacheName);
 
         assertThat(cache.getNativeCache().policy().eviction())
                 .hasValueSatisfying(
@@ -79,7 +91,7 @@ final class EvmConfigurationTest {
     }
 
     /**
-     * Control for {@link #historicalCacheLoadsDistinctKeysConcurrently}: without an initial capacity the same burst
+     * Control for {@link #cacheLoadsDistinctKeysConcurrently}: without an initial capacity the same burst
      * queues several loads deep, proving the test detects the problem.
      */
     @Test
@@ -94,13 +106,14 @@ final class EvmConfigurationTest {
         return Objects.requireNonNull(cacheManager.getCache(cacheName));
     }
 
-    /** Returns a cache from a freshly created historical cache manager with the default {@link CacheProperties}. */
-    private static Cache historicalCache(final String cacheManagerName, final String cacheName) {
+    /** Returns a cache from a freshly created cache manager with the default {@link CacheProperties}. */
+    private static Cache configuredCache(final String cacheManagerName, final String cacheName) {
         final var configuration = new EvmConfiguration(new CacheProperties(), new EvmProperties());
         final var cacheManager = switch (cacheManagerName) {
             case CACHE_MANAGER_HISTORICAL -> configuration.cacheManagerHistorical();
             case CACHE_MANAGER_HISTORICAL_CONTRACT_STATE -> configuration.cacheManagerHistoricalContractState();
             case CACHE_MANAGER_HISTORICAL_TOKEN -> configuration.cacheManagerHistoricalToken();
+            case CACHE_MANAGER_PRESTATE -> configuration.cacheManagerPrestate();
             default -> throw new IllegalArgumentException("Unknown cache manager " + cacheManagerName);
         };
         return cache(cacheManager, cacheName);
