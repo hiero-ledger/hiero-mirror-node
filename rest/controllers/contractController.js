@@ -884,7 +884,7 @@ class ContractController extends BaseController {
       },
     };
     res.locals[responseDataLabel] = response;
-    if (contractId == null) {
+    if (!contractId) {
       return;
     }
     const {conditions, includeSynthetic, params, order, limit, skip} = await this.extractContractResultsByIdQuery(
