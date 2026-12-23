@@ -20,7 +20,7 @@ const toOpenApiPath = (req, res) => {
     if (!req.route) {
       return apiPrefix + '/unmatched';
     }
-    path = (req.baseUrl ?? '') + req.route?.path;
+    path = `${req.baseUrl ?? ''}${req.route.path}`.replace(/\/+$/, '');
   }
 
   path = path.replace(/:([^/]+)/g, '{$1}');
