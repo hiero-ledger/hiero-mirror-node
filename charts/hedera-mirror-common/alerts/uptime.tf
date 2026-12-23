@@ -163,6 +163,7 @@ resource "grafana_rule_group" "uptime_checks" {
       area         = "uptime"
       env_category = "production"
       environment  = "mainnet"
+      paging       = "rootly"
       severity     = "critical"
     }
     is_paused = false
@@ -239,6 +240,7 @@ resource "grafana_rule_group" "uptime_checks" {
       area         = "uptime"
       env_category = "production"
       environment  = "testnet"
+      paging       = "rootly"
       severity     = "critical"
     }
     is_paused = false
