@@ -73,11 +73,14 @@ import org.springframework.scheduling.annotation.Async;
  * service construction, and Dagger wiring so it can inject {@link SimulationVerificationStrategies} into the contract
  * service. The copied setup and executor initialization must stay aligned with the pinned consensus-node dependency.
  *
- * <p>The custom strategy delegates {@code CONTRACT_ID} and {@code DELEGATABLE_CONTRACT_ID} checks to
- * {@link DefaultVerificationStrategies}, including keys nested in key lists and thresholds, while accepting
- * cryptographic keys for simulation. This allows HTS transfers to select an allowance spend when the calling contract
- * cannot authorize the debited account through its contract key. The standalone dispatch's upstream no-op key verifier
- * is unchanged; these executors remain intended for simulation.
+ * <p>The custom strategy keeps the strategy types {@link DefaultVerificationStrategies} returns and their
+ * {@code CONTRACT_ID} and {@code DELEGATABLE_CONTRACT_ID} checks, including keys nested in key lists and thresholds,
+ * while accepting cryptographic keys for simulation. This allows HTS transfers to select an allowance spend when the
+ * calling contract cannot authorize the debited account through its contract key. The strategy alone decides whether
+ * the key requirements of a system contract's child dispatch are met. The top-level standalone dispatch still uses
+ * upstream's no-op key verifier; these executors remain intended for simulation. The strategy also grandfathers
+ * delegated HTS operations on a contract's own contract ID key, which consensus node 0.79.4 allows and the pinned
+ * library does not.
  *
  * <p>Additional mirror customizations are executor reuse by EVM version with asynchronous startup initialization,
  * scoped tracer bindings, and the mirror block-hash operation. Each executor's {@link ExchangeRateManager} is retained
@@ -89,8 +92,6 @@ import org.springframework.scheduling.annotation.Async;
 @RequiredArgsConstructor
 public class TransactionExecutorFactory {
 
-    private static final SimulationVerificationStrategies simulationVerificationStrategies =
-            new SimulationVerificationStrategies();
     private static final ScopedTracerBinding scopedTracerBinding = new ScopedTracerBinding();
     private final EntityIdFactory entityIdFactory;
     private final EvmProperties evmProperties;
@@ -199,7 +200,11 @@ public class TransactionExecutorFactory {
                 () -> componentRef.get().appFeeCharging(),
                 entityIdFactory);
         final var contractService = new ContractServiceImpl(
-                appContext, metrics, simulationVerificationStrategies, scopedTracerBinding, customOperations);
+                appContext,
+                metrics,
+                new SimulationVerificationStrategies(evmProperties),
+                scopedTracerBinding,
+                customOperations);
         final var utilService = new UtilServiceImpl(
                 appContext,
                 (signedTxn, config) -> componentRef
