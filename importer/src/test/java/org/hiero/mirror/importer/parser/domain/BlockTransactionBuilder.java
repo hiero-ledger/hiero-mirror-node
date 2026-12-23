@@ -7,7 +7,6 @@ import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_I
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_BYTECODE_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_NFTS_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_NODES_VALUE;
-import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_PENDING_AIRDROPS_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_REGISTERED_NODES_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_SCHEDULES_BY_ID_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_STORAGE_VALUE;
@@ -18,6 +17,7 @@ import static com.hedera.hapi.block.stream.output.protoc.TransactionOutput.Trans
 import static com.hedera.hapi.block.stream.output.protoc.TransactionOutput.TransactionCase.CREATE_SCHEDULE;
 import static com.hedera.hapi.block.stream.output.protoc.TransactionOutput.TransactionCase.ETHEREUM_CALL;
 import static com.hedera.hapi.block.stream.output.protoc.TransactionOutput.TransactionCase.SIGN_SCHEDULE;
+import static com.hedera.hapi.block.stream.output.protoc.TransactionOutput.TransactionCase.TOKEN_AIRDROP;
 import static com.hedera.hapi.block.stream.output.protoc.TransactionOutput.TransactionCase.UTIL_PRNG;
 
 import com.google.protobuf.ByteString;
@@ -36,6 +36,7 @@ import com.hedera.hapi.block.stream.output.protoc.SignScheduleOutput;
 import com.hedera.hapi.block.stream.output.protoc.StateChange;
 import com.hedera.hapi.block.stream.output.protoc.StateChanges;
 import com.hedera.hapi.block.stream.output.protoc.StateIdentifier;
+import com.hedera.hapi.block.stream.output.protoc.TokenAirdropOutput;
 import com.hedera.hapi.block.stream.output.protoc.TransactionOutput;
 import com.hedera.hapi.block.stream.output.protoc.TransactionOutput.TransactionCase;
 import com.hedera.hapi.block.stream.output.protoc.TransactionResult;
@@ -51,7 +52,6 @@ import com.hedera.services.stream.proto.ContractStateChanges;
 import com.hedera.services.stream.proto.TransactionSidecarRecord;
 import com.hederahashgraph.api.proto.java.Account;
 import com.hederahashgraph.api.proto.java.AccountID;
-import com.hederahashgraph.api.proto.java.AccountPendingAirdrop;
 import com.hederahashgraph.api.proto.java.Bytecode;
 import com.hederahashgraph.api.proto.java.ClprConnectorKey;
 import com.hederahashgraph.api.proto.java.ContractFunctionResult;
@@ -61,8 +61,6 @@ import com.hederahashgraph.api.proto.java.CreatedContractIds;
 import com.hederahashgraph.api.proto.java.EvmTransactionResult;
 import com.hederahashgraph.api.proto.java.InternalCallContext;
 import com.hederahashgraph.api.proto.java.NftID;
-import com.hederahashgraph.api.proto.java.PendingAirdropId;
-import com.hederahashgraph.api.proto.java.PendingAirdropValue;
 import com.hederahashgraph.api.proto.java.RegisteredNode;
 import com.hederahashgraph.api.proto.java.ResponseCodeEnum;
 import com.hederahashgraph.api.proto.java.Schedule;
@@ -875,65 +873,21 @@ public class BlockTransactionBuilder {
     }
 
     public Builder tokenAirdrop(RecordItem recordItem) {
-        var transactionRecord = recordItem.getTransactionRecord();
-        var pendingAirdrops = transactionRecord.getNewPendingAirdropsList();
-        List<StateChange> changes = new ArrayList<>();
-        for (var pendingAirdrop : pendingAirdrops) {
-            var accountPendingAirdrop =
-                    AccountPendingAirdrop.newBuilder().setPendingAirdropValue(pendingAirdrop.getPendingAirdropValue());
-            changes.add(StateChange.newBuilder()
-                    .setStateId(STATE_ID_PENDING_AIRDROPS_VALUE)
-                    .setMapUpdate(MapUpdateChange.newBuilder()
-                            .setKey(MapChangeKey.newBuilder()
-                                    .setPendingAirdropIdKey(pendingAirdrop.getPendingAirdropId()))
-                            .setValue(MapChangeValue.newBuilder()
-                                    .setAccountPendingAirdropValue(accountPendingAirdrop)
-                                    .build())
-                            .build())
-                    .build());
+        final var transactionOutputs = new EnumMap<TransactionCase, TransactionOutput>(TransactionCase.class);
+        final var pendingAirdrops = recordItem.getTransactionRecord().getNewPendingAirdropsList();
+        if (!pendingAirdrops.isEmpty()) {
+            transactionOutputs.put(
+                    TOKEN_AIRDROP,
+                    TransactionOutput.newBuilder()
+                            .setTokenAirdrop(TokenAirdropOutput.newBuilder().addAllNewPendingAirdrops(pendingAirdrops))
+                            .build());
         }
-
-        // Add state changes that are not reflected in the possible state changes from the transaction body
-        changes.add(StateChange.newBuilder()
-                .setStateId(STATE_ID_PENDING_AIRDROPS_VALUE)
-                .setMapUpdate(MapUpdateChange.newBuilder()
-                        .setKey(MapChangeKey.newBuilder()
-                                .setPendingAirdropIdKey(PendingAirdropId.newBuilder()
-                                        .setFungibleTokenType(recordItemBuilder.tokenId())
-                                        .setReceiverId(recordItemBuilder.accountId())
-                                        .setSenderId(recordItemBuilder.accountId())
-                                        .build()))
-                        .setValue(MapChangeValue.newBuilder()
-                                .setAccountPendingAirdropValue(AccountPendingAirdrop.newBuilder()
-                                        .setPendingAirdropValue(PendingAirdropValue.newBuilder()
-                                                .setAmount(1)
-                                                .build())
-                                        .build())
-                                .build())
-                        .build())
-                .build());
-        changes.add(StateChange.newBuilder()
-                .setStateId(STATE_ID_PENDING_AIRDROPS_VALUE)
-                .setMapUpdate(MapUpdateChange.newBuilder()
-                        .setKey(MapChangeKey.newBuilder()
-                                .setPendingAirdropIdKey(PendingAirdropId.newBuilder()
-                                        .setNonFungibleToken(NftID.newBuilder()
-                                                .setTokenID(recordItemBuilder.tokenId())
-                                                .setSerialNumber(5000)
-                                                .build())
-                                        .setReceiverId(recordItemBuilder.accountId())
-                                        .setSenderId(recordItemBuilder.accountId())
-                                        .build()))
-                        .build())
-                .build());
-
-        var stateChanges = StateChanges.newBuilder().addAllStateChanges(changes).build();
 
         return new BlockTransactionBuilder.Builder(
                 recordItem.getTransaction(),
                 transactionResult(recordItem),
-                Collections.emptyMap(),
-                List.of(stateChanges),
+                transactionOutputs,
+                Collections.emptyList(),
                 Collections.emptyList());
     }
 

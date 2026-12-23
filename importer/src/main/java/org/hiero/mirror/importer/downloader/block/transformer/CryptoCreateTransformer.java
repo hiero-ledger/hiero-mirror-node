@@ -2,8 +2,7 @@
 
 package org.hiero.mirror.importer.downloader.block.transformer;
 
-import com.hedera.hapi.block.stream.output.protoc.TransactionOutput;
-import com.hedera.hapi.block.stream.output.protoc.TransactionOutput.TransactionCase;
+import com.hedera.hapi.block.stream.output.protoc.CreateAccountOutput;
 import jakarta.inject.Named;
 import org.apache.commons.lang3.ArrayUtils;
 import org.hiero.mirror.common.domain.transaction.TransactionType;
@@ -14,7 +13,12 @@ import org.hiero.mirror.importer.util.Utility;
 final class CryptoCreateTransformer extends AbstractBlockTransactionTransformer {
 
     @Override
-    protected void doTransform(BlockTransactionTransformation blockTransactionTransformation) {
+    public TransactionType getType() {
+        return TransactionType.CRYPTOCREATEACCOUNT;
+    }
+
+    @Override
+    protected void doTransform(final BlockTransactionTransformation blockTransactionTransformation) {
         var blockTransaction = blockTransactionTransformation.blockTransaction();
         if (!blockTransaction.isSuccessful()) {
             return;
@@ -35,11 +39,14 @@ final class CryptoCreateTransformer extends AbstractBlockTransactionTransformer 
             }
         }
 
-        var accountCreate = blockTransaction
-                .getTransactionOutput(TransactionCase.ACCOUNT_CREATE)
-                .map(TransactionOutput::getAccountCreate)
-                .orElseThrow();
-        var createdAccountId = accountCreate.getCreatedAccountId();
+        final var createAccountOutput = blockTransaction.getTransactionOutput(CreateAccountOutput.class);
+        if (createAccountOutput == null) {
+            Utility.handleRecoverableError(
+                    "Missing CreateAccountOutput transaction output at {}", blockTransaction.getConsensusTimestamp());
+            return;
+        }
+
+        final var createdAccountId = createAccountOutput.getCreatedAccountId();
         recordBuilder.getReceiptBuilder().setAccountID(createdAccountId);
 
         var transactionBody =
@@ -51,10 +58,5 @@ final class CryptoCreateTransformer extends AbstractBlockTransactionTransformer 
                 blockTransactionTransformation.recordItemBuilder().accountEthereumNonce(ethereumNonce);
             }
         }
-    }
-
-    @Override
-    public TransactionType getType() {
-        return TransactionType.CRYPTOCREATEACCOUNT;
     }
 }

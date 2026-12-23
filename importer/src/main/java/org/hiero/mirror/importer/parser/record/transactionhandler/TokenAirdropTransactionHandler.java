@@ -45,10 +45,7 @@ class TokenAirdropTransactionHandler extends AbstractTransactionHandler {
             TokenID tokenId;
             if (pendingAirdropId.hasFungibleTokenType()) {
                 tokenId = pendingAirdropId.getFungibleTokenType();
-                final long amount = pendingAirdrop.getPendingAirdropValue().getAmount();
-                // A negative amount is a change the upsert adds to the existing pending amount
-                tokenAirdrop.setAmount(
-                        recordItem.getPendingAirdropAmountAbsent().contains(pendingAirdropId) ? -amount : amount);
+                tokenAirdrop.setAmount(pendingAirdrop.getPendingAirdropValue().getAmount());
             } else {
                 tokenId = pendingAirdropId.getNonFungibleToken().getTokenID();
                 var serialNumber = pendingAirdropId.getNonFungibleToken().getSerialNumber();
