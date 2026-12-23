@@ -86,13 +86,20 @@ server:
   tomcat:
     connection-timeout: 3s
     keep-alive-timeout: 620s
-    max-http-form-post-size: 1MB
-    max-swallow-size: 1MB
+    max-http-form-post-size: 300KB
+    max-swallow-size: 300KB
 spring:
   aot:
     enabled: true
   application:
     name: web3
+  mvc:
+    formcontent:
+      filter:
+        enabled: false
+  servlet:
+    multipart:
+      enabled: false
   datasource:
     name: ${hiero.mirror.web3.db.name}
     password: ${hiero.mirror.web3.db.password}

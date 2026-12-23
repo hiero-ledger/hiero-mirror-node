@@ -54,6 +54,13 @@ server:
 spring:
   application:
     name: graphql
+  mvc:
+    formcontent:
+      filter:
+        enabled: false
+  servlet:
+    multipart:
+      enabled: false
   datasource:
     name: ${hiero.mirror.graphql.db.name}
     password: ${hiero.mirror.graphql.db.password}
