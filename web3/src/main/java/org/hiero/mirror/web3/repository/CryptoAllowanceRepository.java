@@ -2,14 +2,19 @@
 
 package org.hiero.mirror.web3.repository;
 
+import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_TOKEN;
+import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_CRYPTO_ALLOWANCE;
+
 import java.util.List;
 import org.hiero.mirror.common.domain.entity.AbstractCryptoAllowance;
 import org.hiero.mirror.common.domain.entity.CryptoAllowance;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
 
 public interface CryptoAllowanceRepository extends CrudRepository<CryptoAllowance, AbstractCryptoAllowance.Id> {
 
+    @Cacheable(cacheNames = CACHE_NAME_CRYPTO_ALLOWANCE, cacheManager = CACHE_MANAGER_TOKEN)
     @Query("select * from crypto_allowance where owner = :owner")
     List<CryptoAllowance> findByOwner(long owner);
 

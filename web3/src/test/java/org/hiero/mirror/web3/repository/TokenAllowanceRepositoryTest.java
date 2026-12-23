@@ -37,6 +37,16 @@ class TokenAllowanceRepositoryTest extends Web3IntegrationTest {
     }
 
     @Test
+    void findByOwnerCachesEmptyResult() {
+        final var owner = domainBuilder.id();
+        assertThat(repository.findByOwner(owner)).isEmpty();
+
+        domainBuilder.tokenAllowance().customize(a -> a.owner(owner)).persist();
+
+        assertThat(repository.findByOwner(owner)).isEmpty();
+    }
+
+    @Test
     void findByIdAndTimestampGreaterThanBlockTimestamp() {
         final var allowance = domainBuilder.tokenAllowance().persist();
 

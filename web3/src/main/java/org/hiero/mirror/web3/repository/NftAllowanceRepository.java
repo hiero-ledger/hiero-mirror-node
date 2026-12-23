@@ -14,10 +14,7 @@ import org.springframework.data.repository.CrudRepository;
 
 public interface NftAllowanceRepository extends CrudRepository<NftAllowance, Id> {
 
-    @Cacheable(
-            cacheNames = CACHE_NAME_NFT_ALLOWANCE,
-            cacheManager = CACHE_MANAGER_TOKEN,
-            unless = "@spelHelper.isNullOrEmpty(#result)")
+    @Cacheable(cacheNames = CACHE_NAME_NFT_ALLOWANCE, cacheManager = CACHE_MANAGER_TOKEN)
     @Query("select * from nft_allowance where owner = :owner and approved_for_all is true")
     List<NftAllowance> findByOwnerAndApprovedForAllIsTrue(long owner);
 
