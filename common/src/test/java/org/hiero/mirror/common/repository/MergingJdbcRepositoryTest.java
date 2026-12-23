@@ -13,6 +13,8 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.annotation.Id;
@@ -22,6 +24,8 @@ import org.springframework.data.jdbc.core.JdbcAggregateOperations;
 import org.springframework.data.jdbc.core.convert.JdbcConverter;
 import org.springframework.data.jdbc.core.mapping.JdbcMappingContext;
 import org.springframework.data.relational.core.mapping.RelationalPersistentEntity;
+import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
+import org.springframework.transaction.annotation.Propagation;
 
 @ExtendWith(MockitoExtension.class)
 class MergingJdbcRepositoryTest {
@@ -144,6 +148,26 @@ class MergingJdbcRepositoryTest {
         assertThat(plainRepository.save(newItem)).isSameAs(newItem);
         verify(entityOperations).insert(newItem);
         verifyNoMoreInteractions(entityOperations);
+    }
+
+    @ParameterizedTest
+    @CsvSource(textBlock = """
+            existsById, java.lang.Object, SUPPORTS
+            findAll, , REQUIRED
+            findAllById, java.lang.Iterable, SUPPORTS
+            findById, java.lang.Object, SUPPORTS
+            insert, java.lang.Object, REQUIRED
+            """)
+    void transactionPropagation(String name, Class<?> parameterType, Propagation propagation) throws Exception {
+        final var method = parameterType == null
+                ? MergingJdbcRepository.class.getMethod(name)
+                : MergingJdbcRepository.class.getMethod(name, parameterType);
+
+        final var attribute =
+                new AnnotationTransactionAttributeSource().getTransactionAttribute(method, MergingJdbcRepository.class);
+
+        assertThat(attribute).isNotNull();
+        assertThat(attribute.getPropagationBehavior()).isEqualTo(propagation.value());
     }
 
     @Test

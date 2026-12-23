@@ -711,6 +711,30 @@ class AccountReadableKVStateTest {
         assertThat(account.keyOrThrow()).isNotNull().isEqualTo(EMPTY_KEY_LIST);
     }
 
+    @ParameterizedTest
+    @ValueSource(longs = {350L, 359L, 371L, 399L})
+    void reservedSystemContractReturnsDummyAccountWithoutLookup(long accountNum) {
+        final var systemContract = new AccountID(SHARD, REALM, new OneOf<>(AccountOneOfType.ACCOUNT_NUM, accountNum));
+
+        assertThat(accountReadableKVState.readFromDataSource(systemContract))
+                .satisfies(account -> assertThat(account)
+                        .isNotNull()
+                        .returns(systemContract, Account::accountId)
+                        .returns(0L, Account::tinybarBalance)
+                        .returns(EMPTY_KEY_LIST, Account::key));
+        verify(commonEntityAccessor, never()).get(any(AccountID.class), any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {349L, 400L})
+    void accountOutsideReservedSystemContractRangeIsLookedUp(long accountNum) {
+        final var systemAccount = new AccountID(SHARD, REALM, new OneOf<>(AccountOneOfType.ACCOUNT_NUM, accountNum));
+        when(commonEntityAccessor.get(systemAccount, Optional.empty())).thenReturn(Optional.empty());
+
+        assertThat(accountReadableKVState.readFromDataSource(systemAccount)).isNotNull();
+        verify(commonEntityAccessor).get(systemAccount, Optional.empty());
+    }
+
     @Test
     void whenAccountMissingAndStateOverridePresentCreatesSyntheticAccount() {
         final var missingAccount = new AccountID(0, 0, new OneOf<>(AccountOneOfType.ACCOUNT_NUM, 4001L));
