@@ -28,6 +28,8 @@ final class ThrottleManagerImpl implements ThrottleManager {
     @Qualifier(RATE_LIMIT_BUCKET)
     private final Bucket rateLimitBucket;
 
+    private final RequestAddressMatcher requestAddressMatcher;
+
     private final ThrottleProperties throttleProperties;
 
     @Override
@@ -71,9 +73,9 @@ final class ThrottleManagerImpl implements ThrottleManager {
     }
 
     private void applyRequestFilters(ContractCallRequest request) {
-        for (final var requestFilter : throttleProperties.getRequest()) {
-            if (requestFilter.test(request)) {
-                action(requestFilter, request);
+        for (final var requestProperties : throttleProperties.getRequest()) {
+            if (requestProperties.matches(request, requestAddressMatcher::matches)) {
+                action(requestProperties, request);
             }
         }
     }
