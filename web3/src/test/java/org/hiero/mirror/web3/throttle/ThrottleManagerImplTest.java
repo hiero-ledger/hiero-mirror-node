@@ -6,13 +6,22 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hiero.mirror.web3.throttle.ThrottleManagerImpl.GAS_PER_SECOND_LIMIT_EXCEEDED;
 import static org.hiero.mirror.web3.throttle.ThrottleManagerImpl.REQUEST_PER_SECOND_LIMIT_EXCEEDED;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import com.hedera.pbj.runtime.io.buffer.Bytes;
 import io.github.bucket4j.Bandwidth;
 import io.github.bucket4j.Bucket;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import org.hiero.mirror.common.CommonProperties;
+import org.hiero.mirror.common.domain.entity.Entity;
+import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.web3.exception.ThrottleException;
+import org.hiero.mirror.web3.state.CommonEntityAccessor;
 import org.hiero.mirror.web3.throttle.RequestFilter.FilterField;
 import org.hiero.mirror.web3.throttle.RequestFilter.FilterType;
 import org.hiero.mirror.web3.throttle.RequestProperties.ActionType;
@@ -20,6 +29,7 @@ import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
 import org.hiero.mirror.web3.viewmodel.SimulateBlockStateCall;
 import org.hiero.mirror.web3.viewmodel.SimulateRequest;
+import org.hyperledger.besu.datatypes.Address;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -31,8 +41,12 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 @ExtendWith(OutputCaptureExtension.class)
 final class ThrottleManagerImplTest {
 
+    private static final String ALIAS = "0x67d8d32e9bf1a9968a5ff53b87d777aa8ebbee69";
+    private static final long ENTITY_NUM = 1252L;
     private static final long GAS_PER_SECOND = 100_000L;
+    private static final String LONG_ZERO = "0x00000000000000000000000000000000000004e4";
 
+    private CommonEntityAccessor commonEntityAccessor;
     private RequestFilter requestFilter;
     private RequestProperties requestProperties;
     private ThrottleProperties throttleProperties;
@@ -40,6 +54,7 @@ final class ThrottleManagerImplTest {
 
     @BeforeEach
     void setup() {
+        commonEntityAccessor = mock(CommonEntityAccessor.class);
         requestFilter = new RequestFilter();
         requestFilter.setExpression("latest");
         requestFilter.setField(FilterField.BLOCK);
@@ -333,6 +348,30 @@ final class ThrottleManagerImplTest {
     }
 
     @Test
+    void requestFilterToAliasFormRejects() {
+        stubSameEntity();
+        requestFilter.setExpression(LONG_ZERO);
+        requestFilter.setField(FilterField.TO);
+        requestFilter.setType(FilterType.EQUALS);
+        requestProperties.setAction(ActionType.REJECT);
+        final var request = request();
+        request.setTo(ALIAS);
+        assertThatThrownBy(() -> throttleManager.throttle(request)).isInstanceOf(ThrottleException.class);
+    }
+
+    @Test
+    void requestFilterFromAliasFormRejects() {
+        stubSameEntity();
+        requestFilter.setExpression(ALIAS);
+        requestFilter.setField(FilterField.FROM);
+        requestFilter.setType(FilterType.EQUALS);
+        requestProperties.setAction(ActionType.REJECT);
+        final var request = request();
+        request.setFrom(LONG_ZERO);
+        assertThatThrownBy(() -> throttleManager.throttle(request)).isInstanceOf(ThrottleException.class);
+    }
+
+    @Test
     void simulateAppliesTheRequestFiltersWithoutPrefix() {
         requestFilter.setExpression("0xdeadbeef");
         requestFilter.setField(FilterField.DATA);
@@ -341,6 +380,21 @@ final class ThrottleManagerImplTest {
         final var request = simulateRequest(21_000L);
         request.getBlockStateCalls().getFirst().getCalls().getFirst().setData("deadbeef");
         assertThatThrownBy(() -> throttleManager.throttle(request)).isInstanceOf(ThrottleException.class);
+    }
+
+    @Test
+    void simulateRejectsTheOtherAddressForm() {
+        stubSameEntity();
+        requestFilter.setExpression(LONG_ZERO);
+        requestFilter.setField(FilterField.TO);
+        requestFilter.setType(FilterType.EQUALS);
+        requestProperties.setAction(ActionType.REJECT);
+        final var request = simulateRequest(21_000L);
+        request.getBlockStateCalls().getFirst().getCalls().getFirst().setTo(ALIAS);
+
+        assertThatThrownBy(() -> throttleManager.throttle(request))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining("Invalid request");
     }
 
     @Test
@@ -381,13 +435,30 @@ final class ThrottleManagerImplTest {
     }
 
     private ThrottleManager refundManager(final Bucket gasLimitBucket) {
-        return new ThrottleManagerImpl(gasLimitBucket, createBucket(10L), throttleProperties);
+        return new ThrottleManagerImpl(gasLimitBucket, createBucket(10L), requestAddressMatcher(), throttleProperties);
+    }
+
+    private RequestAddressMatcher requestAddressMatcher() {
+        return new RequestAddressMatcher(commonEntityAccessor);
     }
 
     private ThrottleManager createThrottleManager() {
         var gasLimitBucket = createBucket(throttleProperties.getGasPerSecond());
         var rateLimitBucket = createBucket(throttleProperties.getRequestsPerSecond());
-        return new ThrottleManagerImpl(gasLimitBucket, rateLimitBucket, throttleProperties);
+        return new ThrottleManagerImpl(gasLimitBucket, rateLimitBucket, requestAddressMatcher(), throttleProperties);
+    }
+
+    private void stubSameEntity() {
+        final var entity = mock(Entity.class);
+        final var aliasBytes = Address.fromHexString(ALIAS).getBytes().toArrayUnsafe();
+        final var commonProperties = CommonProperties.getInstance();
+        final var entityId = EntityId.of(commonProperties.getShard(), commonProperties.getRealm(), ENTITY_NUM);
+        when(entity.getId()).thenReturn(entityId.getId());
+        lenient().when(entity.getEvmAddress()).thenReturn(aliasBytes);
+        lenient().when(commonEntityAccessor.get(entityId, Optional.empty())).thenReturn(Optional.of(entity));
+        lenient()
+                .when(commonEntityAccessor.get(Bytes.wrap(aliasBytes), Optional.empty()))
+                .thenReturn(Optional.of(entity));
     }
 
     private SimulateRequest simulateRequest(final long... gas) {

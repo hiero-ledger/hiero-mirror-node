@@ -23,6 +23,10 @@ public class EvmTokenUtils {
         return fromEvmAddress(address.getBytes().toArrayUnsafe());
     }
 
+    public static Address toAddress(final byte[] address) {
+        return Address.wrap(Bytes.wrap(address));
+    }
+
     public static Address toAddress(final long encodedId) {
         return toAddress(EntityId.of(encodedId));
     }
