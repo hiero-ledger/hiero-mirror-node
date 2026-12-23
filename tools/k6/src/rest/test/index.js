@@ -22,6 +22,12 @@ import * as balancesAccount from './balancesAccount.js';
 import * as balancesAccountTimestamp from './balancesAccountTimestamp.js';
 import * as balancesPublicKeyTimestamp from './balancesPublicKeyTimestamp.js';
 import * as balancesTimestamp from './balancesTimestamp.js';
+import * as balancesTimestampBalanceLoose from './balancesTimestampBalanceLoose.js';
+import * as balancesTimestampBalanceMid from './balancesTimestampBalanceMid.js';
+import * as balancesTimestampBalanceNoMatch from './balancesTimestampBalanceNoMatch.js';
+import * as balancesTimestampBalanceSelective from './balancesTimestampBalanceSelective.js';
+import * as balancesTimestampBalanceSelectiveAsc from './balancesTimestampBalanceSelectiveAsc.js';
+import * as balancesTimestampBalanceVerySelective from './balancesTimestampBalanceVerySelective.js';
 import * as blocks from './blocks.js';
 import * as blocksHash from './blocksHash.js';
 import * as blocksNumber from './blocksNumber.js';
@@ -83,6 +89,12 @@ const tests = {
   balancesAccountTimestamp,
   balancesPublicKeyTimestamp,
   balancesTimestamp,
+  balancesTimestampBalanceLoose,
+  balancesTimestampBalanceMid,
+  balancesTimestampBalanceNoMatch,
+  balancesTimestampBalanceSelective,
+  balancesTimestampBalanceSelectiveAsc,
+  balancesTimestampBalanceVerySelective,
   blocks,
   blocksHash,
   blocksNumber,

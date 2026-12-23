@@ -87,7 +87,7 @@ const getBalances = async (req, res) => {
   const [accountQuery, accountParamsPromise] = parseAccountIdQueryParam(req.query, 'ab.account_id');
   const accountParams = await Promise.all(accountParamsPromise);
   // transform the timestamp=xxxx or timestamp=eq:xxxx query in url to 'timestamp <= xxxx' SQL query condition
-  let [tsQuery, tsParams] = utils.parseTimestampQueryParam(req.query, 'consensus_timestamp', {
+  const [tsQuery, tsParams] = utils.parseTimestampQueryParam(req.query, 'consensus_timestamp', {
     [utils.opsMap.eq]: utils.opsMap.lte,
   });
   const [balanceQuery, balanceParams] = utils.parseBalanceQueryParam(req.query, 'ab.balance');
@@ -121,15 +121,17 @@ const getBalances = async (req, res) => {
       return;
     }
 
-    [sqlQuery, tsParams] = await getBalancesQuery(
+    [sqlQuery, sqlParams] = await getBalancesQuery(
       accountQuery,
+      accountParams,
       balanceQuery,
+      balanceParams,
       accountIdsQuery,
       limitQuery,
       order,
       tsQueryResult
     );
-    sqlParams = utils.mergeParams(tsParams, accountParams, balanceParams, params);
+    utils.mergeParams(sqlParams, params);
   } else {
     // use current balance from entity table when there's no timestamp query filter
     const conditions = [accountQuery, pubKeyQuery, balanceQuery].filter(Boolean).join(' and ');
@@ -196,25 +198,107 @@ const getAccountBalanceTimestampRange = async (tsQuery, tsParams) => {
   return {lower, upper};
 };
 
-const getBalancesQuery = async (accountQuery, balanceQuery, accountIdsQuery, limitQuery, order, tsQueryResult) => {
-  const tokenBalanceSubQuery = getTokenBalanceSubQuery(order, tsQueryResult.query);
-  const whereClause = `
-      where ${[tsQueryResult.query, accountQuery, accountIdsQuery, balanceQuery].filter(Boolean).join(' and ')}`;
+// Lower bound of the partial index on account_balance(balance) where balance >= 1e14
+const SELECTIVE_BALANCE_THRESHOLD = 1e14;
+
+const isSelectiveBalanceFilter = (balanceQuery, balanceParams) =>
+  /^ab\.balance\s*(>=|>|=)\s*\?$/.test(balanceQuery) && Number(balanceParams[0]) >= SELECTIVE_BALANCE_THRESHOLD;
+
+const getBalancesQuery = async (
+  accountQuery,
+  accountParams,
+  balanceQuery,
+  balanceParams,
+  accountIdsQuery,
+  limitQuery,
+  order,
+  tsQueryResult
+) => {
   const {lower, upper} = tsQueryResult.timestampRange;
-  // The first upper is for the consensus_timestamp in the select fields, also double the lower and the upper since
-  // they are used twice, in the token balance subquery and in the where clause of the main query
-  const tsParams = [upper, lower, upper, lower, upper];
-  const sqlQuery = `
+  const whereClause = [tsQueryResult.query, accountQuery, accountIdsQuery, balanceQuery].filter(Boolean).join(' and ');
+
+  if (!balanceQuery) {
+    // The first upper is for the consensus_timestamp in the select fields, also double the lower and the upper since
+    // they are used twice, in the token balance subquery and in the where clause of the main query
+    const sqlQuery = `
       select distinct on (account_id)
         ab.account_id,
         ab.balance,
         ?::bigint as consensus_timestamp,
-        (${tokenBalanceSubQuery}) as token_balances
+        (${getTokenBalanceSubQuery(order, tsQueryResult.query)}) as token_balances
       from account_balance ab
-      ${whereClause}
+      where ${whereClause}
       order by ab.account_id ${order}, ab.consensus_timestamp desc
       ${limitQuery}`;
-  return [sqlQuery, tsParams];
+    return [sqlQuery, [upper, lower, upper, lower, upper, ...accountParams]];
+  }
+
+  const newerRowCheck = `
+        and not exists (
+          select 1
+          from account_balance n
+          where n.account_id = ab.account_id
+            and n.consensus_timestamp >= ?
+            and n.consensus_timestamp > ab.consensus_timestamp
+            and n.consensus_timestamp <= ?
+        )`;
+
+  // The balance filter applies to an account's latest balance at the snapshot, so a matching row is only kept when no
+  // newer row exists for the account in the range.
+  if (isSelectiveBalanceFilter(balanceQuery, balanceParams)) {
+    // Few accounts match, so collect them first without an ordering requirement, letting the planner use the partial
+    // balance index, then order and limit only the candidates
+    const sqlQuery = `
+      with candidates as materialized (
+        select ab.account_id, ab.balance
+        from account_balance ab
+        where ${whereClause}${newerRowCheck}
+      )
+      select
+        ab.account_id,
+        ab.balance,
+        ?::bigint as consensus_timestamp,
+        (${getTokenBalanceSubQuery(order, tsQueryResult.query)}) as token_balances
+      from candidates ab
+      order by ab.account_id ${order}
+      ${limitQuery}`;
+    const sqlParams = [
+      lower, // where clause
+      upper,
+      ...accountParams,
+      ...balanceParams,
+      lower, // newer row check
+      upper,
+      upper, // consensus_timestamp in the select fields
+      lower, // token balance subquery
+      upper,
+    ];
+    return [sqlQuery, sqlParams];
+  }
+
+  // Scan in account_id order so the query can stop as soon as the limit is reached
+  const sqlQuery = `
+      select
+        ab.account_id,
+        ab.balance,
+        ?::bigint as consensus_timestamp,
+        (${getTokenBalanceSubQuery(order, tsQueryResult.query)}) as token_balances
+      from account_balance ab
+      where ${whereClause}${newerRowCheck}
+      order by ab.account_id ${order}
+      ${limitQuery}`;
+  const sqlParams = [
+    upper, // consensus_timestamp in the select fields
+    lower, // token balance subquery
+    upper,
+    lower, // where clause
+    upper,
+    ...accountParams,
+    ...balanceParams,
+    lower, // newer row check
+    upper,
+  ];
+  return [sqlQuery, sqlParams];
 };
 
 /**

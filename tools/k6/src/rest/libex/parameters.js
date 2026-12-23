@@ -27,6 +27,12 @@ const baseUrl = __ENV.BASE_URL;
 const baseUrlPrefix = __ENV.BASE_URL_PREFIX;
 
 setEnvDefault('DEFAULT_BALANCE_TIMESTAMP', Date.now() / 1000);
+// Tinybar thresholds (strings, to avoid number precision issues) for the account.balance filter scenarios
+setEnvDefault('DEFAULT_BALANCE_FILTER_LOOSE', '1000000000'); // many accounts match
+setEnvDefault('DEFAULT_BALANCE_FILTER_MID', '100000000000000'); // 1e14, a few thousand accounts match
+setEnvDefault('DEFAULT_BALANCE_FILTER_SELECTIVE', '10000000000000000'); // 1e16, ~100 accounts match
+setEnvDefault('DEFAULT_BALANCE_FILTER_VERY_SELECTIVE', '50000000000000000'); // 5e16, a handful match
+setEnvDefault('DEFAULT_BALANCE_FILTER_NO_MATCH', '9000000000000000000'); // above total supply, none match
 setEnvDefault('DEFAULT_TOKEN_BALANCE_TIMESTAMP', Date.now() / 1000);
 setEnvDefault('DEFAULT_TOKEN_TIMESTAMP', Date.now() / 1000);
 setEnvDefault('DEFAULT_START_ACCOUNT', 0);
@@ -415,6 +421,11 @@ const allHandlers = [
 const setupTestParameters = (requiredParameters) => {
   const testParameters = {
     BASE_URL_PREFIX: baseUrlPrefix,
+    DEFAULT_BALANCE_FILTER_LOOSE: __ENV['DEFAULT_BALANCE_FILTER_LOOSE'],
+    DEFAULT_BALANCE_FILTER_MID: __ENV['DEFAULT_BALANCE_FILTER_MID'],
+    DEFAULT_BALANCE_FILTER_NO_MATCH: __ENV['DEFAULT_BALANCE_FILTER_NO_MATCH'],
+    DEFAULT_BALANCE_FILTER_SELECTIVE: __ENV['DEFAULT_BALANCE_FILTER_SELECTIVE'],
+    DEFAULT_BALANCE_FILTER_VERY_SELECTIVE: __ENV['DEFAULT_BALANCE_FILTER_VERY_SELECTIVE'],
     DEFAULT_BALANCE_TIMESTAMP: __ENV['DEFAULT_BALANCE_TIMESTAMP'],
     DEFAULT_TOKEN_BALANCE_TIMESTAMP: __ENV['DEFAULT_TOKEN_BALANCE_TIMESTAMP'],
     DEFAULT_TOKEN_TIMESTAMP: __ENV['DEFAULT_TOKEN_TIMESTAMP'],
