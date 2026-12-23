@@ -55,16 +55,44 @@ gateway:
           name: "{{ include \"hedera-mirror-web3.fullname\" $ }}"
           port: 80
       matches:
-        - path:
+        - method: OPTIONS
+          path:
             type: PathPrefix
             value: /api/v1/contracts/call
-        - path:
+        - method: POST
+          path:
+            type: PathPrefix
+            value: /api/v1/contracts/call
+        - method: GET
+          path:
             type: RegularExpression
             value: '/api/v1/contracts/results/((0x)?[A-Fa-f0-9]{64}|\d+\.\d+\.\d+-\d+-\d+)/opcodes'
-        - path:
+        - method: HEAD
+          path:
+            type: RegularExpression
+            value: '/api/v1/contracts/results/((0x)?[A-Fa-f0-9]{64}|\d+\.\d+\.\d+-\d+-\d+)/opcodes'
+        - method: OPTIONS
+          path:
+            type: RegularExpression
+            value: '/api/v1/contracts/results/((0x)?[A-Fa-f0-9]{64}|\d+\.\d+\.\d+-\d+-\d+)/opcodes'
+        - method: GET
+          path:
             type: RegularExpression
             value: '/api/v1/contracts/results/((0x)?[A-Fa-f0-9]{64}|\d+\.\d+\.\d+-\d+-\d+)/prestate'
-        - path:
+        - method: HEAD
+          path:
+            type: RegularExpression
+            value: '/api/v1/contracts/results/((0x)?[A-Fa-f0-9]{64}|\d+\.\d+\.\d+-\d+-\d+)/prestate'
+        - method: OPTIONS
+          path:
+            type: RegularExpression
+            value: '/api/v1/contracts/results/((0x)?[A-Fa-f0-9]{64}|\d+\.\d+\.\d+-\d+-\d+)/prestate'
+        - method: OPTIONS
+          path:
+            type: PathPrefix
+            value: /api/v1/contracts/simulate
+        - method: POST
+          path:
             type: PathPrefix
             value: /api/v1/contracts/simulate
   target:
