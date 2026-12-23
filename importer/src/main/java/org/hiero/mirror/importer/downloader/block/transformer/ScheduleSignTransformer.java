@@ -2,8 +2,7 @@
 
 package org.hiero.mirror.importer.downloader.block.transformer;
 
-import com.hedera.hapi.block.stream.output.protoc.TransactionOutput;
-import com.hedera.hapi.block.stream.output.protoc.TransactionOutput.TransactionCase;
+import com.hedera.hapi.block.stream.output.protoc.SignScheduleOutput;
 import jakarta.inject.Named;
 import org.hiero.mirror.common.domain.transaction.TransactionType;
 
@@ -11,28 +10,26 @@ import org.hiero.mirror.common.domain.transaction.TransactionType;
 final class ScheduleSignTransformer extends AbstractBlockTransactionTransformer {
 
     @Override
-    protected void doTransform(BlockTransactionTransformation blockTransactionTransformation) {
+    public TransactionType getType() {
+        return TransactionType.SCHEDULESIGN;
+    }
+
+    @Override
+    protected void doTransform(final BlockTransactionTransformation blockTransactionTransformation) {
         var blockTransaction = blockTransactionTransformation.blockTransaction();
         if (!blockTransaction.isSuccessful()) {
             return;
         }
 
-        blockTransaction
-                .getTransactionOutput(TransactionCase.SIGN_SCHEDULE)
-                .map(TransactionOutput::getSignSchedule)
-                .ifPresent(signSchedule -> {
-                    if (signSchedule.hasScheduledTransactionId()) {
-                        blockTransactionTransformation
-                                .recordItemBuilder()
-                                .transactionRecordBuilder()
-                                .getReceiptBuilder()
-                                .setScheduledTransactionID(signSchedule.getScheduledTransactionId());
-                    }
-                });
-    }
+        final var signScheduleOutput = blockTransaction.getTransactionOutput(SignScheduleOutput.class);
+        if (signScheduleOutput == null || !signScheduleOutput.hasScheduledTransactionId()) {
+            return;
+        }
 
-    @Override
-    public TransactionType getType() {
-        return TransactionType.SCHEDULESIGN;
+        blockTransactionTransformation
+                .recordItemBuilder()
+                .transactionRecordBuilder()
+                .getReceiptBuilder()
+                .setScheduledTransactionID(signScheduleOutput.getScheduledTransactionId());
     }
 }

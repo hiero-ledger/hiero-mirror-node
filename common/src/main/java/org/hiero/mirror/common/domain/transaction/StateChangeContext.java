@@ -3,7 +3,6 @@
 package org.hiero.mirror.common.domain.transaction;
 
 import static org.hiero.mirror.common.domain.transaction.StateFields.ACCOUNT_ETHEREUM_NONCE;
-import static org.hiero.mirror.common.domain.transaction.StateFields.ACCOUNT_PENDING_AIRDROP_VALUE;
 import static org.hiero.mirror.common.domain.transaction.StateFields.BYTECODE_CODE;
 import static org.hiero.mirror.common.domain.transaction.StateFields.SLOT_VALUE_VALUE;
 import static org.hiero.mirror.common.domain.transaction.StateFields.TOKEN_TOTAL_SUPPLY;
@@ -27,7 +26,6 @@ import com.hederahashgraph.api.proto.java.ClprMessageKey;
 import com.hederahashgraph.api.proto.java.ClprMessageValue;
 import com.hederahashgraph.api.proto.java.ContractID;
 import com.hederahashgraph.api.proto.java.FileID;
-import com.hederahashgraph.api.proto.java.PendingAirdropId;
 import com.hederahashgraph.api.proto.java.SlotKey;
 import com.hederahashgraph.api.proto.java.TokenID;
 import com.hederahashgraph.api.proto.java.TopicID;
@@ -72,7 +70,6 @@ public final class StateChangeContext {
     private final List<ClprMessageEntry> clprMessages = new ArrayList<>();
     private final List<Long> nodeIds = new ArrayList<>();
     private final List<FileID> fileIds = new ArrayList<>();
-    private final Map<PendingAirdropId, Long> pendingFungibleAirdrops = new HashMap<>();
     private final List<Long> registeredNodeIds = new ArrayList<>();
     private final List<TokenID> tokenIds = new ArrayList<>();
     private final Map<TokenID, Long> tokenTotalSupplies = new HashMap<>();
@@ -105,8 +102,6 @@ public final class StateChangeContext {
                         case StateIdentifier.STATE_ID_FILES_VALUE ->
                             fileIds.add(mapUpdate.getKey().getFileIdKey());
                         case StateIdentifier.STATE_ID_NODES_VALUE -> processNodeStateChange(mapUpdate);
-                        case StateIdentifier.STATE_ID_PENDING_AIRDROPS_VALUE ->
-                            processPendingAirdropStateChange(mapUpdate);
                         case StateIdentifier.STATE_ID_REGISTERED_NODES_VALUE -> processRegisteredNodeChange(mapUpdate);
                         case StateIdentifier.STATE_ID_STORAGE_VALUE -> processContractStorageChange(mapUpdate);
                         case StateIdentifier.STATE_ID_TOKENS_VALUE -> processTokenStateChange(mapUpdate);
@@ -298,22 +293,6 @@ public final class StateChangeContext {
     }
 
     /**
-     * Get the current amount of a pending fungible airdrop and track its renaming amount.
-     *
-     * @param pendingAirdropId - The pending fungible airdrop id
-     * @param change           - The amount of change to track
-     * @return The pending airdrop's amount, or null if it's not in state
-     */
-    public @Nullable Long trackPendingFungibleAirdrop(final PendingAirdropId pendingAirdropId, final long change) {
-        final var amount = pendingFungibleAirdrops.remove(pendingAirdropId);
-        if (amount != null && change < amount) {
-            pendingFungibleAirdrops.put(pendingAirdropId, amount - change);
-        }
-
-        return amount;
-    }
-
-    /**
      * Get the current token total supply and track its change.
      *
      * @param tokenId - The token id
@@ -477,16 +456,6 @@ public final class StateChangeContext {
         }
 
         nodeIds.add(mapUpdate.getKey().getEntityNumberKey().getValue());
-    }
-
-    private void processPendingAirdropStateChange(MapUpdateChange mapUpdate) {
-        final var pendingAirdropId = mapUpdate.getKey().getPendingAirdropIdKey();
-        final var pendingAirdrop = mapUpdate.getValue().getAccountPendingAirdropValue();
-        if (pendingAirdropId.hasFungibleTokenType()
-                && ACCOUNT_PENDING_AIRDROP_VALUE.isPresent(mapUpdate, pendingAirdrop)) {
-            pendingFungibleAirdrops.put(
-                    pendingAirdropId, pendingAirdrop.getPendingAirdropValue().getAmount());
-        }
     }
 
     private void processRegisteredNodeChange(final MapUpdateChange mapUpdate) {

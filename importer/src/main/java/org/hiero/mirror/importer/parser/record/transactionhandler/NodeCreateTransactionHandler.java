@@ -10,6 +10,7 @@ import org.hiero.mirror.common.domain.transaction.RecordItem;
 import org.hiero.mirror.common.domain.transaction.TransactionType;
 import org.hiero.mirror.importer.domain.EntityIdService;
 import org.hiero.mirror.importer.parser.record.entity.EntityListener;
+import org.hiero.mirror.importer.util.Utility;
 
 @Named
 class NodeCreateTransactionHandler extends AbstractNodeTransactionHandler {
@@ -36,8 +37,15 @@ class NodeCreateTransactionHandler extends AbstractNodeTransactionHandler {
             return null;
         }
 
+        final long consensusTimestamp = recordItem.getConsensusTimestamp();
+        final long nodeId = recordItem.getTransactionRecord().getReceipt().getNodeId();
+        if (nodeId < 0) {
+            Utility.handleRecoverableError(
+                    "Invalid node id {} from NodeCreateTransaction receipt at {}", nodeId, consensusTimestamp);
+            return null;
+        }
+
         var nodeCreate = recordItem.getTransactionBody().getNodeCreate();
-        long consensusTimestamp = recordItem.getConsensusTimestamp();
         var grpcProxyEndpoint = nodeCreate.hasGrpcProxyEndpoint()
                 ? toServiceEndpoint(consensusTimestamp, nodeCreate.getGrpcProxyEndpoint())
                 : null;
@@ -52,7 +60,7 @@ class NodeCreateTransactionHandler extends AbstractNodeTransactionHandler {
                 .declineReward(nodeCreate.getDeclineReward())
                 .deleted(false)
                 .grpcProxyEndpoint(grpcProxyEndpoint)
-                .nodeId(recordItem.getTransactionRecord().getReceipt().getNodeId())
+                .nodeId(nodeId)
                 .timestampRange(Range.atLeast(consensusTimestamp))
                 .build();
     }

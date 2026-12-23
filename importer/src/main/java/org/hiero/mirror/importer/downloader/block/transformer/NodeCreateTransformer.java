@@ -2,8 +2,6 @@
 
 package org.hiero.mirror.importer.downloader.block.transformer;
 
-import static java.util.Objects.requireNonNull;
-
 import jakarta.inject.Named;
 import org.hiero.mirror.common.domain.transaction.TransactionType;
 
@@ -11,22 +9,23 @@ import org.hiero.mirror.common.domain.transaction.TransactionType;
 final class NodeCreateTransformer extends AbstractBlockTransactionTransformer {
 
     @Override
-    protected void doTransform(BlockTransactionTransformation blockTransactionTransformation) {
+    public TransactionType getType() {
+        return TransactionType.NODECREATE;
+    }
+
+    @Override
+    protected void doTransform(final BlockTransactionTransformation blockTransactionTransformation) {
         var blockTransaction = blockTransactionTransformation.blockTransaction();
         if (!blockTransaction.isSuccessful()) {
             return;
         }
 
-        var receiptBuilder = blockTransactionTransformation
+        final var newNodeId = blockTransaction.getStateChangeContext().getNewNodeId();
+        blockTransactionTransformation
                 .recordItemBuilder()
                 .transactionRecordBuilder()
-                .getReceiptBuilder();
-        receiptBuilder.setNodeId(requireNonNull(
-                blockTransaction.getStateChangeContext().getNewNodeId(), "No new node id in state changes"));
-    }
-
-    @Override
-    public TransactionType getType() {
-        return TransactionType.NODECREATE;
+                .getReceiptBuilder()
+                // Fallback to an invalid node id
+                .setNodeId(newNodeId != null ? newNodeId : -1);
     }
 }

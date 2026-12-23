@@ -87,15 +87,21 @@ final class TokenCreateTransactionHandler extends AbstractEntityCrudTransactionH
 
     @Override
     @SuppressWarnings("java:S3776")
-    protected void doUpdateTransaction(Transaction transaction, RecordItem recordItem) {
+    protected void doUpdateTransaction(final Transaction transaction, final RecordItem recordItem) {
         if (!entityProperties.getPersist().isTokens() || !recordItem.isSuccessful()) {
             return;
         }
 
-        final var transactionBody = recordItem.getTransactionBody().getTokenCreation();
         final long consensusTimestamp = transaction.getConsensusTimestamp();
-        final boolean freezeDefault = transactionBody.getFreezeDefault();
         final var tokenId = transaction.getEntityId();
+        if (EntityId.isEmpty(tokenId)) {
+            Utility.handleRecoverableError(
+                    "Missing token id in TokenCreateTransaction receipt at {}", consensusTimestamp);
+            return;
+        }
+
+        final var transactionBody = recordItem.getTransactionBody().getTokenCreation();
+        final boolean freezeDefault = transactionBody.getFreezeDefault();
         var treasury = EntityId.tryOf(transactionBody.getTreasury());
         treasury = EntityId.isEmpty(treasury) ? EntityId.ZERO : treasury;
 

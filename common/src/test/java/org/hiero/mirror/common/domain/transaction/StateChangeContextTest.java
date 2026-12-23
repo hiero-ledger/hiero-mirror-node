@@ -14,7 +14,6 @@ import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_I
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_FILES_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_NFTS_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_NODES_VALUE;
-import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_PENDING_AIRDROPS_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_REGISTERED_NODES_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_ROSTER_STATE_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_TOKENS_VALUE;
@@ -51,7 +50,6 @@ import com.hedera.hapi.node.state.hooks.legacy.EvmHookSlotKey;
 import com.hedera.hapi.platform.state.legacy.NodeId;
 import com.hederahashgraph.api.proto.java.Account;
 import com.hederahashgraph.api.proto.java.AccountID;
-import com.hederahashgraph.api.proto.java.AccountPendingAirdrop;
 import com.hederahashgraph.api.proto.java.Bytecode;
 import com.hederahashgraph.api.proto.java.ClprChannel;
 import com.hederahashgraph.api.proto.java.ClprConnector;
@@ -67,10 +65,7 @@ import com.hederahashgraph.api.proto.java.ClprMessageValue;
 import com.hederahashgraph.api.proto.java.ContractID;
 import com.hederahashgraph.api.proto.java.File;
 import com.hederahashgraph.api.proto.java.HookId;
-import com.hederahashgraph.api.proto.java.NftID;
 import com.hederahashgraph.api.proto.java.Node;
-import com.hederahashgraph.api.proto.java.PendingAirdropId;
-import com.hederahashgraph.api.proto.java.PendingAirdropValue;
 import com.hederahashgraph.api.proto.java.RegisteredNode;
 import com.hederahashgraph.api.proto.java.Token;
 import com.hederahashgraph.api.proto.java.TokenID;
@@ -582,8 +577,6 @@ final class StateChangeContextTest {
         assertThat(EMPTY_CONTEXT.getNewTokenId()).isNull();
         assertThat(EMPTY_CONTEXT.getNewTopicId()).isNull();
         assertThat(EMPTY_CONTEXT.getTopicMessage(getTopicId())).isNull();
-        assertThat(EMPTY_CONTEXT.trackPendingFungibleAirdrop(getPendingAirdropId(), 10))
-                .isNull();
         assertThat(EMPTY_CONTEXT.trackTokenTotalSupply(getTokenId(), 10)).isNull();
     }
 
@@ -648,48 +641,6 @@ final class StateChangeContextTest {
 
         // then
         assertThat(actual).containsExactly(3L, 2L, null);
-    }
-
-    @Test
-    void pendingFungibleAirdrop() {
-        // given
-        var pendingAirdropId = getPendingAirdropId();
-        var nftPendingAirdropId = getPendingAirdropId().toBuilder()
-                .clearFungibleTokenType()
-                .setNonFungibleToken(NftID.newBuilder().setTokenID(getTokenId()).setSerialNumber(1))
-                .build();
-        var stateChanges = StateChanges.newBuilder()
-                .addStateChanges(StateChange.newBuilder()
-                        .setStateId(STATE_ID_PENDING_AIRDROPS_VALUE)
-                        .setMapUpdate(MapUpdateChange.newBuilder()
-                                .setKey(MapChangeKey.newBuilder().setPendingAirdropIdKey(pendingAirdropId))
-                                .setValue(MapChangeValue.newBuilder()
-                                        .setAccountPendingAirdropValue(AccountPendingAirdrop.newBuilder()
-                                                .setPendingAirdropValue(PendingAirdropValue.newBuilder()
-                                                        .setAmount(3000L))))))
-                .addStateChanges(StateChange.newBuilder()
-                        .setStateId(STATE_ID_PENDING_AIRDROPS_VALUE)
-                        .setMapUpdate(MapUpdateChange.newBuilder()
-                                .setKey(MapChangeKey.newBuilder().setPendingAirdropIdKey(nftPendingAirdropId))
-                                .setValue(MapChangeValue.newBuilder())))
-                .build();
-
-        // when
-        var context = new StateChangeContext(List.of(stateChanges));
-        // fungible airdrop amount is tracked in reverse timestamp order, for T1 < T2 < T3
-        // - at T3, airdropped an additional 1000 and the accumulated amount is 3000
-        // - at T2, airdropped 2000 and the amount should be 2000
-        // - at T1, airdropped 500, however there is no record in state (likely it's cancelled between T1 and T2),
-        //   so should get an empty optional
-        var actual = Arrays.asList(
-                context.trackPendingFungibleAirdrop(pendingAirdropId, 1000L),
-                context.trackPendingFungibleAirdrop(pendingAirdropId, 2000L),
-                context.trackPendingFungibleAirdrop(pendingAirdropId, 500L));
-
-        // then
-        assertThat(actual).containsExactly(3000L, 2000L, null);
-        assertThat(context.trackPendingFungibleAirdrop(getPendingAirdropId(), 200L))
-                .isNull();
     }
 
     @Test
@@ -830,28 +781,6 @@ final class StateChangeContextTest {
         assertThat(context.getContractBytecode(contractId)).isNull();
     }
 
-    @Test
-    void partialPendingFungibleAirdrop() {
-        // given
-        final var pendingAirdropId = getPendingAirdropId();
-        final var stateChanges = StateChanges.newBuilder()
-                .addStateChanges(StateChange.newBuilder()
-                        .setStateId(STATE_ID_PENDING_AIRDROPS_VALUE)
-                        .setMapUpdate(MapUpdateChange.newBuilder()
-                                .setKey(MapChangeKey.newBuilder().setPendingAirdropIdKey(pendingAirdropId))
-                                .setValue(MapChangeValue.newBuilder()
-                                        .setAccountPendingAirdropValue(AccountPendingAirdrop.newBuilder()
-                                                .setNextAirdrop(getPendingAirdropId())))
-                                .setPartial(true)))
-                .build();
-
-        // when
-        final var context = new StateChangeContext(List.of(stateChanges));
-
-        // then
-        assertThat(context.trackPendingFungibleAirdrop(pendingAirdropId, 100L)).isNull();
-    }
-
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void partialStorage(final boolean hook) {
@@ -970,14 +899,6 @@ final class StateChangeContextTest {
 
     private ByteString evmAddress() {
         return DomainUtils.fromBytes(CommonUtils.nextBytes(20));
-    }
-
-    private PendingAirdropId getPendingAirdropId() {
-        return PendingAirdropId.newBuilder()
-                .setReceiverId(getAccountId())
-                .setSenderId(getAccountId())
-                .setFungibleTokenType(getTokenId())
-                .build();
     }
 
     // The account value omits the account id, as in a partial update, so it must be read from the key

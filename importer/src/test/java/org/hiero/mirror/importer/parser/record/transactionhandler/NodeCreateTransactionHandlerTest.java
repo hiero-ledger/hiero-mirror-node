@@ -3,6 +3,8 @@
 package org.hiero.mirror.importer.parser.record.transactionhandler;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -71,6 +73,20 @@ class NodeCreateTransactionHandlerTest extends AbstractTransactionHandlerTest {
                                 new ServiceEndpoint(endpoint.getDomainName(), "", endpoint.getPort()),
                                 Node::getGrpcProxyEndpoint)
                         .returns(false, Node::isDeleted)));
+    }
+
+    @Test
+    void nodeCreateInvalidNodeId() {
+        // given
+        var recordItem =
+                recordItemBuilder.nodeCreate().receipt(r -> r.setNodeId(-1L)).build();
+        var transaction = domainBuilder.transaction().get();
+
+        // when
+        transactionHandler.updateTransaction(transaction, recordItem);
+
+        // then
+        verify(entityListener, never()).onNode(any());
     }
 
     @Test

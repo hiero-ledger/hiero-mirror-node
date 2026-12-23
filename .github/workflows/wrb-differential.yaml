@@ -27,15 +27,7 @@ jobs:
     runs-on: hiero-mirror-node-linux-large
     timeout-minutes: 50
     env:
-      BLOCK_NODE_VERSION: v0.48.0
       BLOCK_STREAM_STREAM_MODE: RECORDS
-      CONSENSUS_NODE_VERSION: v0.80.0-rc.6
-      HELM_RELEASE_NAME: mirror-1
-      SOLO_CLUSTER_NAME: test
-      SOLO_NAMESPACE: mirror
-      SOLO_CLUSTER_SETUP_NAMESPACE: solo
-      SOLO_DEPLOYMENT: solo-deployment
-      SOLO_VERSION: v0.101.0
     if: github.event_name == 'push' || github.event_name == 'schedule' || github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       pull-requests: read
@@ -47,6 +39,9 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set environment
+        run: grep -Ev '^(#|$)' .github/workflows/resources/solo.env >> "$GITHUB_ENV"
 
       - name: Setup Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

@@ -3,6 +3,7 @@
 package org.hiero.mirror.common.domain.transaction;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hiero.mirror.common.domain.transaction.StateChangeContext.EMPTY_CONTEXT;
 import static org.hiero.mirror.common.domain.transaction.StateChangeTestUtils.bytes;
 import static org.hiero.mirror.common.domain.transaction.StateChangeTestUtils.contractStorageMapDeleteChange;
@@ -17,15 +18,22 @@ import com.google.common.primitives.Bytes;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.BytesValue;
 import com.hedera.hapi.block.stream.output.protoc.CallContractOutput;
+import com.hedera.hapi.block.stream.output.protoc.CreateAccountOutput;
+import com.hedera.hapi.block.stream.output.protoc.CreateContractOutput;
+import com.hedera.hapi.block.stream.output.protoc.CreateScheduleOutput;
+import com.hedera.hapi.block.stream.output.protoc.EthereumOutput;
 import com.hedera.hapi.block.stream.output.protoc.MapChangeKey;
 import com.hedera.hapi.block.stream.output.protoc.MapChangeValue;
 import com.hedera.hapi.block.stream.output.protoc.MapUpdateChange;
+import com.hedera.hapi.block.stream.output.protoc.SignScheduleOutput;
 import com.hedera.hapi.block.stream.output.protoc.StateChange;
 import com.hedera.hapi.block.stream.output.protoc.StateChanges;
 import com.hedera.hapi.block.stream.output.protoc.StateIdentifier;
+import com.hedera.hapi.block.stream.output.protoc.TokenAirdropOutput;
 import com.hedera.hapi.block.stream.output.protoc.TransactionOutput;
 import com.hedera.hapi.block.stream.output.protoc.TransactionOutput.TransactionCase;
 import com.hedera.hapi.block.stream.output.protoc.TransactionResult;
+import com.hedera.hapi.block.stream.output.protoc.UtilPrngOutput;
 import com.hedera.hapi.block.stream.trace.protoc.ContractSlotUsage;
 import com.hedera.hapi.block.stream.trace.protoc.EvmTraceData;
 import com.hedera.hapi.block.stream.trace.protoc.SlotRead;
@@ -451,22 +459,87 @@ final class BlockTransactionTest {
     @Test
     void getTransactionOutput() {
         // given
-        var callContractOutput = TransactionOutput.newBuilder()
-                .setContractCall(CallContractOutput.getDefaultInstance())
-                .build();
+        var callContractOutput = CallContractOutput.getDefaultInstance();
         var blockTransaction = defaultBuilder()
                 .transactionResult(TransactionResult.newBuilder()
                         .setStatus(ResponseCodeEnum.SUCCESS)
                         .setConsensusTimestamp(Timestamp.newBuilder().setSeconds(12345L))
                         .build())
-                .transactionOutputs(Map.of(TransactionCase.CONTRACT_CALL, callContractOutput))
+                .transactionOutputs(Map.of(
+                        TransactionCase.CONTRACT_CALL,
+                        TransactionOutput.newBuilder()
+                                .setContractCall(callContractOutput)
+                                .build()))
                 .build();
 
         // when, then
-        assertThat(blockTransaction.getTransactionOutput(TransactionCase.CONTRACT_CALL))
-                .contains(callContractOutput);
-        assertThat(blockTransaction.getTransactionOutput(TransactionCase.CONTRACT_CREATE))
-                .isEmpty();
+        assertThat(blockTransaction.getTransactionOutput(CallContractOutput.class))
+                .isEqualTo(callContractOutput);
+        assertThat(blockTransaction.getTransactionOutput(CreateContractOutput.class))
+                .isNull();
+        assertThatThrownBy(() -> blockTransaction.getTransactionOutput(StateChanges.class))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void getTransactionOutputReturnsEveryRegisteredType() {
+        // given
+        var outputs = Map.of(
+                TransactionCase.ACCOUNT_CREATE,
+                TransactionOutput.newBuilder()
+                        .setAccountCreate(CreateAccountOutput.getDefaultInstance())
+                        .build(),
+                TransactionCase.CONTRACT_CALL,
+                TransactionOutput.newBuilder()
+                        .setContractCall(CallContractOutput.getDefaultInstance())
+                        .build(),
+                TransactionCase.CONTRACT_CREATE,
+                TransactionOutput.newBuilder()
+                        .setContractCreate(CreateContractOutput.getDefaultInstance())
+                        .build(),
+                TransactionCase.CREATE_SCHEDULE,
+                TransactionOutput.newBuilder()
+                        .setCreateSchedule(CreateScheduleOutput.getDefaultInstance())
+                        .build(),
+                TransactionCase.ETHEREUM_CALL,
+                TransactionOutput.newBuilder()
+                        .setEthereumCall(EthereumOutput.getDefaultInstance())
+                        .build(),
+                TransactionCase.SIGN_SCHEDULE,
+                TransactionOutput.newBuilder()
+                        .setSignSchedule(SignScheduleOutput.getDefaultInstance())
+                        .build(),
+                TransactionCase.TOKEN_AIRDROP,
+                TransactionOutput.newBuilder()
+                        .setTokenAirdrop(TokenAirdropOutput.getDefaultInstance())
+                        .build(),
+                TransactionCase.UTIL_PRNG,
+                TransactionOutput.newBuilder()
+                        .setUtilPrng(UtilPrngOutput.getDefaultInstance())
+                        .build());
+        var blockTransaction = defaultBuilder()
+                .transactionResult(TransactionResult.newBuilder()
+                        .setStatus(ResponseCodeEnum.SUCCESS)
+                        .setConsensusTimestamp(Timestamp.newBuilder().setSeconds(12345L))
+                        .build())
+                .transactionOutputs(outputs)
+                .build();
+
+        // when, then
+        assertThat(blockTransaction.getTransactionOutput(CreateAccountOutput.class))
+                .isNotNull();
+        assertThat(blockTransaction.getTransactionOutput(CallContractOutput.class))
+                .isNotNull();
+        assertThat(blockTransaction.getTransactionOutput(CreateContractOutput.class))
+                .isNotNull();
+        assertThat(blockTransaction.getTransactionOutput(CreateScheduleOutput.class))
+                .isNotNull();
+        assertThat(blockTransaction.getTransactionOutput(EthereumOutput.class)).isNotNull();
+        assertThat(blockTransaction.getTransactionOutput(SignScheduleOutput.class))
+                .isNotNull();
+        assertThat(blockTransaction.getTransactionOutput(TokenAirdropOutput.class))
+                .isNotNull();
+        assertThat(blockTransaction.getTransactionOutput(UtilPrngOutput.class)).isNotNull();
     }
 
     @Test

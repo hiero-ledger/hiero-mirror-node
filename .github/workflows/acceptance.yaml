@@ -10,6 +10,9 @@ on:
     paths:
       - ".github/actions/run-e2e/**"
       - ".github/workflows/acceptance.yaml"
+      - ".github/workflows/resources/mirror-block-node.yaml"
+      - ".github/workflows/resources/mirror.yaml"
+      - ".github/workflows/resources/solo.env"
       - "grpc/Dockerfile"
       - "importer/Dockerfile"
       - "monitor/Dockerfile"
