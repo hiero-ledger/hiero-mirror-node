@@ -30,31 +30,4 @@ public enum ApiEndpointName {
     public static ApiEndpointName fromPath(String path) {
         return PATHS.getOrDefault(path, null);
     }
-
-    public static ApiEndpointName fromUri(final String uri) {
-        if (uri == null) {
-            return null;
-        }
-        for (final var endpoint : values()) {
-            if (endpoint.matches(uri)) {
-                return endpoint;
-            }
-        }
-        return null;
-    }
-
-    private boolean matches(final String uri) {
-        if (path == null) {
-            return false;
-        }
-
-        final int variable = path.indexOf('{');
-        if (variable < 0) {
-            return path.equals(uri);
-        }
-
-        final var prefix = path.substring(0, variable);
-        final var suffix = path.substring(path.indexOf('}', variable) + 1);
-        return uri.startsWith(prefix) && uri.endsWith(suffix) && uri.length() > prefix.length() + suffix.length();
-    }
 }

@@ -9,6 +9,7 @@ import static org.hiero.mirror.web3.ApiEndpointName.OPCODES;
 import static org.hiero.mirror.web3.ApiEndpointName.PRESTATE;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.springframework.web.servlet.HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE;
 
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.servlet.ServletOutputStream;
@@ -201,6 +202,26 @@ final class ResponseDeadlineFilterTest {
                 "/api/v1/contracts/results/0.0.2-1/opcodes;a=b",
                 "/api/v1/contracts/results/0.0.2-1/%6Fpcodes",
             })
+    void appliesTheDeadlineAfterTheHandlerMappingSetsTheEndpoint() throws Exception {
+        final var request = new MockHttpServletRequest();
+        request.setRequestURI("/api/v1/contracts/results/0.0.2-1/opcodes");
+
+        assertThatThrownBy(() -> filter.doFilter(request, response, (servletRequest, servletResponse) -> {
+                    servletRequest.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, OPCODES.getPath());
+                    servletResponse.getOutputStream().write(1);
+                    clock.set(Duration.ofSeconds(10).toNanos());
+                    servletResponse.getOutputStream().write(2);
+                }))
+                .isInstanceOf(ResponseDeadlineException.class)
+                .hasMessageContaining("Response time limit exceeded");
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "/api/v1/contracts/results/0.0.2-1/opcodes;a=b",
+                "/api/v1/contracts/results/0.0.2-1/%6Fpcodes",
+            })
     void abortsWritesForRequestUrisThatRouteToAnEndpoint(final String requestUri) throws Exception {
         final var request = request("/api/v1/contracts/results/0.0.2-1/opcodes");
         request.setRequestURI(requestUri);
@@ -294,6 +315,13 @@ final class ResponseDeadlineFilterTest {
         final var request = new MockHttpServletRequest();
         request.setRequestURI(path);
         request.setServletPath(path);
+        if (path.contains("/opcodes")) {
+            request.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, OPCODES.getPath());
+        } else if (path.contains("/prestate")) {
+            request.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, PRESTATE.getPath());
+        } else if (path.endsWith("/call")) {
+            request.setAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE, CALL.getPath());
+        }
         return request;
     }
 }
