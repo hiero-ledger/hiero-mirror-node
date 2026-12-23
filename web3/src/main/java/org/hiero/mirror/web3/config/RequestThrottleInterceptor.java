@@ -16,6 +16,7 @@ import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.web3.ApiEndpointName;
 import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.exception.ThrottleException;
+import org.hiero.mirror.web3.throttle.ThrottleProperties;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 @Named
@@ -25,12 +26,14 @@ final class RequestThrottleInterceptor implements HandlerInterceptor {
     private static final String REQUEST_PER_SECOND_LIMIT_EXCEEDED = "Requests per second rate limit exceeded";
 
     private final Map<ApiEndpointName, Bucket> buckets = new ConcurrentHashMap<>();
+    private final ThrottleProperties throttleProperties;
     private final Web3Properties web3Properties;
 
     @Override
     public boolean preHandle(
             final HttpServletRequest request, final HttpServletResponse response, final Object handler) {
-        if (!(request.getAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE) instanceof String requestMapping)) {
+        if (!throttleProperties.isEnabled()
+                || !(request.getAttribute(BEST_MATCHING_PATTERN_ATTRIBUTE) instanceof String requestMapping)) {
             return true;
         }
 
