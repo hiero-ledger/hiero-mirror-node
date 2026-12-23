@@ -18,6 +18,7 @@ import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mockStatic;
 
 import com.hedera.hapi.node.base.SemanticVersion;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.Map;
 import java.util.NavigableMap;
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
@@ -123,6 +125,23 @@ class EvmPropertiesTest {
         assertThat(properties.getMaxGasAllowance())
                 .isEqualTo(100_000_000_000_000L)
                 .isNotEqualTo(Long.MAX_VALUE);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"50, 5", "99, 5", "100, 1", "101, 1"})
+    void getBlockPeriodForBlock(final long blockNumber, final long expectedSeconds) {
+        properties.setBlockPeriods(new TreeMap<>(Map.of(50L, Duration.ofSeconds(5L), 100L, Duration.ofSeconds(1L))));
+
+        assertThat(properties.getBlockPeriod(blockNumber)).isEqualTo(Duration.ofSeconds(expectedSeconds));
+    }
+
+    @Test
+    void getBlockPeriodWithoutAnEntryUsesTheConfiguredOne() {
+        properties.setProperties(Map.of("blockStream.blockPeriod", "7s"));
+        assertThat(properties.getBlockPeriod(49L)).isEqualTo(Duration.ofSeconds(7L));
+
+        properties.setBlockPeriods(new TreeMap<>(Map.of(50L, Duration.ofSeconds(5L))));
+        assertThat(properties.getBlockPeriod(49L)).isEqualTo(Duration.ofSeconds(7L));
     }
 
     @Test

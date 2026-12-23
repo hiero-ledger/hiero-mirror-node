@@ -5,12 +5,15 @@ package org.hiero.mirror.web3.common;
 import static com.hedera.node.app.blocks.schemas.V0560BlockStreamSchema.BLOCK_STREAM_INFO_STATE_ID;
 import static com.hedera.node.app.records.schemas.V0490BlockRecordSchema.BLOCKS_STATE_ID;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hiero.mirror.web3.utils.ContractCallTestUtil.stateOverride;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.transaction.RecordFile;
+import org.hiero.mirror.web3.ApiEndpointName;
 import org.hiero.mirror.web3.ContextExtension;
 import org.hiero.mirror.web3.controller.OpcodesProperties;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.OpcodeContext;
@@ -18,11 +21,16 @@ import org.hiero.mirror.web3.service.model.ContractExecutionParameters;
 import org.hiero.mirror.web3.service.model.OpcodeRequest;
 import org.hiero.mirror.web3.viewmodel.BlockOverride;
 import org.hiero.mirror.web3.viewmodel.BlockType;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 @ExtendWith(ContextExtension.class)
 class ContractCallContextTest {
+
+    private static final long CONSENSUS_END = 1_786_518_658_483_854_104L;
 
     @Test
     void testGet() {
@@ -49,6 +57,19 @@ class ContractCallContextTest {
         assertThat(context.getWriteCacheState(1)).isEmpty();
         assertThat(context.getWriteCacheState(2)).isEmpty();
         assertThat(context.getReadCacheState(1)).containsEntry("read", "database");
+    }
+
+    @Test
+    void resetKeepsCommittedWrites() {
+        final var context = ContractCallContext.get();
+        context.getWriteCacheState(1).put("committed", "value");
+        context.commit();
+        context.getWriteCacheState(1).put("pending", "value");
+
+        context.reset();
+
+        assertThat(context.getWriteCacheState(1)).isEmpty();
+        assertThat(context.getReadCacheState(1)).containsOnlyKeys("committed");
     }
 
     @Test
@@ -82,6 +103,28 @@ class ContractCallContextTest {
 
         assertThat(context.getTimestamp()).isEmpty();
         assertThat(context.getTimestampForSystemFiles()).isEmpty();
+    }
+
+    // An action trace reads the timestamp it set, even at latest. Without one, a historical block falls back to the
+    // consensus end of its record file.
+    @ParameterizedTest
+    @CsvSource({"latest, 123, 123", "39156482, , " + CONSENSUS_END})
+    void testGetTimestampForActions(final String block, final @Nullable Long timestamp, final long expected) {
+        final var context = ContractCallContext.get();
+        context.setApi(ApiEndpointName.ACTIONS);
+        context.setTimestamp(Optional.ofNullable(timestamp));
+        context.setCallServiceParameters(ContractExecutionParameters.builder()
+                .block(BlockType.of(block))
+                .callData(new byte[0])
+                .gasPrice(0L)
+                .build());
+        context.setBlockSupplier(() -> RecordFile.builder()
+                .consensusEnd(CONSENSUS_END)
+                .index(39156482L)
+                .build());
+
+        assertThat(context.getTimestamp()).isEqualTo(Optional.of(expected));
+        assertThat(context.getTimestampForSystemFiles()).isEqualTo(Optional.of(expected + 1));
     }
 
     @Test
@@ -137,6 +180,26 @@ class ContractCallContextTest {
                 RecordFile.builder().consensusEnd(consensusEnd).index(39156482L).build());
 
         assertThat(context.getTimestampForSystemFiles()).isEqualTo(Optional.of(consensusEnd + 1));
+    }
+
+    @Test
+    void applyStateOverridesReplacesPreviousAndClearsWhenEmpty() {
+        final var context = ContractCallContext.get();
+        final var first = stateOverride("00000000000000000000000000000000000004e4");
+        final var second = stateOverride("00000000000000000000000000000000000004e5");
+
+        context.applyStateOverrides(List.of(first));
+        assertThat(context.getStateOverrides()).containsValue(first);
+
+        context.applyStateOverrides(List.of());
+        assertThat(context.getStateOverrides()).isNull();
+
+        context.applyStateOverrides(null);
+        assertThat(context.getStateOverrides()).isNull();
+
+        context.applyStateOverrides(List.of(first));
+        context.applyStateOverrides(List.of(second));
+        assertThat(context.getStateOverrides()).containsValue(second).doesNotContainValue(first);
     }
 
     @Test

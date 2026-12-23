@@ -17,6 +17,8 @@ import java.math.BigInteger;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicLong;
 import org.hiero.mirror.common.domain.entity.Entity;
 import org.hiero.mirror.common.util.DomainUtils;
@@ -712,6 +714,37 @@ class ContractSimulateServiceTest extends AbstractContractCallServiceTest {
         // Block 40 is 30 blocks after block 10, so it is 30 block periods later.
         assertThat(decodeUint256(results.getLast().getReturnData()).longValue())
                 .isEqualTo(time + 30 * anchorInterval());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"earliest, 12", "latest, 5"})
+    void blockTimeUsesTheBlockPeriodOfTheSelectedBlock(final String block, final long period) {
+        final long firstBlock = genesisRecordFile.getIndex();
+        final var latest = domainBuilder
+                .recordFile()
+                .customize(r -> r.index(firstBlock + 100L))
+                .persist();
+        final var selected = "latest".equals(block) ? latest : genesisRecordFile;
+        final var first = new SimulateBlockStateCall();
+        first.setStateOverrides(List.of(codeOverride(TIMESTAMP_CONTRACT, TIMESTAMP_RUNTIME_CODE)));
+        first.setCalls(List.of(timestampCall()));
+        final var second = new SimulateBlockStateCall();
+        second.setCalls(List.of(timestampCall()));
+        final var request = new SimulateRequest();
+        request.setBlock(BlockType.of(block));
+        request.setBlockStateCalls(List.of(first, second));
+
+        final var blockPeriods = evmProperties.getBlockPeriods();
+        evmProperties.setBlockPeriods(
+                new TreeMap<>(Map.of(firstBlock, Duration.ofSeconds(12L), firstBlock + 100L, Duration.ofSeconds(5L))));
+        try {
+            final long time = selected.getConsensusStart() / DomainUtils.NANOS_PER_SECOND;
+            assertThat(simulate(request).getResult())
+                    .extracting(result -> decodeUint256(result.getReturnData()).longValue())
+                    .containsExactly(time + period, time + 2 * period);
+        } finally {
+            evmProperties.setBlockPeriods(blockPeriods);
+        }
     }
 
     @ParameterizedTest

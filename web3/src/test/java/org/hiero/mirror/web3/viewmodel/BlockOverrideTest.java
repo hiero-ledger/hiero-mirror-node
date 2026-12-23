@@ -94,13 +94,73 @@ class BlockOverrideTest {
         assertThat(override.timeNanos()).isEqualTo(Long.MAX_VALUE);
     }
 
+    // A traced bundle may set any block number and time. An unset one follows the previous block as a simulated one
+    // does.
+    @ParameterizedTest
+    @CsvSource({
+        ",, 101, 1700000002",
+        "131,, 131, 1700000062",
+        "50,, 50, 1700000002",
+        "1000000,, 1000000, 1701999800",
+        ", 5, 101, 5",
+        "50, 5, 50, 5"
+    })
+    void initializeWithoutValidationAppliesTheOverrideAsGiven(
+            final Long blockNumber, final Long time, final long expectedNumber, final long expectedTime) {
+        final var override =
+                BlockOverride.builder().blockNumber(blockNumber).time(time).build();
+
+        override.initialize(ANCHOR_NUMBER, ANCHOR_NUMBER, ANCHOR_TIME, BLOCK_PERIOD, false);
+
+        assertThat(override.blockNumber()).isEqualTo(expectedNumber);
+        assertThat(override.time()).isEqualTo(expectedTime);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"9223372036854775807,, 1700000000", "100, 9223372036854775807, 1700000000", "100,, 9223372036854775807"
+    })
+    void initializeRejectsABlockNumberOrTimeThatOverflows(
+            final long previousNumber, final Long blockNumber, final long previousTime) {
+        final var override = BlockOverride.builder().blockNumber(blockNumber).build();
+
+        assertThatThrownBy(() -> override.initialize(ANCHOR_NUMBER, previousNumber, previousTime, BLOCK_PERIOD, true))
+                .isInstanceOf(InvalidParametersException.class)
+                .hasMessage("block_override.block_number or time is out of range");
+    }
+
+    // A trace takes any block number and time, so a value that would pass the largest one stays at it.
+    @ParameterizedTest
+    @CsvSource({
+        "9223372036854775807,, 1700000000, 9223372036854775807, 1700000002",
+        "100, 9223372036854775807, 1700000000, 9223372036854775807, 9223372036854775807",
+        "100,, 9223372036854775807, 101, 9223372036854775807"
+    })
+    void initializeWithoutValidationStopsAtTheLargestBlockNumberAndTime(
+            final long previousNumber,
+            final Long blockNumber,
+            final long previousTime,
+            final long expectedNumber,
+            final long expectedTime) {
+        final var override = BlockOverride.builder().blockNumber(blockNumber).build();
+
+        override.initialize(ANCHOR_NUMBER, previousNumber, previousTime, BLOCK_PERIOD, false);
+
+        assertThat(override.blockNumber()).isEqualTo(expectedNumber);
+        assertThat(override.time()).isEqualTo(expectedTime);
+    }
+
+    @Test
+    void anchorTimeIsTheSelectedBlockStartInSeconds() {
+        assertThat(BlockOverride.anchorTime(ANCHOR)).isEqualTo(ANCHOR_TIME);
+    }
+
     @Test
     void initializeFollowsTheAnchorAndThenThePreviousBlock() {
         final var first = new BlockOverride();
         final var second = new BlockOverride();
 
-        first.initialize(ANCHOR, null, BLOCK_PERIOD);
-        second.initialize(ANCHOR, first, BLOCK_PERIOD);
+        first.initialize(ANCHOR_NUMBER, ANCHOR_NUMBER, ANCHOR_TIME, BLOCK_PERIOD, true);
+        second.initialize(ANCHOR_NUMBER, ANCHOR_NUMBER + 1, ANCHOR_TIME + 2, BLOCK_PERIOD, true);
 
         assertThat(first.blockNumber()).isEqualTo(ANCHOR_NUMBER + 1);
         assertThat(first.time()).isEqualTo(ANCHOR_TIME + 2);
@@ -113,8 +173,8 @@ class BlockOverrideTest {
         final var block = new BlockOverride();
         final var afterSubSecondPeriod = new BlockOverride();
 
-        block.initialize(ANCHOR, null, Duration.ofSeconds(12L));
-        afterSubSecondPeriod.initialize(ANCHOR, null, Duration.ofMillis(500L));
+        block.initialize(ANCHOR_NUMBER, ANCHOR_NUMBER, ANCHOR_TIME, Duration.ofSeconds(12L), true);
+        afterSubSecondPeriod.initialize(ANCHOR_NUMBER, ANCHOR_NUMBER, ANCHOR_TIME, Duration.ofMillis(500L), true);
 
         assertThat(block.time()).isEqualTo(ANCHOR_TIME + 12);
         // Block times must increase, so a block is at least a second after the previous one.
@@ -123,14 +183,10 @@ class BlockOverrideTest {
 
     @Test
     void initializeAdvancesTheTimeForEveryBlockNumberItSkips() {
-        final var previous = BlockOverride.builder()
-                .blockNumber(ANCHOR_NUMBER + 1)
-                .time(ANCHOR_TIME + 100)
-                .build();
         final var override =
                 BlockOverride.builder().blockNumber(ANCHOR_NUMBER + 31).build();
 
-        override.initialize(ANCHOR, previous, BLOCK_PERIOD);
+        override.initialize(ANCHOR_NUMBER, ANCHOR_NUMBER + 1, ANCHOR_TIME + 100, BLOCK_PERIOD, true);
 
         assertThat(override.time()).isEqualTo(ANCHOR_TIME + 100 + 30 * BLOCK_PERIOD.toSeconds());
     }
@@ -148,7 +204,7 @@ class BlockOverrideTest {
                 .build();
         final var expected = override.toBuilder().build();
 
-        override.initialize(ANCHOR, null, BLOCK_PERIOD);
+        override.initialize(ANCHOR_NUMBER, ANCHOR_NUMBER, ANCHOR_TIME, BLOCK_PERIOD, true);
 
         assertThat(override).isEqualTo(expected);
     }
@@ -159,7 +215,7 @@ class BlockOverrideTest {
                 .blockNumber(ANCHOR_NUMBER + BlockOverride.MAX_BLOCK_SPAN)
                 .build();
 
-        override.initialize(ANCHOR, null, BLOCK_PERIOD);
+        override.initialize(ANCHOR_NUMBER, ANCHOR_NUMBER, ANCHOR_TIME, BLOCK_PERIOD, true);
 
         assertThat(override.blockNumber()).isEqualTo(ANCHOR_NUMBER + BlockOverride.MAX_BLOCK_SPAN);
     }
@@ -170,21 +226,30 @@ class BlockOverrideTest {
         final var override =
                 BlockOverride.builder().blockNumber(blockNumber).time(time).build();
 
-        assertThatThrownBy(() -> override.initialize(ANCHOR, null, BLOCK_PERIOD))
+        assertThatThrownBy(() -> override.initialize(ANCHOR_NUMBER, ANCHOR_NUMBER, ANCHOR_TIME, BLOCK_PERIOD, true))
                 .isInstanceOf(InvalidParametersException.class);
     }
 
     @ParameterizedTest
     @CsvSource({"109,", "110,", ",1700000100", ",1700000050"})
     void laterBlockMustIncrease(final Long blockNumber, final Long time) {
-        final var previous = BlockOverride.builder()
-                .blockNumber(ANCHOR_NUMBER + 10)
-                .time(ANCHOR_TIME + 100)
-                .build();
         final var override =
                 BlockOverride.builder().blockNumber(blockNumber).time(time).build();
 
-        assertThatThrownBy(() -> override.initialize(ANCHOR, previous, BLOCK_PERIOD))
+        assertThatThrownBy(() ->
+                        override.initialize(ANCHOR_NUMBER, ANCHOR_NUMBER + 10, ANCHOR_TIME + 100, BLOCK_PERIOD, true))
                 .isInstanceOf(InvalidParametersException.class);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"99,", "100,", ",1700000000", ",1699999999", "357,"})
+    void initializeWithoutValidationAcceptsWhatASimulatedBlockRejects(final Long blockNumber, final Long time) {
+        final var override =
+                BlockOverride.builder().blockNumber(blockNumber).time(time).build();
+
+        override.initialize(ANCHOR_NUMBER, ANCHOR_NUMBER, ANCHOR_TIME, BLOCK_PERIOD, false);
+
+        assertThat(override.blockNumber()).isNotNull();
+        assertThat(override.time()).isNotNull();
     }
 }

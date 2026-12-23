@@ -18,12 +18,14 @@ import static org.mockito.Mockito.doAnswer;
 import jakarta.annotation.Resource;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.LongConsumer;
 import lombok.SneakyThrows;
 import org.apache.tuweni.bytes.Bytes;
 import org.hiero.mirror.common.domain.balance.AccountBalance;
 import org.hiero.mirror.common.domain.entity.Entity;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.tableusage.EndpointContext;
+import org.hiero.mirror.rest.model.ActionResponse;
 import org.hiero.mirror.rest.model.Opcode;
 import org.hiero.mirror.rest.model.OpcodesResponse;
 import org.hiero.mirror.web3.common.ContractCallContext;
@@ -35,6 +37,7 @@ import org.hiero.mirror.web3.service.model.ContractDebugParameters;
 import org.hiero.mirror.web3.service.model.EvmTransactionResult;
 import org.hiero.mirror.web3.state.CommonEntityAccessor;
 import org.hiero.mirror.web3.utils.ContractFunctionProviderRecord;
+import org.hiero.mirror.web3.viewmodel.ActionTraceRequest;
 import org.hyperledger.besu.datatypes.Address;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -62,6 +65,9 @@ abstract class AbstractContractCallServiceOpcodeTracerTest extends AbstractContr
     @Resource
     protected CommonEntityAccessor commonEntityAccessor;
 
+    @Resource
+    private TransactionExecutorFactory transactionExecutorFactory;
+
     @Captor
     private ArgumentCaptor<ContractDebugParameters> paramsCaptor;
 
@@ -77,6 +83,9 @@ abstract class AbstractContractCallServiceOpcodeTracerTest extends AbstractContr
 
     @BeforeEach
     void setUpArgumentCaptors() {
+        // Executors are built asynchronously at startup. Wait for them here so the first call in a fresh context does
+        // not spend its request timeout on that.
+        ContractCallContext.run(_ -> transactionExecutorFactory.get());
         doAnswer(invocation -> {
                     final var transactionProcessingResult = (EvmTransactionResult) invocation.callRealMethod();
                     resultCaptor = transactionProcessingResult;
@@ -85,6 +94,17 @@ abstract class AbstractContractCallServiceOpcodeTracerTest extends AbstractContr
                 })
                 .when(transactionExecutionService)
                 .execute(paramsCaptor.capture(), gasCaptor.capture());
+    }
+
+    /** Traces {@code request} with the gas of all of its transactions, which the controller throttles for it. */
+    protected List<ActionResponse> processTraceCall(final ActionTraceRequest request, final LongConsumer restoreGas) {
+        long gas = 0L;
+        for (final var bundle : request.getBundles()) {
+            for (final var transaction : bundle.getTransactions()) {
+                gas += transaction.getGas();
+            }
+        }
+        return contractDebugService.processTraceCall(request, gas, restoreGas);
     }
 
     protected void verifyOpcodeTracerCall(

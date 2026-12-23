@@ -4,9 +4,11 @@ package org.hiero.mirror.web3.config;
 
 import static org.hiero.mirror.web3.viewmodel.ContractCallRequest.DATA_MAX_LENGTH;
 
+import com.fasterxml.jackson.annotation.Nulls;
 import com.hedera.node.config.data.JumboTransactionsConfig;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.springframework.boot.jackson.autoconfigure.JsonFactoryBuilderCustomizer;
+import org.springframework.boot.jackson.autoconfigure.JsonMapperBuilderCustomizer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import tools.jackson.core.StreamReadConstraints;
@@ -38,5 +40,11 @@ public class JacksonConfiguration {
                 StreamWriteConstraints.builder().maxNestingDepth(100).build();
         return builder ->
                 builder.streamReadConstraints(streamReadConstraints).streamWriteConstraints(streamWriteConstraints);
+    }
+
+    // A JSON null keeps the field's default, the same as an omitted field. Collections still reject null elements.
+    @Bean
+    JsonMapperBuilderCustomizer jsonMapperCustomizer() {
+        return builder -> builder.changeDefaultNullHandling(nulls -> nulls.withValueNulls(Nulls.SKIP));
     }
 }

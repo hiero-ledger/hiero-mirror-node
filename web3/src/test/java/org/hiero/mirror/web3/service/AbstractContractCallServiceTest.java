@@ -72,6 +72,7 @@ import org.hiero.mirror.web3.service.model.ContractDebugParameters;
 import org.hiero.mirror.web3.service.model.ContractExecutionParameters;
 import org.hiero.mirror.web3.service.model.ContractExecutionResult;
 import org.hiero.mirror.web3.utils.ContractFunctionProviderRecord;
+import org.hiero.mirror.web3.viewmodel.ContractCallRequest;
 import org.hiero.mirror.web3.web3j.TestWeb3jService;
 import org.hiero.mirror.web3.web3j.TestWeb3jService.Web3jTestConfiguration;
 import org.hyperledger.besu.datatypes.Address;
@@ -362,6 +363,26 @@ public abstract class AbstractContractCallServiceTest extends Web3IntegrationTes
                 Address.fromHexString(contract.getContractAddress()),
                 payerAddress,
                 value);
+    }
+
+    protected ContractCallRequest getContractCallRequest(
+            final RemoteFunctionCall<?> functionCall, final Contract contract) {
+        return getContractCallRequest(functionCall, contract, Address.ZERO, 0L);
+    }
+
+    /** The API request of {@link #getContractExecutionParameters(RemoteFunctionCall, Contract, Address, long)}. */
+    protected ContractCallRequest getContractCallRequest(
+            final RemoteFunctionCall<?> functionCall,
+            final Contract contract,
+            final Address payerAddress,
+            final long value) {
+        final var request = new ContractCallRequest();
+        request.setData(functionCall.encodeFunctionCall());
+        request.setFrom(payerAddress.toHexString());
+        request.setGas(TRANSACTION_GAS_LIMIT);
+        request.setTo(contract.getContractAddress());
+        request.setValue(value);
+        return request;
     }
 
     /**
