@@ -14,12 +14,10 @@ import java.util.ArrayList;
 import java.util.List;
 import lombok.Data;
 import org.apache.commons.lang3.StringUtils;
-import org.hiero.mirror.web3.convert.BlockTypeSerializer;
 import org.hiero.mirror.web3.utils.BytecodeUtils;
 import org.hiero.mirror.web3.validation.Hex;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
-import tools.jackson.databind.annotation.JsonSerialize;
 
 @Data
 @NullMarked
@@ -29,7 +27,6 @@ public class ContractCallRequest {
     public static final long DATA_MAX_LENGTH = 300_000L;
     public static final int STATE_OVERRIDES_MAX_SIZE = 10;
 
-    @JsonSerialize(using = BlockTypeSerializer.class)
     @NotNull
     private BlockType block = BlockType.LATEST;
 
@@ -59,7 +56,8 @@ public class ContractCallRequest {
 
     @NotNull
     @Size(max = STATE_OVERRIDES_MAX_SIZE)
-    private List<@NotNull @Valid StateOverride> stateOverrides = new ArrayList<>();
+    @Valid
+    private List<@NotNull StateOverride> stateOverrides = new ArrayList<>();
 
     @PositiveOrZero
     private long value;

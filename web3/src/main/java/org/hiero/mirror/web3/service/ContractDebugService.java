@@ -97,10 +97,7 @@ public class ContractDebugService extends ContractMultiCallService {
      */
     public List<ActionResponse> processTraceCall(
             final ActionTraceRequest request, final long gas, final LongConsumer restoreGas) {
-        final var bundles = request.getBundles();
-        final boolean traceMany = bundles.size() > 1
-                || (!bundles.isEmpty() && bundles.getFirst().getTransactions().size() > 1);
-        return runInContext(ACTIONS, gas, restoreGas, context -> traceTransactions(request, traceMany, context));
+        return runInContext(ACTIONS, gas, restoreGas, context -> traceTransactions(request, context));
     }
 
     @Override
@@ -213,7 +210,10 @@ public class ContractDebugService extends ContractMultiCallService {
     }
 
     private List<ActionResponse> traceTransactions(
-            final ActionTraceRequest request, final boolean traceMany, final ContractCallContext context) {
+            final ActionTraceRequest request, final ContractCallContext context) {
+        final var bundles = request.getBundles();
+        final boolean traceMany = bundles.size() > 1
+                || (!bundles.isEmpty() && bundles.getFirst().getTransactions().size() > 1);
         if (traceMany) {
             requireRequestScopedState("trace more than one transaction");
         }
@@ -235,12 +235,12 @@ public class ContractDebugService extends ContractMultiCallService {
             if (!BlockType.LATEST.equals(block) || request.getTransactionIndex() != -1) {
                 context.setTimestamp(Optional.of(resolveStateTimestamp(recordFile, request)));
             }
-            initializeBlockOverrides(recordFile, request.getBundles(), false);
+            initializeBlockOverrides(recordFile, bundles, false);
             forEachCall(
                     context,
                     block,
                     ETH_DEBUG_TRACE_CALL,
-                    request.getBundles(),
+                    bundles,
                     _ -> transaction -> traceTransaction(context, actionContext, transaction));
             return actionContext.getActions();
         } catch (final QueryTimeoutException _) {

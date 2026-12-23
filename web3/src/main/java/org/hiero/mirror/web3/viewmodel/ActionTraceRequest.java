@@ -5,15 +5,14 @@ package org.hiero.mirror.web3.viewmodel;
 import static org.hiero.mirror.web3.viewmodel.ContractCallRequest.STATE_OVERRIDES_MAX_SIZE;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.util.ArrayList;
 import java.util.List;
 import lombok.Data;
-import org.hiero.mirror.web3.convert.BlockTypeSerializer;
 import org.jspecify.annotations.NullMarked;
-import tools.jackson.databind.annotation.JsonSerialize;
 
 /**
  * One {@code debug_traceCallMany} request. A single bundle with one transaction is {@code debug_traceCall}.
@@ -28,7 +27,6 @@ public class ActionTraceRequest {
     /** Maximum transactions across every bundle in one {@code debug_traceCallMany} request. */
     public static final int MAX_TRACE_TRANSACTIONS = 16;
 
-    @JsonSerialize(using = BlockTypeSerializer.class)
     @NotNull
     private BlockType block = BlockType.LATEST;
 
@@ -41,7 +39,8 @@ public class ActionTraceRequest {
 
     @NotNull
     @Size(max = STATE_OVERRIDES_MAX_SIZE)
-    private List<@NotNull @Valid StateOverride> stateOverrides = new ArrayList<>();
+    @Valid
+    private List<@NotNull StateOverride> stateOverrides = new ArrayList<>();
 
     /**
      * Position of an EVM transaction inside {@link #block}, ordered by consensus timestamp. {@code 0} starts the
@@ -51,5 +50,6 @@ public class ActionTraceRequest {
      * than {@code -1} are rejected. With {@code latest} the position is inside the newest block.
      */
     @Min(-1)
+    @Max(20000)
     private int transactionIndex = -1;
 }

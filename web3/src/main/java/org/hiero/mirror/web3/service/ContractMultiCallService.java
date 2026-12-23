@@ -2,9 +2,7 @@
 
 package org.hiero.mirror.web3.service;
 
-import com.hedera.node.config.data.BlockStreamConfig;
 import io.micrometer.core.instrument.MeterRegistry;
-import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -88,7 +86,8 @@ abstract class ContractMultiCallService extends ContractCallService {
 
     /**
      * Completes the block override of every bundle as a block that follows the previous bundle's: the next block
-     * number, one block period later. Every {@code eth_simulateV1} block follows the selected {@code anchor} block, and
+     * number, one block period later. The period is the one in effect at {@code anchor}, so a historical block keeps
+     * the period of its time. Every {@code eth_simulateV1} block follows the selected {@code anchor} block, and
      * its overrides are validated before any call runs. The first {@code debug_traceCallMany} bundle runs in the
      * selected block itself, and the overrides of a trace apply as given: block numbers and times can decrease, and
      * there is no block limit.
@@ -98,7 +97,7 @@ abstract class ContractMultiCallService extends ContractCallService {
      */
     protected final void initializeBlockOverrides(
             final RecordFile anchor, final List<? extends CallBundle> bundles, final boolean validate) {
-        final var blockPeriod = blockPeriod();
+        final var blockPeriod = evmProperties.getBlockPeriod(anchor.getIndex());
         long number = anchor.getIndex();
         long time = BlockOverride.anchorTime(anchor);
         for (int i = 0; i < bundles.size(); i++) {
@@ -140,12 +139,5 @@ abstract class ContractMultiCallService extends ContractCallService {
                 restoreGas.accept(context.getRefundableGas());
             }
         });
-    }
-
-    private Duration blockPeriod() {
-        return evmProperties
-                .getVersionedConfiguration()
-                .getConfigData(BlockStreamConfig.class)
-                .blockPeriod();
     }
 }

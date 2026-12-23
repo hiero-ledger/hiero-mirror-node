@@ -19,11 +19,13 @@ import com.google.common.collect.ImmutableSortedMap;
 import com.hedera.hapi.node.base.SemanticVersion;
 import com.hedera.node.app.config.ConfigProviderImpl;
 import com.hedera.node.config.VersionedConfiguration;
+import com.hedera.node.config.data.BlockStreamConfig;
 import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -53,6 +55,10 @@ public class EvmProperties {
 
     @Positive
     private long blockHashWindow = 256L;
+
+    // The block period by the first block it applies to. Blocks without an entry use blockStream.blockPeriod.
+    @NotNull
+    private NavigableMap<Long, Duration> blockPeriods = new TreeMap<>();
 
     // Must cover the maximum number of state overrides per request (ContractCallRequest.STATE_OVERRIDES_MAX_SIZE),
     // since synthetic accounts for overridden missing addresses take numbers counting down from the buffer's top.
@@ -125,6 +131,21 @@ public class EvmProperties {
             new ConfigProviderImpl(false, null, getTransactionProperties()).getConfiguration();
 
     private boolean validatePayerBalance = false;
+
+    /**
+     * Returns the time between consecutive blocks at the given block number. This is the entry of {@code blockPeriods}
+     * with the highest block number that is not after {@code blockNumber}, or the {@code blockStream.blockPeriod} of the
+     * consensus node configuration if there is none.
+     */
+    public Duration getBlockPeriod(final long blockNumber) {
+        final var entry = blockPeriods.floorEntry(blockNumber);
+        if (entry != null) {
+            return entry.getValue();
+        }
+        return getVersionedConfiguration()
+                .getConfigData(BlockStreamConfig.class)
+                .blockPeriod();
+    }
 
     public SemanticVersion getSemanticEvmVersion() {
         var context = ContractCallContext.get();

@@ -3,10 +3,12 @@
 package org.hiero.mirror.web3.convert;
 
 import org.hiero.mirror.web3.viewmodel.BlockType;
+import org.springframework.boot.jackson.JacksonComponent;
 import tools.jackson.core.JsonGenerator;
 import tools.jackson.databind.SerializationContext;
 import tools.jackson.databind.ser.std.StdSerializer;
 
+@JacksonComponent
 public class BlockTypeSerializer extends StdSerializer<BlockType> {
 
     public BlockTypeSerializer() {

@@ -38,6 +38,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.function.LongConsumer;
 import java.util.stream.Stream;
 import lombok.SneakyThrows;
@@ -1261,6 +1262,31 @@ final class ContractControllerTest extends Web3IntegrationTest {
                 .andExpect(content()
                         .string(new StringContains(
                                 "state_overrides[0]." + field + " field must be greater than or equal to 0")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "null",
+                "{\"address\":\"0x1234\"}",
+                "{\"address\":\"0x00000000000000000000000000000000000004e2\",\"balance\":-1}",
+                "{\"address\":\"0x00000000000000000000000000000000000004e2\",\"state\":[null]}",
+                "{\"address\":\"0x00000000000000000000000000000000000004e2\",\"state\":[{\"key\":\"0x1\",\"value\":\"0x0000000000000000000000000000000000000000000000000000000000000001\"}]}",
+                "{\"address\":\"0x00000000000000000000000000000000000004e2\",\"state_diff\":[{\"key\":\"0x1\",\"value\":\"0x0000000000000000000000000000000000000000000000000000000000000001\"}]}"
+            })
+    void stateOverrideErrorIsReportedOnce(final String override) throws Exception {
+        final var call = "{\"to\":\"0x00000000000000000000000000000000000004e4\",\"state_overrides\":[%s]}";
+        final var actions =
+                "{\"bundles\":[{\"transactions\":[{\"to\":\"0x00000000000000000000000000000000000004e4\"}]}],\"state_overrides\":[%s]}";
+
+        for (final var request :
+                Map.of(CALL_URI, call, ACTIONS_CALL_URI, actions).entrySet()) {
+            mockMvc.perform(post(request.getKey())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(request.getValue().formatted(override)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$._status.messages.length()").value(1));
+        }
     }
 
     @ParameterizedTest

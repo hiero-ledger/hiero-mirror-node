@@ -683,9 +683,7 @@ paths:
         action that holds only that error.
         When block is latest and transaction_index is -1 or omitted, the transactions read current state like
         /contracts/call, so state imported while the request runs can be visible to a later transaction. For any other
-        block, and for a transaction_index inside the latest block, every transaction reads the same state.
-        The request body is limited to 263168 bytes (about 257 KiB) and 7000 JSON tokens, the same
-        limits as /contracts/call, so calldata and state overrides of every transaction share that budget."
+        block, and for a transaction_index inside the latest block, every transaction reads the same state."
       operationId: contractActionsCall
       requestBody:
         required: true
@@ -3355,8 +3353,7 @@ components:
           type: [string, "null"]
         from:
           description: The hex encoded sender address for the call action
-          format: binary
-          type: [string, "null"]
+          $ref: "#/components/schemas/EvmAddressNullable"
         gas:
           description:
             The gas sent for the execution. For the root action of a transaction this is the transaction gas limit.
@@ -3371,19 +3368,16 @@ components:
           type: [integer, "null"]
         input:
           description: The hex encoded input for the call action
-          format: binary
-          type: [string, "null"]
+          $ref: "#/components/schemas/HexBytesNullable"
         output:
           description: The hex encoded output for the given call action
-          format: binary
-          type: [string, "null"]
+          $ref: "#/components/schemas/HexBytesNullable"
         revert_reason:
           description: The decoded Solidity Error(string) reason, if available. Raw revert bytes are retained in output.
           type: [string, "null"]
         to:
           description: The hex encoded recipient address for the call action
-          format: binary
-          type: [string, "null"]
+          $ref: "#/components/schemas/EvmAddressNullable"
         type:
           description: The type of the call operation
           enum:

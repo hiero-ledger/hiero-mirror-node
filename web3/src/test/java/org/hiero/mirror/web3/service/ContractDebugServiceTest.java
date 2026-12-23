@@ -52,7 +52,10 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.ToLongBiFunction;
@@ -145,12 +148,14 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
 
     private boolean actionsEnabled;
     private boolean blockOverridesEnabled;
+    private NavigableMap<Long, Duration> blockPeriods;
     private boolean sharedWritableState;
     private boolean traceMultipleTransactions;
 
     @BeforeEach
     void setUp() {
         actionsEnabled = actionsApi().isEnabled();
+        blockPeriods = evmProperties.getBlockPeriods();
         blockOverridesEnabled = web3Properties.isEnableBlockOverrides();
         sharedWritableState = evmProperties.isSharedWritableState();
         traceMultipleTransactions = evmProperties.isTraceMultipleTransactions();
@@ -160,6 +165,7 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
     void tearDown() {
         actionsApi().setEnabled(actionsEnabled);
         web3Properties.setEnableBlockOverrides(blockOverridesEnabled);
+        evmProperties.setBlockPeriods(blockPeriods);
         evmProperties.setSharedWritableState(sharedWritableState);
         evmProperties.setTraceMultipleTransactions(traceMultipleTransactions);
     }
@@ -305,6 +311,38 @@ class ContractDebugServiceTest extends AbstractContractCallServiceOpcodeTracerTe
         assertThat(result)
                 .extracting(action -> decodedUint256(action.getOutput()).longValueExact())
                 .containsExactly(block, blockTime, block + 1, blockTime + blockPeriodSeconds(), block + 2);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"earliest, 12", "latest, 5"})
+    void processTraceCallUsesTheBlockPeriodOfTheSelectedBlock(final String block, final long period) {
+        final long firstBlock = genesisRecordFile.getIndex();
+        final var latest = domainBuilder
+                .recordFile()
+                .customize(r -> r.index(firstBlock + 100L))
+                .persist();
+        recordFileLatestCacheManager.getCache(CACHE_NAME_RECORD_FILE_LATEST).invalidate();
+        final var selected = "latest".equals(block) ? latest : genesisRecordFile;
+        final var contract = "0x00000000000000000000000000000000000b0009";
+        final var code = new StateOverride();
+        code.setAddress(contract);
+        // TIMESTAMP PUSH1 0 MSTORE PUSH1 32 PUSH1 0 RETURN: returns block.timestamp.
+        code.setCode("0x4260005260206000f3");
+        final var time = new ContractCallRequest();
+        time.setTo(contract);
+        final var request = traceRequest(bundle(BlockOverride.EMPTY, time), bundle(BlockOverride.EMPTY, time));
+        request.setBlock(BlockType.of(block));
+        request.setStateOverrides(List.of(code));
+        evmProperties.setBlockPeriods(
+                new TreeMap<>(Map.of(firstBlock, Duration.ofSeconds(12L), firstBlock + 100L, Duration.ofSeconds(5L))));
+
+        final var result = trace(request);
+
+        final long blockTime = selected.getConsensusStart() / DomainUtils.NANOS_PER_SECOND;
+        assertSuccessful(result, 2);
+        assertThat(result)
+                .extracting(action -> decodedUint256(action.getOutput()).longValueExact())
+                .containsExactly(blockTime, blockTime + period);
     }
 
     @Test

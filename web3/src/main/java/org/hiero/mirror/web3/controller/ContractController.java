@@ -57,8 +57,8 @@ class ContractController {
 
         validateActionsRequest(request);
         final long gas = throttleManager.throttle(request);
-        return new ActionTraceResponse()
-                .bundles(contractDebugService.processTraceCall(request, gas, throttleManager::restore));
+        final var bundles = contractDebugService.processTraceCall(request, gas, throttleManager::restore);
+        return new ActionTraceResponse().bundles(bundles);
     }
 
     @PostMapping(value = "/call")
