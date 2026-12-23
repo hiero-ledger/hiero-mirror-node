@@ -70,6 +70,12 @@ public class EvmProperties {
     @NotNull
     private NavigableMap<Long, SemanticVersion> evmVersions = new TreeMap<>();
 
+    // Exclusive contract-number cutoff below which a contract whose own key is its contract ID keeps activating that
+    // key when delegated code calls HTS. Stands in for consensus node 0.79.4 contracts.grandfatherTokenNum, which the
+    // pinned consensus node library lacks. Zero disables the exception.
+    @Min(0)
+    private long grandfatherTokenNum = 10_961_496L;
+
     @Min(1)
     private int maxFileAttempts = 12;
 

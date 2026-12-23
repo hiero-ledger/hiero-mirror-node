@@ -2,9 +2,13 @@
 
 package org.hiero.mirror.web3.service;
 
+import static com.hedera.node.app.service.contract.impl.exec.scope.AccountAuthorizingVerificationStrategy.withAdditionalPrimitiveStrategy;
 import static com.hedera.node.app.service.contract.impl.exec.scope.VerificationStrategy.Decision.INVALID;
 import static com.hedera.node.app.service.contract.impl.exec.scope.VerificationStrategy.Decision.VALID;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.InstanceOfAssertFactories.type;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -12,6 +16,9 @@ import com.hedera.hapi.node.base.ContractID;
 import com.hedera.hapi.node.base.Key;
 import com.hedera.hapi.node.base.KeyList;
 import com.hedera.hapi.node.base.ThresholdKey;
+import com.hedera.hapi.node.state.token.Account;
+import com.hedera.node.app.service.contract.impl.exec.scope.AccountAuthorizingVerificationStrategy;
+import com.hedera.node.app.service.contract.impl.exec.scope.ActiveContractVerificationStrategy;
 import com.hedera.node.app.service.contract.impl.exec.scope.HederaNativeOperations;
 import com.hedera.node.app.service.contract.impl.exec.scope.VerificationStrategy;
 import com.hedera.node.app.service.entityid.impl.AppEntityIdFactory;
@@ -53,7 +60,11 @@ class SimulationVerificationStrategiesTest {
     private static final Key ECDSA_KEY =
             Key.newBuilder().ecdsaSecp256k1(Bytes.wrap(new byte[33])).build();
 
-    private final SimulationVerificationStrategies verificationStrategies = new SimulationVerificationStrategies();
+    private final EvmProperties evmProperties = new EvmProperties();
+    private final AppEntityIdFactory entityIdFactory =
+            new AppEntityIdFactory(evmProperties.getVersionedConfiguration());
+    private final SimulationVerificationStrategies verificationStrategies =
+            new SimulationVerificationStrategies(evmProperties);
 
     @Mock
     private HederaNativeOperations nativeOperations;
@@ -63,8 +74,7 @@ class SimulationVerificationStrategiesTest {
 
     @BeforeEach
     void setup() {
-        when(nativeOperations.entityIdFactory())
-                .thenReturn(new AppEntityIdFactory(new EvmProperties().getVersionedConfiguration()));
+        when(nativeOperations.entityIdFactory()).thenReturn(entityIdFactory);
     }
 
     @ParameterizedTest(name = "delegatable={0}, delegate permission={1}, EVM address={2}, active={3}")
@@ -221,6 +231,107 @@ class SimulationVerificationStrategiesTest {
         assertThat(authorizes(strategy, thresholdKey(3, ACTIVE_CONTRACT_KEY, DELEGATABLE_KEY, ED25519_KEY), null))
                 .isFalse();
         verifyNoInteractions(handleContext);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void returnsUpstreamStrategyTypes(final boolean requiresDelegatePermission) {
+        final var strategy = verificationStrategies.activatingOnlyContractKeysFor(
+                ACTIVE_ADDRESS, requiresDelegatePermission, nativeOperations);
+
+        assertThat(strategy)
+                .asInstanceOf(type(AccountAuthorizingVerificationStrategy.class))
+                .returns(
+                        entityIdFactory.newAccountId(ACTIVE_CONTRACT_NUM),
+                        AccountAuthorizingVerificationStrategy::accountId)
+                .extracting(AccountAuthorizingVerificationStrategy::primitiveStrategy)
+                .asInstanceOf(type(ActiveContractVerificationStrategy.class))
+                .returns(
+                        entityIdFactory.newContractId(ACTIVE_CONTRACT_NUM),
+                        ActiveContractVerificationStrategy::getActiveContractID)
+                .returns(
+                        Bytes.wrap(ACTIVE_ADDRESS.getBytes().toArray()),
+                        ActiveContractVerificationStrategy::getActiveAddress)
+                .returns(requiresDelegatePermission, ActiveContractVerificationStrategy::requiresDelegatePermission);
+    }
+
+    @Test
+    void authorizesOnlySenderAccount() {
+        final var strategy =
+                verificationStrategies.activatingOnlyContractKeysFor(ACTIVE_ADDRESS, false, nativeOperations);
+
+        assertThat(strategy.authorizesAccount(entityIdFactory.newAccountId(ACTIVE_CONTRACT_NUM)))
+                .isTrue();
+        assertThat(strategy.authorizesAccount(entityIdFactory.newAccountId(OTHER_CONTRACT_NUM)))
+                .isFalse();
+    }
+
+    @Test
+    void keepsAccountAuthorityWithAdditionalPrimitiveStrategy() {
+        final var strategy =
+                verificationStrategies.activatingOnlyContractKeysFor(ACTIVE_ADDRESS, true, nativeOperations);
+        final var combined =
+                withAdditionalPrimitiveStrategy(strategy, key -> OTHER_CONTRACT_KEY.equals(key) ? VALID : INVALID);
+
+        assertThat(combined.authorizesAccount(entityIdFactory.newAccountId(ACTIVE_CONTRACT_NUM)))
+                .isTrue();
+        assertThat(combined.decideForPrimitive(OTHER_CONTRACT_KEY)).isEqualTo(VALID);
+        assertThat(combined.decideForPrimitive(ACTIVE_CONTRACT_KEY)).isEqualTo(INVALID);
+        assertThat(combined.decideForPrimitive(DELEGATABLE_KEY)).isEqualTo(VALID);
+        assertThat(combined.decideForPrimitive(ED25519_KEY)).isEqualTo(VALID);
+    }
+
+    @ParameterizedTest(name = "cutoff offset from the contract number = {0}")
+    @ValueSource(longs = {1L, 1_000_000L})
+    void grandfathersOwnContractKeyForDelegatedCalls(final long offset) {
+        evmProperties.setGrandfatherTokenNum(ACTIVE_CONTRACT_NUM + offset);
+        when(nativeOperations.getAccount(any(ContractID.class))).thenReturn(accountWithKey(ACTIVE_CONTRACT_KEY));
+        final var strategy =
+                verificationStrategies.activatingOnlyContractKeysFor(ACTIVE_ADDRESS, true, nativeOperations);
+        final var otherAccountId = entityIdFactory.newAccountId(OTHER_CONTRACT_NUM);
+
+        assertThat(authorizes(strategy, ACTIVE_CONTRACT_KEY, null)).isTrue();
+        // Everything but the contract's own key as a complete requirement keeps the standard rules
+        assertThat(strategy.decideForPrimitive(ACTIVE_CONTRACT_KEY)).isEqualTo(INVALID);
+        assertThat(authorizes(strategy, OTHER_CONTRACT_KEY, null)).isFalse();
+        assertThat(authorizes(strategy, keyList(ACTIVE_CONTRACT_KEY), null)).isFalse();
+        assertThat(authorizes(strategy, thresholdKey(1, ACTIVE_CONTRACT_KEY), null))
+                .isFalse();
+        assertThat(strategy.asRequirementTestIn(handleContext, null)
+                        .test(KeyRequirement.forAccount(otherAccountId, ACTIVE_CONTRACT_KEY)))
+                .isFalse();
+        verifyNoInteractions(handleContext);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("ungrandfatheredOwnKeys")
+    void doesNotGrandfatherOwnContractKey(
+            final String description, final long grandfatherTokenNum, final Account account) {
+        evmProperties.setGrandfatherTokenNum(grandfatherTokenNum);
+        lenient().when(nativeOperations.getAccount(any(ContractID.class))).thenReturn(account);
+        final var strategy =
+                verificationStrategies.activatingOnlyContractKeysFor(ACTIVE_ADDRESS, true, nativeOperations);
+
+        assertThat(authorizes(strategy, ACTIVE_CONTRACT_KEY, null)).isFalse();
+        verifyNoInteractions(handleContext);
+    }
+
+    private static Stream<Arguments> ungrandfatheredOwnKeys() {
+        final long enabled = ACTIVE_CONTRACT_NUM + 1L;
+        return Stream.of(
+                Arguments.of("disabled", 0L, accountWithKey(ACTIVE_CONTRACT_KEY)),
+                Arguments.of("contract at the cutoff", ACTIVE_CONTRACT_NUM, accountWithKey(ACTIVE_CONTRACT_KEY)),
+                Arguments.of(
+                        "contract above the cutoff", ACTIVE_CONTRACT_NUM - 1L, accountWithKey(ACTIVE_CONTRACT_KEY)),
+                Arguments.of("missing contract", enabled, null),
+                Arguments.of("contract without a key", enabled, Account.DEFAULT),
+                Arguments.of("cryptographic contract key", enabled, accountWithKey(ED25519_KEY)),
+                Arguments.of("another contract's key", enabled, accountWithKey(OTHER_CONTRACT_KEY)),
+                Arguments.of("delegatable own key", enabled, accountWithKey(DELEGATABLE_KEY)));
+    }
+
+    private static Account accountWithKey(final Key key) {
+        return Account.newBuilder().key(key).build();
     }
 
     private boolean authorizes(final VerificationStrategy strategy, final Key key, final Key ethSenderKey) {
