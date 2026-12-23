@@ -84,6 +84,24 @@ final class ThrottleManagerImplTest {
     }
 
     @Test
+    void throttleDisabled() {
+        throttleProperties.setEnabled(false);
+        final var request = request();
+
+        // Past both the rate limit of 2 and the gas limit, which a single request uses up.
+        for (int i = 0; i < 3; i++) {
+            throttleManager.throttle(request);
+        }
+        throttleManager.restore(request.getGas());
+
+        throttleProperties.setEnabled(true);
+        throttleManager.throttle(request);
+        assertThatThrownBy(() -> throttleManager.throttle(request))
+                .isInstanceOf(ThrottleException.class)
+                .hasMessageContaining(GAS_PER_SECOND_LIMIT_EXCEEDED);
+    }
+
+    @Test
     void restore() {
         var request = request();
         throttleManager.throttle(request);
