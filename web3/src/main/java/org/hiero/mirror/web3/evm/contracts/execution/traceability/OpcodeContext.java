@@ -175,10 +175,14 @@ public final class OpcodeContext {
         capturedStorage += size(opcode.getStorage());
     }
 
-    /** Releases whatever this trace reserved from {@link #traceMemoryBudget}. Call once the trace completes. */
+    /**
+     * Releases whatever this trace reserved from {@link #traceMemoryBudget}. A repeat call releases nothing, because
+     * {@link #reservedBytes} is cleared on the first call.
+     */
     public void releaseReservedBudget() {
-        traceMemoryBudget.release(reservedBytes);
+        final int bytes = reservedBytes;
         reservedBytes = 0;
+        traceMemoryBudget.release(bytes);
     }
 
     /** Reserves this opcode's actual captured cost from {@link #traceMemoryBudget}, which spans all traces. */

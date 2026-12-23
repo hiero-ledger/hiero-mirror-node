@@ -34,10 +34,25 @@ public class ApiProperties {
     public static class RequestProperties {
 
         /**
-         * Maximum requests per second for this API endpoint. A value of zero disables endpoint-specific throttling.
+         * Maximum number of this endpoint's responses in flight. When unset, the limit is {@link #throttle}. A value of
+         * zero leaves the number of in-flight responses unbounded.
+         */
+        @Min(0)
+        private Integer maxInflight;
+
+        /**
+         * Maximum requests per second for this endpoint. A value of zero disables endpoint-specific throttling.
          */
         @Min(0)
         private long throttle;
+
+        /** The in-flight cap: {@link #maxInflight} when set, otherwise {@link #throttle}. */
+        public Integer getMaxInflight() {
+            if (maxInflight != null) {
+                return maxInflight;
+            }
+            return (int) Math.min(throttle, Integer.MAX_VALUE);
+        }
     }
 
     @Data
@@ -50,6 +65,10 @@ public class ApiProperties {
         @NotNull
         private Map<String, String> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
 
+        /**
+         * Per-endpoint response timeout. A response still being written this long after its first byte is aborted and
+         * its memory is released. Ignored when the endpoint throttle is zero.
+         */
         @NotNull
         @DurationMin(seconds = 1L)
         private Duration timeout = Duration.ofSeconds(4L);

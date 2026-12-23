@@ -5,6 +5,7 @@ package org.hiero.mirror.web3.config;
 import static com.google.common.net.HttpHeaders.X_FORWARDED_FOR;
 import static com.hedera.hapi.node.base.ResponseCodeEnum.CONTRACT_REVERT_EXECUTED;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.web.util.WebUtils.ERROR_EXCEPTION_ATTRIBUTE;
 
 import java.nio.charset.StandardCharsets;
@@ -16,6 +17,7 @@ import org.apache.commons.lang3.RandomStringUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.exception.MirrorEvmTransactionException;
+import org.hiero.mirror.web3.exception.ResponseDeadlineException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -88,6 +90,24 @@ final class LoggingFilterTest {
         });
 
         assertLog(output, "WARN", "\\w+ GET / in \\d+ ms : 500 " + exception.getMessage());
+    }
+
+    @Test
+    @SneakyThrows
+    void filterOnResponseDeadline(CapturedOutput output) {
+        var request = new MockHttpServletRequest("GET", "/api/v1/contracts/results/1/opcodes");
+        var exception = new ResponseDeadlineException("Response time limit exceeded");
+        response.setStatus(HttpStatus.OK.value());
+
+        assertThatThrownBy(() -> loggingFilter.doFilter(request, response, (req, res) -> {
+                    throw exception;
+                }))
+                .isSameAs(exception);
+
+        assertLog(
+                output,
+                "INFO",
+                "\\w+ GET /api/v1/contracts/results/1/opcodes in \\d+ ms : 200 " + exception.getMessage());
     }
 
     @Test
