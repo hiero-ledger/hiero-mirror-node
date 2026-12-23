@@ -29,10 +29,10 @@ import org.springframework.web.filter.OncePerRequestFilter;
  * Aborts a response that is still being written when the endpoint response timeout has elapsed since its first write.
  * An endpoint whose throttle is zero is left unbounded, matching the interceptor. The deadline is checked on every
  * write and flush. The stream throws {@link ResponseDeadlineException}, which {@code GenericControllerAdvice} maps to
- * 503 and which {@link LoggingFilter} records. {@link LoggingFilter} catches exceptions from the rest of the chain, so
- * this filter runs outside it. When that catch leaves a success status in place, this filter throws the same exception
- * so the container closes the connection. Ending the request releases the in-flight permit and the trace memory
- * reservation.
+ * 503.
+ * {@link LoggingFilter} runs outside this filter, records that failure, and rethrows the exception so the container
+ * closes a response whose status was already sent. Ending the request releases the in-flight permit and the trace
+ * memory reservation.
  */
 @Named
 final class ResponseDeadlineFilter extends OncePerRequestFilter implements Ordered {
@@ -60,7 +60,7 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter implements Order
 
     @Override
     public int getOrder() {
-        return Ordered.HIGHEST_PRECEDENCE;
+        return Ordered.HIGHEST_PRECEDENCE + 1;
     }
 
     @Override

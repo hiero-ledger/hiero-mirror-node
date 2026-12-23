@@ -22,11 +22,15 @@ import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.exception.ResponseDeadlineException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
+@ExtendWith(OutputCaptureExtension.class)
 final class ResponseDeadlineFilterTest {
 
     private final AtomicLong clock = new AtomicLong();
@@ -234,17 +238,17 @@ final class ResponseDeadlineFilterTest {
     }
 
     @Test
-    void rethrowsTheDeadlineFailureAfterLoggingFilterSwallowsIt() throws Exception {
+    void logsTheDeadlineFailureInLoggingFilter(final CapturedOutput output) throws Exception {
         final var request = request("/api/v1/contracts/results/0.0.2-1/opcodes");
         final var loggingFilter = new LoggingFilter(web3Properties);
         response.setStatus(200);
         response.setHeader("Cache-Control", "public, max-age=600");
 
-        assertThatThrownBy(() -> filter.doFilter(
+        assertThatThrownBy(() -> loggingFilter.doFilter(
                         request,
                         response,
-                        (servletRequest, servletResponse) -> loggingFilter.doFilter(
-                                servletRequest, servletResponse, (innerRequest, innerResponse) -> {
+                        (servletRequest, servletResponse) ->
+                                filter.doFilter(servletRequest, servletResponse, (innerRequest, innerResponse) -> {
                                     innerResponse.getOutputStream().write(1);
                                     clock.set(Duration.ofSeconds(10).toNanos());
                                     innerResponse.getOutputStream().write(2);
@@ -252,6 +256,7 @@ final class ResponseDeadlineFilterTest {
                 .isInstanceOf(ResponseDeadlineException.class)
                 .hasMessageContaining("Response time limit exceeded");
         assertThat(response.getContentAsByteArray()).containsExactly(1);
+        assertThat(output.getOut()).contains("200 Response time limit exceeded");
     }
 
     @Test

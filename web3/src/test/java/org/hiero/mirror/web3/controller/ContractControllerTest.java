@@ -687,7 +687,7 @@ final class ContractControllerTest extends Web3IntegrationTest {
 
     @Test
     @SneakyThrows
-    void handlesResponseDeadlineException(CapturedOutput capturedOutput) {
+    void handlesResponseTimeout(CapturedOutput capturedOutput) {
         final var request = request();
         given(service.processCall(any(), any()))
                 .willThrow(new ResponseDeadlineException("Response time limit exceeded"));

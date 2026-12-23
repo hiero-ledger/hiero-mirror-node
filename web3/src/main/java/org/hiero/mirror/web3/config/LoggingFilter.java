@@ -18,6 +18,8 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.Strings;
 import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.exception.MirrorEvmTransactionException;
+import org.hiero.mirror.web3.exception.ResponseDeadlineException;
+import org.springframework.core.Ordered;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.util.ContentCachingRequestWrapper;
@@ -26,13 +28,18 @@ import org.springframework.web.util.WebUtils;
 @CustomLog
 @Named
 @RequiredArgsConstructor
-class LoggingFilter extends OncePerRequestFilter {
+class LoggingFilter extends OncePerRequestFilter implements Ordered {
 
     private static final String ACTUATOR_PATH = "/actuator/";
     private static final String DATA_KEY = "\"data\":";
     private static final String LOG_FORMAT = "{} {} {} in {} ms : {} {} - {}";
     private static final String SUCCESS = "Success";
     private final Web3Properties web3Properties;
+
+    @Override
+    public int getOrder() {
+        return Ordered.HIGHEST_PRECEDENCE;
+    }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain) {
@@ -49,6 +56,12 @@ class LoggingFilter extends OncePerRequestFilter {
             cause = t;
         } finally {
             logRequest(request, response, start, cause);
+        }
+
+        // ResponseDeadlineFilter runs inside this filter and throws ResponseDeadlineException after a write timeout.
+        // Rethrow it so the container can close a response whose status was already sent.
+        if (cause instanceof ResponseDeadlineException responseDeadlineException) {
+            throw responseDeadlineException;
         }
     }
 
