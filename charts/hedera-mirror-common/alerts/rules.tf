@@ -41,6 +41,19 @@ variable "rootly_contact_point" {
   description = "Name of the manually-created Grafana contact point that pages the on-call via Rootly."
 }
 
+resource "grafana_mute_timing" "previewnet_paging_hours" {
+  name = "Mirrornode-previewnet-paging-hours"
+
+  intervals {
+    location = "America/Chicago"
+    weekdays = ["monday:friday"]
+    times {
+      start = "08:00"
+      end   = "18:00"
+    }
+  }
+}
+
 resource "grafana_notification_policy" "root" {
   contact_point = "grafana-default-email"
   group_by      = ["alertname", "cluster", "namespace"]
@@ -49,7 +62,7 @@ resource "grafana_notification_policy" "root" {
   group_interval  = "5m"
   repeat_interval = "4h"
 
-  # Keep as the first policy block so paging=rootly alerts reach Rootly, then continue on to Slack below
+  # Keep as the first policy blocks so paging=rootly alerts reach Rootly, then continue on to Slack below
   policy {
     contact_point = var.rootly_contact_point
     continue      = true
@@ -62,6 +75,27 @@ resource "grafana_notification_policy" "root" {
       label = "env_category"
       match = "="
       value = "production"
+    }
+    matcher {
+      label = "cluster"
+      match = "!="
+      value = "previewnet"
+    }
+  }
+
+  policy {
+    contact_point  = var.rootly_contact_point
+    continue       = true
+    active_timings = [grafana_mute_timing.previewnet_paging_hours.name]
+    matcher {
+      label = "paging"
+      match = "="
+      value = "rootly"
+    }
+    matcher {
+      label = "cluster"
+      match = "="
+      value = "previewnet"
     }
   }
 
@@ -413,14 +447,14 @@ resource "grafana_rule_group" "rule_group_grpc" {
       }
 
       datasource_uid = var.prometheus_datasource_uid
-      model          = "{\"editorMode\":\"code\",\"expr\":\"sum by (cluster, namespace, env_category, type) (hiero_mirror_grpc_subscribers{application=\\\"grpc\\\"}) <= 0\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
+      model          = "{\"editorMode\":\"code\",\"expr\":\"sum by (cluster, namespace, env_category, type) (hiero_mirror_grpc_subscribers{application=\\\"grpc\\\"}) <= bool 0\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
     }
 
     no_data_state  = "OK"
     exec_err_state = "Error"
     for            = "5m"
     annotations = {
-      description = "Has {{ index $values \"A\" }} subscribers for {{ $labels.type }}"
+      description = "Has no subscribers for {{ $labels.type }}"
       summary     = "Mirror gRPC API has no subscribers"
     }
     labels = {
@@ -471,7 +505,7 @@ resource "grafana_rule_group" "rule_group_grpc" {
       }
 
       datasource_uid = var.prometheus_datasource_uid
-      model          = "{\"editorMode\":\"code\",\"expr\":\"sum by (cluster, namespace, env_category) (kube_pod_status_ready{pod=~\\\".*-grpc-.*\\\",condition=\\\"true\\\"}) < 1\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
+      model          = "{\"editorMode\":\"code\",\"expr\":\"(sum by (cluster, namespace, env_category) (kube_pod_status_ready{pod=~\\\".*-grpc-.*\\\",condition=\\\"true\\\"}) or (0 * group by (cluster, namespace, env_category) (max_over_time(kube_pod_status_ready{pod=~\\\".*-grpc-.*\\\",condition=\\\"true\\\"}[1d])) and on (cluster) group by (cluster) (kube_pod_status_ready))) < bool 1\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
     }
 
     no_data_state  = "OK"
@@ -818,7 +852,7 @@ resource "grafana_rule_group" "rule_group_importer" {
       }
 
       datasource_uid = var.prometheus_datasource_uid
-      model          = "{\"editorMode\":\"code\",\"expr\":\"sum by (cluster, namespace, env_category) (increase(hiero_mirror_importer_parse_duration_seconds_count{application=\\\"importer\\\",type=\\\"BALANCE\\\"}[16m])) < 1\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
+      model          = "{\"editorMode\":\"code\",\"expr\":\"sum by (cluster, namespace, env_category) (increase(hiero_mirror_importer_parse_duration_seconds_count{application=\\\"importer\\\",type=\\\"BALANCE\\\"}[16m])) < bool 1\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
     }
 
     no_data_state  = "OK"
@@ -879,19 +913,20 @@ resource "grafana_rule_group" "rule_group_importer" {
       }
 
       datasource_uid = var.prometheus_datasource_uid
-      model          = "{\"editorMode\":\"code\",\"expr\":\"sum by (cluster, namespace, env_category) (rate(hiero_mirror_importer_transaction_latency_seconds_count{application=\\\"importer\\\"}[5m])) <= 0\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
+      model          = "{\"editorMode\":\"code\",\"expr\":\"(sum by (cluster, namespace, env_category) (rate(hiero_mirror_importer_transaction_latency_seconds_count{application=\\\"importer\\\"}[5m])) or (0 * group by (cluster, namespace, env_category) (max_over_time(hiero_mirror_importer_transaction_latency_seconds_count{application=\\\"importer\\\"}[1d])) and on (cluster) group by (cluster) (kube_pod_status_ready))) <= bool 0\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
     }
 
     no_data_state  = "OK"
     exec_err_state = "Error"
     for            = "2m"
     annotations = {
-      description = "Record stream TPS has dropped to {{ index $values \"A\" }}. This may be because importer is down, can't connect to cloud storage, main nodes are not uploading, error parsing the streams, no traffic, etc."
+      description = "Record stream TPS has dropped to 0. This may be because importer is down, can't connect to cloud storage, main nodes are not uploading, error parsing the streams, no traffic, etc."
       summary     = "No transactions seen for 2m"
     }
     labels = {
       application = "importer"
       area        = "parser"
+      paging      = "rootly"
       severity    = "critical"
       type        = "RECORD"
     }
@@ -1121,12 +1156,12 @@ resource "grafana_rule_group" "rule_group_importer" {
       }
 
       datasource_uid = var.prometheus_datasource_uid
-      model          = "{\"editorMode\":\"code\",\"expr\":\"sum by (cluster, namespace, env_category) (kube_pod_status_ready{pod=~\\\".*-importer-.*\\\",condition=\\\"true\\\"}) < 1\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
+      model          = "{\"editorMode\":\"code\",\"expr\":\"(sum by (cluster, namespace, env_category) (kube_pod_status_ready{pod=~\\\".*-importer-.*\\\",condition=\\\"true\\\"}) or (0 * group by (cluster, namespace, env_category) (max_over_time(kube_pod_status_ready{pod=~\\\".*-importer-.*\\\",condition=\\\"true\\\"}[1d])) and on (cluster) group by (cluster) (kube_pod_status_ready))) < bool 1\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
     }
 
     no_data_state  = "OK"
     exec_err_state = "Error"
-    for            = "2m"
+    for            = "5m"
     annotations = {
       description = "No importer instances are currently ready in {{ $labels.namespace }}"
       summary     = "No importer instances are ready"
@@ -1134,6 +1169,7 @@ resource "grafana_rule_group" "rule_group_importer" {
     labels = {
       area        = "resource"
       application = "importer"
+      paging      = "rootly"
       severity    = "critical"
     }
     is_paused = false
@@ -1455,7 +1491,7 @@ resource "grafana_rule_group" "rule_group_monitor" {
       }
 
       datasource_uid = var.prometheus_datasource_uid
-      model          = "{\"editorMode\":\"code\",\"expr\":\"sum by (cluster, namespace, env_category) (kube_pod_status_ready{pod=~\\\".*-monitor-.*\\\",condition=\\\"true\\\"}) < 1\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
+      model          = "{\"editorMode\":\"code\",\"expr\":\"(sum by (cluster, namespace, env_category) (kube_pod_status_ready{pod=~\\\".*-monitor-.*\\\",pod!~\\\".*-rest-monitor-.*\\\",condition=\\\"true\\\"}) or (0 * group by (cluster, namespace, env_category) (max_over_time(kube_pod_status_ready{pod=~\\\".*-monitor-.*\\\",pod!~\\\".*-rest-monitor-.*\\\",condition=\\\"true\\\"}[1d])) and on (cluster) group by (cluster) (kube_pod_status_ready))) < bool 1\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
     }
 
     no_data_state  = "OK"
@@ -1551,7 +1587,7 @@ resource "grafana_rule_group" "rule_group_rest" {
       }
 
       datasource_uid = var.prometheus_datasource_uid
-      model          = "{\"editorMode\":\"code\",\"expr\":\"sum by (cluster, namespace, env_category) (rate(api_all_request_total{container=\\\"rest\\\"}[3m])) <= 0\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
+      model          = "{\"editorMode\":\"code\",\"expr\":\"sum by (cluster, namespace, env_category) (rate(api_all_request_total{container=\\\"rest\\\"}[3m])) <= bool 0\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
     }
 
     no_data_state  = "OK"
@@ -1609,7 +1645,7 @@ resource "grafana_rule_group" "rule_group_rest" {
       }
 
       datasource_uid = var.prometheus_datasource_uid
-      model          = "{\"editorMode\":\"code\",\"expr\":\"sum by (cluster, namespace, env_category) (kube_pod_status_ready{pod=~\\\".*-rest-.*\\\",condition=\\\"true\\\"}) < 1\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
+      model          = "{\"editorMode\":\"code\",\"expr\":\"(sum by (cluster, namespace, env_category) (kube_pod_status_ready{pod=~\\\".*-rest-.*\\\",pod!~\\\".*-rest-monitor-.*\\\",condition=\\\"true\\\"}) or (0 * group by (cluster, namespace, env_category) (max_over_time(kube_pod_status_ready{pod=~\\\".*-rest-.*\\\",pod!~\\\".*-rest-monitor-.*\\\",condition=\\\"true\\\"}[1d])) and on (cluster) group by (cluster) (kube_pod_status_ready))) < bool 1\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
     }
 
     no_data_state  = "OK"
@@ -1824,7 +1860,7 @@ resource "grafana_rule_group" "rule_group_restjava" {
       }
 
       datasource_uid = var.prometheus_datasource_uid
-      model          = "{\"editorMode\":\"code\",\"expr\":\"sum(rate(http_server_requests_seconds_count{application=\\\"rest-java\\\"}[3m])) by (cluster, namespace, env_category) <= 0\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
+      model          = "{\"editorMode\":\"code\",\"expr\":\"sum(rate(http_server_requests_seconds_count{application=\\\"rest-java\\\"}[3m])) by (cluster, namespace, env_category) <= bool 0\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
     }
 
     no_data_state  = "OK"
@@ -1911,7 +1947,7 @@ resource "grafana_rule_group" "rule_group_restjava" {
       }
 
       datasource_uid = var.prometheus_datasource_uid
-      model          = "{\"editorMode\":\"code\",\"expr\":\"sum by (cluster, namespace, env_category) (kube_pod_status_ready{pod=~\\\".*-rest-java-.*\\\",condition=\\\"true\\\"}) < 1\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
+      model          = "{\"editorMode\":\"code\",\"expr\":\"(sum by (cluster, namespace, env_category) (kube_pod_status_ready{pod=~\\\".*-restjava-.*\\\",condition=\\\"true\\\"}) or (0 * group by (cluster, namespace, env_category) (max_over_time(kube_pod_status_ready{pod=~\\\".*-restjava-.*\\\",condition=\\\"true\\\"}[1d])) and on (cluster) group by (cluster) (kube_pod_status_ready))) < bool 1\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
     }
 
     no_data_state  = "OK"
@@ -2096,7 +2132,7 @@ resource "grafana_rule_group" "rule_group_web3" {
       }
 
       datasource_uid = var.prometheus_datasource_uid
-      model          = "{\"editorMode\":\"code\",\"expr\":\"sum by (cluster, namespace, env_category) (rate(http_server_requests_seconds_count{application=\\\"web3\\\"}[3m])) <= 0\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
+      model          = "{\"editorMode\":\"code\",\"expr\":\"sum by (cluster, namespace, env_category) (rate(http_server_requests_seconds_count{application=\\\"web3\\\"}[3m])) <= bool 0\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
     }
 
     no_data_state  = "OK"
@@ -2213,7 +2249,7 @@ resource "grafana_rule_group" "rule_group_web3" {
       }
 
       datasource_uid = var.prometheus_datasource_uid
-      model          = "{\"editorMode\":\"code\",\"expr\":\"sum by (cluster, namespace, env_category) (kube_pod_status_ready{pod=~\\\".*-web3-.*\\\",condition=\\\"true\\\"}) < 1\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
+      model          = "{\"editorMode\":\"code\",\"expr\":\"(sum by (cluster, namespace, env_category) (kube_pod_status_ready{pod=~\\\".*-web3-.*\\\",condition=\\\"true\\\"}) or (0 * group by (cluster, namespace, env_category) (max_over_time(kube_pod_status_ready{pod=~\\\".*-web3-.*\\\",condition=\\\"true\\\"}[1d])) and on (cluster) group by (cluster) (kube_pod_status_ready))) < bool 1\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
     }
 
     no_data_state  = "OK"
@@ -2458,7 +2494,7 @@ resource "grafana_rule_group" "rule_group_graphql" {
       }
 
       datasource_uid = var.prometheus_datasource_uid
-      model          = "{\"editorMode\":\"code\",\"expr\":\"sum by (cluster, namespace, env_category) (kube_pod_status_ready{pod=~\\\".*-graphql-.*\\\",condition=\\\"true\\\"}) < 1\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
+      model          = "{\"editorMode\":\"code\",\"expr\":\"(sum by (cluster, namespace, env_category) (kube_pod_status_ready{pod=~\\\".*-graphql-.*\\\",condition=\\\"true\\\"}) or (0 * group by (cluster, namespace, env_category) (max_over_time(kube_pod_status_ready{pod=~\\\".*-graphql-.*\\\",condition=\\\"true\\\"}[1d])) and on (cluster) group by (cluster) (kube_pod_status_ready))) < bool 1\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
     }
 
     no_data_state  = "OK"
@@ -2488,7 +2524,7 @@ resource "grafana_rule_group" "rule_group_graphql" {
       }
 
       datasource_uid = var.prometheus_datasource_uid
-      model          = "{\"editorMode\":\"code\",\"expr\":\"sum(rate(http_server_requests_seconds_count{application=\\\"graphql\\\"}[3m])) by (cluster, namespace, env_category) <= 0\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
+      model          = "{\"editorMode\":\"code\",\"expr\":\"sum(rate(http_server_requests_seconds_count{application=\\\"graphql\\\"}[3m])) by (cluster, namespace, env_category) <= bool 0\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
     }
 
     no_data_state  = "OK"
@@ -2583,7 +2619,7 @@ resource "grafana_rule_group" "rule_group_database" {
       }
 
       datasource_uid = var.prometheus_datasource_uid
-      model          = "{\"editorMode\":\"code\",\"expr\":\"sum by (cluster, namespace, env_category, pod) (pg_up) == 0\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
+      model          = "{\"editorMode\":\"code\",\"expr\":\"sum by (cluster, namespace, env_category, pod) (pg_up) == bool 0\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
     }
 
     no_data_state  = "OK"
@@ -2811,6 +2847,37 @@ resource "grafana_rule_group" "rule_group_database" {
     }
     is_paused = false
   }
+  rule {
+    name      = "DatabaseNoPodsReady"
+    condition = "A"
+
+    data {
+      ref_id = "A"
+
+      relative_time_range {
+        from = 600
+        to   = 0
+      }
+
+      datasource_uid = var.prometheus_datasource_uid
+      model          = "{\"editorMode\":\"code\",\"expr\":\"(sum by (cluster, namespace, env_category, statefulset) (label_replace(kube_pod_status_ready{pod=~\\\".+-citus-(coord|shard[0-9]+)-[0-9]+\\\",condition=\\\"true\\\"}, \\\"statefulset\\\", \\\"$1\\\", \\\"pod\\\", \\\"(.+)-[0-9]+\\\")) or (0 * group by (cluster, namespace, env_category, statefulset) (label_replace(max_over_time(kube_pod_status_ready{pod=~\\\".+-citus-(coord|shard[0-9]+)-[0-9]+\\\",condition=\\\"true\\\"}[1d]), \\\"statefulset\\\", \\\"$1\\\", \\\"pod\\\", \\\"(.+)-[0-9]+\\\")) and on (cluster) group by (cluster) (kube_pod_status_ready))) < bool 1\",\"instant\":true,\"intervalMs\":1000,\"legendFormat\":\"__auto\",\"maxDataPoints\":43200,\"range\":false,\"refId\":\"A\"}"
+    }
+
+    no_data_state  = "OK"
+    exec_err_state = "Error"
+    for            = "5m"
+    annotations = {
+      description = "No {{ $labels.statefulset }} pods are currently ready in {{ $labels.namespace }}"
+      summary     = "Citus database node is down"
+    }
+    labels = {
+      application = "hedera-mirror-common"
+      area        = "resource"
+      paging      = "rootly"
+      severity    = "critical"
+    }
+    is_paused = false
+  }
 }
 
 ###############################################################################
@@ -2936,7 +3003,7 @@ resource "grafana_apps_notifications_inhibitionrule_v1beta1" "inhibit_graphql_wh
   spec {
     source_matchers = [{ type = "=", label = "area", value = "resource" }]
     target_matchers = [{ type = "=", label = "application", value = "graphql" }]
-    equal           = ["namespace", "pod"]
+    equal           = ["cluster", "namespace", "pod"]
   }
 }
 
@@ -2947,7 +3014,7 @@ resource "grafana_apps_notifications_inhibitionrule_v1beta1" "inhibit_grpc_loger
   spec {
     source_matchers = [{ type = "=", label = "alertname", value = "GrpcErrors" }]
     target_matchers = [{ type = "=", label = "alertname", value = "GrpcLogErrors" }]
-    equal           = ["namespace"]
+    equal           = ["cluster", "namespace"]
   }
 }
 
@@ -2958,7 +3025,7 @@ resource "grafana_apps_notifications_inhibitionrule_v1beta1" "inhibit_grpc_when_
   spec {
     source_matchers = [{ type = "=", label = "area", value = "resource" }]
     target_matchers = [{ type = "=", label = "application", value = "grpc" }]
-    equal           = ["namespace", "pod"]
+    equal           = ["cluster", "namespace", "pod"]
   }
 }
 
@@ -2969,7 +3036,7 @@ resource "grafana_apps_notifications_inhibitionrule_v1beta1" "inhibit_grpc_monit
   spec {
     source_matchers = [{ type = "=", label = "alertname", value = "ImporterNoPodsReady" }]
     target_matchers = [{ type = "=~", label = "alertname", value = "(GrpcHighLatency|MonitorSubscribeLatency)" }]
-    equal           = ["namespace"]
+    equal           = ["cluster", "namespace"]
   }
 }
 
@@ -2983,7 +3050,7 @@ resource "grafana_apps_notifications_inhibitionrule_v1beta1" "inhibit_grpc_monit
       { type = "=", label = "type", value = "RECORD" },
     ]
     target_matchers = [{ type = "=~", label = "alertname", value = "(GrpcHighLatency|MonitorSubscribeLatency)" }]
-    equal           = ["namespace"]
+    equal           = ["cluster", "namespace"]
   }
 }
 
@@ -2994,7 +3061,7 @@ resource "grafana_apps_notifications_inhibitionrule_v1beta1" "inhibit_importer_v
   spec {
     source_matchers = [{ type = "=", label = "alertname", value = "ImporterNoConsensus" }]
     target_matchers = [{ type = "=", label = "alertname", value = "ImporterFileVerificationErrors" }]
-    equal           = ["type", "namespace", "pod"]
+    equal           = ["cluster", "type", "namespace", "pod"]
   }
 }
 
@@ -3005,7 +3072,7 @@ resource "grafana_apps_notifications_inhibitionrule_v1beta1" "inhibit_importer_c
   spec {
     source_matchers = [{ type = "=", label = "alertname", value = "ImporterCloudStorageErrors" }]
     target_matchers = [{ type = "=", label = "alertname", value = "ImporterCloudStorageLatency" }]
-    equal           = ["type", "namespace", "pod"]
+    equal           = ["cluster", "type", "namespace", "pod"]
   }
 }
 
@@ -3016,7 +3083,7 @@ resource "grafana_apps_notifications_inhibitionrule_v1beta1" "inhibit_log_alerts
   spec {
     source_matchers = [{ type = "=~", label = "alertname", value = "Importer[a-zA-Z]+Errors" }]
     target_matchers = [{ type = "=", label = "alertname", value = "ImporterLogErrors" }]
-    equal           = ["namespace"]
+    equal           = ["cluster", "namespace"]
   }
 }
 
@@ -3027,7 +3094,7 @@ resource "grafana_apps_notifications_inhibitionrule_v1beta1" "inhibit_parser_lat
   spec {
     source_matchers = [{ type = "=~", label = "alertname", value = "(ImporterFileVerificationErrors|ImporterParseErrors)" }]
     target_matchers = [{ type = "=", label = "area", value = "parser" }]
-    equal           = ["type", "namespace", "pod"]
+    equal           = ["cluster", "type", "namespace", "pod"]
   }
 }
 
@@ -3038,7 +3105,7 @@ resource "grafana_apps_notifications_inhibitionrule_v1beta1" "inhibit_stream_ale
   spec {
     source_matchers = [{ type = "=", label = "area", value = "cloud" }]
     target_matchers = [{ type = "=~", label = "area", value = "(parser|downloader)" }]
-    equal           = ["type", "namespace", "pod"]
+    equal           = ["cluster", "type", "namespace", "pod"]
   }
 }
 
@@ -3049,7 +3116,7 @@ resource "grafana_apps_notifications_inhibitionrule_v1beta1" "inhibit_importer_w
   spec {
     source_matchers = [{ type = "=", label = "area", value = "resource" }]
     target_matchers = [{ type = "=", label = "application", value = "importer" }]
-    equal           = ["namespace", "pod"]
+    equal           = ["cluster", "namespace", "pod"]
   }
 }
 
@@ -3060,7 +3127,7 @@ resource "grafana_apps_notifications_inhibitionrule_v1beta1" "inhibit_monitor_ha
   spec {
     source_matchers = [{ type = "=", label = "alertname", value = "MonitorPublishLatency" }]
     target_matchers = [{ type = "=", label = "alertname", value = "MonitorPublishToHandleLatency" }]
-    equal           = ["namespace", "pod"]
+    equal           = ["cluster", "namespace", "pod"]
   }
 }
 
@@ -3071,7 +3138,7 @@ resource "grafana_apps_notifications_inhibitionrule_v1beta1" "inhibit_monitor_su
   spec {
     source_matchers = [{ type = "=~", label = "alertname", value = "(ImporterNoTransactions|ImporterNoPodsReady)" }]
     target_matchers = [{ type = "=", label = "alertname", value = "MonitorSubscribeStopped" }]
-    equal           = ["namespace"]
+    equal           = ["cluster", "namespace"]
   }
 }
 
@@ -3082,7 +3149,7 @@ resource "grafana_apps_notifications_inhibitionrule_v1beta1" "inhibit_monitor_pu
   spec {
     source_matchers = [{ type = "=", label = "alertname", value = "MonitorPublishStopped" }]
     target_matchers = [{ type = "=", label = "mode", value = "publish" }]
-    equal           = ["namespace", "pod"]
+    equal           = ["cluster", "namespace", "pod"]
   }
 }
 
@@ -3093,7 +3160,7 @@ resource "grafana_apps_notifications_inhibitionrule_v1beta1" "inhibit_monitor_wh
   spec {
     source_matchers = [{ type = "=", label = "area", value = "resource" }]
     target_matchers = [{ type = "=", label = "application", value = "monitor" }]
-    equal           = ["namespace", "pod"]
+    equal           = ["cluster", "namespace", "pod"]
   }
 }
 
@@ -3104,7 +3171,7 @@ resource "grafana_apps_notifications_inhibitionrule_v1beta1" "inhibit_rest_when_
   spec {
     source_matchers = [{ type = "=", label = "area", value = "resource" }]
     target_matchers = [{ type = "=", label = "application", value = "rest" }]
-    equal           = ["namespace", "pod"]
+    equal           = ["cluster", "namespace", "pod"]
   }
 }
 
@@ -3115,7 +3182,7 @@ resource "grafana_apps_notifications_inhibitionrule_v1beta1" "inhibit_restjava_w
   spec {
     source_matchers = [{ type = "=", label = "area", value = "resource" }]
     target_matchers = [{ type = "=", label = "application", value = "rest-java" }]
-    equal           = ["namespace", "pod"]
+    equal           = ["cluster", "namespace", "pod"]
   }
 }
 
@@ -3126,6 +3193,6 @@ resource "grafana_apps_notifications_inhibitionrule_v1beta1" "inhibit_web3_when_
   spec {
     source_matchers = [{ type = "=", label = "area", value = "resource" }]
     target_matchers = [{ type = "=", label = "application", value = "web3" }]
-    equal           = ["namespace", "pod"]
+    equal           = ["cluster", "namespace", "pod"]
   }
 }
