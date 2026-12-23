@@ -56,6 +56,7 @@ import org.hiero.mirror.web3.exception.BlockNumberNotFoundException;
 import org.hiero.mirror.web3.exception.EntityNotFoundException;
 import org.hiero.mirror.web3.exception.InvalidParametersException;
 import org.hiero.mirror.web3.exception.MirrorEvmTransactionException;
+import org.hiero.mirror.web3.exception.ResponseDeadlineException;
 import org.hiero.mirror.web3.exception.ThrottleException;
 import org.hiero.mirror.web3.service.ContractExecutionService;
 import org.hiero.mirror.web3.service.ContractSimulateService;
@@ -682,6 +683,19 @@ final class ContractControllerTest extends Web3IntegrationTest {
                                 CommonProperties.getInstance().getClusterId()))
                 .andExpect(content().string(convert(new GenericErrorResponse("Service Unavailable"))));
         assertThat(capturedOutput.getOut()).contains("503 Query timeout");
+    }
+
+    @Test
+    @SneakyThrows
+    void handlesResponseDeadlineException(CapturedOutput capturedOutput) {
+        final var request = request();
+        given(service.processCall(any(), any()))
+                .willThrow(new ResponseDeadlineException("Response time limit exceeded"));
+
+        contractCall(request)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(content().string(convert(new GenericErrorResponse("Service Unavailable"))));
+        assertThat(capturedOutput.getOut()).contains("503 Response time limit exceeded");
     }
 
     @Test

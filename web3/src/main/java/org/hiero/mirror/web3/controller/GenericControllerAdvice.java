@@ -35,6 +35,7 @@ import org.hiero.mirror.web3.evm.exception.PrecompileNotSupportedException;
 import org.hiero.mirror.web3.exception.EntityNotFoundException;
 import org.hiero.mirror.web3.exception.InvalidInputException;
 import org.hiero.mirror.web3.exception.MirrorEvmTransactionException;
+import org.hiero.mirror.web3.exception.ResponseDeadlineException;
 import org.hiero.mirror.web3.exception.ThrottleException;
 import org.hiero.mirror.web3.viewmodel.GenericErrorResponse;
 import org.hiero.mirror.web3.viewmodel.GenericErrorResponse.ErrorMessage;
@@ -156,6 +157,11 @@ class GenericControllerAdvice extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler
     private ResponseEntity<?> queryTimeoutException(final QueryTimeoutException e, WebRequest request) {
+        return handleExceptionInternal(e, null, null, SERVICE_UNAVAILABLE, request);
+    }
+
+    @ExceptionHandler
+    private ResponseEntity<?> responseDeadlineException(final ResponseDeadlineException e, WebRequest request) {
         return handleExceptionInternal(e, null, null, SERVICE_UNAVAILABLE, request);
     }
 

@@ -13,7 +13,6 @@ import static org.springframework.web.servlet.HandlerMapping.BEST_MATCHING_PATTE
 import io.github.bucket4j.TimeMeter;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import jakarta.servlet.DispatcherType;
-import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -28,6 +27,7 @@ import org.hiero.mirror.web3.common.TransactionIdParameter;
 import org.hiero.mirror.web3.controller.OpcodesProperties;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.OpcodeContext;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.TraceMemoryBudget;
+import org.hiero.mirror.web3.exception.ResponseDeadlineException;
 import org.hiero.mirror.web3.exception.ThrottleException;
 import org.hiero.mirror.web3.service.model.OpcodeRequest;
 import org.junit.jupiter.api.BeforeEach;
@@ -386,7 +386,7 @@ final class RequestThrottleInterceptorTest {
                             clock.set(Duration.ofSeconds(10).toNanos());
                             servletResponse.getOutputStream().write(2);
                         }))
-                .isInstanceOf(IOException.class)
+                .isInstanceOf(ResponseDeadlineException.class)
                 .hasMessageContaining("Response time limit exceeded");
     }
 

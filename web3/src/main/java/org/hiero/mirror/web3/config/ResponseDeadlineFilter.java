@@ -19,18 +19,20 @@ import java.io.PrintWriter;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.function.LongSupplier;
-import org.apache.coyote.CloseNowException;
 import org.hiero.mirror.web3.ApiEndpointName;
 import org.hiero.mirror.web3.Web3Properties;
+import org.hiero.mirror.web3.exception.ResponseDeadlineException;
 import org.springframework.core.Ordered;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 /**
  * Aborts a response that is still being written when the endpoint response timeout has elapsed since its first write.
  * An endpoint whose throttle is zero is left unbounded, matching the interceptor. The deadline is checked on every
- * write and flush. {@link LoggingFilter} catches exceptions from the rest of the chain,
- * so this filter runs outside it and rethrows, letting Tomcat close a committed response instead of finishing the
- * partial body as a normal one. Ending the request releases the in-flight permit and the trace memory reservation.
+ * write and flush. The stream throws {@link ResponseDeadlineException}, which {@code GenericControllerAdvice} maps to
+ * 503 and which {@link LoggingFilter} records. {@link LoggingFilter} catches exceptions from the rest of the chain, so
+ * this filter runs outside it. When that catch leaves a success status in place, this filter throws the same exception
+ * so the container closes the connection. Ending the request releases the in-flight permit and the trace memory
+ * reservation.
  */
 @Named
 final class ResponseDeadlineFilter extends OncePerRequestFilter implements Ordered {
@@ -84,7 +86,9 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter implements Order
         }
         if (deadlineResponse.timedOut()) {
             deadlineAborts.increment();
-            throw new CloseNowException(RESPONSE_TIME_LIMIT_EXCEEDED);
+            if (response.getStatus() < 400) {
+                throw new ResponseDeadlineException(RESPONSE_TIME_LIMIT_EXCEEDED);
+            }
         }
     }
 
@@ -151,7 +155,7 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter implements Order
 
         private DeadlineServletOutputStream deadlineStream() throws IOException {
             if (outputStream == null) {
-                outputStream = new DeadlineServletOutputStream(super.getOutputStream(), timeoutNanos, nanoTime);
+                outputStream = new DeadlineServletOutputStream(super.getOutputStream(), this, timeoutNanos, nanoTime);
             }
             return outputStream;
         }
@@ -164,6 +168,7 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter implements Order
     private static final class DeadlineServletOutputStream extends ServletOutputStream {
 
         private final ServletOutputStream delegate;
+        private final HttpServletResponse response;
         private final long timeoutNanos;
         private final LongSupplier nanoTime;
         private boolean started;
@@ -171,8 +176,12 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter implements Order
         private boolean expired;
 
         private DeadlineServletOutputStream(
-                final ServletOutputStream delegate, final long timeoutNanos, final LongSupplier nanoTime) {
+                final ServletOutputStream delegate,
+                final HttpServletResponse response,
+                final long timeoutNanos,
+                final LongSupplier nanoTime) {
             this.delegate = delegate;
+            this.response = response;
             this.timeoutNanos = timeoutNanos;
             this.nanoTime = nanoTime;
         }
@@ -212,14 +221,16 @@ final class ResponseDeadlineFilter extends OncePerRequestFilter implements Order
             delegate.setWriteListener(writeListener);
         }
 
-        private void checkDeadline() throws IOException {
+        private void checkDeadline() {
             final long now = nanoTime.getAsLong();
             if (!started) {
                 started = true;
                 deadlineNanos = now + timeoutNanos;
             } else if (expired || now - deadlineNanos >= 0) {
                 expired = true;
-                throw new IOException(RESPONSE_TIME_LIMIT_EXCEEDED);
+                if (response.getStatus() < 400) {
+                    throw new ResponseDeadlineException(RESPONSE_TIME_LIMIT_EXCEEDED);
+                }
             }
         }
     }
