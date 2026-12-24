@@ -33,6 +33,9 @@ public class ContractStateChange implements Persistable<ContractStateChange.Id> 
 
     private boolean migration;
 
+    // From an EVM execution nested inside another, whose own state change at an earlier timestamp has the final value
+    private boolean nested;
+
     private EntityId payerAccountId;
 
     @Transient

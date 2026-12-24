@@ -84,6 +84,10 @@ public class RecordItem implements StreamItem {
     private final String errorDetails;
 
     private final RecordItem hookParent;
+
+    // A scheduled EVM transaction run inside another EVM execution, whose state changes have the final values instead
+    private final boolean nestedEvmExecution;
+
     private final RecordItem parent;
     private final EntityId payerAccountId;
     // Pending fungible airdrops whose total a block stream omits, their record amount is then the transaction's change
@@ -367,6 +371,7 @@ public class RecordItem implements StreamItem {
             this.consensusTimestamp = DomainUtils.timestampInNanosMax(transactionRecord.getConsensusTimestamp());
             this.parent = parseParent();
             this.hookParent = parsePossiblyHookContractRelatedParent();
+            this.nestedEvmExecution = parseNestedEvmExecution();
             this.payerAccountId = parsePayerAccountId();
             this.successful = parseSuccess();
             this.transactionType = parseTransactionType(transactionBody);
@@ -396,6 +401,31 @@ public class RecordItem implements StreamItem {
             }
 
             return transactionRecordBuilder;
+        }
+
+        /**
+         * A scheduled EVM transaction is nested when its trigger, the preceding ScheduleCreate or ScheduleSign of the
+         * same schedule, was dispatched by the schedule system contract and so carries a contract result.
+         */
+        private boolean parseNestedEvmExecution() {
+            if (!transactionRecord.hasScheduleRef()
+                    || getContractResult() == null
+                    || previous == null
+                    || !previous.hasContractResult()) {
+                return false;
+            }
+
+            final var triggerBody = previous.getTransactionBody();
+            if (triggerBody.hasScheduleSign()) {
+                return transactionRecord
+                        .getScheduleRef()
+                        .equals(triggerBody.getScheduleSign().getScheduleID());
+            }
+
+            return triggerBody.hasScheduleCreate()
+                    && transactionRecord
+                            .getScheduleRef()
+                            .equals(previous.getTransactionRecord().getReceipt().getScheduleID());
         }
 
         private EntityId parsePayerAccountId() {
