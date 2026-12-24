@@ -760,10 +760,6 @@ class RecordItemTest {
         assertThat(recordItem.getParent()).isNull();
     }
 
-    /**
-     * This test writes a TransactionBody that contains an unknown field with a protobuf ID of 9999 to test that the
-     * unknown transaction is still inserted into the database.
-     */
     @Test
     void nestedEvmExecutionTriggeredByScheduleSign() {
         // given
@@ -830,6 +826,23 @@ class RecordItemTest {
     }
 
     @Test
+    void notNestedEvmExecutionWhenExecutedAtExpiryAfterTrigger() {
+        // given
+        final var scheduleId = recordItemBuilder.scheduleId();
+        final var trigger = recordItemBuilder
+                .scheduleSign()
+                .transactionBody(b -> b.setScheduleID(scheduleId))
+                .record(r -> r.setContractCallResult(recordItemBuilder.contractFunctionResult()))
+                .build();
+
+        // when
+        final var recordItem = scheduledContractCall(scheduleId, trigger, 104L);
+
+        // then
+        assertThat(recordItem.isNestedEvmExecution()).isFalse();
+    }
+
+    @Test
     void notNestedEvmExecutionWhenPreviousIsNotScheduleTransaction() {
         // given
         final var scheduleId = recordItemBuilder.scheduleId();
@@ -881,6 +894,10 @@ class RecordItemTest {
         assertThat(recordItem.isNestedEvmExecution()).isFalse();
     }
 
+    /**
+     * This test writes a TransactionBody that contains an unknown field with a protobuf ID of 9999 to test that the
+     * unknown transaction is still inserted into the database.
+     */
     @Test
     void unknownTransactionType() throws Exception {
         int unknownType = 9999;
@@ -1118,9 +1135,18 @@ class RecordItemTest {
     }
 
     private RecordItem scheduledContractCall(final ScheduleID scheduleId, final RecordItem previous) {
+        return scheduledContractCall(scheduleId, previous, 1L);
+    }
+
+    private RecordItem scheduledContractCall(
+            final ScheduleID scheduleId, final RecordItem previous, final long nanosAfterPrevious) {
+        final var consensusTimestamp = Instant.ofEpochSecond(0, previous.getConsensusTimestamp() + nanosAfterPrevious);
         return recordItemBuilder
                 .contractCall()
-                .record(r -> r.setScheduleRef(scheduleId))
+                .record(r -> r.setConsensusTimestamp(Timestamp.newBuilder()
+                                .setSeconds(consensusTimestamp.getEpochSecond())
+                                .setNanos(consensusTimestamp.getNano()))
+                        .setScheduleRef(scheduleId))
                 .recordItem(r -> r.previous(previous))
                 .build();
     }

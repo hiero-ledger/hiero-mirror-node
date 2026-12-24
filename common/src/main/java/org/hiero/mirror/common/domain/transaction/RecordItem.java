@@ -404,14 +404,18 @@ public class RecordItem implements StreamItem {
         }
 
         /**
-         * A scheduled EVM transaction is nested when its trigger, the preceding ScheduleCreate or ScheduleSign of the
-         * same schedule, was dispatched by the schedule system contract and so carries a contract result.
+         * A scheduled EVM transaction is nested when its trigger, the ScheduleCreate or ScheduleSign of the same
+         * schedule one nanosecond earlier, was dispatched by the schedule system contract and so carries a contract
+         * result.
          */
         private boolean parseNestedEvmExecution() {
+            // A schedule executed at expiry right after its trigger's transaction comes at least
+            // scheduling.reservedSystemTxnNanos later
             if (!transactionRecord.hasScheduleRef()
                     || getContractResult() == null
                     || previous == null
-                    || !previous.hasContractResult()) {
+                    || !previous.hasContractResult()
+                    || consensusTimestamp != previous.getConsensusTimestamp() + 1) {
                 return false;
             }
 
