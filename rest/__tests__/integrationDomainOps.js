@@ -1323,6 +1323,7 @@ const defaultContractStateChange = {
   consensus_timestamp: 1234510001,
   contract_id: 1,
   migration: false,
+  nested: false,
   payer_account_id: 2,
   slot: '0x1',
   value_read: '0x0101',

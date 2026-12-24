@@ -181,21 +181,27 @@ public class SqlEntityListener implements EntityListener, RecordStreamFileListen
     }
 
     @Override
-    public void onContractStateChange(ContractStateChange contractStateChange) {
+    public void onContractStateChange(final ContractStateChange contractStateChange) {
         context.add(contractStateChange);
 
-        var valueRead = contractStateChange.getValueRead();
-        var valueWritten = contractStateChange.getValueWritten();
-        if (valueWritten != null || contractStateChange.isMigration()) {
-            var value = valueWritten == null ? valueRead : valueWritten;
-            var state = new ContractState();
-            state.setContractId(contractStateChange.getContractId());
-            state.setCreatedTimestamp(contractStateChange.getConsensusTimestamp());
-            state.setModifiedTimestamp(contractStateChange.getConsensusTimestamp());
-            state.setSlot(contractStateChange.getSlot());
-            state.setValue(value);
-            context.merge(state.getId(), state, this::mergeContractState);
+        // The enclosing EVM execution's state change at an earlier timestamp already has the final value
+        if (contractStateChange.isNested()) {
+            return;
         }
+
+        final var valueRead = contractStateChange.getValueRead();
+        final var valueWritten = contractStateChange.getValueWritten();
+        if (valueWritten == null && !contractStateChange.isMigration()) {
+            return;
+        }
+
+        final var state = new ContractState();
+        state.setContractId(contractStateChange.getContractId());
+        state.setCreatedTimestamp(contractStateChange.getConsensusTimestamp());
+        state.setModifiedTimestamp(contractStateChange.getConsensusTimestamp());
+        state.setSlot(contractStateChange.getSlot());
+        state.setValue(valueWritten == null ? valueRead : valueWritten);
+        context.merge(state.getId(), state, this::mergeContractState);
     }
 
     @Override
