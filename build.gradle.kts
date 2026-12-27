@@ -27,7 +27,7 @@ extra.apply {
     set("mapStructVersion", "1.6.3")
     set("nodeJsVersion", "26.15.1")
     set("tuweniVersion", "2.3.1")
-    set("web3jVersion", "6.1.0")
+    set("web3jVersion", "6.2.0")
 }
 
 // Creates a platform/BOM with specific versions so subprojects don't need to specify a version when
@@ -43,7 +43,7 @@ dependencies {
 
         api("com.asarkar.grpc:grpc-test:2.0.1")
         api("com.esaulpaugh:headlong:13.3.1")
-        api("com.github.luben:zstd-jni:1.6.0-2")
+        api("com.github.luben:zstd-jni:1.6.0-3")
         api("com.github.meanbeanlib:meanbean:3.0.0-M9")
         api("com.github.vertical-blank:sql-formatter:2.0.5")
         api("com.bucket4j:bucket4j-core:8.10.1")
@@ -81,11 +81,11 @@ dependencies {
         api("org.json:json:20261213") // Temporary until next hedera-app
         api("org.mapstruct:mapstruct:$mapStructVersion")
         api("org.mapstruct:mapstruct-processor:$mapStructVersion")
-        api("org.msgpack:jackson-dataformat-msgpack:0.9.12")
+        api("org.msgpack:jackson-dataformat-msgpack:0.9.15")
         api("org.web3j:core:$web3jVersion")
         api("org.web3j:utils:$web3jVersion")
-        api("org.xerial.snappy:snappy-java:1.1.10.12") // Temporary until next Besu
-        api("software.amazon.awssdk:bom:2.61.2")
+        api("org.xerial.snappy:snappy-java:1.1.10.13") // Temporary until next Besu
+        api("software.amazon.awssdk:bom:2.61.7")
         api("tech.pegasys:jc-kzg-4844:1.0.0")
         api("uk.org.webcompere:system-stubs-jupiter:2.1.8")
     }
