@@ -15,6 +15,7 @@ import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.importer.domain.EntityIdService;
 import org.hiero.mirror.importer.parser.record.entity.EntityListener;
 import org.hiero.mirror.importer.parser.record.entity.EntityProperties;
+import org.hiero.mirror.importer.util.Utility;
 
 @Named
 final class ScheduleCreateTransactionHandler extends AbstractEntityCrudTransactionHandler {
@@ -46,13 +47,20 @@ final class ScheduleCreateTransactionHandler extends AbstractEntityCrudTransacti
     }
 
     @Override
-    protected void doUpdateTransaction(Transaction transaction, RecordItem recordItem) {
+    protected void doUpdateTransaction(final Transaction transaction, final RecordItem recordItem) {
         if (!recordItem.isSuccessful() || !entityProperties.getPersist().isSchedules()) {
             return;
         }
 
-        final var body = recordItem.getTransactionBody().getScheduleCreate();
         final long consensusTimestamp = recordItem.getConsensusTimestamp();
+        final var scheduleId = transaction.getEntityId();
+        if (EntityId.isEmpty(scheduleId)) {
+            Utility.handleRecoverableError(
+                    "Missing schedule id in ScheduleCreateTransaction receipt at {}", consensusTimestamp);
+            return;
+        }
+
+        final var body = recordItem.getTransactionBody().getScheduleCreate();
         final var parentRecordItem = recordItem.getParent();
         var creatorAccount = recordItem.getPayerAccountId();
 
@@ -71,8 +79,6 @@ final class ScheduleCreateTransactionHandler extends AbstractEntityCrudTransacti
                 body.hasExpirationTime() ? DomainUtils.timestampInNanosMax(body.getExpirationTime()) : null;
         var payerAccount = body.hasPayerAccountID() ? EntityId.tryOf(body.getPayerAccountID()) : EntityId.EMPTY;
         payerAccount = EntityId.isEmpty(payerAccount) ? creatorAccount : payerAccount;
-        var scheduleId =
-                EntityId.of(recordItem.getTransactionRecord().getReceipt().getScheduleID());
 
         final var schedule = new Schedule();
         schedule.setConsensusTimestamp(consensusTimestamp);

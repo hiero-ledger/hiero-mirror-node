@@ -19,6 +19,7 @@ import static org.hiero.mirror.importer.config.CacheConfiguration.CACHE_CLPR_LED
 import com.google.common.collect.Range;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.UInt64Value;
+import com.hedera.hapi.block.stream.output.protoc.CallContractOutput;
 import com.hedera.hapi.block.stream.output.protoc.MapChangeKey;
 import com.hedera.hapi.block.stream.output.protoc.MapChangeValue;
 import com.hedera.hapi.block.stream.output.protoc.MapDeleteChange;
@@ -48,6 +49,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.RecordItemBuilder;
 import org.hiero.mirror.common.domain.clpr.AbstractClprConnector;
@@ -1656,10 +1658,9 @@ final class ClprBlockFileE2ETest extends ImporterIntegrationTest {
                                     .build());
                 })
                 .build();
-        final var output = transaction
-                .getTransactionOutput(TransactionOutput.TransactionCase.CONTRACT_CALL)
-                .orElseThrow();
-        assertThat(output.getContractCall()
+        final var callContractOutput =
+                Objects.requireNonNull(transaction.getTransactionOutput(CallContractOutput.class));
+        assertThat(callContractOutput
                         .getEvmTransactionResult()
                         .getExecutedHookId()
                         .getHookId())

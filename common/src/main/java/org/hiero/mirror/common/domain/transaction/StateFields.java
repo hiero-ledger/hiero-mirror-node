@@ -3,7 +3,6 @@
 package org.hiero.mirror.common.domain.transaction;
 
 import com.hederahashgraph.api.proto.java.Account;
-import com.hederahashgraph.api.proto.java.AccountPendingAirdrop;
 import com.hederahashgraph.api.proto.java.Bytecode;
 import com.hederahashgraph.api.proto.java.ClprChannel;
 import com.hederahashgraph.api.proto.java.ClprConnector;
@@ -22,8 +21,6 @@ public class StateFields {
 
     public static final StateField<Account> ACCOUNT_ETHEREUM_NONCE =
             new StateField<>(Account.ETHEREUM_NONCE_FIELD_NUMBER, v -> v.getEthereumNonce() != 0);
-    public static final StateField<AccountPendingAirdrop> ACCOUNT_PENDING_AIRDROP_VALUE = new StateField<>(
-            AccountPendingAirdrop.PENDING_AIRDROP_VALUE_FIELD_NUMBER, AccountPendingAirdrop::hasPendingAirdropValue);
     public static final StateField<Bytecode> BYTECODE_CODE =
             new StateField<>(Bytecode.CODE_FIELD_NUMBER, v -> !v.getCode().isEmpty());
     public static final StateField<ClprChannel> CLPR_CHANNEL_ACKED_MESSAGE_ID =

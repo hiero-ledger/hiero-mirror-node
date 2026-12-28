@@ -477,4 +477,27 @@ final class TokenCreateTransactionHandlerTest extends AbstractTransactionHandler
 
         assertThat(token.getValue()).returns(EntityId.ZERO, Token::getTreasuryAccountId);
     }
+
+    @Test
+    void updateTransactionMissingTokenId() {
+        // Given
+        final var recordItem = recordItemBuilder
+                .tokenCreate()
+                .receipt(TransactionReceipt.Builder::clearTokenID)
+                .build();
+        final var transaction = domainBuilder
+                .transaction()
+                .customize(t ->
+                        t.consensusTimestamp(recordItem.getConsensusTimestamp()).entityId(EntityId.EMPTY))
+                .get();
+
+        // When
+        transactionHandler.updateTransaction(transaction, recordItem);
+
+        // Then
+        verify(entityListener, never()).onCustomFee(any());
+        verify(entityListener, never()).onEntity(any());
+        verify(entityListener, never()).onToken(any());
+        verify(entityListener, never()).onTokenAccount(any());
+    }
 }

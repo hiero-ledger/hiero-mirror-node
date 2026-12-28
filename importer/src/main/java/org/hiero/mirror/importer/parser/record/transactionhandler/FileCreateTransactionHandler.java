@@ -12,6 +12,7 @@ import org.hiero.mirror.common.domain.transaction.TransactionType;
 import org.hiero.mirror.common.util.DomainUtils;
 import org.hiero.mirror.importer.domain.EntityIdService;
 import org.hiero.mirror.importer.parser.record.entity.EntityListener;
+import org.hiero.mirror.importer.util.Utility;
 
 @Named
 class FileCreateTransactionHandler extends AbstractEntityCrudTransactionHandler {
@@ -47,12 +48,18 @@ class FileCreateTransactionHandler extends AbstractEntityCrudTransactionHandler 
     }
 
     @Override
-    protected void doUpdateTransaction(Transaction transaction, RecordItem recordItem) {
+    protected void doUpdateTransaction(final Transaction transaction, final RecordItem recordItem) {
         if (!recordItem.isSuccessful()) {
             return;
         }
 
-        var contents = recordItem.getTransactionBody().getFileCreate().getContents();
+        if (EntityId.isEmpty(transaction.getEntityId())) {
+            Utility.handleRecoverableError(
+                    "Missing file id in FileCreateTransaction receipt at {}", recordItem.getConsensusTimestamp());
+            return;
+        }
+
+        final var contents = recordItem.getTransactionBody().getFileCreate().getContents();
         fileDataHandler.handle(transaction, contents);
     }
 }

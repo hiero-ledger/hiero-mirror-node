@@ -2,8 +2,7 @@
 
 package org.hiero.mirror.importer.downloader.block.transformer;
 
-import com.hedera.hapi.block.stream.output.protoc.TransactionOutput;
-import com.hedera.hapi.block.stream.output.protoc.TransactionOutput.TransactionCase;
+import com.hedera.hapi.block.stream.output.protoc.EthereumOutput;
 import com.hederahashgraph.api.proto.java.EvmTransactionResult;
 import jakarta.inject.Named;
 import org.hiero.mirror.common.domain.transaction.BlockTransaction;
@@ -18,11 +17,8 @@ final class EthereumTransactionTransformer extends AbstractBlockTransactionTrans
     }
 
     @Override
-    protected EvmTransactionInfo getEvmTransactionInfo(BlockTransaction blockTransaction) {
-        var ethereumOutput = blockTransaction
-                .getTransactionOutput(TransactionCase.ETHEREUM_CALL)
-                .map(TransactionOutput::getEthereumCall)
-                .orElse(null);
+    protected EvmTransactionInfo getEvmTransactionInfo(final BlockTransaction blockTransaction) {
+        final var ethereumOutput = blockTransaction.getTransactionOutput(EthereumOutput.class);
         if (ethereumOutput == null) {
             return null;
         }

@@ -10,10 +10,18 @@ import static org.hiero.mirror.common.util.DomainUtils.normalize;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.BytesValue;
 import com.google.protobuf.MessageLite;
+import com.hedera.hapi.block.stream.output.protoc.CallContractOutput;
+import com.hedera.hapi.block.stream.output.protoc.CreateAccountOutput;
+import com.hedera.hapi.block.stream.output.protoc.CreateContractOutput;
+import com.hedera.hapi.block.stream.output.protoc.CreateScheduleOutput;
+import com.hedera.hapi.block.stream.output.protoc.EthereumOutput;
+import com.hedera.hapi.block.stream.output.protoc.SignScheduleOutput;
 import com.hedera.hapi.block.stream.output.protoc.StateChanges;
+import com.hedera.hapi.block.stream.output.protoc.TokenAirdropOutput;
 import com.hedera.hapi.block.stream.output.protoc.TransactionOutput;
 import com.hedera.hapi.block.stream.output.protoc.TransactionOutput.TransactionCase;
 import com.hedera.hapi.block.stream.output.protoc.TransactionResult;
+import com.hedera.hapi.block.stream.output.protoc.UtilPrngOutput;
 import com.hedera.hapi.block.stream.trace.protoc.EvmTraceData;
 import com.hedera.hapi.block.stream.trace.protoc.TraceData;
 import com.hederahashgraph.api.proto.java.HookId;
@@ -28,7 +36,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import lombok.AccessLevel;
@@ -53,6 +60,22 @@ import org.springframework.util.CollectionUtils;
 @ToString(onlyExplicitlyIncluded = true)
 @Value
 public class BlockTransaction implements StreamItem {
+
+    private static final Map<Class<?>, OutputAccessor> OUTPUT_ACCESSORS = Map.of(
+            CallContractOutput.class,
+                    new OutputAccessor(TransactionCase.CONTRACT_CALL, TransactionOutput::getContractCall),
+            CreateAccountOutput.class,
+                    new OutputAccessor(TransactionCase.ACCOUNT_CREATE, TransactionOutput::getAccountCreate),
+            CreateContractOutput.class,
+                    new OutputAccessor(TransactionCase.CONTRACT_CREATE, TransactionOutput::getContractCreate),
+            CreateScheduleOutput.class,
+                    new OutputAccessor(TransactionCase.CREATE_SCHEDULE, TransactionOutput::getCreateSchedule),
+            EthereumOutput.class, new OutputAccessor(TransactionCase.ETHEREUM_CALL, TransactionOutput::getEthereumCall),
+            SignScheduleOutput.class,
+                    new OutputAccessor(TransactionCase.SIGN_SCHEDULE, TransactionOutput::getSignSchedule),
+            TokenAirdropOutput.class,
+                    new OutputAccessor(TransactionCase.TOKEN_AIRDROP, TransactionOutput::getTokenAirdrop),
+            UtilPrngOutput.class, new OutputAccessor(TransactionCase.UTIL_PRNG, TransactionOutput::getUtilPrng));
 
     @ToString.Include
     private final long consensusTimestamp;
@@ -172,6 +195,23 @@ public class BlockTransaction implements StreamItem {
     }
 
     /**
+     * Gets the concrete transaction output of the given type, e.g., {@code CreateAccountOutput}.
+     *
+     * @param type - The concrete transaction output class, must be registered in {@link #OUTPUT_ACCESSORS}
+     * @return The output, or null if the transaction has none of the given type
+     * @throws IllegalArgumentException if the type isn't registered
+     */
+    public @Nullable <T extends MessageLite> T getTransactionOutput(final Class<T> type) {
+        final var accessor = OUTPUT_ACCESSORS.get(type);
+        if (accessor == null) {
+            throw new IllegalArgumentException("Unsupported transaction output type " + type.getName());
+        }
+
+        final var output = transactionOutputs.get(accessor.transactionCase());
+        return output != null ? type.cast(accessor.getter().apply(output)) : null;
+    }
+
+    /**
      * Get value written to the storage slot at {@link SlotKey} by the transaction. Returns the first read value in
      * subsequent transactions, or the value in statechanges. When the value is absent from statechanges because the
      * slot has no net change in the transactional unit, returns the value read by the first transaction in the unit.
@@ -215,10 +255,6 @@ public class BlockTransaction implements StreamItem {
         return firstValueRead != null ? BytesValue.of(firstValueRead) : null;
     }
 
-    public Optional<TransactionOutput> getTransactionOutput(final TransactionCase transactionCase) {
-        return Optional.ofNullable(transactionOutputs.get(transactionCase));
-    }
-
     private ByteString calculateTransactionHash() {
         if (!Objects.requireNonNull(signedTransaction).getUseSerializedTxMessageHashAlgorithm()) {
             return digest(signedTransactionBytes);
@@ -244,12 +280,12 @@ public class BlockTransaction implements StreamItem {
     }
 
     private @Nullable HookId getExecutedHookId() {
-        final var output = transactionOutputs.get(TransactionCase.CONTRACT_CALL);
+        final var output = getTransactionOutput(CallContractOutput.class);
         if (output == null) {
             return null;
         }
 
-        final var evmTransactionResult = output.getContractCall().getEvmTransactionResult();
+        final var evmTransactionResult = output.getEvmTransactionResult();
         return evmTransactionResult.hasExecutedHookId() ? evmTransactionResult.getExecutedHookId() : null;
     }
 
@@ -382,4 +418,6 @@ public class BlockTransaction implements StreamItem {
         final var traceData = data.get(dataCase);
         return traceData != null ? getter.apply(traceData) : null;
     }
+
+    private record OutputAccessor(TransactionCase transactionCase, Function<TransactionOutput, MessageLite> getter) {}
 }

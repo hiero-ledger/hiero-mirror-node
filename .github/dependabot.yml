@@ -2,7 +2,9 @@
 
 version: 2
 updates:
-  - directory: "/"
+  - directories:
+      - "/"
+      - "/.github/actions/*"
     groups:
       actions:
         patterns:

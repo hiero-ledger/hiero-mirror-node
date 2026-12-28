@@ -6,8 +6,7 @@ import static org.hiero.mirror.common.util.DomainUtils.normalize;
 
 import com.google.protobuf.ByteString;
 import com.google.protobuf.BytesValue;
-import com.hedera.hapi.block.stream.output.protoc.TransactionOutput;
-import com.hedera.hapi.block.stream.output.protoc.TransactionOutput.TransactionCase;
+import com.hedera.hapi.block.stream.output.protoc.CallContractOutput;
 import com.hedera.hapi.block.stream.trace.protoc.ContractSlotUsage;
 import com.hedera.hapi.block.stream.trace.protoc.EvmTraceData;
 import com.hedera.hapi.block.stream.trace.protoc.InitcodeBookends;
@@ -114,21 +113,18 @@ abstract class AbstractBlockTransactionTransformer implements BlockTransactionTr
         // do nothing
     }
 
-    protected EvmTransactionInfo getEvmTransactionInfo(BlockTransaction blockTransaction) {
-        return blockTransaction
-                .getTransactionOutput(TransactionCase.CONTRACT_CALL)
-                .map(TransactionOutput::getContractCall)
-                .map(callContractOutput -> {
-                    if (!callContractOutput.hasEvmTransactionResult()) {
-                        log.warn(
-                                "CallContractOutput has no EvmTransactionResult at {}",
-                                blockTransaction.getConsensusTimestamp());
-                        return null;
-                    }
+    protected EvmTransactionInfo getEvmTransactionInfo(final BlockTransaction blockTransaction) {
+        final var callContractOutput = blockTransaction.getTransactionOutput(CallContractOutput.class);
+        if (callContractOutput == null) {
+            return null;
+        }
 
-                    return EvmTransactionInfo.ofContractCall(callContractOutput.getEvmTransactionResult());
-                })
-                .orElse(null);
+        if (!callContractOutput.hasEvmTransactionResult()) {
+            log.warn("CallContractOutput has no EvmTransactionResult at {}", blockTransaction.getConsensusTimestamp());
+            return null;
+        }
+
+        return EvmTransactionInfo.ofContractCall(callContractOutput.getEvmTransactionResult());
     }
 
     /**

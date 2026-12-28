@@ -63,6 +63,27 @@ final class ScheduleCreateTransactionHandlerTest extends AbstractTransactionHand
     }
 
     @Test
+    void updateTransactionMissingScheduleId() {
+        // given
+        final var recordItem = recordItemBuilder
+                .scheduleCreate()
+                .receipt(TransactionReceipt.Builder::clearScheduleID)
+                .build();
+        final var transaction = domainBuilder
+                .transaction()
+                .customize(t ->
+                        t.consensusTimestamp(recordItem.getConsensusTimestamp()).entityId(EntityId.EMPTY))
+                .get();
+
+        // when
+        transactionHandler.updateTransaction(transaction, recordItem);
+
+        // then
+        verify(entityListener, never()).onEntity(any());
+        verify(entityListener, never()).onSchedule(any());
+    }
+
+    @Test
     void updateTransactionSchedulesDisabled() {
         // given
         entityProperties.getPersist().setSchedules(false);
@@ -210,7 +231,7 @@ final class ScheduleCreateTransactionHandlerTest extends AbstractTransactionHand
 
         var payerId = recordItem.getPayerAccountId();
         var timestamp = recordItem.getConsensusTimestamp();
-        var transaction = getTransaction(payerId, timestamp);
+        var transaction = getTransaction(payerId, EntityId.of(scheduleId), timestamp);
 
         // when
         transactionHandler.updateTransaction(transaction, recordItem);
@@ -255,7 +276,7 @@ final class ScheduleCreateTransactionHandlerTest extends AbstractTransactionHand
 
         var payerId = recordItem.getPayerAccountId();
         var timestamp = recordItem.getConsensusTimestamp();
-        var transaction = getTransaction(payerId, timestamp);
+        var transaction = getTransaction(payerId, EntityId.of(scheduleId), timestamp);
 
         // when
         transactionHandler.updateTransaction(transaction, recordItem);
@@ -321,7 +342,7 @@ final class ScheduleCreateTransactionHandlerTest extends AbstractTransactionHand
 
         final var payerId = recordItem.getPayerAccountId();
         final var timestamp = recordItem.getConsensusTimestamp();
-        final var transaction = getTransaction(payerId, timestamp);
+        final var transaction = getTransaction(payerId, EntityId.of(scheduleId), timestamp);
 
         // when
         transactionHandler.updateTransaction(transaction, recordItem);
@@ -339,10 +360,11 @@ final class ScheduleCreateTransactionHandlerTest extends AbstractTransactionHand
                         .returns(true, Schedule::isWaitForExpiry)));
     }
 
-    private Transaction getTransaction(final EntityId payerId, final Long timestamp) {
+    private Transaction getTransaction(final EntityId payerId, final EntityId scheduleId, final Long timestamp) {
         return Transaction.builder()
                 .chargedTxFee(10000000L)
                 .consensusTimestamp(timestamp)
+                .entityId(scheduleId)
                 .nonce(0)
                 .payerAccountId(payerId)
                 .result(ResponseCodeEnum.SUCCESS.getNumber())

@@ -5,7 +5,6 @@ package org.hiero.mirror.importer.downloader.block.transformer;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_ACCOUNTS_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_BYTECODE_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_CLPR_CHANNELS_VALUE;
-import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_PENDING_AIRDROPS_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_STORAGE_VALUE;
 import static com.hedera.hapi.block.stream.output.protoc.StateIdentifier.STATE_ID_TOKENS_VALUE;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -36,7 +35,6 @@ import com.hedera.services.stream.proto.TransactionSidecarRecord;
 import com.hederahashgraph.api.proto.java.Account;
 import com.hederahashgraph.api.proto.java.AccountAmount;
 import com.hederahashgraph.api.proto.java.AccountID;
-import com.hederahashgraph.api.proto.java.AccountPendingAirdrop;
 import com.hederahashgraph.api.proto.java.Bytecode;
 import com.hederahashgraph.api.proto.java.ContractFunctionResult;
 import com.hederahashgraph.api.proto.java.ContractID;
@@ -58,7 +56,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 import org.apache.commons.collections4.ListUtils;
@@ -950,7 +947,7 @@ final class ContractTransformerTest extends AbstractTransformerTest {
     }
 
     @Test
-    void contractCallWithHTSPrecompileAndTrackPendingFungibleAirdropAmount() {
+    void contractCallWithHTSPrecompileAndPendingFungibleAirdrops() {
         // given
         // both tokens are fungible
         // receiver2 has unlimited auto token association slot, so she never gets pending airdrops
@@ -1004,18 +1001,11 @@ final class ContractTransformerTest extends AbstractTransformerTest {
                                 .addTransfers(AccountAmount.newBuilder()
                                         .setAccountID(receiver2)
                                         .setAmount(800)))
-                        // there is preexisting pending airdrop, so amount should be accumulated. However since it's
-                        // cancelled afterward, there is no state changes to tell the exact amount, so the record has
-                        // the amount to transfer in the body and the parser accumulates it onto the existing amount
+                        // the output reports the cumulative pending amount after the airdrop
                         .clearNewPendingAirdrops()
                         .addNewPendingAirdrops(fungiblePendingAirdropRecord(1200, receiver1, sender, tokenId1))
                         .addNewPendingAirdrops(fungiblePendingAirdropRecord(900, receiver1, sender, tokenId2)))
-                .recordItem(r -> r.transactionIndex(1)
-                        .pendingAirdropAmountAbsent(Set.of(PendingAirdropId.newBuilder()
-                                .setReceiverId(receiver1)
-                                .setSenderId(sender)
-                                .setFungibleTokenType(tokenId1)
-                                .build())))
+                .recordItem(r -> r.transactionIndex(1))
                 .customize(this::finalize)
                 .build();
         // cancels pending airdrop <receiver1, sender, tokenId1>
@@ -1061,14 +1051,7 @@ final class ContractTransformerTest extends AbstractTransformerTest {
         for (var builder : builders) {
             if (blockItems.isEmpty()) {
                 // the parent
-                blockItems.add(builder.stateChanges(s -> {
-                            var stateChangesBuilder =
-                                    s.isEmpty() ? StateChanges.newBuilder() : s.removeFirst().toBuilder();
-                            var mapUpdate = pendingAirdropMapUpdate(
-                                    fungiblePendingAirdropRecord(1200, receiver1, sender, tokenId2));
-                            s.add(stateChangesBuilder.addStateChanges(mapUpdate).build());
-                        })
-                        .build());
+                blockItems.add(builder.build());
             } else {
                 blockItems.add(builder
                         // link previous to get parent's state changes
@@ -1885,18 +1868,6 @@ final class ContractTransformerTest extends AbstractTransformerTest {
                 .setMapUpdate(MapUpdateChange.newBuilder()
                         .setKey(MapChangeKey.newBuilder().setTokenIdKey(tokenId))
                         .setValue(MapChangeValue.newBuilder().setTokenValue(token)))
-                .build();
-    }
-
-    private StateChange pendingAirdropMapUpdate(PendingAirdropRecord pendingAirdropRecord) {
-        return StateChange.newBuilder()
-                .setStateId(STATE_ID_PENDING_AIRDROPS_VALUE)
-                .setMapUpdate(MapUpdateChange.newBuilder()
-                        .setKey(MapChangeKey.newBuilder()
-                                .setPendingAirdropIdKey(pendingAirdropRecord.getPendingAirdropId()))
-                        .setValue(MapChangeValue.newBuilder()
-                                .setAccountPendingAirdropValue(AccountPendingAirdrop.newBuilder()
-                                        .setPendingAirdropValue(pendingAirdropRecord.getPendingAirdropValue()))))
                 .build();
     }
 

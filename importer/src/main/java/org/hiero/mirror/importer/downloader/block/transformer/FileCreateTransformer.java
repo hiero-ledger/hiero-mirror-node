@@ -2,8 +2,6 @@
 
 package org.hiero.mirror.importer.downloader.block.transformer;
 
-import static java.util.Objects.requireNonNull;
-
 import jakarta.inject.Named;
 import org.hiero.mirror.common.domain.transaction.TransactionType;
 
@@ -11,22 +9,27 @@ import org.hiero.mirror.common.domain.transaction.TransactionType;
 final class FileCreateTransformer extends AbstractBlockTransactionTransformer {
 
     @Override
-    protected void doTransform(BlockTransactionTransformation blockTransactionTransformation) {
-        var blockTransaction = blockTransactionTransformation.blockTransaction();
+    public TransactionType getType() {
+        return TransactionType.FILECREATE;
+    }
+
+    @Override
+    protected void doTransform(final BlockTransactionTransformation blockTransactionTransformation) {
+        final var blockTransaction = blockTransactionTransformation.blockTransaction();
         if (!blockTransaction.isSuccessful()) {
             return;
         }
 
-        var receiptBuilder = blockTransactionTransformation
+        final var newFileId = blockTransaction.getStateChangeContext().getNewFileId();
+        if (newFileId == null) {
+            // FileCreateTransactionHandler reports the missing file id
+            return;
+        }
+
+        blockTransactionTransformation
                 .recordItemBuilder()
                 .transactionRecordBuilder()
-                .getReceiptBuilder();
-        receiptBuilder.setFileID(requireNonNull(
-                blockTransaction.getStateChangeContext().getNewFileId(), "No new file id in state changes"));
-    }
-
-    @Override
-    public TransactionType getType() {
-        return TransactionType.FILECREATE;
+                .getReceiptBuilder()
+                .setFileID(newFileId);
     }
 }

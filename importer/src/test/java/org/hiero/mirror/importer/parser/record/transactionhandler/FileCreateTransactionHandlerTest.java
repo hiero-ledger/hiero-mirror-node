@@ -89,4 +89,26 @@ final class FileCreateTransactionHandlerTest extends AbstractTransactionHandlerT
         assertThat(recordItem.getEntityTransactions())
                 .containsExactlyInAnyOrderEntriesOf(getExpectedEntityTransactions(recordItem, transaction));
     }
+
+    @Test
+    void updateTransactionMissingFileId() {
+        // Given
+        final var recordItem = recordItemBuilder
+                .fileCreate()
+                .receipt(TransactionReceipt.Builder::clearFileID)
+                .build();
+        final var transaction = domainBuilder
+                .transaction()
+                .customize(t ->
+                        t.consensusTimestamp(recordItem.getConsensusTimestamp()).entityId(EntityId.EMPTY))
+                .get();
+
+        // When
+        transactionHandler.updateTransaction(transaction, recordItem);
+
+        // Then
+        verify(addressBookService, never()).update(any());
+        verify(entityListener, never()).onEntity(any());
+        verify(entityListener, never()).onFileData(any());
+    }
 }
