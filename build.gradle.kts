@@ -18,7 +18,7 @@ plugins {
 extra.apply {
     set("blockNodeVersion", "0.48.0")
     set("commons-codec.version", "1.23.0") // Temporary until next Spring Boot
-    set("consensusNodeVersion", "0.80.0-rc.6")
+    set("consensusNodeVersion", "0.80.0-rc.9")
     set("glassfish-jaxb.version", "4.0.10") // Temporary until next Spring Boot
     set("hederaCryptographyVersion", "3.29.1")
     set("jackson-bom.version", "3.3.1") // Temporary until next Spring Boot
