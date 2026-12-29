@@ -3,6 +3,8 @@
 package org.hiero.mirror.web3.service;
 
 import static com.hedera.hapi.node.base.ResponseCodeEnum.ACCOUNT_STILL_OWNS_NFTS;
+import static com.hedera.hapi.node.base.ResponseCodeEnum.INVALID_FULL_PREFIX_SIGNATURE_FOR_PRECOMPILE;
+import static com.hedera.hapi.node.base.ResponseCodeEnum.SUCCESS;
 import static com.hedera.hapi.node.base.ResponseCodeEnum.TOKEN_ALREADY_ASSOCIATED_TO_ACCOUNT;
 import static com.hedera.hapi.node.base.ResponseCodeEnum.TOKEN_NOT_ASSOCIATED_TO_ACCOUNT;
 import static com.hedera.hapi.node.base.ResponseCodeEnum.TRANSACTION_REQUIRES_ZERO_TOKEN_BALANCES;
@@ -24,6 +26,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.hedera.hapi.node.base.ResponseCodeEnum;
+import com.hedera.node.config.data.ContractsConfig;
+import com.hederahashgraph.api.proto.java.ContractID;
 import com.hederahashgraph.api.proto.java.Key;
 import com.hederahashgraph.api.proto.java.Key.KeyCase;
 import com.hederahashgraph.api.proto.java.KeyList;
@@ -73,8 +77,12 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 class ContractCallServicePrecompileModificationTest extends AbstractContractCallServiceOpcodeTracerTest {
 
+    private static final BigInteger INVALID_SIGNATURE =
+            BigInteger.valueOf(INVALID_FULL_PREFIX_SIGNATURE_FOR_PRECOMPILE.protoOrdinal());
     private static final int MAX_TOKEN_NAME_UTF8_BYTES = 100;
     private static final int MAX_MEMO_UTF8_BYTES = 100;
+    private static final BigInteger MINT_AMOUNT = BigInteger.TEN;
+    private static final BigInteger SUCCESSFUL = BigInteger.valueOf(SUCCESS.protoOrdinal());
 
     private static Stream<Arguments> tokenData() {
         return Stream.of(Arguments.of(FUNGIBLE_COMMON.name(), true), Arguments.of(NON_FUNGIBLE_UNIQUE.name(), false));
@@ -677,6 +685,96 @@ class ContractCallServicePrecompileModificationTest extends AbstractContractCall
         assertThat(result.component3()).isEqualTo(BigInteger.valueOf(totalSupply + mintAmount - burnAmount));
         verifyEthCallAndEstimateGas(functionCall, contract, ZERO_VALUE);
         verifyOpcodeTracerCall(functionCall.encodeFunctionCall(), contract);
+    }
+
+    // The delegated mint tests cover a token whose supply key is the CONTRACT_ID of a proxy contract, minted through
+    // HTS
+    // by code the proxy reaches with DELEGATECALL. This is the shape of a token manager proxy that delegates to an
+    // implementation and a library. The consensus node accepts the key only for tokens numbered below its
+    // contracts.grandfatherTokenNum.
+    @Test
+    void mintDirectlyWithOwnKey() throws Exception {
+        final var proxy = testWeb3jService.deployWithoutPersist(ModificationPrecompileTestContract::deploy);
+        final var proxyId = getEntityId(proxy.getContractAddress());
+        final var ownKey = contractKey(proxyId);
+        persistDelegatedMintProxy(proxyId, ownKey);
+        final var tokenAddress = persistDelegatedMintToken(proxyId, ownKey);
+
+        final var responseCode =
+                proxy.call_mintDirect(tokenAddress, MINT_AMOUNT).send();
+
+        assertThat(responseCode).isEqualTo(SUCCESSFUL);
+    }
+
+    @Test
+    void mintThroughDelegatedImplementationAndLibraryWithOwnKey() throws Exception {
+        // Deploying without persisting turns persistence off for later deployments, so these two go first
+        final var implementation = testWeb3jService.deploy(ModificationPrecompileTestContract::deploy);
+        final var library = testWeb3jService.deploy(ModificationPrecompileTestContract::deploy);
+        final var proxy = testWeb3jService.deployWithoutPersist(ModificationPrecompileTestContract::deploy);
+        final var proxyId = getEntityId(proxy.getContractAddress());
+        final var ownKey = contractKey(proxyId);
+        persistDelegatedMintProxy(proxyId, ownKey);
+        final var tokenAddress = persistDelegatedMintToken(proxyId, ownKey);
+
+        final var responseCode = proxy.call_mintNested(
+                        implementation.getContractAddress(), library.getContractAddress(), tokenAddress, MINT_AMOUNT)
+                .send();
+
+        assertThat(responseCode).isEqualTo(SUCCESSFUL);
+        verifyEthCallAndEstimateGas(
+                proxy.send_mintNested(
+                        implementation.getContractAddress(), library.getContractAddress(), tokenAddress, MINT_AMOUNT),
+                proxy);
+    }
+
+    @Test
+    void mintThroughDelegatedLibraryWithOwnKey() throws Exception {
+        // Deploying without persisting turns persistence off for later deployments, so the library goes first
+        final var library = testWeb3jService.deploy(ModificationPrecompileTestContract::deploy);
+        final var proxy = testWeb3jService.deployWithoutPersist(ModificationPrecompileTestContract::deploy);
+        final var proxyId = getEntityId(proxy.getContractAddress());
+        final var ownKey = contractKey(proxyId);
+        persistDelegatedMintProxy(proxyId, ownKey);
+        final var tokenAddress = persistDelegatedMintToken(proxyId, ownKey);
+
+        final var responseCode = proxy.call_mintVia(library.getContractAddress(), tokenAddress, MINT_AMOUNT)
+                .send();
+
+        assertThat(responseCode).isEqualTo(SUCCESSFUL);
+    }
+
+    @ParameterizedTest(name = "token number offset from grandfatherTokenNum = {0}")
+    @ValueSource(longs = {0L, 1L})
+    void mintThroughDelegatedLibraryWithOwnKeyNotGrandfathered(final long offset) throws Exception {
+        // Deploying without persisting turns persistence off for later deployments, so the library goes first
+        final var library = testWeb3jService.deploy(ModificationPrecompileTestContract::deploy);
+        final var proxy = testWeb3jService.deployWithoutPersist(ModificationPrecompileTestContract::deploy);
+        final var proxyId = getEntityId(proxy.getContractAddress());
+        final var ownKey = contractKey(proxyId);
+        persistDelegatedMintProxy(proxyId, ownKey);
+        final var tokenId = domainBuilder.entityNum(grandfatherTokenNum() + offset);
+        final var tokenAddress = persistDelegatedMintToken(tokenId, proxyId, ownKey);
+
+        final var responseCode = proxy.call_mintVia(library.getContractAddress(), tokenAddress, MINT_AMOUNT)
+                .send();
+
+        assertThat(responseCode).isEqualTo(INVALID_SIGNATURE);
+    }
+
+    @Test
+    void mintThroughDelegatedLibraryWithOtherProxyKey() throws Exception {
+        // Deploying without persisting turns persistence off for later deployments, so the library goes first
+        final var library = testWeb3jService.deploy(ModificationPrecompileTestContract::deploy);
+        final var proxy = testWeb3jService.deployWithoutPersist(ModificationPrecompileTestContract::deploy);
+        final var proxyId = getEntityId(proxy.getContractAddress());
+        persistDelegatedMintProxy(proxyId, domainBuilder.key());
+        final var tokenAddress = persistDelegatedMintToken(proxyId, contractKey(proxyId));
+
+        final var responseCode = proxy.call_mintVia(library.getContractAddress(), tokenAddress, MINT_AMOUNT)
+                .send();
+
+        assertThat(responseCode).isEqualTo(INVALID_SIGNATURE);
     }
 
     /**
@@ -1994,6 +2092,16 @@ class ContractCallServicePrecompileModificationTest extends AbstractContractCall
                         BigInteger.valueOf(entity.getEffectiveExpiration())));
     }
 
+    private static byte[] contractKey(final EntityId contractId) {
+        return Key.newBuilder()
+                .setContractID(ContractID.newBuilder()
+                        .setShardNum(contractId.getShard())
+                        .setRealmNum(contractId.getRealm())
+                        .setContractNum(contractId.getNum()))
+                .build()
+                .toByteArray();
+    }
+
     private void contractPersistWithNoKey(final String binary, final EntityId entityId) {
         final var contractBytes = Hex.decode(binary.replace(HEX_PREFIX, ""));
         final var entity = domainBuilder
@@ -2010,6 +2118,39 @@ class ContractCallServicePrecompileModificationTest extends AbstractContractCall
                 .contractState()
                 .customize(c -> c.contractId(entity.getId()))
                 .persist();
+    }
+
+    private long grandfatherTokenNum() {
+        return evmProperties
+                .getVersionedConfiguration()
+                .getConfigData(ContractsConfig.class)
+                .grandfatherTokenNum();
+    }
+
+    private void persistDelegatedMintProxy(final EntityId proxyId, final byte[] key) {
+        contractPersistCustomizable(
+                BytecodeUtils.extractRuntimeBytecode(ModificationPrecompileTestContract.BINARY),
+                proxyId,
+                e -> e.key(key));
+    }
+
+    private String persistDelegatedMintToken(final EntityId treasuryId, final byte[] supplyKey) {
+        return persistDelegatedMintToken(domainBuilder.entityId(), treasuryId, supplyKey);
+    }
+
+    private String persistDelegatedMintToken(
+            final EntityId tokenId, final EntityId treasuryId, final byte[] supplyKey) {
+        domainBuilder.entity(tokenId).customize(e -> e.type(EntityType.TOKEN)).persist();
+        domainBuilder
+                .token()
+                .customize(t -> t.kycKey(null)
+                        .supplyKey(supplyKey)
+                        .tokenId(tokenId.getId())
+                        .treasuryAccountId(treasuryId)
+                        .type(TokenTypeEnum.FUNGIBLE_COMMON))
+                .persist();
+        tokenAccountPersist(tokenId.getId(), treasuryId.getId());
+        return toAddress(tokenId.getId()).toHexString();
     }
 
     private Token persistToken(final boolean isFungible) {
