@@ -16,6 +16,7 @@ import org.hiero.mirror.web3.controller.PrestateProperties;
 import org.hiero.mirror.web3.exception.InvalidParametersException;
 import org.hiero.mirror.web3.repository.ContractRepository;
 import org.hiero.mirror.web3.repository.projections.ContractBytecode;
+import org.hiero.mirror.web3.state.ContractRuntimeBytecode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -82,8 +83,8 @@ final class PrestateBytecodeLoaderTest {
         assertThat(bytecodes)
                 .containsOnly(
                         entry(CONTRACT_ID_1, cached), entry(CONTRACT_ID_2, loaded2), entry(CONTRACT_ID_3, loaded3));
-        assertThat(cachedBytecode(CONTRACT_ID_2)).isEqualTo(loaded2);
-        assertThat(cachedBytecode(CONTRACT_ID_3)).isEqualTo(loaded3);
+        assertThat(cachedBytecode(CONTRACT_ID_2)).isEqualTo(new ContractRuntimeBytecode(loaded2));
+        assertThat(cachedBytecode(CONTRACT_ID_3)).isEqualTo(new ContractRuntimeBytecode(loaded3));
     }
 
     @Test
@@ -126,11 +127,11 @@ final class PrestateBytecodeLoaderTest {
     }
 
     private void cache(final long contractId, final byte[] bytecode) {
-        contractCacheManager.getCache(CACHE_NAME_CONTRACT).put(contractId, bytecode);
+        contractCacheManager.getCache(CACHE_NAME_CONTRACT).put(contractId, new ContractRuntimeBytecode(bytecode));
     }
 
-    private byte[] cachedBytecode(final long contractId) {
-        return contractCacheManager.getCache(CACHE_NAME_CONTRACT).get(contractId, byte[].class);
+    private ContractRuntimeBytecode cachedBytecode(final long contractId) {
+        return contractCacheManager.getCache(CACHE_NAME_CONTRACT).get(contractId, ContractRuntimeBytecode.class);
     }
 
     private PrestateBytecodeLoader loader() {

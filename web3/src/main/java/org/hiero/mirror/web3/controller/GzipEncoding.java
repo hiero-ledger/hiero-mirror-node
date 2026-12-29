@@ -50,18 +50,6 @@ final class GzipEncoding {
         return wildcard && !gzipListed;
     }
 
-    /**
-     * Whether the header names the {@code gzip} coding, with any quality value.
-     */
-    static boolean listsGzip(final String acceptEncodingHeader) {
-        for (final var coding : acceptEncodingHeader.split(",")) {
-            if (GZIP.equalsIgnoreCase(coding.split(";", -1)[0].trim())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     static void validate(@Nullable final String acceptEncodingHeader) {
         if (acceptsGzip(acceptEncodingHeader)) {
             return;

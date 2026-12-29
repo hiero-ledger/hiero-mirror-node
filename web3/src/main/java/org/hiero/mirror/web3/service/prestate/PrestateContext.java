@@ -98,7 +98,6 @@ final class PrestateContext {
         }
         accounts.add(accountId);
         createdIds.add(accountId);
-        postNonces.put(accountId, 0L);
     }
 
     public void addNonceDelta(final long accountId, final long delta) {

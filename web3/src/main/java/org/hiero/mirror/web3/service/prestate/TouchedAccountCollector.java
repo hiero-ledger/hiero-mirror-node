@@ -60,16 +60,21 @@ final class TouchedAccountCollector {
                 consensusTimestamp, EntityId.of(prestateContext.getPayerAccountId()));
 
         for (final var action : actions) {
-            if (prestateContext.isFull()) {
-                break;
+            // Once the limit on touched accounts is reached no more are added, but the remaining actions still count
+            // towards the nonces of the accounts added before
+            if (!prestateContext.isFull()) {
+                prestateContext.addAccount(action.caller());
+                prestateContext.addAccount(action.recipientAccount());
+                prestateContext.addAccount(action.recipientContract());
             }
-            prestateContext.addAccount(action.caller());
-            prestateContext.addAccount(action.recipientAccount());
-            prestateContext.addAccount(action.recipientContract());
             applyCreateNonceDelta(prestateContext, action);
         }
     }
 
+    /**
+     * Counts the nonce increment of a nested create towards its creator. Every nested create counts, including one that
+     * failed or ran inside an action that failed, since its nonce increment is kept either way.
+     */
     private static void applyCreateNonceDelta(final PrestateContext prestateContext, final PrestateAction action) {
         final int opType = action.callOperationType();
         if (opType != OP_CREATE.getNumber() && opType != OP_CREATE2.getNumber()) {

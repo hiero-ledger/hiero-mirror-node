@@ -124,6 +124,26 @@ final class TouchedAccountCollectorTest {
     }
 
     @Test
+    void collectAppliesCreateNonceDeltasAfterAccountCapIsReached() {
+        stubNoNonceSources();
+        stubActions(
+                callAction(OP_CALL, 0),
+                callAction(OP_CREATE, 1),
+                callAction(OP_CALL, 1),
+                callAction(OP_CREATE, 2),
+                callAction(OP_CREATE2, 1));
+
+        final var properties = new PrestateProperties();
+        properties.setMaxTouchedAccounts(1);
+        final var context = context(properties, false, false, null);
+        collector.collect(context);
+
+        // The creates after the limit still count towards the nonce of the collected caller
+        assertThat(context.getAccounts()).containsExactly(CALLER.getId());
+        assertThat(context.getNonceDeltas()).containsExactly(entry(CALLER.getId(), 3L));
+    }
+
+    @Test
     void collectInDiffModeAddsPayerBeforeTheAccountCapIsReached() {
         stubNoNonceSources();
         stubActions(callAction(OP_CALL, 0));
@@ -195,6 +215,24 @@ final class TouchedAccountCollectorTest {
         collector.collect(context);
 
         assertThat(context.getNonceDeltas()).isEmpty();
+    }
+
+    @Test
+    void collectAppliesCreateNonceDeltaForEveryNestedCreate() {
+        stubNoNonceSources();
+        stubActions(
+                callAction(OP_CALL, 0),
+                callAction(OP_CREATE, 1),
+                callAction(OP_CALL, 1),
+                callAction(OP_CREATE, 2),
+                callAction(OP_CALL, 2),
+                callAction(OP_CREATE2, 3),
+                callAction(OP_CREATE, 2));
+
+        final var context = context(false, false);
+        collector.collect(context);
+
+        assertThat(context.getNonceDeltas()).containsExactly(entry(CALLER.getId(), 4L));
     }
 
     @Test
@@ -365,7 +403,7 @@ final class TouchedAccountCollectorTest {
 
         assertThat(context.getAccounts()).containsExactlyInAnyOrder(SENDER.getId(), CREATED_CONTRACT.getId());
         assertThat(context.getCreatedIds()).containsExactly(CREATED_CONTRACT.getId());
-        assertThat(context.getPostNonces()).containsEntry(CREATED_CONTRACT.getId(), 0L);
+        assertThat(context.getPostNonces()).isEmpty();
     }
 
     @Test

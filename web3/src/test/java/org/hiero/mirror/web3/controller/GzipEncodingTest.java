@@ -66,16 +66,4 @@ final class GzipEncodingTest {
         assertThatThrownBy(() -> GzipEncoding.validate(acceptEncoding))
                 .isInstanceOf(HttpClientErrorException.NotAcceptable.class);
     }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"gzip", "GZIP;q=0", "br, gzip;q=0.5", " gzip "})
-    void listsGzip(final String acceptEncoding) {
-        assertThat(GzipEncoding.listsGzip(acceptEncoding)).isTrue();
-    }
-
-    @ParameterizedTest
-    @ValueSource(strings = {"", ";", "br, ;", "*", "br, deflate", "x-gzip"})
-    void listsGzipIsFalseWhenNotNamed(final String acceptEncoding) {
-        assertThat(GzipEncoding.listsGzip(acceptEncoding)).isFalse();
-    }
 }
