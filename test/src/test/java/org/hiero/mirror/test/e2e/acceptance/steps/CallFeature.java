@@ -77,6 +77,7 @@ import org.hiero.mirror.test.e2e.acceptance.client.AccountClient;
 import org.hiero.mirror.test.e2e.acceptance.client.AccountClient.AccountNameEnum;
 import org.hiero.mirror.test.e2e.acceptance.client.MirrorNodeClient;
 import org.hiero.mirror.test.e2e.acceptance.client.TokenClient;
+import org.hiero.mirror.test.e2e.acceptance.config.AcceptanceTestProperties;
 import org.hiero.mirror.test.e2e.acceptance.config.Web3Properties;
 import org.hiero.mirror.test.e2e.acceptance.props.ExpandedAccountId;
 import org.hiero.mirror.test.e2e.acceptance.props.Order;
@@ -98,6 +99,7 @@ public class CallFeature extends AbstractFeature {
     private static final AtomicBoolean stateOverridesSupported = new AtomicBoolean(true);
     private static final String TRANSFER_EVENT_EMITTER = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     private static DeployedContract deployedPrecompileContract;
+    private final AcceptanceTestProperties acceptanceTestProperties;
     private final AccountClient accountClient;
     private final MirrorNodeClient mirrorClient;
     private final TokenClient tokenClient;
@@ -232,6 +234,17 @@ public class CallFeature extends AbstractFeature {
         // In order to execute Approve, approveNFT, ercApprove we need to associate the contract with the token
         tokenClient.associate(deployedPrecompileContract.contractId(), fungibleTokenId);
         networkTransactionResponse = tokenClient.associate(deployedPrecompileContract.contractId(), nonFungibleTokenId);
+
+        if (acceptanceTestProperties.isSkipEntitiesCleanup()) {
+            // Parsed in CI and passed to the k6 tests, which approve through the contract a token it is associated
+            // with.
+            final var padding = "0".repeat(24);
+            System.out.println("PRECOMPILE_CONTRACT="
+                    + deployedPrecompileContract.contractId().toEvmAddress());
+            System.out.println("FUNGIBLE_TOKEN_WITH_FREEZE_KEY_ADDRESS=" + padding + fungibleTokenId.toEvmAddress());
+            System.out.println("FUNGIBLE_TOKEN_WITH_FREEZE_KEY_ASSOCIATED_ACCOUNT_ADDRESS=" + padding
+                    + receiverAccountId.getAccountId().toEvmAddress());
+        }
     }
 
     @And("I associate FUNGIBLE_KYC_UNFROZEN token to receiver account")
