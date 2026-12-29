@@ -18,6 +18,9 @@ public class ThrottleProperties {
 
     private static final long GAS_SCALE_FACTOR = 10_000L;
 
+    // Whether requests are throttled by rate, by gas and by the request throttle of their API endpoint.
+    private boolean enabled = true;
+
     @Min(0)
     @Max(100)
     private float gasLimitRefundPercent = 100;

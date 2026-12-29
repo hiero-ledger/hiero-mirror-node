@@ -31,14 +31,14 @@
     "cors": "2.8.6",
     "express": "5.3.0",
     "express-http-context": "2.0.1",
-    "express-openapi-validator": "5.7.1",
+    "express-openapi-validator": "5.9.0",
     "extend": "3.0.2",
     "ioredis": "6.2.0",
     "js-yaml": "5.5.0",
     "json-bigint": "1.0.0",
     "lodash": "4.18.1",
     "negotiator": "1.1.0",
-    "parse-duration": "2.1.11",
+    "parse-duration": "2.2.0",
     "pg": "8.23.1",
     "pg-range": "1.1.2",
     "proxy-addr": "2.0.8",
@@ -64,7 +64,7 @@
     "pgsql-parser": "18.4.11",
     "sinon": "22.1.0",
     "supertest": "7.3.2",
-    "tar": "8.1.9"
+    "tar": "8.2.0"
   },
   "peerDependencies": {
     "ansi-regex": "6.6.0",

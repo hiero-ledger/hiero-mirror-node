@@ -52,6 +52,9 @@ final class ThrottleManagerImpl implements ThrottleManager {
 
     @Override
     public void restore(long gas) {
+        if (!throttleProperties.isEnabled()) {
+            return;
+        }
         long tokens = throttleProperties.scaleGas(gas);
         if (tokens > 0) {
             gasLimitBucket.addTokens(tokens);
@@ -79,6 +82,9 @@ final class ThrottleManagerImpl implements ThrottleManager {
     }
 
     private void throttle(long gas) {
+        if (!throttleProperties.isEnabled()) {
+            return;
+        }
         if (!rateLimitBucket.tryConsume(1)) {
             throw new ThrottleException(REQUEST_PER_SECOND_LIMIT_EXCEEDED);
         } else if (!gasLimitBucket.tryConsume(throttleProperties.scaleGas(gas))) {

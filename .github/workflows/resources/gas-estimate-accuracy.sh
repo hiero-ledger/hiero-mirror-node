@@ -193,6 +193,8 @@ build_request() {
   fi
 }
 
+# Access and authorization lists add intrinsic gas, but /contracts/call doesn't support them, so the estimate would be for
+# a different transaction. The REST API omits authorization_list by default, so also check for its transaction type 4.
 should_skip() {
   local result_json="$1"
   local reason
@@ -200,6 +202,8 @@ should_skip() {
     .contract_id as $cid
     | if .gas_used == null then "missing gas_used"
       elif .gas_used <= 0 then "non-positive gas_used"
+      elif .type == 4 or any(.access_list, .authorization_list; type == "array" and length > 0) then
+        "unsupported access or authorization list"
       elif (
           (.to == null or .to == "" or .to == "0x")
           or ($cid != null and ((.created_contract_ids // []) | index($cid) != null))
@@ -235,7 +239,7 @@ load_cached_response() {
   : > "${file}.jsonl"
   while [[ -n "${next}" ]]; do
     page="${file}.page"
-    if ! code="$(curl -sS -f --retry 3 --retry-all-errors -o "${page}" -w '%{http_code}' \
+    if ! code="$(curl -sS -f --compressed --retry 3 --retry-all-errors -o "${page}" -w '%{http_code}' \
       "$(page_url_from_next "${next}")")" \
       || [[ "${code}" != 200 ]] \
       || ! jq -e --arg collection "${collection}" '
@@ -260,6 +264,15 @@ load_actions() {
   cache_file=""
   [[ "$1" =~ ^0x[0-9a-fA-F]+$ ]] || return 0
   load_cached_response "$1-actions" "/api/v1/contracts/results/$1/actions?limit=${LIMIT}&order=asc" actions
+}
+
+# True when replaying the original transaction succeeds and uses exactly the consensus gas_used.
+is_replay_gas_equal() {
+  local hash="$1" consumed="$2"
+  [[ "${hash}" =~ ^0x[0-9a-fA-F]+$ ]] || return 1
+  load_cached_response "${hash}-opcodes" "/api/v1/contracts/results/${hash}/opcodes?stack=false&memory=false&storage=false"
+  [[ -n "${cache_file}" ]] || return 1
+  jq -e --argjson consumed "${consumed}" '.failed == false and .gas == $consumed' "${cache_file}" >/dev/null
 }
 
 # Build prefix verdicts once, up to the first disputed transaction in a descending block stream.
@@ -478,15 +491,23 @@ check_result() {
     return 0
   fi
 
-  # Skip contracts that require more gas than they use, e.g. by checking gasleft(): they revert with their own error
-  # even at the lowest gas limit that the estimate is within tolerance of.
-  local min_gas
+  # Skip contracts that require more gas than they use: they revert even at the lowest gas limit that the estimate is
+  # within tolerance of. Contracts checking gasleft() revert with their own error. Proxies that withhold gas from the
+  # call they forward, e.g. delegatecall(gas() - 10000, ...), run out of gas in that call and revert without data. Since
+  # overcharging in web3 looks the same, the latter also have to use the same gas as consensus when replayed. In both
+  # cases the call has to succeed with the estimate itself, otherwise the estimate is wrong.
+  local min_gas revert_data
   min_gas="$(awk -v e="${estimated}" -v t="${TOLERANCE_PERCENT}" 'BEGIN { printf "%d", e / (1 + t / 100) }')"
   if ((min_gas > ${pre_refund:-${consumed}})); then
     post_contracts_call "$(jq -c --argjson gas "${min_gas}" '.gas = $gas' <<<"${replay_request}")"
-    if jq -e '._status.messages[0] | .message == "CONTRACT_REVERT_EXECUTED" and (.data // "0x") != "0x"' \
-      <<<"${body}" >/dev/null; then
-      return 0
+    revert_data="$(jq -r '._status.messages[0]? | select(.message == "CONTRACT_REVERT_EXECUTED") | .data // "0x"' \
+      <<<"${body}" 2>/dev/null || true)"
+    if [[ -n "${revert_data}" ]] \
+      && { [[ "${revert_data}" != "0x" ]] || is_replay_gas_equal "${hash}" "${consumed}"; }; then
+      post_contracts_call "$(jq -c --argjson gas "${estimated}" '.gas = $gas' <<<"${replay_request}")"
+      if is_reproducible_replay "${result_json}" "${http_code}" "${body}"; then
+        return 0
+      fi
     fi
   fi
 
