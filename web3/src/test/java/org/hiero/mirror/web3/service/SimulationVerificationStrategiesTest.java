@@ -2,9 +2,11 @@
 
 package org.hiero.mirror.web3.service;
 
+import static com.hedera.node.app.service.contract.impl.exec.scope.AccountAuthorizingVerificationStrategy.withAdditionalPrimitiveStrategy;
 import static com.hedera.node.app.service.contract.impl.exec.scope.VerificationStrategy.Decision.INVALID;
 import static com.hedera.node.app.service.contract.impl.exec.scope.VerificationStrategy.Decision.VALID;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.InstanceOfAssertFactories.type;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -12,6 +14,8 @@ import com.hedera.hapi.node.base.ContractID;
 import com.hedera.hapi.node.base.Key;
 import com.hedera.hapi.node.base.KeyList;
 import com.hedera.hapi.node.base.ThresholdKey;
+import com.hedera.node.app.service.contract.impl.exec.scope.AccountAuthorizingVerificationStrategy;
+import com.hedera.node.app.service.contract.impl.exec.scope.ActiveContractVerificationStrategy;
 import com.hedera.node.app.service.contract.impl.exec.scope.HederaNativeOperations;
 import com.hedera.node.app.service.contract.impl.exec.scope.VerificationStrategy;
 import com.hedera.node.app.service.entityid.impl.AppEntityIdFactory;
@@ -53,6 +57,8 @@ class SimulationVerificationStrategiesTest {
     private static final Key ECDSA_KEY =
             Key.newBuilder().ecdsaSecp256k1(Bytes.wrap(new byte[33])).build();
 
+    private final AppEntityIdFactory entityIdFactory =
+            new AppEntityIdFactory(new EvmProperties().getVersionedConfiguration());
     private final SimulationVerificationStrategies verificationStrategies = new SimulationVerificationStrategies();
 
     @Mock
@@ -63,8 +69,7 @@ class SimulationVerificationStrategiesTest {
 
     @BeforeEach
     void setup() {
-        when(nativeOperations.entityIdFactory())
-                .thenReturn(new AppEntityIdFactory(new EvmProperties().getVersionedConfiguration()));
+        when(nativeOperations.entityIdFactory()).thenReturn(entityIdFactory);
     }
 
     @ParameterizedTest(name = "delegatable={0}, delegate permission={1}, EVM address={2}, active={3}")
@@ -221,6 +226,54 @@ class SimulationVerificationStrategiesTest {
         assertThat(authorizes(strategy, thresholdKey(3, ACTIVE_CONTRACT_KEY, DELEGATABLE_KEY, ED25519_KEY), null))
                 .isFalse();
         verifyNoInteractions(handleContext);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void returnsUpstreamStrategyTypes(final boolean requiresDelegatePermission) {
+        final var strategy = verificationStrategies.activatingOnlyContractKeysFor(
+                ACTIVE_ADDRESS, requiresDelegatePermission, nativeOperations);
+
+        assertThat(strategy)
+                .asInstanceOf(type(AccountAuthorizingVerificationStrategy.class))
+                .returns(
+                        entityIdFactory.newAccountId(ACTIVE_CONTRACT_NUM),
+                        AccountAuthorizingVerificationStrategy::accountId)
+                .extracting(AccountAuthorizingVerificationStrategy::primitiveStrategy)
+                .asInstanceOf(type(ActiveContractVerificationStrategy.class))
+                .returns(
+                        entityIdFactory.newContractId(ACTIVE_CONTRACT_NUM),
+                        ActiveContractVerificationStrategy::getActiveContractID)
+                .returns(
+                        Bytes.wrap(ACTIVE_ADDRESS.getBytes().toArray()),
+                        ActiveContractVerificationStrategy::getActiveAddress)
+                .returns(requiresDelegatePermission, ActiveContractVerificationStrategy::requiresDelegatePermission);
+    }
+
+    @Test
+    void authorizesOnlySenderAccount() {
+        final var strategy =
+                verificationStrategies.activatingOnlyContractKeysFor(ACTIVE_ADDRESS, false, nativeOperations);
+
+        assertThat(strategy.authorizesAccount(entityIdFactory.newAccountId(ACTIVE_CONTRACT_NUM)))
+                .isTrue();
+        assertThat(strategy.authorizesAccount(entityIdFactory.newAccountId(OTHER_CONTRACT_NUM)))
+                .isFalse();
+    }
+
+    @Test
+    void keepsAccountAuthorityWithAdditionalPrimitiveStrategy() {
+        final var strategy =
+                verificationStrategies.activatingOnlyContractKeysFor(ACTIVE_ADDRESS, true, nativeOperations);
+        final var combined =
+                withAdditionalPrimitiveStrategy(strategy, key -> OTHER_CONTRACT_KEY.equals(key) ? VALID : INVALID);
+
+        assertThat(combined.authorizesAccount(entityIdFactory.newAccountId(ACTIVE_CONTRACT_NUM)))
+                .isTrue();
+        assertThat(combined.decideForPrimitive(OTHER_CONTRACT_KEY)).isEqualTo(VALID);
+        assertThat(combined.decideForPrimitive(ACTIVE_CONTRACT_KEY)).isEqualTo(INVALID);
+        assertThat(combined.decideForPrimitive(DELEGATABLE_KEY)).isEqualTo(VALID);
+        assertThat(combined.decideForPrimitive(ED25519_KEY)).isEqualTo(VALID);
     }
 
     private boolean authorizes(final VerificationStrategy strategy, final Key key, final Key ethSenderKey) {
