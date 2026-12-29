@@ -47,6 +47,11 @@ final class QueryTimeoutIntegrationTest extends Web3IntegrationTest {
     }
 
     @Test
+    void rejectsJpaFindByIdAfterDeadline() {
+        assertExpired(() -> entityRepository.findById(1L));
+    }
+
+    @Test
     void rejectsJpaQueryAfterDeadline() {
         assertExpired(entityRepository::findMaxId);
     }
@@ -70,9 +75,12 @@ final class QueryTimeoutIntegrationTest extends Web3IntegrationTest {
 
     @Test
     void rejectsTransactionalJpaQueryAfterDeadline() {
-        // CrudRepository methods begin a read-only transaction, which obtains its connection up front. Spring wraps the
-        // timeout raised there, and GenericControllerAdvice maps it to the same response as an unwrapped one
-        withExpiredDeadline(() -> assertThatThrownBy(() -> entityRepository.findById(1L))
+        // CrudRepository methods other than the by ID lookups begin a read-only transaction, which obtains its
+        // connection
+        // up front. Spring wraps the timeout raised there, and GenericControllerAdvice maps it to the same response as
+        // an
+        // unwrapped one
+        withExpiredDeadline(() -> assertThatThrownBy(entityRepository::count)
                 .isInstanceOf(CannotCreateTransactionException.class)
                 .rootCause()
                 .isInstanceOf(QueryTimeoutException.class)
