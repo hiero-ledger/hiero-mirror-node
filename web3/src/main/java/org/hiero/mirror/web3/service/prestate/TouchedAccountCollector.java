@@ -34,6 +34,7 @@ final class TouchedAccountCollector {
 
     private static final int CONTRACT_NONCES_TAG =
             (CONTRACT_NONCES_FIELD_NUMBER << 3) | WireFormat.WIRETYPE_LENGTH_DELIMITED;
+    private static final int NO_FAILED_DEPTH = Integer.MAX_VALUE;
 
     private final AuthorizationExtractor authorizationExtractor;
     private final ContractActionRepository contractActionRepository;
@@ -50,15 +51,24 @@ final class TouchedAccountCollector {
         if (prestateContext.getPrestateRequest().diffMode()) {
             prestateContext.addAccount(prestateContext.getPayerAccountId());
         }
-        collectFromActions(prestateContext, consensusTimestamp);
+        final var contractResult =
+                contractResultRepository.findPrestateResult(consensusTimestamp, prestateContext.getContractId());
+        // A failed transaction rolls back the nonce increments of all of its creates. Without a contract result only
+        // the failed actions tell what was rolled back
+        final boolean transactionSucceeded = contractResult == null || contractResult.isSuccess();
+        collectFromActions(prestateContext, consensusTimestamp, transactionSucceeded);
         collectFromStateChanges(prestateContext, consensusTimestamp);
-        collectFromNonceSources(prestateContext, consensusTimestamp);
+        collectFromNonceSources(prestateContext, contractResult, consensusTimestamp);
     }
 
-    private void collectFromActions(final PrestateContext prestateContext, final long consensusTimestamp) {
+    private void collectFromActions(
+            final PrestateContext prestateContext, final long consensusTimestamp, final boolean transactionSucceeded) {
         final var actions = contractActionRepository.findPrestateActions(
                 consensusTimestamp, EntityId.of(prestateContext.getPayerAccountId()));
 
+        // The depth of the failed action whose nested actions the loop is in. The actions are in call order, so they
+        // end at the next action that is not deeper than the failed one
+        int failedDepth = NO_FAILED_DEPTH;
         for (final var action : actions) {
             // Once the limit on touched accounts is reached no more are added, but the remaining actions still count
             // towards the nonces of the accounts added before
@@ -67,13 +77,25 @@ final class TouchedAccountCollector {
                 prestateContext.addAccount(action.recipientAccount());
                 prestateContext.addAccount(action.recipientContract());
             }
-            applyCreateNonceDelta(prestateContext, action);
+
+            final int callDepth = action.callDepth();
+            if (callDepth <= failedDepth) {
+                failedDepth = action.hasFailed() ? callDepth : NO_FAILED_DEPTH;
+            }
+            // A create failing itself keeps the nonce increment, which is made by the creator before the create runs.
+            // One nested in a failed action is rolled back with the rest of that action's changes
+            if (transactionSucceeded && callDepth <= failedDepth) {
+                applyCreateNonceDelta(prestateContext, action);
+            }
         }
     }
 
     /**
-     * Counts the nonce increment of a nested create towards its creator. Every nested create counts, including one that
-     * failed or ran inside an action that failed, since its nonce increment is kept either way.
+     * Counts the nonce increment of a nested create towards its creator. The caller passes only creates whose increment
+     * was not rolled back by a failed action around them or by a failed transaction. A create stopped by its pre-checks
+     * (a value above the creator's balance, or the call depth limit) records no action and makes no increment, so it is
+     * never counted. A CREATE2 onto a hollow account while lazy creation is disabled does increment the nonce of the
+     * creator but records no action either, so that increment is missed.
      */
     private static void applyCreateNonceDelta(final PrestateContext prestateContext, final PrestateAction action) {
         final int opType = action.callOperationType();
@@ -129,9 +151,10 @@ final class TouchedAccountCollector {
         }
     }
 
-    private void collectFromNonceSources(final PrestateContext prestateContext, final long consensusTimestamp) {
-        final var contractResult =
-                contractResultRepository.findPrestateResult(consensusTimestamp, prestateContext.getContractId());
+    private void collectFromNonceSources(
+            final PrestateContext prestateContext,
+            final @Nullable PrestateContractResult contractResult,
+            final long consensusTimestamp) {
         if (contractResult == null) {
             return;
         }

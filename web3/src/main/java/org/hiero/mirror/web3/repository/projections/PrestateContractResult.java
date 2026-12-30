@@ -2,6 +2,7 @@
 
 package org.hiero.mirror.web3.repository.projections;
 
+import com.hederahashgraph.api.proto.java.ResponseCodeEnum;
 import java.util.List;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.jspecify.annotations.NullMarked;
@@ -16,4 +17,10 @@ public record PrestateContractResult(
         @Nullable EntityId payerAccountId,
         @Nullable EntityId senderId,
         @Nullable List<Long> createdContractIds,
-        byte @Nullable [] functionResult) {}
+        byte @Nullable [] functionResult,
+        int transactionResult) {
+
+    public boolean isSuccess() {
+        return transactionResult == ResponseCodeEnum.SUCCESS_VALUE;
+    }
+}

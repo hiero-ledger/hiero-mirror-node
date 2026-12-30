@@ -100,7 +100,8 @@ class ContractActionRepositoryTest extends Web3IntegrationTest {
                 id(action.getRecipientAccount()),
                 id(action.getRecipientContract()),
                 action.getCallOperationType(),
-                action.getCallDepth());
+                action.getCallDepth(),
+                action.getResultDataType());
     }
 
     private static Long id(final EntityId entityId) {

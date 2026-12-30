@@ -2,6 +2,7 @@
 
 package org.hiero.mirror.web3.repository.projections;
 
+import com.hedera.services.stream.proto.ContractAction.ResultDataCase;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 
@@ -16,4 +17,14 @@ public record PrestateAction(
         @Nullable Long recipientAccount,
         @Nullable Long recipientContract,
         int callOperationType,
-        int callDepth) {}
+        int callDepth,
+        int resultDataType) {
+
+    /**
+     * Whether the action reverted or halted, which rolls back every change made by it and by the actions inside it.
+     */
+    public boolean hasFailed() {
+        return resultDataType == ResultDataCase.REVERT_REASON.getNumber()
+                || resultDataType == ResultDataCase.ERROR.getNumber();
+    }
+}

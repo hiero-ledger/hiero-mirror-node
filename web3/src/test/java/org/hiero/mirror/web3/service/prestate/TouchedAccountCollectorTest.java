@@ -5,6 +5,9 @@ package org.hiero.mirror.web3.service.prestate;
 import static com.hedera.services.stream.proto.CallOperationType.OP_CALL;
 import static com.hedera.services.stream.proto.CallOperationType.OP_CREATE;
 import static com.hedera.services.stream.proto.CallOperationType.OP_CREATE2;
+import static com.hedera.services.stream.proto.ContractAction.ResultDataCase.ERROR;
+import static com.hedera.services.stream.proto.ContractAction.ResultDataCase.OUTPUT;
+import static com.hedera.services.stream.proto.ContractAction.ResultDataCase.REVERT_REASON;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.entry;
 import static org.hiero.mirror.common.domain.transaction.TransactionType.CONTRACTCALL;
@@ -22,10 +25,12 @@ import static org.mockito.Mockito.when;
 
 import com.google.protobuf.ByteString;
 import com.hedera.services.stream.proto.CallOperationType;
+import com.hedera.services.stream.proto.ContractAction.ResultDataCase;
 import com.hederahashgraph.api.proto.java.ContractFunctionResult;
 import com.hederahashgraph.api.proto.java.ContractID;
 import com.hederahashgraph.api.proto.java.ContractLoginfo;
 import com.hederahashgraph.api.proto.java.ContractNonceInfo;
+import com.hederahashgraph.api.proto.java.ResponseCodeEnum;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -100,7 +105,7 @@ final class TouchedAccountCollectorTest {
     @Test
     void collectIgnoresEmptyActionParticipants() {
         stubNoNonceSources();
-        stubActions(new PrestateAction(0L, null, 0L, OP_CALL.getNumber(), 0));
+        stubActions(new PrestateAction(0L, null, 0L, OP_CALL.getNumber(), 0, OUTPUT.getNumber()));
 
         final var context = context(false, false);
         collector.collect(context);
@@ -113,7 +118,7 @@ final class TouchedAccountCollectorTest {
         stubNoNonceSources();
         stubActions(
                 callAction(OP_CALL, 0),
-                new PrestateAction(SENDER.getId(), PAYER.getId(), null, OP_CALL.getNumber(), 0));
+                new PrestateAction(SENDER.getId(), PAYER.getId(), null, OP_CALL.getNumber(), 0, OUTPUT.getNumber()));
 
         final var properties = new PrestateProperties();
         properties.setMaxTouchedAccounts(1);
@@ -182,7 +187,7 @@ final class TouchedAccountCollectorTest {
     @Test
     void collectLeavesOutAccountsExcludedFromTransferIndex() {
         stubNoNonceSources();
-        stubActions(new PrestateAction(CALLER.getId(), 98L, 800L, OP_CALL.getNumber(), 0));
+        stubActions(new PrestateAction(CALLER.getId(), 98L, 800L, OP_CALL.getNumber(), 0, OUTPUT.getNumber()));
 
         final var context = context(false, false);
         collector.collect(context);
@@ -236,6 +241,63 @@ final class TouchedAccountCollectorTest {
     }
 
     @Test
+    void collectDoesNotApplyCreateNonceDeltaForCreateInFailedAction() {
+        stubNoNonceSources();
+        stubActions(
+                callAction(OP_CALL, 0),
+                callAction(OP_CALL, 1, REVERT_REASON),
+                callAction(OP_CREATE, 2),
+                callAction(OP_CALL, 2, ERROR),
+                callAction(OP_CREATE2, 3),
+                callAction(OP_CREATE, 2),
+                // Follows the failed action, so it is kept
+                callAction(OP_CREATE, 1));
+
+        final var context = context(false, false);
+        collector.collect(context);
+
+        assertThat(context.getNonceDeltas()).containsExactly(entry(CALLER.getId(), 1L));
+    }
+
+    @Test
+    void collectDoesNotApplyCreateNonceDeltaWhenTopLevelActionFailed() {
+        stubNoNonceSources();
+        stubActions(callAction(OP_CALL, 0, REVERT_REASON), callAction(OP_CREATE, 1), callAction(OP_CREATE2, 2));
+
+        final var context = context(false, false);
+        collector.collect(context);
+
+        assertThat(context.getNonceDeltas()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = ResultDataCase.class,
+            names = {"REVERT_REASON", "ERROR"})
+    void collectAppliesCreateNonceDeltaForFailedCreate(final ResultDataCase resultDataCase) {
+        stubNoNonceSources();
+        // The failed create keeps its own increment, but rolls back the one of the create nested in it
+        stubActions(callAction(OP_CALL, 0), callAction(OP_CREATE, 1, resultDataCase), callAction(OP_CREATE, 2));
+
+        final var context = context(false, false);
+        collector.collect(context);
+
+        assertThat(context.getNonceDeltas()).containsExactly(entry(CALLER.getId(), 1L));
+    }
+
+    @Test
+    void collectDoesNotApplyCreateNonceDeltaWhenTransactionFailed() {
+        stubContractResult(new PrestateContractResult(
+                PAYER, SENDER, List.of(), null, ResponseCodeEnum.MAX_CHILD_RECORDS_EXCEEDED_VALUE));
+        stubActions(callAction(OP_CALL, 0), callAction(OP_CREATE, 1));
+
+        final var context = context(false, false);
+        collector.collect(context);
+
+        assertThat(context.getNonceDeltas()).isEmpty();
+    }
+
+    @Test
     void collectDoesNotApplyCreateNonceDeltaForCall() {
         stubNoNonceSources();
         stubActions(callAction(OP_CALL, 1));
@@ -249,7 +311,7 @@ final class TouchedAccountCollectorTest {
     @Test
     void collectDoesNotApplyCreateNonceDeltaWhenCallerIsEmpty() {
         stubNoNonceSources();
-        stubActions(new PrestateAction(0L, null, null, OP_CREATE2.getNumber(), 1));
+        stubActions(new PrestateAction(0L, null, null, OP_CREATE2.getNumber(), 1, OUTPUT.getNumber()));
 
         final var context = context(false, false);
         collector.collect(context);
@@ -647,12 +709,18 @@ final class TouchedAccountCollectorTest {
     }
 
     private static PrestateAction callAction(final CallOperationType operationType, final int callDepth) {
+        return callAction(operationType, callDepth, OUTPUT);
+    }
+
+    private static PrestateAction callAction(
+            final CallOperationType operationType, final int callDepth, final ResultDataCase resultDataCase) {
         return new PrestateAction(
                 CALLER.getId(),
                 RECIPIENT_ACCOUNT.getId(),
                 RECIPIENT_CONTRACT.getId(),
                 operationType.getNumber(),
-                callDepth);
+                callDepth,
+                resultDataCase.getNumber());
     }
 
     private static PrestateStateChange stateChange(final byte[] valueRead, final byte[] valueWritten) {
@@ -669,7 +737,8 @@ final class TouchedAccountCollectorTest {
             final EntityId payerAccountId,
             final List<Long> createdContractIds,
             final byte[] functionResult) {
-        return new PrestateContractResult(payerAccountId, senderId, createdContractIds, functionResult);
+        return new PrestateContractResult(
+                payerAccountId, senderId, createdContractIds, functionResult, ResponseCodeEnum.SUCCESS_VALUE);
     }
 
     private static byte[] createdContractNonceFunctionResult(final EntityId contractId, final long nonce) {

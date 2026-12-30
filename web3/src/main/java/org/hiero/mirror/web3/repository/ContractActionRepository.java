@@ -12,7 +12,7 @@ import org.springframework.data.repository.CrudRepository;
 public interface ContractActionRepository extends CrudRepository<ContractAction, Long> {
 
     @Query("""
-            select caller, recipient_account, recipient_contract, call_operation_type, call_depth
+            select caller, recipient_account, recipient_contract, call_operation_type, call_depth, result_data_type
             from contract_action
             where consensus_timestamp = :consensusTimestamp and payer_account_id = :payerAccountId
             order by index asc

@@ -30,7 +30,8 @@ class ContractResultRepositoryTest extends Web3IntegrationTest {
                         contractResult.getPayerAccountId(),
                         contractResult.getSenderId(),
                         contractResult.getCreatedContractIds(),
-                        contractResult.getFunctionResult()));
+                        contractResult.getFunctionResult(),
+                        contractResult.getTransactionResult()));
         assertThat(contractResultRepository.findPrestateResult(
                         contractResult.getConsensusTimestamp(), contractResult.getContractId() + 1))
                 .isNull();

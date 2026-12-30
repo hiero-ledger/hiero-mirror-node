@@ -121,11 +121,11 @@ final class PrestateServiceImpl implements PrestateService {
     /**
      * The nonce after the transaction to report for an account the records of the transaction say nothing about. A
      * contract starts with nonce one and each contract it creates adds one, so its nonce is at least one more than the
-     * number of creates it performed in the transaction. For a contract the transaction created, that is its exact
-     * nonce. An older contract reports its stored nonce when that is higher. The stored nonce is not versioned, so for
-     * a contract that has created other contracts since the transaction it is the later one. An account reports zero:
-     * its stored nonce moves with every Ethereum transaction it sends, so it says little about the nonce at the time of
-     * the transaction.
+     * number of creates it performed in the transaction that were not rolled back. For a contract the transaction
+     * created, that is its exact nonce. An older contract reports its stored nonce when that is higher. The stored
+     * nonce is not versioned, so for a contract that has created other contracts since the transaction it is the later
+     * one. An account reports zero: its stored nonce moves with every Ethereum transaction it sends, so it says little
+     * about the nonce at the time of the transaction.
      */
     private static long knownNonce(
             final PrestateContext prestateContext, final PrestateEntity entity, final boolean created) {

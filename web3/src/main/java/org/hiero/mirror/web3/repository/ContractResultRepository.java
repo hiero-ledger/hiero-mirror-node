@@ -15,7 +15,7 @@ import org.springframework.stereotype.Repository;
 public interface ContractResultRepository extends CrudRepository<ContractResult, Long> {
 
     @Query("""
-            select payer_account_id, sender_id, created_contract_ids, function_result
+            select payer_account_id, sender_id, created_contract_ids, function_result, transaction_result
             from contract_result
             where consensus_timestamp = :consensusTimestamp and contract_id = :contractId
             """)
