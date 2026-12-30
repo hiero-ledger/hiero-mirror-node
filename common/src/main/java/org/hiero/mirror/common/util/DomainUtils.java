@@ -59,6 +59,8 @@ public class DomainUtils {
     // CN's transaction.maxProtoMessageDepth plus a buffer for PBJ depth accounting and block stream wrapper messages.
     public static final int CONSENSUS_MAX_DEPTH = 50;
     public static final int MAX_DEPTH = CONSENSUS_MAX_DEPTH + 10;
+    // The largest primitive key, in bytes
+    public static final int MAX_PUBLIC_KEY_LENGTH = 1344;
     // This should match the default value in CN so MN doesn't reject protobuf that CN accepts.
     public static final int MAX_SIZE_ITEM = 2 * 1024 * 1024;
 
@@ -94,7 +96,8 @@ public class DomainUtils {
     /**
      * A key can either be a complex key (e.g. key list or threshold key) or a primitive key (e.g. ED25519 or
      * ECDSA_SECP256K1). If the protobuf encoding of a Key is a single primitive key or a complex key with exactly one
-     * primitive key within it, return the key as a String with lowercase hex encoding.
+     * primitive key within it, return the key as a String with lowercase hex encoding. A primitive key longer than
+     * {@link #MAX_PUBLIC_KEY_LENGTH} bytes returns null, since it cannot be indexed.
      *
      * @param protobufKey the protobuf encoding of a Key
      * @return public key as a string in hex encoding, or null
@@ -107,6 +110,14 @@ public class DomainUtils {
 
             final var key = parseProtobuf(protobufKey, Key::parseFrom);
             byte[] primitiveKey = getPublicKey(key, 1);
+            if (primitiveKey != null && primitiveKey.length > MAX_PUBLIC_KEY_LENGTH) {
+                log.warn(
+                        "Ignoring public key of {} bytes, exceeds the maximum of {} bytes",
+                        primitiveKey.length,
+                        MAX_PUBLIC_KEY_LENGTH);
+                return null;
+            }
+
             return bytesToHex(primitiveKey);
         } catch (Exception e) {
             log.error("Unable to parse protobuf Key", e);

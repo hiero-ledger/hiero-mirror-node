@@ -106,6 +106,17 @@ class EntityTest {
         assertThat(entity.getKey()).isEqualTo(protobufKeyBytes);
         assertThat(entity.getPublicKey()).isEqualTo(StringUtils.EMPTY);
 
+        // primitive key over the max length clears the public key
+        entity = new Entity();
+        keyBytes = CommonUtils.nextBytes(DomainUtils.MAX_PUBLIC_KEY_LENGTH + 1);
+        protobufKeyBytes = Key.newBuilder()
+                .setRSA3072(DomainUtils.fromBytes(keyBytes))
+                .build()
+                .toByteArray();
+        entity.setKey(protobufKeyBytes);
+        assertThat(entity.getKey()).isEqualTo(protobufKeyBytes);
+        assertThat(entity.getPublicKey()).isEqualTo(StringUtils.EMPTY);
+
         // unparsable
         entity = new Entity();
         protobufKeyBytes = new byte[] {0x00, 0x01, 0x02, 0x03};
