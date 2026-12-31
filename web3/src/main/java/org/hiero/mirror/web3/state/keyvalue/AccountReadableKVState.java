@@ -40,6 +40,9 @@ import org.jspecify.annotations.NonNull;
 public class AccountReadableKVState extends AbstractAliasedAccountReadableKVState<AccountID, Account> {
 
     public static final int STATE_ID = ACCOUNTS_STATE_ID;
+    // The consensus node reserves these numbers for system contracts and never creates an account in the range
+    private static final long FIRST_RESERVED_SYSTEM_CONTRACT = 350L;
+    private static final long LAST_RESERVED_SYSTEM_CONTRACT = 399L;
     private static final long NON_EMPTY_SYSTEM_ACCOUNT_BALANCE = 1L;
 
     private final CommonEntityAccessor commonEntityAccessor;
@@ -89,6 +92,11 @@ public class AccountReadableKVState extends AbstractAliasedAccountReadableKVStat
         }
 
         final var context = ContractCallContext.get();
+        if (isReservedSystemContract(key)) {
+            return AccountStateOverrideApplier.apply(
+                    context, getDummySystemAccountIfApplicable(key).orElse(null), key);
+        }
+
         final var timestamp = context.getTimestamp();
         return commonEntityAccessor
                 .get(key, timestamp)
@@ -121,6 +129,15 @@ public class AccountReadableKVState extends AbstractAliasedAccountReadableKVStat
                     : Optional.empty();
         }
         return Optional.empty();
+    }
+
+    private static boolean isReservedSystemContract(AccountID accountID) {
+        if (!accountID.hasAccountNum()) {
+            return false;
+        }
+
+        final var accountNum = accountID.accountNumOrThrow();
+        return accountNum >= FIRST_RESERVED_SYSTEM_CONTRACT && accountNum <= LAST_RESERVED_SYSTEM_CONTRACT;
     }
 
     @Override

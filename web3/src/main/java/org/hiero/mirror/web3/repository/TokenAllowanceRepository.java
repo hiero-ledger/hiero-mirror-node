@@ -4,6 +4,7 @@ package org.hiero.mirror.web3.repository;
 
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_TOKEN;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_TOKEN_ALLOWANCE;
+import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_TOKEN_ALLOWANCE_OWNER;
 
 import java.util.List;
 import java.util.Optional;
@@ -130,6 +131,7 @@ public interface TokenAllowanceRepository extends CrudRepository<TokenAllowance,
     Optional<TokenAllowance> findByOwnerSpenderTokenAndTimestamp(
             long owner, long spender, long tokenId, long blockTimestamp);
 
+    @Cacheable(cacheNames = CACHE_NAME_TOKEN_ALLOWANCE_OWNER, cacheManager = CACHE_MANAGER_TOKEN)
     @Query("select * from token_allowance where owner = :owner")
     List<TokenAllowance> findByOwner(long owner);
 

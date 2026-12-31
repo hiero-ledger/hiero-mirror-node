@@ -2,12 +2,20 @@
 
 package org.hiero.mirror.web3.repository;
 
+import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_MANAGER_TOKEN;
+import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_CUSTOM_FEE;
+
 import java.util.Optional;
 import org.hiero.mirror.common.domain.token.CustomFee;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.data.jdbc.repository.query.Query;
 import org.springframework.data.repository.CrudRepository;
 
 public interface CustomFeeRepository extends CrudRepository<CustomFee, Long> {
+
+    @Override
+    @Cacheable(cacheNames = CACHE_NAME_CUSTOM_FEE, cacheManager = CACHE_MANAGER_TOKEN)
+    Optional<CustomFee> findById(Long tokenId);
 
     /**
      * Retrieves custom fee by its entityId up to a given block timestamp.

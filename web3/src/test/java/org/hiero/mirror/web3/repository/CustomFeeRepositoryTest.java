@@ -21,6 +21,16 @@ class CustomFeeRepositoryTest extends Web3IntegrationTest {
     }
 
     @Test
+    void findByIdIsCached() {
+        final var customFee = domainBuilder.customFee().persist();
+        assertThat(customFeeRepository.findById(customFee.getEntityId())).contains(customFee);
+
+        customFeeRepository.deleteById(customFee.getEntityId());
+
+        assertThat(customFeeRepository.findById(customFee.getEntityId())).contains(customFee);
+    }
+
+    @Test
     void findByIdAndTimestampLessThenBlock() {
         final var customFee = domainBuilder.customFee().persist();
 

@@ -44,6 +44,21 @@ class NftAllowanceRepositoryTest extends Web3IntegrationTest {
     }
 
     @Test
+    void findByOwnerAndApprovedForAllIsTrueCachesEmptyResult() {
+        final var owner = domainBuilder.id();
+        assertThat(allowanceRepository.findByOwnerAndApprovedForAllIsTrue(owner))
+                .isEmpty();
+
+        domainBuilder
+                .nftAllowance()
+                .customize(a -> a.approvedForAll(true).owner(owner))
+                .persist();
+
+        assertThat(allowanceRepository.findByOwnerAndApprovedForAllIsTrue(owner))
+                .isEmpty();
+    }
+
+    @Test
     void noMatchingRecord() {
         assertThat(allowanceRepository
                         .findById(new AbstractNftAllowance.Id())

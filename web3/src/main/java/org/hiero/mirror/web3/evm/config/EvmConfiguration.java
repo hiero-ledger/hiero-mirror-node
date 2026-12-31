@@ -45,6 +45,8 @@ public class EvmConfiguration {
     public static final String CACHE_NAME = "default";
     public static final String CACHE_NAME_ACCOUNT_BALANCE = "accountBalance";
     public static final String CACHE_NAME_CONTRACT = "contract";
+    public static final String CACHE_NAME_CRYPTO_ALLOWANCE = "cryptoAllowance";
+    public static final String CACHE_NAME_CUSTOM_FEE = "customFee";
     public static final String CACHE_NAME_ENTITY = "entity";
     public static final String CACHE_NAME_EVM_ADDRESS = "evmAddress";
     public static final String CACHE_NAME_ALIAS = "alias";
@@ -55,6 +57,7 @@ public class EvmConfiguration {
     public static final String CACHE_NAME_TOKEN_ACCOUNT = "tokenAccount";
     public static final String CACHE_NAME_TOKEN_ACCOUNT_COUNT = "tokenAccountCount";
     public static final String CACHE_NAME_TOKEN_ALLOWANCE = "tokenAllowance";
+    public static final String CACHE_NAME_TOKEN_ALLOWANCE_OWNER = "tokenAllowanceOwner";
     public static final String CACHE_NAME_TOKEN_AIRDROP = "tokenAirdrop";
     public static final String CACHE_NAME_TOKEN_BALANCE = "tokenBalance";
     public static final SemanticVersion EVM_VERSION_0_30 = new SemanticVersion(0, 30, 0, "", "");
@@ -149,12 +152,15 @@ public class EvmConfiguration {
     CacheManager cacheManagerToken() {
         final CaffeineCacheManager caffeineCacheManager = new CaffeineCacheManager();
         caffeineCacheManager.setCacheNames(Set.of(
+                CACHE_NAME_CRYPTO_ALLOWANCE,
+                CACHE_NAME_CUSTOM_FEE,
                 CACHE_NAME_NFT,
                 CACHE_NAME_NFT_ALLOWANCE,
                 CACHE_NAME_TOKEN,
                 CACHE_NAME_TOKEN_ACCOUNT,
                 CACHE_NAME_TOKEN_ACCOUNT_COUNT,
                 CACHE_NAME_TOKEN_ALLOWANCE,
+                CACHE_NAME_TOKEN_ALLOWANCE_OWNER,
                 CACHE_NAME_TOKEN_AIRDROP));
         caffeineCacheManager.setCacheSpecification(cacheProperties.getToken());
         return caffeineCacheManager;

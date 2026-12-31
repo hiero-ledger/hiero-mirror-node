@@ -29,6 +29,16 @@ class CryptoAllowanceRepositoryTest extends Web3IntegrationTest {
     }
 
     @Test
+    void findByOwnerCachesEmptyResult() {
+        final var owner = domainBuilder.id();
+        assertThat(cryptoAllowanceRepository.findByOwner(owner)).isEmpty();
+
+        domainBuilder.cryptoAllowance().customize(a -> a.owner(owner)).persist();
+
+        assertThat(cryptoAllowanceRepository.findByOwner(owner)).isEmpty();
+    }
+
+    @Test
     void findByOwnerAndTimestampLessThanBlockTimestamp() {
         final var allowance = domainBuilder.cryptoAllowance().persist();
 

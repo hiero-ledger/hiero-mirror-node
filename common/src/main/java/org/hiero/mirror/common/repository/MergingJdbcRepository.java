@@ -4,12 +4,14 @@ package org.hiero.mirror.common.repository;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.data.domain.Persistable;
 import org.springframework.data.jdbc.core.JdbcAggregateOperations;
 import org.springframework.data.jdbc.core.convert.JdbcConverter;
 import org.springframework.data.jdbc.repository.support.SimpleJdbcRepository;
 import org.springframework.data.mapping.PersistentEntity;
 import org.springframework.data.util.Streamable;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -20,6 +22,9 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <p>The merge reads the row before writing it. Production code that knows whether the row exists calls insert() or
  * update() from {@link InsertUpdateRepository} instead, which skip that read.
+ *
+ * <p>The single statement reads join the caller's transaction if there is one rather than each opening and committing a
+ * read-only transaction of its own.
  */
 @Transactional(readOnly = true)
 public class MergingJdbcRepository<T, ID> extends SimpleJdbcRepository<T, ID> implements InsertUpdateRepository<T> {
@@ -32,6 +37,24 @@ public class MergingJdbcRepository<T, ID> extends SimpleJdbcRepository<T, ID> im
         super(entityOperations, entity, converter);
         this.entityOperations = entityOperations;
         this.entity = entity;
+    }
+
+    @Transactional(propagation = Propagation.SUPPORTS)
+    @Override
+    public boolean existsById(ID id) {
+        return super.existsById(id);
+    }
+
+    @Transactional(propagation = Propagation.SUPPORTS)
+    @Override
+    public List<T> findAllById(Iterable<ID> ids) {
+        return super.findAllById(ids);
+    }
+
+    @Transactional(propagation = Propagation.SUPPORTS)
+    @Override
+    public Optional<T> findById(ID id) {
+        return super.findById(id);
     }
 
     @Transactional
