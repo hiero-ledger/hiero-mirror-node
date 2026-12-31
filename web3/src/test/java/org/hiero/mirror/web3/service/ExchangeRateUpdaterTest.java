@@ -25,6 +25,7 @@ import java.time.Instant;
 import java.util.List;
 import org.hiero.mirror.common.CommonProperties;
 import org.hiero.mirror.common.domain.SystemEntity;
+import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.evm.properties.EvmProperties;
 import org.hiero.mirror.web3.state.SystemFileLoader;
 import org.hiero.mirror.web3.state.Utils;
@@ -43,6 +44,7 @@ class ExchangeRateUpdaterTest {
 
     private final EvmProperties evmProperties = new EvmProperties();
     private final SystemEntity systemEntity = new SystemEntity(CommonProperties.getInstance());
+    private final Web3Properties web3Properties = new Web3Properties();
     private final FileID exchangeRateFileId = Utils.toFileID(systemEntity.exchangeRateFile());
 
     @Mock
@@ -57,7 +59,8 @@ class ExchangeRateUpdaterTest {
     @BeforeEach
     void setup() {
         exchangeRateManager = newExchangeRateManager(rates(100_000, HOUR_10));
-        exchangeRateUpdater = new ExchangeRateUpdater(systemEntity, systemFileLoader, transactionExecutorFactory);
+        exchangeRateUpdater =
+                new ExchangeRateUpdater(systemEntity, systemFileLoader, transactionExecutorFactory, web3Properties);
     }
 
     @Test
@@ -174,6 +177,19 @@ class ExchangeRateUpdaterTest {
 
         verify(systemFileLoader, times(2)).load(eq(exchangeRateFileId), anyLong());
         assertThat(exchangeRateManager.exchangeRates()).isEqualTo(renewedRates);
+    }
+
+    @Test
+    void scheduledRefreshLoadsAgainAfterMaxIntervalWithFarFutureExpiration() {
+        final var genesisRates = rates(12, Instant.parse("2100-01-01T00:00:00Z"));
+        final var newRates = rates(120_000, Instant.now().plus(Duration.ofHours(1)));
+        when(transactionExecutorFactory.getExchangeRateManagers()).thenReturn(List.of(exchangeRateManager));
+        when(systemFileLoader.load(eq(exchangeRateFileId), anyLong())).thenReturn(file(genesisRates), file(newRates));
+
+        exchangeRateUpdater.refresh(Instant.now().minus(web3Properties.getExchangeRateMaxRefreshInterval()));
+        exchangeRateUpdater.refresh();
+
+        assertThat(exchangeRateManager.exchangeRates()).isEqualTo(newRates);
     }
 
     @Test

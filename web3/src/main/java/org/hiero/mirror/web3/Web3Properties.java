@@ -32,7 +32,14 @@ public class Web3Properties {
 
     @NotNull
     @DurationMin(seconds = 1L)
+    private Duration exchangeRateMaxRefreshInterval = Duration.ofHours(1L);
+
+    @NotNull
+    @DurationMin(seconds = 1L)
     private Duration exchangeRateRefreshInterval = Duration.ofSeconds(5L);
+
+    @Positive
+    private int maxErrorSize = 1000;
 
     @Positive
     private int maxPayloadLogSize = 300;

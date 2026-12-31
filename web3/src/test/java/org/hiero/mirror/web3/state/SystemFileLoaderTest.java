@@ -4,6 +4,7 @@ package org.hiero.mirror.web3.state;
 
 import static com.hedera.services.utils.EntityIdUtils.toEntityId;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
@@ -60,6 +61,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.caffeine.CaffeineCacheManager;
+import org.springframework.dao.QueryTimeoutException;
 
 @ExtendWith(MockitoExtension.class)
 class SystemFileLoaderTest {
@@ -519,6 +521,33 @@ class SystemFileLoaderTest {
                 .isEqualTo(fileSchema.genesisExchangeRatesBytes(configuration));
         verify(fileDataRepository).getFileAtTimestamp(entityId, HOUR);
         verify(fileDataRepository, never()).getFileAtTimestamp(entityId, HOUR - 2);
+    }
+
+    @Test
+    void failedReadIsNotCached() {
+        useSystemFileCache();
+        final var fileId = fileId(systemEntity.exchangeRateFile());
+        final var failure = new QueryTimeoutException("timeout");
+        when(fileDataRepository.getFileAtTimestamp(
+                        systemEntity.exchangeRateFile().getId(), HOUR))
+                .thenThrow(failure)
+                .thenReturn(Optional.of(FileData.builder()
+                        .fileData(exchangeRates(100).toByteArray())
+                        .build()));
+
+        assertThatThrownBy(() -> systemFileLoader.load(fileId, HOUR)).isSameAs(failure);
+        assertThat(systemFileLoader.load(fileId, HOUR).contents()).isEqualTo(exchangeRates(100));
+    }
+
+    @Test
+    void failedReadAfterMalformedFileDoesNotUseGenesis() {
+        final var fileId = fileId(systemEntity.throttleDefinitionFile());
+        final var failure = new QueryTimeoutException("timeout");
+        when(fileDataRepository.getFileAtTimestamp(eq(toEntityId(fileId).getId()), anyLong()))
+                .thenReturn(Optional.of(corruptFileData))
+                .thenThrow(failure);
+
+        assertThatThrownBy(() -> systemFileLoader.load(fileId, 350L)).isSameAs(failure);
     }
 
     private void useSystemFileCache() {

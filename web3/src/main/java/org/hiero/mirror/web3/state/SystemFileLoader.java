@@ -42,6 +42,7 @@ import lombok.AccessLevel;
 import lombok.CustomLog;
 import lombok.Getter;
 import org.apache.commons.lang3.ArrayUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.hiero.hapi.fees.FeeScheduleUtils;
 import org.hiero.hapi.support.fees.Extra;
 import org.hiero.hapi.support.fees.ExtraFeeDefinition;
@@ -56,8 +57,8 @@ import org.hiero.mirror.web3.repository.FileDataRepository;
 import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.cache.Cache.ValueRetrievalException;
 import org.springframework.cache.CacheManager;
-import org.springframework.core.retry.RetryException;
 import org.springframework.core.retry.RetryPolicy;
 import org.springframework.core.retry.RetryTemplate;
 import org.springframework.util.function.ThrowingFunction;
@@ -147,7 +148,12 @@ public final class SystemFileLoader {
         if (cache == null) {
             return loadFromDB(fileId, consensusTimestamp);
         }
-        return cache.get(cacheKey, () -> loadFromDB(fileId, cacheKey.timestamp()));
+        try {
+            return cache.get(cacheKey, () -> loadFromDB(fileId, cacheKey.timestamp()));
+        } catch (final ValueRetrievalException e) {
+            // Surface the original error, e.g. a query timeout, instead of the cache's wrapper
+            throw ExceptionUtils.asRuntimeException(e.getCause());
+        }
     }
 
     private @Nullable File loadFromDB(FileID fileId, long consensusTimestamp) {
@@ -245,7 +251,8 @@ public final class SystemFileLoader {
      * Load file data with retry logic and parsing. This method will attempt to load and parse file data, retrying with
      * earlier versions if parsing fails. A simple fee schedule that parses but fails {@link FeeScheduleUtils#isValid}
      * throws {@link ParseException}, including when two unknown transaction types collapse to the same name. The
-     * genesis schedule is the last resort.
+     * genesis schedule is the last resort. A failed read propagates, so genesis data is never cached in place of a file
+     * that could not be read.
      *
      * @param key              The FileID object representing the file
      * @param currentTimestamp The current timestamp to start loading from
@@ -259,7 +266,7 @@ public final class SystemFileLoader {
 
         try {
             return getRetryTemplate()
-                    .execute(() -> fileDataRepository
+                    .invoke(() -> fileDataRepository
                             .getFileAtTimestamp(fileId, nanoSeconds.get())
                             .filter(fileData -> ArrayUtils.isNotEmpty(fileData.getFileData()))
                             .map(fileData -> {
@@ -282,7 +289,7 @@ public final class SystemFileLoader {
                                 }
                             })
                             .orElse(systemFile.genesisFile()));
-        } catch (RetryException e) {
+        } catch (final InvalidFileException e) {
             return systemFile.genesisFile();
         }
     }

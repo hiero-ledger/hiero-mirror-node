@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
@@ -253,6 +254,27 @@ final class LoggingFilterTest {
         assertThat(output.getOut())
                 .contains(
                         "Mirror EVM transaction error: CONTRACT_REVERT_EXECUTED, detail: detail, data: 0123456 - abcdef0123456789");
+    }
+
+    @ParameterizedTest
+    @EnumSource(
+            value = HttpStatus.class,
+            names = {"BAD_REQUEST", "INTERNAL_SERVER_ERROR"})
+    @SneakyThrows
+    void largeExceptionMessageTruncated(HttpStatus status, CapturedOutput output) {
+        final int maxSize = web3Properties.getMaxErrorSize();
+        final var request = new MockHttpServletRequest("POST", "/");
+        final var exception = new MirrorEvmTransactionException(
+                CONTRACT_REVERT_EXECUTED, "x".repeat(maxSize), "0x" + "78".repeat(maxSize));
+        request.setAttribute(ERROR_EXCEPTION_ATTRIBUTE, exception);
+        response.setStatus(status.value());
+
+        loggingFilter.doFilter(request, response, chain);
+
+        final var fullMessage = exception.getFullMessage();
+        assertThat(output.getOut())
+                .contains(fullMessage.substring(0, maxSize) + " - ")
+                .doesNotContain(fullMessage.substring(0, maxSize + 1));
     }
 
     @Test
