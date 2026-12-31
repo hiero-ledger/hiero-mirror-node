@@ -12,14 +12,17 @@ import java.time.Instant;
 import lombok.CustomLog;
 import org.hiero.mirror.common.domain.SystemEntity;
 import org.hiero.mirror.common.util.DomainUtils;
+import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.state.SystemFileLoader;
 import org.hiero.mirror.web3.state.Utils;
 import org.jspecify.annotations.NullMarked;
 import org.springframework.scheduling.annotation.Scheduled;
 
 /**
- * Refreshes each executor's latest exchange rates after the current rate expires. Historical rates are selected
- * independently by {@link ExchangeRateManager} using the execution context.
+ * Refreshes each executor's latest exchange rates after the current rate expires or the maximum refresh interval
+ * elapses, whichever is sooner, so that far-future expirations like the one in the genesis file do not stop later files
+ * from being applied. Historical rates are selected independently by {@link ExchangeRateManager} using the execution
+ * context.
  */
 @CustomLog
 @Named
@@ -29,22 +32,25 @@ final class ExchangeRateUpdater {
     private final FileID exchangeRateFileId;
     private final SystemFileLoader systemFileLoader;
     private final TransactionExecutorFactory transactionExecutorFactory;
-    private long expirationTime;
+    private final Web3Properties web3Properties;
+    private long nextRefreshTime;
 
     public ExchangeRateUpdater(
             final SystemEntity systemEntity,
             final SystemFileLoader systemFileLoader,
-            final TransactionExecutorFactory transactionExecutorFactory) {
+            final TransactionExecutorFactory transactionExecutorFactory,
+            final Web3Properties web3Properties) {
         this.exchangeRateFileId = Utils.toFileID(systemEntity.exchangeRateFile());
         this.systemFileLoader = systemFileLoader;
         this.transactionExecutorFactory = transactionExecutorFactory;
+        this.web3Properties = web3Properties;
     }
 
     @Scheduled(fixedDelayString = "${hiero.mirror.web3.exchangeRateRefreshInterval:PT05S}", initialDelay = 10)
     public synchronized void refresh() {
         try {
             final var now = Instant.now();
-            if (expirationTime <= now.getEpochSecond()) {
+            if (nextRefreshTime <= now.getEpochSecond()) {
                 refresh(now);
             }
         } catch (final Exception e) {
@@ -91,8 +97,11 @@ final class ExchangeRateUpdater {
             }
         }
         if (refreshed) {
-            expirationTime =
+            final long expirationTime =
                     exchangeRates.currentRateOrThrow().expirationTimeOrThrow().seconds();
+            final long maxRefreshTime =
+                    now.plus(web3Properties.getExchangeRateMaxRefreshInterval()).getEpochSecond();
+            nextRefreshTime = Math.min(expirationTime, maxRefreshTime);
         }
         if (updated > 0) {
             log.info("Updated {} exchange rate managers from overall {}.", updated, managers.size());

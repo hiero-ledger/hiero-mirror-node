@@ -63,7 +63,7 @@ class LoggingFilter extends OncePerRequestFilter {
         long elapsed = System.currentTimeMillis() - startTime;
         int status = response.getStatus();
         var content = getContent(request, status);
-        var message = getMessage(request, e);
+        var message = StringUtils.truncate(getMessage(request, e), web3Properties.getMaxErrorSize());
         var params =
                 new Object[] {request.getRemoteAddr(), request.getMethod(), uri, elapsed, status, message, content};
 
