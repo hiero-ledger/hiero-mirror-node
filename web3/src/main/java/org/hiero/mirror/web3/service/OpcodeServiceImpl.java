@@ -23,9 +23,9 @@ import org.hiero.mirror.common.converter.WeiBarTinyBarConverter;
 import org.hiero.mirror.common.domain.contract.ContractResult;
 import org.hiero.mirror.common.domain.entity.Entity;
 import org.hiero.mirror.common.domain.entity.EntityId;
+import org.hiero.mirror.common.domain.file.FileData;
 import org.hiero.mirror.common.domain.transaction.EthereumTransaction;
 import org.hiero.mirror.common.domain.transaction.Transaction;
-import org.hiero.mirror.common.domain.transaction.TransactionType;
 import org.hiero.mirror.rest.model.Opcode;
 import org.hiero.mirror.rest.model.OpcodesResponse;
 import org.hiero.mirror.web3.common.ContractCallContext;
@@ -38,10 +38,13 @@ import org.hiero.mirror.web3.evm.contracts.execution.traceability.OpcodeContext;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.TraceMemoryBudget;
 import org.hiero.mirror.web3.exception.EntityNotFoundException;
 import org.hiero.mirror.web3.exception.InvalidParametersException;
+import org.hiero.mirror.web3.repository.ContractRepository;
 import org.hiero.mirror.web3.repository.ContractResultRepository;
 import org.hiero.mirror.web3.repository.EthereumTransactionRepository;
+import org.hiero.mirror.web3.repository.FileDataRepository;
 import org.hiero.mirror.web3.repository.TransactionRepository;
 import org.hiero.mirror.web3.service.model.ContractDebugParameters;
+import org.hiero.mirror.web3.service.model.ContractDebugParameters.ContractDebugParametersBuilder;
 import org.hiero.mirror.web3.service.model.OpcodeRequest;
 import org.hiero.mirror.web3.state.CommonEntityAccessor;
 import org.hiero.mirror.web3.viewmodel.BlockType;
@@ -66,7 +69,9 @@ public class OpcodeServiceImpl implements OpcodeService {
     private final TransactionExecutionService transactionExecutionService;
     private final EthereumTransactionRepository ethereumTransactionRepository;
     private final TransactionRepository transactionRepository;
+    private final ContractRepository contractRepository;
     private final ContractResultRepository contractResultRepository;
+    private final FileDataRepository fileDataRepository;
     private final CommonEntityAccessor commonEntityAccessor;
     private final OpcodesProperties opcodesProperties;
     private final TraceMemoryBudget traceMemoryBudget;
@@ -128,9 +133,11 @@ public class OpcodeServiceImpl implements OpcodeService {
                 final var contractTransactionHash =
                         transactionExecutionService.resolveContractTransactionHash(transactionHash);
 
-                transaction = null;
                 consensusTimestamp = contractTransactionHash.getConsensusTimestamp();
                 payerAccountId = contractTransactionHash.getPayerAccountId();
+                transaction = transactionRepository
+                        .findByConsensusTimestampAndPayerAccountId(consensusTimestamp, EntityId.of(payerAccountId))
+                        .orElseThrow(() -> new EntityNotFoundException("Transaction not found: " + transactionHash));
                 ethereumTransaction = ethereumTransactionRepository
                         .findByConsensusTimestampAndPayerAccountId(consensusTimestamp, EntityId.of(payerAccountId))
                         .orElse(null);
@@ -204,19 +211,18 @@ public class OpcodeServiceImpl implements OpcodeService {
                 .map(recordFile -> BlockType.of(recordFile.getIndex().toString()))
                 .orElse(BlockType.LATEST);
 
-        final var transactionType = transaction != null ? transaction.getType() : TransactionType.UNKNOWN.getProtoId();
-
-        return ContractDebugParameters.builder()
+        final var transactionType = transaction.getType();
+        final var params = ContractDebugParameters.builder()
                 .block(blockType)
-                .callData(getCallDataBytes(ethTransaction, contractResult))
                 .ethereumData(getEthereumDataBytes(ethTransaction))
                 .consensusTimestamp(consensusTimestamp)
                 .payerAccountId(payerAccountId)
                 .gas(getGasLimit(ethTransaction, contractResult))
                 .receiver(getReceiverAddress(ethTransaction, contractResult, transactionType, consensusTimestamp))
                 .sender(getSenderAddress(contractResult, consensusTimestamp))
-                .value(getValue(ethTransaction, contractResult))
-                .build();
+                .value(getValue(ethTransaction, contractResult));
+        setCallData(params, ethTransaction, contractResult, transactionType);
+        return params.build();
     }
 
     private Address getSenderAddress(ContractResult contractResult, long consensusTimestamp) {
@@ -270,11 +276,54 @@ public class OpcodeServiceImpl implements OpcodeService {
         return amount != null ? amount : 0L;
     }
 
-    private byte[] getCallDataBytes(EthereumTransaction ethereumTransaction, ContractResult contractResult) {
-        final var callData = ethereumTransaction != null
-                ? ethereumTransaction.getCallData()
-                : contractResult.getFunctionParameters();
-        return callData != null ? callData : new byte[0];
+    /**
+     * Sets the call data the network executed or, if it was offloaded, the file to read it from. The function parameters
+     * of a contract create are only its constructor parameters, so its init code comes from the contract or, if the
+     * create failed, from the contract result.
+     */
+    private void setCallData(
+            ContractDebugParametersBuilder params,
+            EthereumTransaction ethereumTransaction,
+            ContractResult contractResult,
+            int transactionType) {
+        if (ethereumTransaction != null) {
+            final var callData = ArrayUtils.nullToEmpty(ethereumTransaction.getCallData());
+            params.callData(callData);
+            // Like the consensus node, ignore the file if the transaction itself has call data
+            if (callData.length == 0 && !EntityId.isEmpty(ethereumTransaction.getCallDataId())) {
+                params.callDataFileId(requireFile(ethereumTransaction.getCallDataId(), contractResult));
+            }
+            return;
+        }
+
+        params.callData(ArrayUtils.nullToEmpty(contractResult.getFunctionParameters()));
+        if (transactionType != CONTRACTCREATEINSTANCE.getProtoId()) {
+            return;
+        }
+
+        if (ArrayUtils.isNotEmpty(contractResult.getFailedInitcode())) {
+            params.callData(contractResult.getFailedInitcode());
+            return;
+        }
+
+        final var contract =
+                contractRepository.findById(contractResult.getContractId()).orElse(null);
+        if (contract != null && !EntityId.isEmpty(contract.getFileId())) {
+            params.callDataFileId(requireFile(contract.getFileId(), contractResult));
+        } else if (contract != null && ArrayUtils.isNotEmpty(contract.getInitcode())) {
+            params.callData(contract.getInitcode());
+        } else {
+            throw new EntityNotFoundException(
+                    "Contract init code not found: " + contractResult.getConsensusTimestamp());
+        }
+    }
+
+    // Without this check, a contract create whose file is missing is reported as a failed execution instead of an error
+    private EntityId requireFile(EntityId fileId, ContractResult contractResult) {
+        return fileDataRepository
+                .getFileAtTimestamp(fileId.getId(), contractResult.getConsensusTimestamp())
+                .map(FileData::getEntityId)
+                .orElseThrow(() -> new EntityNotFoundException("File not found: " + fileId));
     }
 
     private byte[] getEthereumDataBytes(EthereumTransaction ethereumTransaction) {

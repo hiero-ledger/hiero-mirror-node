@@ -100,6 +100,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.CannotCreateTransactionException;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 @AutoConfigureMockMvc
 @ExtendWith({MockitoExtension.class, OutputCaptureExtension.class})
@@ -484,6 +485,20 @@ final class ContractControllerTest extends Web3IntegrationTest {
         request.setBlock(BlockType.of(value));
 
         contractCall(request).andExpect(status().isOk());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"name\":\"\",\"number\":-1}", "{\"name\":\"%\",\"number\":-1}"})
+    void callRejectsObjectBlock(final String block) throws Exception {
+        final var body = (ObjectNode) jsonMapper.valueToTree(request());
+        body.set("block", jsonMapper.readTree(block));
+
+        mockMvc.perform(post(CALL_URI)
+                        .accept(MediaType.APPLICATION_JSON)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body.toString()))
+                .andExpect(status().isBadRequest());
+        verify(service, never()).processCall(any(), any());
     }
 
     @Test
@@ -1260,6 +1275,17 @@ final class ContractControllerTest extends Web3IntegrationTest {
         final var request = new SimulateRequest();
         request.setBlockStateCalls(List.of(blockStateCall));
         return request;
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"name\":\"\",\"number\":-1}", "{\"name\":\"%\",\"number\":-1}"})
+    void simulateRejectsObjectBlock(final String block) throws Exception {
+        enableSimulate(true);
+        final var body = (ObjectNode) jsonMapper.valueToTree(simulateRequest(1));
+        body.set("block", jsonMapper.readTree(block));
+
+        simulate(body.toString()).andExpect(status().isBadRequest());
+        verify(contractSimulateService, never()).simulate(any(), anyLong(), any());
     }
 
     @Test

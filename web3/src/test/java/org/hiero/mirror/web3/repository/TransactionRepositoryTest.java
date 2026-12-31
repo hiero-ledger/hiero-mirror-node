@@ -34,6 +34,19 @@ class TransactionRepositoryTest extends Web3IntegrationTest {
     }
 
     @Test
+    void findByConsensusTimestampAndPayerAccountId() {
+        final var transaction = domainBuilder.transaction().persist();
+        final long consensusTimestamp = transaction.getConsensusTimestamp();
+
+        assertThat(transactionRepository.findByConsensusTimestampAndPayerAccountId(
+                        consensusTimestamp, transaction.getPayerAccountId()))
+                .contains(transaction);
+        assertThat(transactionRepository.findByConsensusTimestampAndPayerAccountId(
+                        consensusTimestamp, domainBuilder.entityId()))
+                .isEmpty();
+    }
+
+    @Test
     void findByTransactionIdReturnsParentContractTransaction() {
         // Given
         final var senderEntityId = domainBuilder.entityId();

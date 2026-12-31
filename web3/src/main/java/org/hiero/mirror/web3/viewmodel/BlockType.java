@@ -35,6 +35,10 @@ public record BlockType(String name, long number) {
      */
     public static final long BLOCK_HASH_SENTINEL = -1L;
 
+    // Stops Jackson from building a block from a JSON object, which would skip the validation in of()
+    @JsonCreator(mode = JsonCreator.Mode.DISABLED)
+    public BlockType {}
+
     public boolean isHash() {
         return number == BLOCK_HASH_SENTINEL;
     }

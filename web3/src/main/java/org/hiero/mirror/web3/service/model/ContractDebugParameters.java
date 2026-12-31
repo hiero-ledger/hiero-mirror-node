@@ -9,9 +9,11 @@ import jakarta.validation.constraints.PositiveOrZero;
 import lombok.Builder;
 import lombok.RequiredArgsConstructor;
 import lombok.Value;
+import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.TracerType;
 import org.hiero.mirror.web3.viewmodel.BlockType;
 import org.hyperledger.besu.datatypes.Address;
+import org.jspecify.annotations.Nullable;
 
 @Value
 @Builder(toBuilder = true)
@@ -22,6 +24,13 @@ public class ContractDebugParameters implements CallServiceParameters {
 
     @NotNull
     byte[] callData;
+
+    /**
+     * The file holding the init code of a contract create or the call data of an Ethereum transaction, if offloaded. The
+     * consensus node code reads it during the replay, and for a contract create appends {@link #callData} to it.
+     */
+    @Nullable
+    EntityId callDataFileId;
 
     byte[] ethereumData;
 

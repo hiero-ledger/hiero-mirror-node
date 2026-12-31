@@ -181,6 +181,7 @@ public enum TransactionProviderEnum {
             result.contractId(transactionType == CONTRACTCREATEINSTANCE ? 0L : getContractIdRaw());
             result.createdContractIds(
                     transactionType == CONTRACTCREATEINSTANCE ? List.of(getContractIdRaw()) : Collections.emptyList());
+            result.failedInitcode(transactionType == CONTRACTCREATEINSTANCE ? callData : null);
             result.functionParameters(callData);
             result.payerAccountId(payerAccountId);
             result.senderId(payerAccountId);
