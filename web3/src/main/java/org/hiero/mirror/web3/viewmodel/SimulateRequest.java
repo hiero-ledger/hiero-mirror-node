@@ -9,9 +9,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 import lombok.Data;
-import org.hiero.mirror.web3.convert.BlockTypeSerializer;
 import org.jspecify.annotations.NullMarked;
-import tools.jackson.databind.annotation.JsonSerialize;
 
 @Data
 @NullMarked
@@ -19,7 +17,6 @@ public class SimulateRequest {
 
     public static final int MAX_BLOCK_STATE_CALLS = 16;
 
-    @JsonSerialize(using = BlockTypeSerializer.class)
     @JsonSetter(nulls = Nulls.SKIP)
     @NotNull
     private BlockType block = BlockType.LATEST;
