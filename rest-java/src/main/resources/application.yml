@@ -95,6 +95,13 @@ spring:
       enabled: false
   application:
     name: rest-java
+  mvc:
+    formcontent:
+      filter:
+        enabled: false
+  servlet:
+    multipart:
+      enabled: false
   datasource:
     name: ${hiero.mirror.restJava.db.name}
     password: ${hiero.mirror.restJava.db.password}
