@@ -35,8 +35,10 @@ import org.hiero.mirror.web3.evm.contracts.execution.OpcodesProcessingResult;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.OpcodeContext;
 import org.hiero.mirror.web3.evm.contracts.execution.traceability.TraceMemoryBudget;
 import org.hiero.mirror.web3.exception.InvalidParametersException;
+import org.hiero.mirror.web3.repository.ContractRepository;
 import org.hiero.mirror.web3.repository.ContractResultRepository;
 import org.hiero.mirror.web3.repository.EthereumTransactionRepository;
+import org.hiero.mirror.web3.repository.FileDataRepository;
 import org.hiero.mirror.web3.repository.TransactionRepository;
 import org.hiero.mirror.web3.service.model.ContractDebugParameters;
 import org.hiero.mirror.web3.service.model.OpcodeRequest;
@@ -195,7 +197,9 @@ final class OpcodeServiceImplTest {
                 mock(TransactionExecutionService.class),
                 ethereumTransactionRepository,
                 transactionRepository,
+                mock(ContractRepository.class),
                 contractResultRepository,
+                mock(FileDataRepository.class),
                 mock(CommonEntityAccessor.class),
                 opcodesProperties,
                 new TraceMemoryBudget(opcodesProperties),

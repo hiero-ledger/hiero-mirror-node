@@ -6,7 +6,9 @@ import static com.hedera.node.app.hapi.utils.ethereum.EthTxSigs.extractSignature
 import static com.hedera.services.stream.proto.ContractAction.ResultDataCase.OUTPUT;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.hiero.mirror.common.converter.WeiBarTinyBarConverter.WEIBARS_TO_TINYBARS_BIGINT;
 import static org.hiero.mirror.common.domain.entity.EntityType.TOKEN;
+import static org.hiero.mirror.common.domain.transaction.TransactionType.CONTRACTCREATEINSTANCE;
 import static org.hiero.mirror.common.domain.transaction.TransactionType.ETHEREUMTRANSACTION;
 import static org.hiero.mirror.common.util.CommonUtils.instant;
 import static org.hiero.mirror.web3.evm.utils.EvmTokenUtils.entityIdFromEvmAddress;
@@ -19,13 +21,18 @@ import static org.hiero.mirror.web3.validation.HexValidator.HEX_PREFIX;
 import com.esaulpaugh.headlong.rlp.RLPEncoder;
 import com.esaulpaugh.headlong.util.Integers;
 import com.google.common.collect.Range;
+import com.google.protobuf.ByteString;
 import com.hedera.node.app.hapi.utils.ethereum.EthTxData;
 import com.hedera.node.app.hapi.utils.ethereum.EthTxData.EthTransactionType;
+import com.hederahashgraph.api.proto.java.Key;
 import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
 import lombok.SneakyThrows;
 import org.apache.commons.lang3.tuple.Pair;
@@ -42,6 +49,7 @@ import org.hiero.mirror.common.domain.transaction.EthereumTransaction;
 import org.hiero.mirror.common.domain.transaction.Transaction;
 import org.hiero.mirror.common.domain.transaction.TransactionType;
 import org.hiero.mirror.common.util.DomainUtils;
+import org.hiero.mirror.rest.model.Opcode;
 import org.hiero.mirror.web3.common.TransactionHashParameter;
 import org.hiero.mirror.web3.common.TransactionIdOrHashParameter;
 import org.hiero.mirror.web3.common.TransactionIdParameter;
@@ -59,12 +67,15 @@ import org.hiero.mirror.web3.web3j.generated.NestedCalls.HederaToken;
 import org.hiero.mirror.web3.web3j.generated.NestedCalls.KeyValue;
 import org.hiero.mirror.web3.web3j.generated.NestedCalls.TokenKey;
 import org.hiero.mirror.web3.web3j.generated.StorageContract;
+import org.hiero.mirror.web3.web3j.generated.TestContract;
 import org.hyperledger.besu.datatypes.Address;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.web3j.abi.FunctionEncoder;
 import org.web3j.abi.TypeEncoder;
+import org.web3j.abi.datatypes.Utf8String;
 import org.web3j.crypto.ECKeyPair;
 import org.web3j.crypto.Hash;
 import org.web3j.crypto.Keys;
@@ -77,6 +88,12 @@ class OpcodeServiceTest extends AbstractContractCallServiceOpcodeTracerTest {
     private static final long ZERO_AMOUNT = 0L;
     private static final long DEFAULT_TRANSACTION_VALUE = 100_000_000_000L;
     private static final String SUCCESS_PREFIX = "0x0000000000000000000000000000000000000000000000000000000000000020";
+
+    private static final String CONTRACT_NAME = "hiero";
+    private static final String CONTRACT_NAME_HEX =
+            HexFormat.of().formatHex(CONTRACT_NAME.getBytes(StandardCharsets.UTF_8));
+    private static final Bytes CONSTRUCTOR_PARAMETERS =
+            Bytes.fromHexString(FunctionEncoder.encodeConstructor(List.of(new Utf8String(CONTRACT_NAME))));
 
     private final OpcodeService opcodeService;
 
@@ -797,6 +814,232 @@ class OpcodeServiceTest extends AbstractContractCallServiceOpcodeTracerTest {
                 .withMessage("Contract transaction hash not found: " + transactionIdOrHash);
     }
 
+    @ParameterizedTest
+    @CsvSource(textBlock = """
+                            CONTRACTCREATEINSTANCE, false, false
+                            CONTRACTCREATEINSTANCE, false, true
+                            CONTRACTCREATEINSTANCE, true,  false
+                            CONTRACTCREATEINSTANCE, true,  true
+                            ETHEREUMTRANSACTION,    false, false
+                            ETHEREUMTRANSACTION,    false, true
+                            ETHEREUMTRANSACTION,    true,  false
+                            ETHEREUMTRANSACTION,    true,  true
+                            """)
+    void contractCreateReplaysInitcode(final TransactionType type, final boolean offloaded, final boolean byHash) {
+        // Given
+        final var senderId = accountPersistWithAccountBalances().toEntityId();
+        final var consensusTimestamp = domainBuilder.timestamp();
+        final var fileId = offloaded ? persistInitcodeFile(type, consensusTimestamp) : null;
+        final var transaction = persistContractCreate(type, senderId, consensusTimestamp, fileId);
+
+        // When
+        final var response = opcodeService.processOpcodeCall(
+                new OpcodeRequest(byHash ? hashParameter(transaction) : idParameter(transaction), true, false, true));
+
+        // Then the constructor stores the name it was given
+        assertThat(response.getFailed()).isFalse();
+        assertThat(response.getOpcodes().getLast().getStorage().values())
+                .anyMatch(value -> value.contains(CONTRACT_NAME_HEX));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"CONTRACTCREATEINSTANCE", "ETHEREUMTRANSACTION"})
+    void contractCreateWithMissingFileThrows(final TransactionType type) {
+        // Given
+        final var senderId = accountPersistWithAccountBalances().toEntityId();
+        final var fileId = domainBuilder.entityId();
+        final var transaction = persistContractCreate(type, senderId, domainBuilder.timestamp(), fileId);
+        final var request = new OpcodeRequest(hashParameter(transaction), true, false, false);
+
+        // Then
+        assertThatExceptionOfType(EntityNotFoundException.class)
+                .isThrownBy(() -> opcodeService.processOpcodeCall(request))
+                .withMessage("File not found: " + fileId);
+    }
+
+    @Test
+    void failedContractCreateReplaysFailedInitcode() {
+        // Given init code that reverts right away
+        final var senderId = accountPersistWithAccountBalances().toEntityId();
+        final var transaction = persistFailedContractCreate(senderId, Bytes.fromHexString("0x60006000fd"));
+
+        // When
+        final var response =
+                opcodeService.processOpcodeCall(new OpcodeRequest(hashParameter(transaction), true, false, false));
+
+        // Then
+        assertThat(response.getFailed()).isTrue();
+        assertThat(response.getOpcodes()).extracting(Opcode::getOp).containsExactly("PUSH1", "PUSH1", "REVERT");
+    }
+
+    @Test
+    void contractCreateWithoutInitcodeThrows() {
+        // Given
+        final var senderId = accountPersistWithAccountBalances().toEntityId();
+        final var transaction = persistFailedContractCreate(senderId, null);
+        final var request = new OpcodeRequest(hashParameter(transaction), true, false, false);
+
+        // Then
+        assertThatExceptionOfType(EntityNotFoundException.class)
+                .isThrownBy(() -> opcodeService.processOpcodeCall(request))
+                .withMessage("Contract init code not found: " + transaction.getConsensusTimestamp());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false", "true"})
+    void ethereumCallReplaysOffloadedCallData(final boolean byHash) {
+        // Given
+        final var senderId = accountPersistWithAccountBalances().toEntityId();
+        final var contract = testWeb3jService.deploy(StorageContract::deploy);
+        final var callData = Bytes.fromHexString(
+                contract.send_updateStorage(BigInteger.ONE, BigInteger.TEN).encodeFunctionCall());
+        final var contractAddress = Address.fromHexString(contract.getContractAddress());
+        final var consensusTimestamp = domainBuilder.timestamp();
+        final var fileId = persistFile(callData, consensusTimestamp);
+        final var transaction = persistEthereumTransactionWithResult(
+                callData.toArray(),
+                contractAddress.getBytes().toArray(),
+                entityIdFromEvmAddress(contractAddress),
+                senderId,
+                consensusTimestamp,
+                fileId);
+
+        // When
+        final var response = opcodeService.processOpcodeCall(
+                new OpcodeRequest(byHash ? hashParameter(transaction) : idParameter(transaction), true, false, false));
+
+        // Then
+        assertThat(response.getFailed()).isFalse();
+        assertThat(response.getOpcodes()).extracting(Opcode::getOp).contains("SSTORE");
+    }
+
+    private static TransactionHashParameter hashParameter(final Transaction transaction) {
+        return new TransactionHashParameter(Bytes.of(transaction.getTransactionHash()));
+    }
+
+    private static TransactionIdParameter idParameter(final Transaction transaction) {
+        return new TransactionIdParameter(transaction.getPayerAccountId(), instant(transaction.getValidStartNs()));
+    }
+
+    /**
+     * Persists the call data as the consensus node reads it: hex encoded, split over a create and an append, and
+     * overwritten after the transaction ran.
+     */
+    private EntityId persistFile(final Bytes contents, final long consensusTimestamp) {
+        final var fileId = domainBuilder.entityId();
+        final var hex = contents.toUnprefixedHexString();
+        final int middle = hex.length() / 2;
+        persistFileData(fileId, consensusTimestamp - 3, TransactionType.FILECREATE, hex.substring(0, middle));
+        persistFileData(fileId, consensusTimestamp - 2, TransactionType.FILEAPPEND, hex.substring(middle));
+        persistFileData(fileId, consensusTimestamp + 1, TransactionType.FILEUPDATE, "60006000fd");
+        return fileId;
+    }
+
+    private void persistFileData(
+            final EntityId fileId, final long timestamp, final TransactionType type, final String contents) {
+        domainBuilder
+                .fileData()
+                .customize(f -> f.consensusTimestamp(timestamp)
+                        .entityId(fileId)
+                        .fileData(contents.getBytes(StandardCharsets.UTF_8))
+                        .transactionType(type.getProtoId()))
+                .persist();
+    }
+
+    // A HAPI create has its constructor parameters in the transaction, while the Ethereum call data includes them
+    private EntityId persistInitcodeFile(final TransactionType type, final long consensusTimestamp) {
+        final var initcode = Bytes.fromHexString(TestContract.BINARY);
+        return persistFile(
+                type == ETHEREUMTRANSACTION ? Bytes.concatenate(initcode, CONSTRUCTOR_PARAMETERS) : initcode,
+                consensusTimestamp);
+    }
+
+    private Transaction persistContractCreate(
+            final TransactionType type, final EntityId senderId, final long consensusTimestamp, final EntityId fileId) {
+        final var contractId = domainBuilder
+                .entity(domainBuilder.entityId())
+                .customize(e -> e.type(EntityType.CONTRACT)
+                        .createdTimestamp(consensusTimestamp)
+                        .timestampRange(Range.atLeast(consensusTimestamp)))
+                .persist()
+                .toEntityId();
+        final var initcode = Bytes.concatenate(Bytes.fromHexString(TestContract.BINARY), CONSTRUCTOR_PARAMETERS)
+                .toArray();
+        domainBuilder
+                .contract()
+                .customize(c -> c.id(contractId.getId()).fileId(fileId).initcode(fileId == null ? initcode : null))
+                .persist();
+
+        if (type == ETHEREUMTRANSACTION) {
+            return persistEthereumTransactionWithResult(
+                    initcode, new byte[0], contractId, senderId, consensusTimestamp, fileId);
+        }
+        return persistTransactionWithResult(
+                type,
+                contractId,
+                senderId,
+                consensusTimestamp,
+                domainBuilder.bytes(32),
+                r -> r.functionParameters(CONSTRUCTOR_PARAMETERS.toArray()));
+    }
+
+    private Transaction persistFailedContractCreate(final EntityId senderId, final Bytes failedInitcode) {
+        return persistTransactionWithResult(
+                CONTRACTCREATEINSTANCE,
+                EntityId.EMPTY,
+                senderId,
+                domainBuilder.timestamp(),
+                domainBuilder.bytes(32),
+                r -> r.failedInitcode(failedInitcode != null ? failedInitcode.toArray() : null));
+    }
+
+    private Transaction persistEthereumTransactionWithResult(
+            final byte[] callData,
+            final byte[] toAddress,
+            final EntityId contractId,
+            final EntityId senderId,
+            final long consensusTimestamp,
+            final EntityId callDataId) {
+        final var ethereumTransaction = persistEthereumTransaction(
+                callData, consensusTimestamp, toAddress, true, ZERO_AMOUNT, senderId, callDataId);
+        return persistTransactionWithResult(
+                ETHEREUMTRANSACTION,
+                contractId,
+                senderId,
+                consensusTimestamp,
+                ethereumTransaction.getHash(),
+                r -> r.functionParameters(callData));
+    }
+
+    private Transaction persistTransactionWithResult(
+            final TransactionType type,
+            final EntityId contractId,
+            final EntityId senderId,
+            final long consensusTimestamp,
+            final byte[] hash,
+            final Consumer<ContractResult.ContractResultBuilder<?, ?>> customizer) {
+        final var contractResult = domainBuilder
+                .contractResult()
+                .customize(r -> r.amount(ZERO_AMOUNT)
+                        .consensusTimestamp(consensusTimestamp)
+                        .contractId(contractId.getId())
+                        .gasLimit(TRANSACTION_GAS_LIMIT)
+                        .senderId(senderId)
+                        .transactionHash(hash))
+                .customize(customizer::accept)
+                .persist();
+        persistContractTransactionHash(consensusTimestamp, contractId, hash, senderId, contractResult);
+        return domainBuilder
+                .transaction()
+                .customize(t -> t.consensusTimestamp(consensusTimestamp)
+                        .entityId(contractId)
+                        .payerAccountId(senderId)
+                        .transactionHash(hash)
+                        .type(type.getProtoId())
+                        .validStartNs(consensusTimestamp - 1))
+                .persist();
+    }
+
     private byte getByteFromBoolean(final boolean bool) {
         return (byte) (bool ? 1 : 0);
     }
@@ -933,7 +1176,13 @@ class OpcodeServiceTest extends AbstractContractCallServiceOpcodeTracerTest {
         final EthereumTransaction ethTransaction;
         if (transactionType == ETHEREUMTRANSACTION) {
             ethTransaction = persistEthereumTransaction(
-                    callData, consensusTimestamp, contract.getContractAddress(), persistTransaction, transactionValue);
+                    callData,
+                    consensusTimestamp,
+                    contractAddress.getBytes().toArray(),
+                    persistTransaction,
+                    transactionValue,
+                    senderEntityId,
+                    null);
         } else {
             ethTransaction = null;
         }
@@ -990,12 +1239,16 @@ class OpcodeServiceTest extends AbstractContractCallServiceOpcodeTracerTest {
     private EthereumTransaction persistEthereumTransaction(
             final byte[] callData,
             final long consensusTimestamp,
-            final String contractAddress,
+            final byte[] toAddress,
             final boolean persistTransaction,
-            final long value) {
+            final long value,
+            final EntityId payerAccountId,
+            final EntityId callDataId) {
 
+        // The signature covers the whole call data, even if it is then stripped and offloaded to a file
+        final var inlineCallData = callDataId == null ? callData : new byte[0];
         final var gasPrice = domainBuilder.bytes(32);
-        final var calculatedValue = value > 0 ? BigInteger.valueOf(value) : BigInteger.valueOf(ZERO_AMOUNT);
+        final var calculatedValue = BigInteger.valueOf(value).multiply(WEIBARS_TO_TINYBARS_BIGINT);
         final var chainIdBytes = Hex.decode("012a");
         final long nonce = 1L;
 
@@ -1007,7 +1260,7 @@ class OpcodeServiceTest extends AbstractContractCallServiceOpcodeTracerTest {
                         Integers.toBytes(nonce),
                         gasPrice,
                         Integers.toBytes(TRANSACTION_GAS_LIMIT),
-                        Address.fromHexString(contractAddress).getBytes().toArray(),
+                        toAddress,
                         Integers.toBytesUnsigned(calculatedValue),
                         callData,
                         List.of())));
@@ -1030,9 +1283,9 @@ class OpcodeServiceTest extends AbstractContractCallServiceOpcodeTracerTest {
                         Integers.toBytes(nonce),
                         gasPrice,
                         Integers.toBytes(TRANSACTION_GAS_LIMIT),
-                        Address.fromHexString(contractAddress).getBytes().toArray(),
+                        toAddress,
                         Integers.toBytesUnsigned(calculatedValue),
-                        callData,
+                        inlineCallData,
                         List.of(),
                         Integers.toBytes(recoveryId),
                         signatureR,
@@ -1048,8 +1301,8 @@ class OpcodeServiceTest extends AbstractContractCallServiceOpcodeTracerTest {
                 null,
                 null,
                 TRANSACTION_GAS_LIMIT,
-                Address.fromHexString(contractAddress).getBytes().toArray(),
-                BigInteger.valueOf(value),
+                toAddress,
+                calculatedValue,
                 callData,
                 new byte[] {},
                 new Object[0],
@@ -1060,7 +1313,14 @@ class OpcodeServiceTest extends AbstractContractCallServiceOpcodeTracerTest {
                 signatureR,
                 signatureS);
         final var signatures = extractSignatures(ethData);
-        accountEntityPersistCustomizable(e -> e.evmAddress(signatures.address()));
+        final var signer = accountEntityPersistCustomizable(e -> e.evmAddress(signatures.address())
+                .createdTimestamp(consensusTimestamp - 2)
+                .key(Key.newBuilder()
+                        .setECDSASecp256K1(ByteString.copyFrom(signatures.publicKey()))
+                        .build()
+                        .toByteArray())
+                .timestampRange(Range.atLeast(consensusTimestamp - 2)));
+        accountBalanceRecordsPersist(signer.toEntityId(), consensusTimestamp - 2, DEFAULT_ACCOUNT_BALANCE);
 
         final var ethTransactionBuilder = domainBuilder
                 .ethereumTransaction(true)
@@ -1069,15 +1329,15 @@ class OpcodeServiceTest extends AbstractContractCallServiceOpcodeTracerTest {
                         .type(1)
                         .chainId(chainIdBytes)
                         .nonce(nonce)
-                        .callData(callData)
+                        .callData(inlineCallData)
+                        .callDataId(callDataId)
+                        .payerAccountId(payerAccountId)
                         .data(rawTransaction)
                         .consensusTimestamp(consensusTimestamp)
                         .gasLimit(TRANSACTION_GAS_LIMIT)
                         .gasPrice(gasPrice)
                         .hash(calculatedEthHash)
-                        .toAddress(Address.fromHexString(contractAddress)
-                                .getBytes()
-                                .toArray())
+                        .toAddress(toAddress)
                         .recoveryId(recoveryId)
                         .signatureR(signatureR)
                         .signatureS(signatureS)

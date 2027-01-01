@@ -10,6 +10,7 @@ import static com.hedera.node.app.hapi.utils.keys.KeyUtils.IMMUTABILITY_SENTINEL
 import static com.hedera.services.utils.EntityIdUtils.accountIdFromEvmAddress;
 import static org.hiero.mirror.web3.convert.BytesDecoder.maybeDecodeSolidityErrorStringToReadableMessage;
 import static org.hiero.mirror.web3.state.Utils.DEFAULT_KEY;
+import static org.hiero.mirror.web3.state.Utils.toFileID;
 import static org.hiero.mirror.web3.validation.HexValidator.HEX_PREFIX;
 
 import com.hedera.hapi.node.base.AccountID;
@@ -226,13 +227,19 @@ public class TransactionExecutionService {
             final long estimatedGas,
             final long maxLifetime,
             final Instant consensusNow) {
+        final var contractCreate = ContractCreateTransactionBody.newBuilder()
+                .gas(estimatedGas)
+                .autoRenewPeriod(new Duration(maxLifetime))
+                .initialBalance(params.getValue());
+        final var callData = Bytes.wrap(params.getCallData());
+        if (params instanceof ContractDebugParameters debugParams && debugParams.getCallDataFileId() != null) {
+            contractCreate.fileID(toFileID(debugParams.getCallDataFileId())).constructorParameters(callData);
+        } else {
+            contractCreate.initcode(callData);
+        }
+
         return defaultTransactionBodyBuilder(params, consensusNow)
-                .contractCreateInstance(ContractCreateTransactionBody.newBuilder()
-                        .initcode(Bytes.wrap(params.getCallData()))
-                        .gas(estimatedGas)
-                        .autoRenewPeriod(new Duration(maxLifetime))
-                        .initialBalance(params.getValue())
-                        .build())
+                .contractCreateInstance(contractCreate)
                 .transactionFee(TX_FEE)
                 .build();
     }
@@ -265,11 +272,15 @@ public class TransactionExecutionService {
 
     private TransactionBody buildEthereumTransactionBody(
             final ContractDebugParameters params, final Instant consensusNow) {
+        final var ethereumTransaction = EthereumTransactionBody.newBuilder()
+                .ethereumData(Bytes.wrap(params.getEthereumData()))
+                .maxGasAllowance(evmProperties.getMaxGasAllowance());
+        if (params.getCallDataFileId() != null) {
+            ethereumTransaction.callData(toFileID(params.getCallDataFileId()));
+        }
+
         final var txnBody = defaultTransactionBodyBuilder(params, consensusNow)
-                .ethereumTransaction(EthereumTransactionBody.newBuilder()
-                        .ethereumData(Bytes.wrap(params.getEthereumData()))
-                        .maxGasAllowance(evmProperties.getMaxGasAllowance())
-                        .build())
+                .ethereumTransaction(ethereumTransaction)
                 .transactionFee(TX_FEE)
                 .build();
 

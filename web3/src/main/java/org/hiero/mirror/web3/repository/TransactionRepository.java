@@ -14,6 +14,13 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface TransactionRepository extends CrudRepository<Transaction, Long> {
 
+    // The payer is the Citus distribution column, so including it avoids querying every shard
+    @Query("""
+            select * from transaction
+            where consensus_timestamp = :consensusTimestamp and payer_account_id = :payerAccountId
+            """)
+    Optional<Transaction> findByConsensusTimestampAndPayerAccountId(long consensusTimestamp, EntityId payerAccountId);
+
     @Query("""
             select * from transaction
             where payer_account_id = :payerAccountId and valid_start_ns = :validStartNs
