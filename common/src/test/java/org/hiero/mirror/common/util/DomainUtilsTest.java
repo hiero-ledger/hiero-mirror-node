@@ -41,6 +41,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.function.Function;
 import java.util.stream.Stream;
 import lombok.SneakyThrows;
 import org.apache.commons.codec.binary.Hex;
@@ -113,6 +114,27 @@ final class DomainUtilsTest {
                 Arguments.of(new byte[] {0, 1, 2, 0}, new byte[] {1, 2, 0}));
     }
 
+    @SuppressWarnings("deprecation")
+    private static Stream<Arguments> publicKeyBuilders() {
+        Function<ByteString, Key> ed25519 = b -> Key.newBuilder().setEd25519(b).build();
+        Function<ByteString, KeyList> keyList =
+                b -> KeyList.newBuilder().addKeys(ed25519.apply(b)).build();
+        return Stream.of(
+                arguments("ECDSA_384", (Function<ByteString, Key>)
+                        b -> Key.newBuilder().setECDSA384(b).build()),
+                arguments("ECDSA_SECP256K1", (Function<ByteString, Key>)
+                        b -> Key.newBuilder().setECDSASecp256K1(b).build()),
+                arguments("ED25519", ed25519),
+                arguments("RSA_3072", (Function<ByteString, Key>)
+                        b -> Key.newBuilder().setRSA3072(b).build()),
+                arguments("KEYLIST of one key", (Function<ByteString, Key>)
+                        b -> Key.newBuilder().setKeyList(keyList.apply(b)).build()),
+                arguments("THRESHOLDKEY of one key", (Function<ByteString, Key>) b -> Key.newBuilder()
+                        .setThresholdKey(
+                                ThresholdKey.newBuilder().setThreshold(1).setKeys(keyList.apply(b)))
+                        .build()));
+    }
+
     private static Stream<Arguments> hexQuantities() {
         return Stream.of(
                 arguments(null, "0x0"),
@@ -176,6 +198,25 @@ final class DomainUtilsTest {
                 .build()
                 .toByteArray();
         assertThat(DomainUtils.getPublicKey(bytes)).isEqualTo(RSA_3072_KEY);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("publicKeyBuilders")
+    void getPublicKeyWhenMaxLength(String description, Function<ByteString, Key> keyBuilder) {
+        var primitiveKey = nextBytes(DomainUtils.MAX_PUBLIC_KEY_LENGTH);
+        var bytes = keyBuilder.apply(ByteString.copyFrom(primitiveKey)).toByteArray();
+        var publicKey = DomainUtils.getPublicKey(bytes);
+        assertThat(publicKey).isEqualTo(Hex.encodeHexString(primitiveKey)).hasSize(2688);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("publicKeyBuilders")
+    void getPublicKeyWhenExceedsMaxLength(
+            String description, Function<ByteString, Key> keyBuilder, CapturedOutput output) {
+        var primitiveKey = nextBytes(DomainUtils.MAX_PUBLIC_KEY_LENGTH + 1);
+        var bytes = keyBuilder.apply(ByteString.copyFrom(primitiveKey)).toByteArray();
+        assertThat(DomainUtils.getPublicKey(bytes)).isNull();
+        assertThat(output).contains("Ignoring public key of 1345 bytes, exceeds the maximum of 1344 bytes");
     }
 
     @Test
