@@ -4,6 +4,8 @@ package org.hiero.mirror.importer.migration;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
 
 import com.google.common.util.concurrent.Uninterruptibles;
 import java.util.ArrayList;
@@ -46,12 +48,24 @@ class AsyncJavaMigrationTest extends AsyncJavaMigrationBaseTest {
 
     @Test
     void getCallbackName() {
-        var expected =
-                asyncMigrations.stream().map(AsyncJavaMigration::getDescription).toList();
+        var expected = asyncMigrations.stream()
+                .map(migration -> "%03d_%s".formatted(migration.getOrder(), migration.getDescription()))
+                .toList();
         assertThat(asyncMigrations.stream()
                         .map(AsyncJavaMigration::getCallbackName)
                         .toList())
                 .containsExactlyElementsOf(expected);
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {-1, AsyncJavaMigration.LAST_ORDER + 1})
+    void getCallbackNameOrderOutOfRange(final int order) {
+        final var migration = spy(new TestAsyncJavaMigration(false, new MigrationProperties(), 1));
+        doReturn(order).when(migration).getOrder();
+
+        assertThatThrownBy(migration::getCallbackName)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("order " + order);
     }
 
     @Test

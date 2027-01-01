@@ -8,6 +8,7 @@ import lombok.Data;
 import org.apache.commons.lang3.ArrayUtils;
 import org.apache.tuweni.bytes.Bytes;
 import org.hiero.mirror.common.domain.entity.EntityId;
+import org.hiero.mirror.common.domain.token.NftTransfer;
 import org.hiero.mirror.common.domain.transaction.RecordItem;
 import org.hiero.mirror.common.util.DomainUtils;
 
@@ -42,9 +43,21 @@ public abstract class AbstractSyntheticContractLog implements SyntheticContractL
         this.data = data;
     }
 
+    /**
+     * Placeholder bloom of a synthetic log created for an EVM child; replaced by the computed bloom, which is ORed into
+     * the parent contract result's bloom, once the log's addresses are resolved at the end of the record file.
+     */
+    public static final byte[] CONTRACT_LOG_MARKER = Bytes.of(1).toArray();
+
     public static final byte[] TRANSFER_SIGNATURE = Bytes.fromHexString(
                     "ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef")
             .toArray();
+
+    /**
+     * The serial number topic of the synthetic Transfer log of an NFT treasury change, whose serial is the wildcard.
+     */
+    public static final byte[] WILDCARD_SERIAL_TOPIC = longToBytes(NftTransfer.WILDCARD_SERIAL_NUMBER);
+
     static final byte[] APPROVE_FOR_ALL_SIGNATURE = Bytes.fromHexString(
                     "17307eab39ab6107e8899845ad3d59bd9653f200f220920489ca2b5937696c31")
             .toArray();
