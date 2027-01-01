@@ -8,6 +8,7 @@ import static org.hiero.mirror.web3.evm.config.EvmConfiguration.CACHE_NAME_CONTR
 import java.util.Collection;
 import java.util.List;
 import org.hiero.mirror.common.domain.contract.Contract;
+import org.hiero.mirror.web3.repository.projections.ContractBytecode;
 import org.hiero.mirror.web3.state.ContractRuntimeBytecode;
 import org.jspecify.annotations.Nullable;
 import org.springframework.cache.annotation.Cacheable;
@@ -26,32 +27,14 @@ public interface ContractRepository extends CrudRepository<Contract, Long> {
     @Nullable
     ContractRuntimeBytecode findRuntimeBytecode(final Long contractId);
 
+    /**
+     * Batched variant of {@link #findRuntimeBytecode(Long)} that only selects the runtime bytecode. Runtime bytecode
+     * is immutable for a contract ID, so callers may share the results with the contract cache.
+     */
     @Query("""
-                    with active_contracts as (
-                        (
-                            select id
-                            from entity
-                            where id in (:contractIds)
-                              and lower(timestamp_range) <= :consensusTimestamp
-                              and deleted is not true
-                              and type = 'CONTRACT'
-                        )
-                        union all
-                        (
-                            select id
-                            from entity_history
-                            where id in (:contractIds)
-                              and lower(timestamp_range) <= :consensusTimestamp
-                              and deleted is not true
-                              and type = 'CONTRACT'
-                        )
-                    )
-                    select c.*
-                    from contract c
-                    inner join active_contracts ac on ac.id = c.id
-                    where c.runtime_bytecode is not null
-                    """)
-    List<Contract> findByIdsAndConsensusTimestamp(
-            @Param("contractIds") final Collection<Long> contractIds,
-            @Param("consensusTimestamp") long consensusTimestamp);
+            select id, runtime_bytecode
+            from contract
+            where id in (:contractIds) and runtime_bytecode is not null
+            """)
+    List<ContractBytecode> findRuntimeBytecodes(@Param("contractIds") Collection<Long> contractIds);
 }

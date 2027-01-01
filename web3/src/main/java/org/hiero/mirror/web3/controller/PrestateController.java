@@ -9,8 +9,9 @@ import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.rest.model.PrestateResponse;
 import org.hiero.mirror.web3.Web3Properties;
 import org.hiero.mirror.web3.common.TransactionIdOrHashParameter;
-import org.hiero.mirror.web3.service.PrestateService;
 import org.hiero.mirror.web3.service.model.PrestateRequest;
+import org.hiero.mirror.web3.service.prestate.PrestateService;
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -49,7 +50,7 @@ final class PrestateController {
             @RequestParam(required = false, defaultValue = "false") boolean diff,
             @RequestParam(required = false, defaultValue = "false") boolean code,
             @RequestParam(required = false, defaultValue = "false") boolean storage,
-            @RequestHeader(value = HttpHeaders.ACCEPT_ENCODING) String acceptEncoding) {
+            @RequestHeader(value = HttpHeaders.ACCEPT_ENCODING, required = false) @Nullable String acceptEncoding) {
         if (!web3Properties.getApi(PRESTATE).isEnabled()) {
             throw new ResponseStatusException(HttpStatus.NOT_IMPLEMENTED);
         }

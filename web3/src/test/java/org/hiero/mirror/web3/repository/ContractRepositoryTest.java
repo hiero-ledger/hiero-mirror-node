@@ -7,8 +7,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.contract.Contract;
-import org.hiero.mirror.common.domain.entity.EntityType;
 import org.hiero.mirror.web3.Web3IntegrationTest;
+import org.hiero.mirror.web3.repository.projections.ContractBytecode;
 import org.hiero.mirror.web3.state.ContractRuntimeBytecode;
 import org.junit.jupiter.api.Test;
 
@@ -53,21 +53,21 @@ class ContractRepositoryTest extends Web3IntegrationTest {
     }
 
     @Test
-    void findByIdsAndConsensusTimestamp() {
-        final var entity = domainBuilder
-                .entity()
-                .customize(e -> e.type(EntityType.CONTRACT))
-                .persist();
-        final var contract = domainBuilder
+    void findRuntimeBytecodes() {
+        final var contract1 = domainBuilder.contract().persist();
+        final var contract2 = domainBuilder
                 .contract()
-                .customize(c -> c.id(entity.getId()).initcode(domainBuilder.bytes(32)))
+                .customize(c -> c.initcode(domainBuilder.bytes(32)))
                 .persist();
-        final var timestamp = entity.getTimestampLower();
+        final var withoutBytecode =
+                domainBuilder.contract().customize(c -> c.runtimeBytecode(null)).persist();
+        domainBuilder.contract().persist();
 
-        assertThat(contractRepository.findByIdsAndConsensusTimestamp(List.of(contract.getId()), timestamp))
-                .containsExactly(contract);
-
-        assertThat(contractRepository.findByIdsAndConsensusTimestamp(List.of(contract.getId()), timestamp - 1))
-                .isEmpty();
+        assertThat(contractRepository.findRuntimeBytecodes(
+                        List.of(contract1.getId(), contract2.getId(), withoutBytecode.getId())))
+                .usingRecursiveFieldByFieldElementComparator()
+                .containsExactlyInAnyOrder(
+                        new ContractBytecode(contract1.getId(), contract1.getRuntimeBytecode()),
+                        new ContractBytecode(contract2.getId(), contract2.getRuntimeBytecode()));
     }
 }

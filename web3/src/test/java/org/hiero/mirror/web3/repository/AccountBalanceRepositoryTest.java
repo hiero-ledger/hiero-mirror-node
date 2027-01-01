@@ -9,8 +9,11 @@ import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.hiero.mirror.common.domain.balance.AccountBalance;
 import org.hiero.mirror.common.domain.entity.Entity;
+import org.hiero.mirror.common.domain.entity.EntityId;
+import org.hiero.mirror.common.domain.transaction.ErrataType;
 import org.hiero.mirror.web3.Web3IntegrationTest;
 import org.hiero.mirror.web3.repository.AccountBalanceRepository.AccountBalanceAmount;
+import org.hiero.mirror.web3.repository.AccountBalanceRepository.BalanceChange;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -20,6 +23,8 @@ class AccountBalanceRepositoryTest extends Web3IntegrationTest {
 
     static final long TRANSFER_AMOUNT = 10L;
     static final long TRANSFER_INCREMENT = 1L;
+    private static final long MAX_FOLLOWING_CHILD_RECORDS = 50L;
+    private static final long PAYER_ACCOUNT_ID = 2002L;
     private final AccountBalanceRepository accountBalanceRepository;
 
     @Test
@@ -241,6 +246,38 @@ class AccountBalanceRepositoryTest extends Web3IntegrationTest {
                 .containsExactlyInAnyOrder(tuple(firstId, expectedFirst), tuple(secondId, expectedSecond));
     }
 
+    @Test
+    void findBalanceChangesIncludesFollowingChildRecords() {
+        final long consensusTimestamp = domainBuilder.timestamp();
+        final long childTimestamp = consensusTimestamp + 2L;
+        final long otherTimestamp = consensusTimestamp + 3L;
+        final long contractId = domainBuilder.entityId().getId();
+        final long createdId = domainBuilder.entityId().getId();
+        // Transfers before the transaction are part of the balance before it
+        persistTransfer(consensusTimestamp - 1L, contractId, -1L);
+        persistTransfer(consensusTimestamp, contractId, -10L);
+        // A following child record of the transaction, such as a lazy create, moves 30 from the existing contract to
+        // the account it creates
+        persistTransaction(childTimestamp, consensusTimestamp);
+        persistTransfer(childTimestamp, contractId, -30L);
+        persistTransfer(childTimestamp, createdId, 30L);
+        // Another transaction of the same payer within the window of following child records is left out
+        persistTransaction(otherTimestamp, null);
+        persistTransfer(otherTimestamp, contractId, -5L);
+        persistTransfer(otherTimestamp, createdId, 5L);
+        domainBuilder
+                .cryptoTransfer()
+                .customize(ct -> ct.amount(7L)
+                        .consensusTimestamp(consensusTimestamp)
+                        .errata(ErrataType.DELETE)
+                        .payerAccountId(EntityId.of(PAYER_ACCOUNT_ID)))
+                .persist();
+
+        assertThat(accountBalanceRepository.findBalanceChanges(
+                        consensusTimestamp, consensusTimestamp + MAX_FOLLOWING_CHILD_RECORDS, PAYER_ACCOUNT_ID))
+                .containsExactlyInAnyOrder(new BalanceChange(contractId, -40L), new BalanceChange(createdId, 30L));
+    }
+
     private void persistCryptoTransfersBefore(int count, long baseTimestamp, AccountBalance accountBalance1) {
         for (int i = 0; i < count; i++) {
             long timestamp = baseTimestamp - TRANSFER_INCREMENT * (i + 1L);
@@ -253,6 +290,25 @@ class AccountBalanceRepositoryTest extends Web3IntegrationTest {
             long timestamp = baseTimestamp + TRANSFER_INCREMENT * (i + 1L);
             persistCryptoTransfer(timestamp, accountBalance1);
         }
+    }
+
+    private void persistTransaction(final long consensusTimestamp, final Long parentConsensusTimestamp) {
+        domainBuilder
+                .transaction()
+                .customize(t -> t.consensusTimestamp(consensusTimestamp)
+                        .parentConsensusTimestamp(parentConsensusTimestamp)
+                        .payerAccountId(EntityId.of(PAYER_ACCOUNT_ID)))
+                .persist();
+    }
+
+    private void persistTransfer(final long consensusTimestamp, final long accountId, final long amount) {
+        domainBuilder
+                .cryptoTransfer()
+                .customize(ct -> ct.amount(amount)
+                        .consensusTimestamp(consensusTimestamp)
+                        .entityId(accountId)
+                        .payerAccountId(EntityId.of(PAYER_ACCOUNT_ID)))
+                .persist();
     }
 
     private void persistCryptoTransfer(long timestamp, AccountBalance accountBalance1) {
