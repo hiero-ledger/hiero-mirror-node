@@ -12,6 +12,7 @@ import jakarta.validation.constraints.PositiveOrZero;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 import lombok.Data;
 import lombok.Getter;
@@ -46,13 +47,18 @@ final class RequestProperties implements Predicate<ContractCallRequest> {
 
     @Override
     public boolean test(ContractCallRequest contractCallRequest) {
+        return matches(contractCallRequest, RequestFilter::test);
+    }
+
+    boolean matches(
+            ContractCallRequest contractCallRequest, BiPredicate<RequestFilter, ContractCallRequest> filterMatcher) {
         if (rate == 0) {
             return false;
         }
 
         var matched = filters.isEmpty();
         for (var filter : filters) {
-            if (filter.test(contractCallRequest)) {
+            if (filterMatcher.test(filter, contractCallRequest)) {
                 matched = true;
                 break;
             }
