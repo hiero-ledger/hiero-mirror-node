@@ -1,0 +1,137 @@
+{
+  "description": "Balance api calls with timestamp and account.balance evaluate the balance at the snapshot, not the latest row matching the filter",
+  "setup": {
+    "features": {
+      "fakeTime": "2023-06-10Z"
+    },
+    "balances": [
+      {
+        "timestamp": 1686000000000000000,
+        "id": 2,
+        "balance": 1
+      },
+      {
+        "timestamp": 1686100000000000000,
+        "id": 2,
+        "balance": 1
+      },
+      {
+        "timestamp": 1686200000000000000,
+        "id": 2,
+        "balance": 1
+      },
+      {
+        "timestamp": 1686000000000000000,
+        "id": 1000,
+        "balance": 5000
+      },
+      {
+        "timestamp": 1686100000000000000,
+        "id": 1000,
+        "balance": 300
+      },
+      {
+        "timestamp": 1686200000000000000,
+        "id": 1000,
+        "balance": 301
+      },
+      {
+        "timestamp": 1686000000000000000,
+        "id": 1001,
+        "balance": 5000
+      },
+      {
+        "timestamp": 1686000000000000000,
+        "id": 1002,
+        "balance": 100
+      },
+      {
+        "timestamp": 1686200000000000000,
+        "id": 1002,
+        "balance": 7000
+      }
+    ]
+  },
+  "tests": [
+    {
+      "description": "Account 1000 dropped below the filter after the first snapshot, so its earlier matching row must not be returned",
+      "urls": [
+        "/api/v1/balances?account.id=1000&account.balance=gte:1000&timestamp=lte:1686200000",
+        "/api/v1/balances?account.id=1000&account.balance=gte:1000&timestamp=1686200000",
+        "/api/v1/balances?account.id=1000&account.balance=gte:1000&timestamp=lte:1686100000"
+      ],
+      "responseStatus": 200,
+      "responseJson": {
+        "timestamp": null,
+        "balances": [],
+        "links": {
+          "next": null
+        }
+      }
+    },
+    {
+      "description": "Latest snapshot: 1000 is excluded, 1001 carries its row forward and 1002 rose into the range",
+      "url": "/api/v1/balances?account.balance=gte:1000&timestamp=lte:1686200000&order=asc",
+      "responseStatus": 200,
+      "responseJson": {
+        "timestamp": "1686200000.000000000",
+        "balances": [
+          {
+            "account": "0.0.1001",
+            "balance": 5000,
+            "tokens": []
+          },
+          {
+            "account": "0.0.1002",
+            "balance": 7000,
+            "tokens": []
+          }
+        ],
+        "links": {
+          "next": null
+        }
+      }
+    },
+    {
+      "description": "Middle snapshot: 1000 already dropped, 1002 has not yet risen",
+      "url": "/api/v1/balances?account.balance=gte:1000&timestamp=lte:1686100000&order=asc",
+      "responseStatus": 200,
+      "responseJson": {
+        "timestamp": "1686100000.000000000",
+        "balances": [
+          {
+            "account": "0.0.1001",
+            "balance": 5000,
+            "tokens": []
+          }
+        ],
+        "links": {
+          "next": null
+        }
+      }
+    },
+    {
+      "description": "First snapshot: 1000 still matches the filter and is returned with its balance at that time",
+      "url": "/api/v1/balances?account.balance=gte:1000&timestamp=lte:1686000000&order=asc",
+      "responseStatus": 200,
+      "responseJson": {
+        "timestamp": "1686000000.000000000",
+        "balances": [
+          {
+            "account": "0.0.1000",
+            "balance": 5000,
+            "tokens": []
+          },
+          {
+            "account": "0.0.1001",
+            "balance": 5000,
+            "tokens": []
+          }
+        ],
+        "links": {
+          "next": null
+        }
+      }
+    }
+  ]
+}
