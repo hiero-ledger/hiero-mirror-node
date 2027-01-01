@@ -28,6 +28,8 @@ import com.google.protobuf.BytesValue;
 import com.google.protobuf.Int32Value;
 import com.google.protobuf.StringValue;
 import com.hedera.services.stream.proto.ContractBytecode;
+import com.hedera.services.stream.proto.ContractStateChanges;
+import com.hedera.services.stream.proto.StorageChange;
 import com.hedera.services.stream.proto.TransactionSidecarRecord;
 import com.hederahashgraph.api.proto.java.AccountID;
 import com.hederahashgraph.api.proto.java.ContractCallTransactionBody;
@@ -88,6 +90,7 @@ import org.hiero.mirror.importer.repository.ContractStateChangeRepository;
 import org.hiero.mirror.importer.repository.ContractStateRepository;
 import org.hiero.mirror.importer.repository.HookRepository;
 import org.hiero.mirror.importer.util.Utility;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -103,6 +106,8 @@ import org.springframework.data.util.Version;
 final class EntityRecordItemListenerContractTest extends AbstractEntityRecordItemListenerTest {
 
     private static final Version HAPI_VERSION_0_23_0 = new Version(0, 23, 0);
+    private static final ContractID HSS_CONTRACT_ID =
+            ContractID.newBuilder().setContractNum(363).build();
     private final @Qualifier(CACHE_ALIAS) CacheManager cacheManager;
     private final ClprChannelRepository clprChannelRepository;
     private final ClprConnectorRepository clprConnectorRepository;
@@ -1705,6 +1710,85 @@ final class EntityRecordItemListenerContractTest extends AbstractEntityRecordIte
         assertContractResult(consensusTimestamp, result, result.getLogInfoList(), contractResult);
     }
 
+    @Test
+    void nestedScheduledContractCall() {
+        // given
+        // Contract call X runs scheduled contract call Y through the schedule system contract. Each sidecar has the
+        // scope-final values, so X's has the final values of the slots Y also writes
+        // - slot 1: X writes value 1, Y writes value 2, then X writes value 3
+        // - slot 2: Y writes value 1, then X restores the original zero value
+        // - slot 3: Y reads value 1 that X wrote before it
+        final var contractId = recordItemBuilder.contractId();
+        final var scheduleId = recordItemBuilder.scheduleId();
+        final var slots = List.of(recordItemBuilder.slot(), recordItemBuilder.slot(), recordItemBuilder.slot());
+        final var values = List.of(
+                recordItemBuilder.nonZeroBytes(8),
+                recordItemBuilder.nonZeroBytes(8),
+                recordItemBuilder.nonZeroBytes(8));
+        final long timestamp = domainBuilder.timestamp();
+
+        final var outer = recordItemBuilder
+                .contractCall(contractId)
+                .record(r -> r.setConsensusTimestamp(TestUtils.toTimestamp(timestamp)))
+                .sidecarRecords(s -> {
+                    s.clear();
+                    s.add(stateChanges(
+                            contractId,
+                            storageChange(slots.get(0), ByteString.EMPTY, values.get(2)),
+                            storageChange(slots.get(1), ByteString.EMPTY, ByteString.EMPTY),
+                            storageChange(slots.get(2), ByteString.EMPTY, values.get(0))));
+                })
+                .build();
+        final var trigger = recordItemBuilder
+                .scheduleSign()
+                .transactionBody(b -> b.setScheduleID(scheduleId))
+                .record(r -> r.setConsensusTimestamp(TestUtils.toTimestamp(timestamp + 1))
+                        .setParentConsensusTimestamp(
+                                outer.getTransactionRecord().getConsensusTimestamp())
+                        .setContractCallResult(recordItemBuilder.contractFunctionResult(HSS_CONTRACT_ID)))
+                .recordItem(r -> r.previous(outer))
+                .build();
+        final var inner = recordItemBuilder
+                .contractCall(contractId)
+                .record(r -> r.setConsensusTimestamp(TestUtils.toTimestamp(timestamp + 2))
+                        .setScheduleRef(scheduleId))
+                .sidecarRecords(s -> {
+                    s.clear();
+                    s.add(stateChanges(
+                            contractId,
+                            storageChange(slots.get(0), values.get(0), values.get(1)),
+                            storageChange(slots.get(1), ByteString.EMPTY, values.get(0)),
+                            storageChange(slots.get(2), values.get(0), null)));
+                })
+                .recordItem(r -> r.previous(trigger))
+                .build();
+
+        // when
+        parseRecordItemsAndCommit(List.of(outer, trigger, inner));
+
+        // then
+        final long contractEntityId = EntityId.of(contractId).getId();
+        assertThat(contractStateRepository.findAll())
+                .extracting(
+                        ContractState::getContractId,
+                        c -> fromBytes(c.getSlot()),
+                        c -> fromBytes(c.getValue()),
+                        ContractState::getModifiedTimestamp)
+                .containsExactlyInAnyOrder(
+                        tuple(contractEntityId, leftPad32(slots.get(0)), values.get(2), timestamp),
+                        tuple(contractEntityId, leftPad32(slots.get(1)), ByteString.EMPTY, timestamp),
+                        tuple(contractEntityId, leftPad32(slots.get(2)), values.get(0), timestamp));
+        assertThat(contractStateChangeRepository.findAll())
+                .extracting(ContractStateChange::getConsensusTimestamp, ContractStateChange::isNested)
+                .containsExactlyInAnyOrder(
+                        tuple(timestamp, false),
+                        tuple(timestamp, false),
+                        tuple(timestamp, false),
+                        tuple(timestamp + 2, true),
+                        tuple(timestamp + 2, true),
+                        tuple(timestamp + 2, true));
+    }
+
     private void assertContractCallResult(ContractCallTransactionBody transactionBody, TransactionRecord txnRecord) {
         long consensusTimestamp = DomainUtils.timestampInNanosMax(txnRecord.getConsensusTimestamp());
         ContractFunctionResult result = txnRecord.getContractCallResult();
@@ -2195,4 +2279,26 @@ final class EntityRecordItemListenerContractTest extends AbstractEntityRecordIte
     }
 
     private record SetupResult(Entity entity, ContractID protoContractId) {}
+
+    private static ByteString leftPad32(final ByteString bytes) {
+        return fromBytes(DomainUtils.leftPadBytes(toBytes(bytes), 32));
+    }
+
+    private static TransactionSidecarRecord.Builder stateChanges(
+            final ContractID contractId, final StorageChange... storageChanges) {
+        final var contractStateChange = com.hedera.services.stream.proto.ContractStateChange.newBuilder()
+                .setContractId(contractId)
+                .addAllStorageChanges(Arrays.asList(storageChanges));
+        return TransactionSidecarRecord.newBuilder()
+                .setStateChanges(ContractStateChanges.newBuilder().addContractStateChanges(contractStateChange));
+    }
+
+    private static StorageChange storageChange(
+            final ByteString slot, final ByteString valueRead, final @Nullable ByteString valueWritten) {
+        final var builder = StorageChange.newBuilder().setSlot(slot).setValueRead(valueRead);
+        if (valueWritten != null) {
+            builder.setValueWritten(BytesValue.of(valueWritten));
+        }
+        return builder.build();
+    }
 }

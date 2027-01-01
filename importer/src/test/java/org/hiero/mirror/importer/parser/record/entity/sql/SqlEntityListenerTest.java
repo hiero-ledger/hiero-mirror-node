@@ -754,6 +754,33 @@ final class SqlEntityListenerTest extends ImporterIntegrationTest {
     }
 
     @Test
+    void onContractStateNested() {
+        // given
+        final var builder = domainBuilder.contractStateChange().customize(c -> c.slot(domainBuilder.bytes(15)));
+        final var enclosing = builder.get();
+        final var nestedWrite = builder.customize(c -> c.consensusTimestamp(enclosing.getConsensusTimestamp() + 2)
+                        .nested(true)
+                        .valueWritten(domainBuilder.bytes(32)))
+                .get();
+
+        // when
+        sqlEntityListener.onContractStateChange(enclosing);
+        sqlEntityListener.onContractStateChange(nestedWrite);
+        completeFileAndCommit();
+
+        // then
+        final var expectedContractState = ContractState.builder()
+                .contractId(enclosing.getContractId())
+                .createdTimestamp(enclosing.getConsensusTimestamp())
+                .modifiedTimestamp(enclosing.getConsensusTimestamp())
+                .slot(DomainUtils.leftPadBytes(enclosing.getSlot(), 32))
+                .value(enclosing.getValueWritten())
+                .build();
+        assertThat(contractStateChangeRepository.findAll()).containsExactlyInAnyOrder(enclosing, nestedWrite);
+        assertThat(contractStateRepository.findAll()).containsExactly(expectedContractState);
+    }
+
+    @Test
     void onContractStateMigrateFalse() {
         // given
         var builder = domainBuilder

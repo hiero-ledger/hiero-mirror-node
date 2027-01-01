@@ -353,6 +353,7 @@ final class ContractResultServiceImpl implements ContractResultService {
             contractStateChange.setConsensusTimestamp(consensusTimestamp);
             contractStateChange.setContractId(contractId);
             contractStateChange.setMigration(migration);
+            contractStateChange.setNested(recordItem.isNestedEvmExecution());
             contractStateChange.setPayerAccountId(payerAccountId);
             contractStateChange.setSlot(DomainUtils.toBytes(storageChange.getSlot()));
             contractStateChange.setValueRead(DomainUtils.toBytes(storageChange.getValueRead()));

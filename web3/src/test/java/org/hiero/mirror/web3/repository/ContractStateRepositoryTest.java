@@ -62,6 +62,30 @@ class ContractStateRepositoryTest extends Web3IntegrationTest {
     }
 
     @Test
+    void findStorageOfContractStateChangeByBlockTimestampSkipsNested() {
+        final var enclosing = domainBuilder.contractStateChange().persist();
+        final var nestedWrite = domainBuilder
+                .contractStateChange()
+                .customize(cs ->
+                        cs.contractId(enclosing.getContractId()).nested(true).slot(enclosing.getSlot()))
+                .persist();
+        final var nestedRead = domainBuilder
+                .contractStateChange()
+                .customize(cs -> cs.contractId(enclosing.getContractId())
+                        .nested(true)
+                        .slot(enclosing.getSlot())
+                        .valueWritten(null))
+                .persist();
+
+        assertThat(contractStateRepository.findStorageByBlockTimestamp(
+                        enclosing.getContractId(), enclosing.getSlot(), nestedWrite.getConsensusTimestamp()))
+                .returns(enclosing.getValueWritten(), ContractStateValue::getValue);
+        assertThat(contractStateRepository.findStorageByBlockTimestamp(
+                        enclosing.getContractId(), enclosing.getSlot(), nestedRead.getConsensusTimestamp()))
+                .returns(enclosing.getValueWritten(), ContractStateValue::getValue);
+    }
+
+    @Test
     void findStorageOfContractStateChangeByBlockTimestampFailCall() {
         ContractStateChange contractStateChange =
                 domainBuilder.contractStateChange().persist();

@@ -50,6 +50,7 @@ public interface ContractStateRepository extends CrudRepository<ContractState, L
             where contract_id = :id
             and slot = :slot
             and consensus_timestamp <= :blockTimestamp
+            and nested is false
             order by consensus_timestamp desc
             limit 1
             """)

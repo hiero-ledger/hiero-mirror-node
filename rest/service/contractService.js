@@ -8,7 +8,6 @@ import config, {getResponseLimit} from '../config';
 import {getTransactionHash} from '../transactionHash';
 import {
   filterKeys,
-  HEX_PREFIX,
   MAX_LONG,
   MIN_LONG,
   orderFilterValues,
@@ -414,7 +413,9 @@ class ContractService extends BaseService {
         OrderSpec.from(ContractStateChange.CONSENSUS_TIMESTAMP, orderFilterValues.DESC)
       );
 
-      query = [ContractService.contractStateTimestampQuery, where, orderClause, limitClause].join(' ');
+      // A nested EVM execution's state changes are superseded by its enclosing execution's at an earlier timestamp
+      const notNested = `and ${ContractStateChange.getFullName(ContractStateChange.NESTED)} is false`;
+      query = [ContractService.contractStateTimestampQuery, where, notNested, orderClause, limitClause].join(' ');
     }
     const rows = await super.getRows(query, params);
     return rows.map((row) => new ContractState(row));

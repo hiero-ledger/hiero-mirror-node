@@ -11,6 +11,7 @@ import com.google.protobuf.UnknownFieldSet;
 import com.hederahashgraph.api.proto.java.AccountID;
 import com.hederahashgraph.api.proto.java.CryptoTransferTransactionBody;
 import com.hederahashgraph.api.proto.java.ResponseCodeEnum;
+import com.hederahashgraph.api.proto.java.ScheduleID;
 import com.hederahashgraph.api.proto.java.SignatureMap;
 import com.hederahashgraph.api.proto.java.SignaturePair;
 import com.hederahashgraph.api.proto.java.SignedTransaction;
@@ -29,6 +30,7 @@ import java.util.Map;
 import org.apache.commons.codec.binary.Base64;
 import org.apache.commons.codec.binary.Hex;
 import org.apache.commons.lang3.StringUtils;
+import org.hiero.mirror.common.domain.RecordItemBuilder;
 import org.hiero.mirror.common.domain.contract.ContractTransaction;
 import org.hiero.mirror.common.domain.entity.EntityId;
 import org.hiero.mirror.common.domain.entity.EntityTransaction;
@@ -78,6 +80,8 @@ class RecordItemTest {
             .setMemo("memo")
             .setTransactionHash(ByteString.copyFrom(nextBytes(32)))
             .build();
+
+    private final RecordItemBuilder recordItemBuilder = new RecordItemBuilder();
 
     @CsvSource({
         ", FEE_SCHEDULE_FILE_PART_UPLOADED, true",
@@ -756,6 +760,140 @@ class RecordItemTest {
         assertThat(recordItem.getParent()).isNull();
     }
 
+    @Test
+    void nestedEvmExecutionTriggeredByScheduleSign() {
+        // given
+        final var scheduleId = recordItemBuilder.scheduleId();
+        final var trigger = recordItemBuilder
+                .scheduleSign()
+                .transactionBody(b -> b.setScheduleID(scheduleId))
+                .record(r -> r.setContractCallResult(recordItemBuilder.contractFunctionResult()))
+                .build();
+
+        // when
+        final var recordItem = scheduledContractCall(scheduleId, trigger);
+
+        // then
+        assertThat(recordItem.isNestedEvmExecution()).isTrue();
+    }
+
+    @Test
+    void nestedEvmExecutionTriggeredByScheduleCreate() {
+        // given
+        final var scheduleId = recordItemBuilder.scheduleId();
+        final var trigger = recordItemBuilder
+                .scheduleCreate()
+                .receipt(r -> r.setScheduleID(scheduleId))
+                .record(r -> r.setContractCallResult(recordItemBuilder.contractFunctionResult()))
+                .build();
+
+        // when
+        final var recordItem = scheduledContractCall(scheduleId, trigger);
+
+        // then
+        assertThat(recordItem.isNestedEvmExecution()).isTrue();
+    }
+
+    @Test
+    void notNestedEvmExecutionWhenTriggerHasNoContractResult() {
+        // given
+        final var scheduleId = recordItemBuilder.scheduleId();
+        final var trigger = recordItemBuilder
+                .scheduleSign()
+                .transactionBody(b -> b.setScheduleID(scheduleId))
+                .build();
+
+        // when
+        final var recordItem = scheduledContractCall(scheduleId, trigger);
+
+        // then
+        assertThat(recordItem.isNestedEvmExecution()).isFalse();
+    }
+
+    @Test
+    void notNestedEvmExecutionWhenTriggerSignsAnotherSchedule() {
+        // given
+        final var trigger = recordItemBuilder
+                .scheduleSign()
+                .record(r -> r.setContractCallResult(recordItemBuilder.contractFunctionResult()))
+                .build();
+
+        // when
+        final var recordItem = scheduledContractCall(recordItemBuilder.scheduleId(), trigger);
+
+        // then
+        assertThat(recordItem.isNestedEvmExecution()).isFalse();
+    }
+
+    @Test
+    void notNestedEvmExecutionWhenExecutedAtExpiryAfterTrigger() {
+        // given
+        final var scheduleId = recordItemBuilder.scheduleId();
+        final var trigger = recordItemBuilder
+                .scheduleSign()
+                .transactionBody(b -> b.setScheduleID(scheduleId))
+                .record(r -> r.setContractCallResult(recordItemBuilder.contractFunctionResult()))
+                .build();
+
+        // when
+        final var recordItem = scheduledContractCall(scheduleId, trigger, 104L);
+
+        // then
+        assertThat(recordItem.isNestedEvmExecution()).isFalse();
+    }
+
+    @Test
+    void notNestedEvmExecutionWhenPreviousIsNotScheduleTransaction() {
+        // given
+        final var scheduleId = recordItemBuilder.scheduleId();
+        final var previous = recordItemBuilder.contractCall().build();
+
+        // when
+        final var recordItem = scheduledContractCall(scheduleId, previous);
+
+        // then
+        assertThat(recordItem.isNestedEvmExecution()).isFalse();
+    }
+
+    @Test
+    void notNestedEvmExecutionWhenNotScheduled() {
+        // given
+        final var trigger = recordItemBuilder
+                .scheduleSign()
+                .record(r -> r.setContractCallResult(recordItemBuilder.contractFunctionResult()))
+                .build();
+
+        // when
+        final var recordItem = recordItemBuilder
+                .contractCall()
+                .recordItem(r -> r.previous(trigger))
+                .build();
+
+        // then
+        assertThat(recordItem.isNestedEvmExecution()).isFalse();
+    }
+
+    @Test
+    void notNestedEvmExecutionWhenScheduledTransactionIsNotEvm() {
+        // given
+        final var scheduleId = recordItemBuilder.scheduleId();
+        final var trigger = recordItemBuilder
+                .scheduleSign()
+                .transactionBody(b -> b.setScheduleID(scheduleId))
+                .record(r -> r.setContractCallResult(recordItemBuilder.contractFunctionResult()))
+                .build();
+
+        // when
+        final var recordItem = recordItemBuilder
+                .cryptoTransfer()
+                .record(r -> r.setScheduleRef(scheduleId))
+                .recordItem(r -> r.previous(trigger))
+                .build();
+
+        // then
+        assertThat(recordItem.isNestedEvmExecution()).isFalse();
+    }
+
     /**
      * This test writes a TransactionBody that contains an unknown field with a protobuf ID of 9999 to test that the
      * unknown transaction is still inserted into the database.
@@ -994,5 +1132,22 @@ class RecordItemTest {
         assertThat(recordItem.getTransactionRecord()).isEqualTo(TRANSACTION_RECORD);
         assertThat(recordItem.getTransactionBody()).isEqualTo(TRANSACTION_BODY);
         assertThat(recordItem.getSignatureMap()).isEqualTo(SIGNATURE_MAP);
+    }
+
+    private RecordItem scheduledContractCall(final ScheduleID scheduleId, final RecordItem previous) {
+        return scheduledContractCall(scheduleId, previous, 1L);
+    }
+
+    private RecordItem scheduledContractCall(
+            final ScheduleID scheduleId, final RecordItem previous, final long nanosAfterPrevious) {
+        final var consensusTimestamp = Instant.ofEpochSecond(0, previous.getConsensusTimestamp() + nanosAfterPrevious);
+        return recordItemBuilder
+                .contractCall()
+                .record(r -> r.setConsensusTimestamp(Timestamp.newBuilder()
+                                .setSeconds(consensusTimestamp.getEpochSecond())
+                                .setNanos(consensusTimestamp.getNano()))
+                        .setScheduleRef(scheduleId))
+                .recordItem(r -> r.previous(previous))
+                .build();
     }
 }
